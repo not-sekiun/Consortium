@@ -253,6 +253,48 @@ async def test_the_extensions_of_a_bundle_load_and_can_share_code(env):
     await env.service.shutdown_framework_extensions()
 
 
+@pytest.mark.parametrize("folder", ["a_hook", "z_hook"])
+async def test_extensions_that_share_a_class_get_the_same_one_whatever_their_folders(
+    env, folder
+):
+    # Extensions are imported in the order of their folders, so the hook is imported
+    # before the plugin it imports from ("b_plugin") or after it.
+    plugin_directory = write(env, "b_plugin", "plugin", PLUGIN)
+    hook_directory = write(env, folder, "event-hook", HOOK, dependencies={PLUGIN})
+    (plugin_directory / "shared.py").write_text(
+        "class Shared:\n    pass\n", encoding="utf-8"
+    )
+    for module, shared in (
+        (plugin_directory / "plugin.py", ".shared"),
+        (hook_directory / "event_hook.py", "..b_plugin.shared"),
+    ):
+        with module.open("a", encoding="utf-8") as file:
+            file.write(f"\n    from {shared} import Shared as shared_class\n")
+
+    await env.service.load_framework_extensions()
+
+    plugin = env.service.get_extension_by_label(PLUGIN)
+    hook = env.service.get_extension_by_label(HOOK)
+    assert hook.shared_class is plugin.shared_class
+
+
+async def test_an_extension_that_failed_to_load_is_loaded_from_its_changed_files(env):
+    directory = write(env, "plugin", "plugin", PLUGIN)
+    helper = directory / "helper.py"
+    helper.write_text("VALUE = 'broken'\n", encoding="utf-8")
+    with (directory / "plugin.py").open("a", encoding="utf-8") as file:
+        file.write("\n    from .helper import VALUE as helper_value\n")
+    recorder.failures[("setup", PLUGIN)] = RuntimeError("broken")
+    await env.service.load_framework_extensions()
+    assert labels(env) == []
+
+    recorder.failures.clear()
+    helper.write_text("VALUE = 'the fixed version'\n", encoding="utf-8")
+    plugin = await env.service.load_extension_from_directory(directory)
+
+    assert plugin.helper_value == "the fixed version"
+
+
 async def test_the_same_extensions_load_one_by_one_in_dependency_order(env):
     directories = write_chain(env)
     service = env.service

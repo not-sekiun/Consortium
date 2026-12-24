@@ -333,9 +333,11 @@ class ExtensionsService:
         if kind is None:
             kind = self._find_kind_of_extension(directory=directory)
         loader = self._get_loader(kind)
+        # It can have been loaded, or have failed to load, before its files changed.
         discovered = loader.discover_extension(
             directory=directory,
             ignore_enabled_extension_flag=ignore_enabled,
+            reimport=True,
         )
         if discovered is None:
             return None

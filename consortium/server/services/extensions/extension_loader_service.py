@@ -217,6 +217,7 @@ class ExtensionLoaderService[ExtensionT: ExtensionMetadata]:
         extension_directory: pathlib.Path,
         extension_module: str,
         extension_symbol: str,
+        reimport: bool,
     ) -> type[ExtensionT]:
         # Check for a valid extension directory structure as specified by the manifest
         # file.
@@ -253,13 +254,12 @@ class ExtensionLoaderService[ExtensionT: ExtensionMetadata]:
                 extension_directory=str(extension_directory),
             ) from None
 
-        # Import every module of the extension afresh, so that a reload picks up
-        # changes to all of its files, not only to the entry point module.
-        self._evict_extension_modules(
-            extension_directory=extension_directory,
-            extension_package_path=extension_package_path,
-            extension_module_path=extension_module_path,
-        )
+        if reimport:
+            self._evict_extension_modules(
+                extension_directory=extension_directory,
+                extension_package_path=extension_package_path,
+                extension_module_path=extension_module_path,
+            )
         importlib.invalidate_caches()
 
         # Check for exceptions that occur during import
@@ -401,11 +401,15 @@ class ExtensionLoaderService[ExtensionT: ExtensionMetadata]:
             ) from None
 
     # Imports and validates the extension in a directory without creating it. Returns
-    # `None` if it is disabled.
+    # `None` if it is disabled. `reimport` imports every module of the extension afresh,
+    # to pick up changes to any of its files since they were last imported. Without it,
+    # modules another extension has already imported are shared with it: importing them
+    # again would leave two copies of their classes.
     def discover_extension(
         self,
         directory: pathlib.Path,
         ignore_enabled_extension_flag: bool = False,
+        reimport: bool = False,
     ) -> DiscoveredExtension[ExtensionT] | None:
         manifest = self._validate_manifest_json_file(
             extension_directory=directory,
@@ -429,6 +433,7 @@ class ExtensionLoaderService[ExtensionT: ExtensionMetadata]:
             extension_directory=directory,
             extension_module=extension_module,
             extension_symbol=extension_symbol,
+            reimport=reimport,
         )
         extension_class = self._attach_third_party_dependencies_to_extension_class(
             extension_class=extension_class,
