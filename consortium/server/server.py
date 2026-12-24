@@ -59,6 +59,9 @@ _PENDING_START_TIMEOUT_SECONDS = 5.0
 # How long shutdown lets the requests and websockets that are still open finish before it
 # cancels them.
 _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
+# How long shutdown gives the handlers of the server stop event, which is when extensions
+# save their state, and each listener and agent generator to stop.
+_STOP_TIMEOUT_SECONDS = 10.0
 
 
 class Server:
@@ -153,29 +156,40 @@ class Server:
 
         # Signal to event hooks that the server is stopping first.
         try:
-            await self._services.events_service.trigger_event(
-                event_type=EventType.STOP_SERVER,
-                message="Stopping server",
+            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
+                await self._services.events_service.trigger_event(
+                    event_type=EventType.STOP_SERVER,
+                    message="Stopping server",
+                )
+        except TimeoutError:
+            self._logger.warning(
+                "The server stop event was still being handled after {} seconds. "
+                "Shutdown goes on without waiting for it.",
+                _STOP_TIMEOUT_SECONDS,
             )
         except Exception as exc:
             self._logger.opt(exception=exc).error("Failed to emit server stop event")
 
-        # TODO: Add `timeout` to prevent hanging during shutdown. Do not replace
-        #  `blocking` because we want non block (false, Any), block with finite timeout
-        #  (true, float), block forever (true, None).
         self._logger.info("Stopping all running listeners...")
         # Gracefully stop all running listeners.
         for listener in self._services.listeners_service.get_all_listeners():
             await self._wait_for_pending_start(listener)
             if listener.status.state == State.RUNNING:
                 try:
-                    await self._services.listeners_service.stop_listener_by_listener_id(
-                        listener_id=listener.listener_id,
-                        blocking=True,
-                    )
+                    async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
+                        await self._services.listeners_service.stop_listener_by_listener_id(
+                            listener_id=listener.listener_id,
+                            blocking=True,
+                        )
                     self._logger.success(
                         "- Stopped listener: {}.",
                         listener,
+                    )
+                except TimeoutError:
+                    self._logger.warning(
+                        "- Listener {} did not stop within {} seconds.",
+                        listener,
+                        _STOP_TIMEOUT_SECONDS,
                     )
                 except Exception as exc:
                     self._logger.error(
@@ -197,13 +211,20 @@ class Server:
             await self._wait_for_pending_start(agent_generator)
             if agent_generator.status.state == State.RUNNING:
                 try:
-                    await self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
-                        agent_generator_id=agent_generator.agent_generator_id,
-                        blocking=True,
-                    )
+                    async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
+                        await self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
+                            agent_generator_id=agent_generator.agent_generator_id,
+                            blocking=True,
+                        )
                     self._logger.success(
                         "  - Stopped agent generator: {}.",
                         agent_generator,
+                    )
+                except TimeoutError:
+                    self._logger.warning(
+                        "  - Agent generator {} did not stop within {} seconds.",
+                        agent_generator,
+                        _STOP_TIMEOUT_SECONDS,
                     )
                 except Exception as exc:
                     self._logger.error(

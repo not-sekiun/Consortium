@@ -40,6 +40,7 @@ from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_SECRET_KEY,
 )
 from consortium.server.server_services import build_server_services
+from consortium.server.services import app_service as app_service_module
 from consortium.server.services.app_service import AppService
 from consortium.server.services.extension_app_service import (
     ExtensionAppService,
@@ -493,8 +494,15 @@ async def test_explicit_mounted_lifespans_order_and_arguments(app_service, owner
 
 # Mounts, in order: one lifespan that works, one that fails at `point`, and one that works.
 @pytest.mark.anyio
-@pytest.mark.parametrize("point", ["entering", "serving", "exiting"])
-async def test_a_failing_lifespan_affects_only_its_own_mount(app_service, owner, point):
+@pytest.mark.parametrize(
+    "point", ["entering", "serving", "exiting", "stuck entering", "stuck exiting"]
+)
+async def test_a_failing_lifespan_affects_only_its_own_mount(
+    app_service, owner, point, monkeypatch
+):
+    # The limits have no public setting; shortened so the test does not take a minute.
+    monkeypatch.setattr(app_service_module, "_LIFESPAN_STARTUP_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(app_service_module, "_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS", 0.2)
     events = []
     fail = asyncio.Event()
 
@@ -515,12 +523,16 @@ async def test_a_failing_lifespan_affects_only_its_own_mount(app_service, owner,
     async def failing(app):
         if point == "entering":
             raise RuntimeError("lifespan boom")
+        if point == "stuck entering":
+            await asyncio.Event().wait()
         # A task group cancels the task that entered it when one of its tasks fails, as
         # the session managers of some ASGI apps do.
         async with anyio.create_task_group() as task_group:
             if point == "serving":
                 task_group.start_soon(crash)
             yield
+            if point == "stuck exiting":
+                await asyncio.Event().wait()
         raise RuntimeError("lifespan boom")
 
     for name, lifespan in (
@@ -547,14 +559,14 @@ async def test_a_failing_lifespan_affects_only_its_own_mount(app_service, owner,
         ]
 
     async with app.router.lifespan_context(app), make_client(app=app) as client:
-        if point != "entering":
+        if point not in ("entering", "stuck entering"):
             assert await statuses(client) == [200, 200, 200]
         if point == "serving":
             fail.set()
             async with asyncio.timeout(2):
                 while (await client.get("/failing/hello")).status_code != 503:
                     await asyncio.sleep(0)
-        if point != "exiting":
+        if point not in ("exiting", "stuck exiting"):
             assert await statuses(client) == [200, 503, 200]
 
     assert events == ["enter first", "enter last", "exit last", "exit first"]
