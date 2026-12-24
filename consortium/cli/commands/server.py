@@ -132,6 +132,41 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         help="End a session this many hours after its login.",
     )
 
+    grpc = add_config_section(parser=parser, section="server.grpc")
+    grpc.add_argument(
+        "--grpc",
+        dest="server.grpc.enabled",
+        action=argparse.BooleanOptionalAction,
+        help="Let remote providers connect, which build agents outside the server.",
+    )
+    grpc.add_argument(
+        "--grpc-host",
+        dest="server.grpc.local_host",
+        metavar="HOST",
+        help="Loopback address that remote providers connect to.",
+    )
+    grpc.add_argument(
+        "--grpc-port",
+        dest="server.grpc.local_port",
+        type=int,
+        metavar="PORT",
+        help="Port that remote providers connect to.",
+    )
+    grpc.add_argument(
+        "--grpc-heartbeat-timeout-seconds",
+        dest="server.grpc.heartbeat_timeout_seconds",
+        type=float,
+        metavar="SECONDS",
+        help="Disconnect a remote provider that sends nothing for this long.",
+    )
+    grpc.add_argument(
+        "--grpc-max-payload-bytes",
+        dest="server.grpc.max_payload_bytes",
+        type=int,
+        metavar="BYTES",
+        help="Largest payload that a remote provider can upload.",
+    )
+
     database = add_config_section(parser=parser, section="server.database")
     database.add_argument(
         "-db",

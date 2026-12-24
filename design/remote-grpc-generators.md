@@ -194,9 +194,9 @@ What Stage 1 did differently from section 3:
 
 ### 4.2 Server Lifecycle (`consortium/server/server.py`)
 
-- Preflight `_is_port_available()` checks both HTTP and (if enabled) gRPC host:port before startup.
-- Startup order: DB → roles/accounts → repos → local extensions (`agent-handler` loads first!) → `app_service.freeze()` → start `grpc.aio.server()` and Uvicorn concurrently in `_serve()` on the same event loop → emit `START_SERVER`.
-- Shutdown order: stop accepting new provider registrations → drain Uvicorn → emit `STOP_SERVER` → stop running listeners & generators (sending `StopBuild` / `CancelBuild` to active remote builds with grace timeout) → `await grpc_server.stop(grace=...)` → tear down extensions → close DB.
+- Before anything loads, `_can_serve()` checks the HTTP port and, if gRPC is enabled, that it is installed and its port is free.
+- Startup order: DB → roles/accounts → repos → local extensions (`agent-handler` loads first!) → `app_service.freeze()` → start `grpc.aio.server()` → start Uvicorn on the same event loop → emit `START_SERVER`.
+- Shutdown order: drain Uvicorn → emit `STOP_SERVER` → stop running listeners & generators, while providers are still connected to answer `StopBuild` → `await grpc_server.stop(grace=None)`, without a grace period because `Connect` streams do not end by themselves → tear down extensions → close DB.
 
 ### 4.3 Core Domain & Proxy Classes
 
@@ -259,9 +259,9 @@ What Stage 1 did differently from section 3:
 
 ### 4.7 Progress and changes to this spec
 
-Built, with tests: the `grpc` extra, the `.proto` file and its generated code, `GrpcConfigModel`, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, templates, builds, payload uploads and disconnects. Remote templates and generators work through `AgentTemplatesService` and `AgentGeneratorsService`, as local ones do.
+Built, with tests: the `grpc` extra, the `.proto` file and its generated code, the `server.grpc` settings and their command line flags, starting and stopping gRPC with the server, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, templates, builds, payload uploads and disconnects. Remote templates and generators work through `AgentTemplatesService` and `AgentGeneratorsService`, as local ones do.
 
-Not built: `Server` does not start gRPC yet, `GrpcConfigModel` is not a setting of `server_config.yaml` yet, and `GET /api/remote-providers` does not exist yet.
+Not built: `GET /api/remote-providers`.
 
 How remote generators differ from section 4.3, or add to it:
 
@@ -287,4 +287,4 @@ Known gaps:
 - Left out: `supported_capabilities` (deferred in Stage 1), `max_concurrency` (a provider refuses a build when it is busy) and `HeartbeatAck` (nothing would use it).
 - Any event counts as a heartbeat.
 
-`GrpcConfigModel` only accepts a loopback address. Its `ssl` and `auth` settings come with Stage 2b, and `enabled` with the code that reads it.
+`GrpcConfigModel` only accepts a loopback address. Its `ssl` and `auth` settings come with Stage 2b.

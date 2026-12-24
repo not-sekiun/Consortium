@@ -52,6 +52,13 @@ def test_missing_ok_uses_defaults(path):
             "disabled_extension_types": (),
             "ssl": {"keyfile": None, "certfile": None},
             "sessions": {"lifetime_hours": 24},
+            "grpc": {
+                "enabled": False,
+                "local_host": "127.0.0.1",
+                "local_port": 50051,
+                "heartbeat_timeout_seconds": 30,
+                "max_payload_bytes": 536870912,
+            },
             "database": {
                 "url": None,
                 "in_memory_admin": {

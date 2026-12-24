@@ -48,10 +48,11 @@ class DatabaseConfigModel(BaseModel):
     in_memory_admin: InMemoryAdminConfigModel = InMemoryAdminConfigModel()
 
 
-# Not a setting of server_config.yaml yet: the server does not start gRPC.
+# For remote providers, which build agents outside the server.
 class GrpcConfigModel(BaseModel):
     model_config = _CONFIG_SECTION
 
+    enabled: bool = False
     local_host: str = "127.0.0.1"
     local_port: int = Field(default=50051, ge=1, le=65535)
     # Also how long a payload upload may pause.
@@ -85,6 +86,7 @@ class ServerConfigModel(BaseModel):
     disabled_extension_types: Sequence[ExtensionType] = ()
     ssl: SSLConfigModel = SSLConfigModel()
     sessions: SessionsConfigModel = SessionsConfigModel()
+    grpc: GrpcConfigModel = GrpcConfigModel()
     database: DatabaseConfigModel = DatabaseConfigModel()
 
     @field_validator("disabled_extension_types", mode="before")

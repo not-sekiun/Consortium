@@ -10,7 +10,8 @@ import "google/protobuf/struct.proto";
 
 service ProviderControl {
   // Open for as long as the provider is connected. The first event is ProviderHello, which
-  // the server answers with Welcome.
+  // the server answers with Welcome. A provider that loses the connection ends its builds:
+  // the server has already given them up.
   rpc Connect(stream ProviderEvent) returns (stream ServerCommand);
 }
 

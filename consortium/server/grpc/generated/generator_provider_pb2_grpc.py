@@ -46,7 +46,8 @@ class ProviderControlServicer:
 
     def Connect(self, request_iterator, context):
         """Open for as long as the provider is connected. The first event is ProviderHello, which
-        the server answers with Welcome.
+        the server answers with Welcome. A provider that loses the connection ends its builds:
+        the server has already given them up.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
