@@ -271,7 +271,7 @@ def download_capability(context):
                     data={
                         "type": "directory",
                         # Exclude the base dir within the relative path
-                        "path": os.path.relpath(dir_path),
+                        "path": os.path.relpath(dir_path, directory_path),
                     },
                 )
             for file in files:
