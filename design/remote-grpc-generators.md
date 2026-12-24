@@ -259,9 +259,9 @@ What Stage 1 did differently from section 3:
 
 ### 4.7 Progress and changes to this spec
 
-Built, with tests: the `grpc` extra, the `.proto` file and its generated code, `GrpcConfigModel`, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, templates, builds and disconnects. Remote templates and generators work through `AgentTemplatesService` and `AgentGeneratorsService`, as local ones do.
+Built, with tests: the `grpc` extra, the `.proto` file and its generated code, `GrpcConfigModel`, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, templates, builds, payload uploads and disconnects. Remote templates and generators work through `AgentTemplatesService` and `AgentGeneratorsService`, as local ones do.
 
-Not built: uploading payloads (`UNIMPLEMENTED`), so a build can finish but not deliver anything. `Server` does not start gRPC yet, `GrpcConfigModel` is not a setting of `server_config.yaml` yet, and `GET /api/remote-providers` does not exist yet.
+Not built: `Server` does not start gRPC yet, `GrpcConfigModel` is not a setting of `server_config.yaml` yet, and `GET /api/remote-providers` does not exist yet.
 
 How remote generators differ from section 4.3, or add to it:
 
@@ -270,6 +270,9 @@ How remote generators differ from section 4.3, or add to it:
 - An accepted `StopBuildAck` that comes after `stop()` gave up ends the run as `ERRORED`, because nobody stopped it.
 - Unregistering a template does not end its running builds.
 - When a template changes after a reconnect, a generator can be updated to fit new options. If an option was removed, the generator has to be created again.
+- An upload is refused once its build has ended, also halfway. It may pause for as long as the heartbeat timeout. An upload that failed can be tried again, and a second one gets `ALREADY_EXISTS`.
+- The payload of a build cannot be stored once its template is unregistered, because a payload records its template.
+- `max_payload_bytes` limits what is uploaded, not what an archive unpacks to.
 - A report about an unknown build step, or a progress that is not from 0 to 100, becomes a warning in the generator's event log.
 
 Known gaps:
@@ -284,4 +287,4 @@ Known gaps:
 - Left out: `supported_capabilities` (deferred in Stage 1), `max_concurrency` (a provider refuses a build when it is busy) and `HeartbeatAck` (nothing would use it).
 - Any event counts as a heartbeat.
 
-`GrpcConfigModel` only accepts a loopback address. Its `ssl` and `auth` settings come with Stage 2b, and `enabled` and `max_payload_bytes` with the code that reads them.
+`GrpcConfigModel` only accepts a loopback address. Its `ssl` and `auth` settings come with Stage 2b, and `enabled` with the code that reads it.

@@ -1,4 +1,7 @@
 import asyncio
+import hashlib
+import io
+import zipfile
 
 import grpc
 import pytest
@@ -14,7 +17,10 @@ from consortium.framework.framework_exceptions.agent_generators_framework_except
 from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
     MissingRequiredAgentTemplateOptionError,
 )
-from consortium.server.grpc.generated import generator_provider_pb2 as pb2
+from consortium.server.grpc.generated import (
+    generator_provider_pb2 as pb2,
+    generator_provider_pb2_grpc as pb2_grpc,
+)
 from consortium.server.remote import remote_agent_generator
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from tests.server_tests.conftest import AGENT_TYPE, HANDLER_LABEL
@@ -26,6 +32,7 @@ from tests.services_tests.conftest import (
 pytestmark = pytest.mark.anyio
 
 LABEL = "tests.agents.remote"
+MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
 
 
 @pytest.fixture(scope="module")
@@ -82,8 +89,10 @@ def _registration(**fields) -> pb2.RegisterTemplate:
 
 # A provider at the other end of a real connection.
 class _Provider:
-    def __init__(self, stream):
-        self.stream = stream
+    def __init__(self, channel: grpc.aio.Channel):
+        self.stream = pb2_grpc.ProviderControlStub(channel).Connect()
+        self.bridge = pb2_grpc.GeneratorBridgeStub(channel)
+        self.session_id = ""
 
     async def send(self, **event) -> None:
         await self.stream.write(pb2.ProviderEvent(**event))
@@ -99,21 +108,38 @@ class _Provider:
         await self.send(register_template=_registration(**fields))
         return await self.receive("registration_result")
 
+    # Uploads the payload of the build that was started last.
+    def upload(self, start: pb2.StartBuild, *chunks: bytes, **header):
+        header = {
+            "session_id": self.session_id,
+            "build_id": start.build_id,
+            "payload_id": start.payload_id,
+            **header,
+        }
+        return self.bridge.UploadPayload(
+            iter(
+                [
+                    pb2.UploadPayloadRequest(header=pb2.UploadPayloadHeader(**header)),
+                    *(pb2.UploadPayloadRequest(chunk=chunk) for chunk in chunks),
+                ]
+            )
+        )
+
     async def disconnect(self) -> None:
         await self.stream.done_writing()
         assert await self.stream.code() == grpc.StatusCode.OK
 
 
 @pytest.fixture
-async def connect_provider(start_server, connect):
-    _, port = await start_server()
+async def connect_provider(start_server, open_channel):
+    _, port = await start_server(max_payload_bytes=MAX_PAYLOAD_BYTES)
 
     async def connect_one() -> _Provider:
-        provider = _Provider(stream=await connect(port))
+        provider = _Provider(channel=await open_channel(port))
         await provider.send(
             hello=pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
         )
-        await provider.receive("welcome")
+        provider.session_id = (await provider.receive("welcome")).session_id
         return provider
 
     return connect_one
@@ -167,13 +193,17 @@ def _start(generators, generator) -> asyncio.Task:
 
 
 async def _start_build(generators, generator, provider) -> str:
+    return (await _start_build_with_payload(generators, generator, provider)).build_id
+
+
+async def _start_build_with_payload(generators, generator, provider) -> pb2.StartBuild:
     starting = _start(generators, generator)
-    build_id = (await provider.receive("start_build")).build_id
+    start = await provider.receive("start_build")
     await provider.send(
-        start_build_ack=pb2.StartBuildAck(build_id=build_id, accepted=True)
+        start_build_ack=pb2.StartBuildAck(build_id=start.build_id, accepted=True)
     )
     await starting
-    return build_id
+    return start
 
 
 async def _wait_for(condition) -> None:
@@ -521,6 +551,150 @@ async def test_a_cancelled_build_is_cancelled_at_the_provider(
     # What the provider still had to say about it.
     await _finish(provider, build_id, success=True)
     await _start_build(generators, generator, provider)
+
+
+# ---- Payloads ----
+
+
+@pytest.fixture
+def payloads(remote_provider_services):
+    return remote_provider_services.payloads
+
+
+async def _assert_refused(upload, code: grpc.StatusCode) -> None:
+    with pytest.raises(grpc.aio.AioRpcError) as error:
+        await upload
+    assert error.value.code() == code
+
+
+async def test_a_build_uploads_its_payload(
+    provider, generators, generator, payloads, templates
+):
+    start = await _start_build_with_payload(generators, generator, provider)
+    # More than is kept in memory.
+    chunks = [b"\r\n\x00a" * 100_000, b"b" * 400_000]
+    content = b"".join(chunks)
+
+    header = pb2.UploadPayloadHeader()
+    header.payload_data.update({"entry_point": "main"})
+
+    response = await provider.upload(
+        start,
+        *chunks,
+        name="agent.exe",
+        description="For the lab.",
+        sha256_hex=hashlib.sha256(content).hexdigest().upper(),
+        payload_data=header.payload_data,
+    )
+
+    assert response.bytes_received == len(content)
+    payload = payloads.get_payload_by_resource_id(resource_id=start.payload_id)
+    assert payload.path.read_bytes() == content
+    assert (payload.name, payload.description) == ("agent.exe", "For the lab.")
+    data = payload.data
+    assert data["agent_type"] == AGENT_TYPE
+    assert data["agent_template"]["label"] == LABEL
+    assert data["build_parameters"] == generator.parameters
+    assert data["payload_data"] == {"entry_point": "main"}
+    assert payload.resolved_agent_template is templates.get_agent_template_by_label(
+        label=LABEL
+    )
+    entries = generator.to_json()["event_log"]["entries"]
+    assert "agent.exe" in entries[-1]["message"]
+
+    await _assert_refused(
+        provider.upload(start, b"again"), grpc.StatusCode.ALREADY_EXISTS
+    )
+
+
+async def test_an_archive_becomes_a_directory(
+    provider, generators, generator, payloads
+):
+    start = await _start_build_with_payload(generators, generator, provider)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as file:
+        file.writestr("bin/agent", b"content")
+
+    # One that is not valid can be uploaded again.
+    for bad in ({"archive_format": "zip"}, {"archive_format": "rar"}):
+        await _assert_refused(
+            provider.upload(start, b"not an archive", **bad),
+            grpc.StatusCode.INVALID_ARGUMENT,
+        )
+    await provider.upload(start, archive.getvalue(), archive_format="zip")
+
+    payload = payloads.get_payload_by_resource_id(resource_id=start.payload_id)
+    assert (payload.path / "bin" / "agent").read_bytes() == b"content"
+
+
+async def test_content_that_is_not_right_is_refused(
+    provider, generators, generator, payloads
+):
+    start = await _start_build_with_payload(generators, generator, provider)
+
+    await _assert_refused(
+        provider.upload(start, b"content", sha256_hex="0" * 64),
+        grpc.StatusCode.DATA_LOSS,
+    )
+    megabyte = b"a" * 1024 * 1024
+    await _assert_refused(
+        provider.upload(start, megabyte, megabyte, b"a"),
+        grpc.StatusCode.RESOURCE_EXHAUSTED,
+    )
+    await _assert_refused(
+        provider.bridge.UploadPayload(iter([pb2.UploadPayloadRequest(chunk=b"a")])),
+        grpc.StatusCode.INVALID_ARGUMENT,
+    )
+    assert payloads.get_all_payloads() == []
+
+    # As large as a payload can be.
+    await provider.upload(start, megabyte, megabyte)
+
+
+async def test_only_a_running_build_of_the_provider_can_upload(
+    provider, connect_provider, generators, generator, payloads
+):
+    start = await _start_build_with_payload(generators, generator, provider)
+    other = await connect_provider()
+
+    for upload in (
+        other.upload(start, b"a"),
+        provider.upload(start, b"a", build_id="unknown"),
+        provider.upload(start, b"a", payload_id="unknown"),
+    ):
+        await _assert_refused(upload, grpc.StatusCode.PERMISSION_DENIED)
+
+    # An upload that is under way when the build ends.
+    upload = provider.bridge.UploadPayload()
+    await upload.write(
+        pb2.UploadPayloadRequest(
+            header=pb2.UploadPayloadHeader(
+                session_id=provider.session_id,
+                build_id=start.build_id,
+                payload_id=start.payload_id,
+            )
+        )
+    )
+    await upload.write(pb2.UploadPayloadRequest(chunk=b"a"))
+    await generators.cancel_agent_generator_by_agent_generator_id(
+        agent_generator_id=generator.agent_generator_id
+    )
+    await upload.done_writing()
+    await _assert_refused(upload, grpc.StatusCode.PERMISSION_DENIED)
+    assert payloads.get_all_payloads() == []
+
+
+async def test_a_template_has_to_stay_registered_for_an_upload(
+    provider, generators, generator, templates
+):
+    start = await _start_build_with_payload(generators, generator, provider)
+    await provider.send(unregister_template=pb2.UnregisterTemplate(label=LABEL))
+    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+
+    await _assert_refused(
+        provider.upload(start, b"a"), grpc.StatusCode.FAILED_PRECONDITION
+    )
+    assert generator.status.state is State.RUNNING
 
 
 # ---- Disconnects ----

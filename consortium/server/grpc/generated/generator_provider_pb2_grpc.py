@@ -120,7 +120,8 @@ class GeneratorBridgeServicer:
 
     def UploadPayload(self, request_iterator, context):
         """Uploads the payload of a running build. The first message is the header, and every
-        later one a chunk. Finish the upload before sending BuildFinished.
+        later one a chunk. Finish the upload before sending BuildFinished. A build has one
+        payload, but an upload that failed can be tried again.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
