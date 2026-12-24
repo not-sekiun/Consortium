@@ -65,7 +65,7 @@ def service(
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata - empty store & reconciliation
+# load_repository_metadata - empty store
 # ---------------------------------------------------------------------------
 
 
@@ -75,21 +75,6 @@ async def test_load_repository_metadata_empty_database_leaves_resources_empty(
     await service.load_repository_metadata()
     assert service.get_all_resources() == []
     assert not (repo_dir / ".repository.json").exists()
-
-
-async def test_load_repository_metadata_drops_missing_file(
-    service: RepositoryService, repository_database: RepositoryDatabase
-):
-    resource_id = uuid.uuid4()
-    await repository_database.create_resource(
-        repository=service.repository_name,
-        record=_resource_record(resource_id, "missing_file.txt"),
-    )
-
-    await service.load_repository_metadata()
-
-    assert service.get_all_resources() == []
-    assert await repository_database.get_all_resources(service.repository_name) == []
 
 
 # ---------------------------------------------------------------------------
@@ -387,23 +372,11 @@ async def test_load_repository_metadata_database_error_is_a_service_error(
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata(reconcile=False) and ServerServices exposure
+# load_repository_metadata - missing files, and ServerServices exposure
 # ---------------------------------------------------------------------------
 
 
-async def test_load_repository_metadata_non_reconciling_leaves_empty_database_unchanged(
-    service: RepositoryService,
-    repo_dir: pathlib.Path,
-    repository_database: RepositoryDatabase,
-):
-    await service.load_repository_metadata(reconcile=False)
-
-    assert not (repo_dir / ".repository.json").exists()
-    assert service.get_all_resources() == []
-    assert await repository_database.get_all_resources(service.repository_name) == []
-
-
-async def test_load_repository_metadata_non_reconciling_retains_missing_records(
+async def test_load_repository_metadata_retains_missing_records(
     service: RepositoryService,
     repo_dir: pathlib.Path,
     repository_database: RepositoryDatabase,
@@ -418,7 +391,7 @@ async def test_load_repository_metadata_non_reconciling_retains_missing_records(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await inspector.load_repository_metadata(reconcile=False)
+    await inspector.load_repository_metadata()
 
     resources_by_id = {str(r.resource_id): r for r in inspector.get_all_resources()}
     assert set(resources_by_id) == {str(present.resource_id), str(missing.resource_id)}
@@ -431,7 +404,7 @@ async def test_load_repository_metadata_non_reconciling_retains_missing_records(
     )
 
 
-async def test_delete_after_non_reconciling_load_preserves_unrelated_missing_record(
+async def test_delete_preserves_unrelated_missing_record(
     service: RepositoryService,
     repo_dir: pathlib.Path,
     repository_database: RepositoryDatabase,
@@ -447,7 +420,7 @@ async def test_delete_after_non_reconciling_load_preserves_unrelated_missing_rec
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await inspector.load_repository_metadata(reconcile=False)
+    await inspector.load_repository_metadata()
     await inspector.delete_resource_by_resource_id(resource_id=target.resource_id)
 
     persisted = await repository_database.get_all_resources(service.repository_name)

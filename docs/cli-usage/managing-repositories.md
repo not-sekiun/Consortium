@@ -32,10 +32,11 @@ Every file or directory in a repository has one of three statuses:
 | `missing`   | Recorded in the SQL database, but its file is gone from disk.        |
 | `untracked` | Present on disk, but not recorded in the SQL database.               |
 
-`repo list` and `repo show` leave missing entries intact. At startup the server
-logs a warning for each missing entry, drops it from the index and attempts to
-delete its SQL record. When restoring a backup, restore both the database and
-the repository directories before starting the server.
+A missing entry stays in the repository until you delete it. The server logs a warning
+for each one when it starts, and downloading one fails. If the file comes back, for
+example because its drive is mounted again, the entry is `tracked` again. To remove
+missing entries, find them with `repo list <repository> --status missing` and pass their
+IDs to `repo delete`.
 
 Resources are stored on disk under their bare resource ID, with no extension. A resource's
 name, extension included, lives only in its metadata, and is the name it is served,
