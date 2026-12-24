@@ -26,7 +26,6 @@ from consortium.server.utils.error_utils import (
 )
 
 
-# TODO: Support creating custom events. <- get a load of this guy i dont know about that lol
 class EventsService:
     def __init__(self):
         self._event_handlers = {}

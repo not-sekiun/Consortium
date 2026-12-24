@@ -107,6 +107,31 @@ Have the time a shutdown takes depend on the slowest item, not on how many are s
 3. **Teardown**
    * Decide whether `on_teardown()` runs at the same time too. It has to follow the dependency order across all kinds of extension, and event hooks still have to receive the events that plugins emit while they tear down.
 
+### Custom Events
+
+**Touches:** `consortium/server` (`EventsService`, `EventsWebsocketService`); `consortium/framework` (`Event`, `BaseEventHook`); `consortium/api` (the event WebSocket models, `WebsocketsEventsAPI`).
+
+#### Current State & Limitations
+
+Only the events in the `EventType` enum exist. An extension cannot announce something of its own, such as a plugin finishing a scan, for event hooks and WebSocket clients to react to:
+
+* **Subscribing is refused:** `EventsService`, `BaseEventHook.subscribe_to_event_type()` and the events WebSocket reject any name that is not an `EventType` member.
+* **Triggering does nothing:** `trigger_event()` does not check the name, so a custom event is dropped without an error because nothing can be subscribed to it.
+* **Clients cannot read one:** The WebSocket models type event names as `EventType`, so a custom name fails validation.
+
+#### Goal
+
+Let extensions trigger, and anyone subscribe to, events of their own. A custom event is any string that is not already an `EventType` value, with a dictionary as its data.
+
+#### What It Will Take
+
+1. **Accept Any Event Name**
+   * Widen the event type from `EventType` to `EventType | str` in the events service, event hooks and WebSocket models. `EventsService` already stores handlers by string.
+2. **Protect the Standard Events**
+   * Refuse a custom event whose name is an `EventType` value, so that an extension cannot pass one off as a standard event.
+3. **Decide How Names Are Discovered**
+   * If any string is accepted, a misspelled event name is no longer reported when subscribing, and `get_all_events` cannot list custom events. Having extensions declare their custom events would keep both, at the cost of an extra step.
+
 ### Terminal Task Event-Log Immutability
 
 **Touches:** `consortium/server` (`TasksDatabase`, `TaskExecution`, the tasks service); `consortium/framework` (`EventLogger` / `EventLogStore`).
@@ -131,6 +156,44 @@ Guarantee that once a task is terminal, nothing can mutate its event log or prog
 ---
 
 ## Framework & Extensions
+
+### Creating Agent Generators From a Listener
+
+**Touches:** `consortium/framework` (`BaseListenerTemplate`); `consortium/server` (the agent generators service and API); `consortium/api`; `consortium/client`.
+
+#### Current State & Limitations
+
+An agent template names the listener types it works with (`compatible_listener_types`), but nothing carries a listener's settings over to an agent. The operator has to enter values the listener already has, such as its host and port, again when creating an agent generator, and a mistake produces an agent that cannot connect.
+
+#### Goal
+
+Let an operator pick a listener and create an agent generator for it with the connection parameters filled in.
+
+#### What It Will Take
+
+1. **Listener Template Hook**
+   * Add an optional method to `BaseListenerTemplate`, for example `resolve_agent_parameters_from_listener_parameters(agent_type, parameters)`, that returns the agent parameters for a listener's parameters. A template that does not override it does not support this.
+2. **API and Client**
+   * Expose creating an agent generator from a listener, limited to agent templates that are compatible with the listener's type, and let the operator override the resolved parameters.
+
+### Optional Agent Generator Build Steps
+
+**Touches:** `consortium/framework` (`BaseAgentGenerator`, `BaseAgentGeneratorBuildStep`); `consortium/api` (the agent generator models).
+
+#### Current State & Limitations
+
+A build step that ends as `ERRORED` or `FATAL` always fails the agent generator, and the steps after it do not run. A step that is only nice to have, such as compressing the payload, cannot fail without losing the whole build.
+
+#### Goal
+
+Let a build step declare that the build can go on without it.
+
+#### What It Will Take
+
+1. **Opt-Out Flag**
+   * Add an `exit_on_fail` boolean to `BaseAgentGeneratorBuildStep`, `True` by default. When it is `False`, the generator records the failure and runs the next step.
+2. **Reporting**
+   * Show in the event log and the final status which steps failed, so that a build that completed without one is not mistaken for a clean build. Today it would report "All build steps completed successfully".
 
 ### Extension Label Length Limit
 

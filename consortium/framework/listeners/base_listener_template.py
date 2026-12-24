@@ -177,26 +177,6 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             The network endpoint string to assign to the new listener instance.
         """
 
-    # TODO: Implement being able to create agents from a particular listener but only if
-    #   this method exists and is overriden otherwise it should be treated as not
-    #   possible
-    # def resolve_agent_parameters_from_listener_parameters(
-    #     self,
-    #     agent_type: str,
-    #     parameters: dict[str, Primitive | PrimitiveCollection],
-    # ) -> dict[str, Primitive | PrimitiveCollection] | NotImplementedType:
-    #     """Resolve agent parameters from listener parameters.
-    #
-    #     Args:
-    #         agent_type: The type of agent for which to resolve parameters.
-    #         parameters: The resolved option values provided at listener creation time,
-    #             keyed by option name.
-    #
-    #     Returns:
-    #         A dictionary of agent parameters keyed by parameter name.
-    #     """
-    #     return NotImplemented
-
     def create_listener(
         self,
         name: str | None = None,

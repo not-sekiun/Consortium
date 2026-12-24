@@ -637,9 +637,6 @@ class BaseAgentGenerator(
             # module. We can throw the generic RunnableRuntimeError because it will be
             # caught and translated by the _construct_runnable_runtime_error_* methods
             # in this class to the appropriate AgentGeneratorRuntimeError.
-            # TODO: Allow a build step to error but not cut the pipeline out early with
-            #  an exit_on_fail boolean on agent generator build steps, default to true
-            #  and have it be opt in false
             if agent_generator_build_step.status.state in (State.ERRORED, State.FATAL):
                 raise sig_excs.RunnableRuntimeError(
                     message=f"The following agent generator build step(s) failed: {agent_generator_build_step}",
