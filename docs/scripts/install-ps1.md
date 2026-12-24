@@ -30,13 +30,6 @@ Pass flags by invoking the downloaded script as a scriptblock:
 & ([scriptblock]::Create((irm https://not-sekiun.github.io/Consortium/install.ps1))) -Yes -SkipDocker -InstallDir C:\consortium
 ```
 
-Or set environment overrides before piping into `iex`:
-
-```powershell
-$env:CONSORTIUM_WITH_POSTGRES = '1'
-irm https://not-sekiun.github.io/Consortium/install.ps1 | iex
-```
-
 When run outside a Consortium checkout, the script asks for permission before cloning into
 `.\Consortium` (or `-InstallDir`). Running via `iex` returns cleanly to your PowerShell
 prompt without closing the terminal window.
@@ -73,16 +66,11 @@ the packages that require it, which shows a UAC prompt during the install.
 
 ### Environment overrides
 
-| Variable                   | Equivalent option              |
-|----------------------------|--------------------------------|
-| `CONSORTIUM_YES=1`         | `-Yes`                         |
-| `CONSORTIUM_CHECK_ONLY=1`  | `-CheckOnly`                   |
-| `CONSORTIUM_WITH_POSTGRES=1` | `-WithPostgres`              |
-| `CONSORTIUM_SKIP_DOCKER=1` | `-SkipDocker`                  |
-| `CONSORTIUM_SKIP_SYNC=1`   | `-SkipSync`                    |
-| `CONSORTIUM_INSTALL_DIR`   | `-InstallDir`                  |
-| `CONSORTIUM_REPO_URL`      | Override the Git clone URL     |
-| `CONSORTIUM_BRANCH`        | Clone a specific branch or tag |
+| Variable              | Effect                                          |
+|-----------------------|-------------------------------------------------|
+| `CONSORTIUM_REPO_URL` | Clone from this Git URL, such as your own fork. |
+| `CONSORTIUM_BRANCH`   | Clone this branch or tag.                       |
+| `PGPASSWORD`          | Password of the PostgreSQL `postgres` superuser, for `-WithPostgres`. |
 
 Without `-Yes`, a run that is not interactive (a scheduled task, a pipeline) declines
 every prompt rather than hanging. Declining the missing-prerequisites or repository-clone

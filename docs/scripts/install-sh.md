@@ -75,16 +75,10 @@ as root altogether.
 
 ### Environment overrides
 
-| Variable                   | Equivalent option              |
-|----------------------------|--------------------------------|
-| `CONSORTIUM_YES=1`         | `--yes`                        |
-| `CONSORTIUM_CHECK_ONLY=1`  | `--check-only`                 |
-| `CONSORTIUM_WITH_POSTGRES=1` | `--with-postgres`            |
-| `CONSORTIUM_SKIP_DOCKER=1` | `--skip-docker`                |
-| `CONSORTIUM_SKIP_SYNC=1`   | `--skip-sync`                  |
-| `CONSORTIUM_INSTALL_DIR`   | `--dir`                        |
-| `CONSORTIUM_REPO_URL`      | Override the Git clone URL     |
-| `CONSORTIUM_BRANCH`        | Clone a specific branch or tag |
+| Variable              | Effect                                          |
+|-----------------------|-------------------------------------------------|
+| `CONSORTIUM_REPO_URL` | Clone from this Git URL, such as your own fork. |
+| `CONSORTIUM_BRANCH`   | Clone this branch or tag.                       |
 
 Without `--yes`, a run with no controlling terminal (a non-interactive CI job or
 provisioning step) declines every prompt rather than hanging. Declining the

@@ -89,19 +89,6 @@ function Invoke-ConsortiumInstall {
     # set on first use by Test-StorePythonInstalled
     $script:StorePythonInstalled = $null
 
-    function Test-EnvTruthy {
-        param([string]$Value)
-        if (-not $Value) { return $false }
-        return ($Value.Trim().ToLowerInvariant() -in @('1', 'true', 'yes'))
-    }
-
-    if (-not $Yes -and (Test-EnvTruthy $env:CONSORTIUM_YES)) { $Yes = $true }
-    if (-not $CheckOnly -and (Test-EnvTruthy $env:CONSORTIUM_CHECK_ONLY)) { $CheckOnly = $true }
-    if (-not $WithPostgres -and (Test-EnvTruthy $env:CONSORTIUM_WITH_POSTGRES)) { $WithPostgres = $true }
-    if (-not $SkipDocker -and (Test-EnvTruthy $env:CONSORTIUM_SKIP_DOCKER)) { $SkipDocker = $true }
-    if (-not $SkipSync -and (Test-EnvTruthy $env:CONSORTIUM_SKIP_SYNC)) { $SkipSync = $true }
-    if (-not $InstallDir -and $env:CONSORTIUM_INSTALL_DIR) { $InstallDir = $env:CONSORTIUM_INSTALL_DIR }
-
     function Write-Usage {
         $text = @'
 Usage:
@@ -128,13 +115,7 @@ Options:
                      (default: .\Consortium).
   -Help, -h          Show this help and exit.
 
-Environment overrides (useful with `irm ... | iex`):
-  $env:CONSORTIUM_YES = '1'           Same as -Yes
-  $env:CONSORTIUM_CHECK_ONLY = '1'    Same as -CheckOnly
-  $env:CONSORTIUM_WITH_POSTGRES = '1' Same as -WithPostgres
-  $env:CONSORTIUM_SKIP_DOCKER = '1'   Same as -SkipDocker
-  $env:CONSORTIUM_SKIP_SYNC = '1'     Same as -SkipSync
-  $env:CONSORTIUM_INSTALL_DIR = '...' Same as -InstallDir
+Environment overrides:
   $env:CONSORTIUM_REPO_URL = '...'    Override the Git clone URL
   $env:CONSORTIUM_BRANCH = '...'      Clone a specific Git branch or tag
 '@
