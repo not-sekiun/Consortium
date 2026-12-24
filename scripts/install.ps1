@@ -15,7 +15,7 @@
     Consortium checkout, asks for permission before cloning the repository into
     .\Consortium (or -InstallDir). Once prerequisites and the repository are in place,
     offers to run 'uv sync --all-packages' and create an ADMIN account 'admin' with its
-    credentials saved in data\client\client_config.json.
+    credentials saved in data\client\client_config.yaml.
 
 .PARAMETER Yes
     Answer yes to every prompt. Intended for unattended runs.
@@ -847,25 +847,22 @@ Environment overrides (useful with `irm ... | iex`):
             $password | & uv run consortium.py account create admin --role ADMIN --password | Out-Host
             if ($LASTEXITCODE -ne 0) {
                 Write-Fail "could not create the account 'admin'"
-                Write-Note 'If it already exists, set its password in data\client\client_config.json.'
+                Write-Note 'If it already exists, set its password in data\client\client_config.yaml.'
                 return $false
             }
 
-            Write-Host '  > save the credentials in data\client\client_config.json' -ForegroundColor DarkGray
-            # windows powershell mangles double quotes in native arguments, so the code uses
-            # single quotes only
-            $saveCode = "import json, os, pathlib; path = pathlib.Path('data/client/client_config.json'); " +
-                "config = json.loads(path.read_text(encoding='utf-8')); " +
-                "config.update(username='admin', password=os.environ['CONSORTIUM_ADMIN_PASSWORD']); " +
-                "path.write_text(json.dumps(config, indent=4) + chr(10), encoding='utf-8')"
+            Write-Host '  > save the credentials in data\client\client_config.yaml' -ForegroundColor DarkGray
+            $env:CONSORTIUM_ADMIN_USERNAME = 'admin'
             $env:CONSORTIUM_ADMIN_PASSWORD = $password
             try {
-                & uv run python -c $saveCode | Out-Host
+                & uv run --no-project --with ruamel.yaml python scripts/set_config_values.py `
+                    data/client/client_config.yaml connection.username=CONSORTIUM_ADMIN_USERNAME `
+                    connection.password=CONSORTIUM_ADMIN_PASSWORD | Out-Host
             } finally {
-                Remove-Item Env:\CONSORTIUM_ADMIN_PASSWORD -ErrorAction SilentlyContinue
+                Remove-Item Env:\CONSORTIUM_ADMIN_USERNAME, Env:\CONSORTIUM_ADMIN_PASSWORD -ErrorAction SilentlyContinue
             }
             if ($LASTEXITCODE -ne 0) {
-                Write-Fail 'could not save the credentials in data\client\client_config.json'
+                Write-Fail 'could not save the credentials in data\client\client_config.yaml'
                 Write-Note 'The account was created; its password could not be saved. Reset it with:'
                 Write-Note 'uv run consortium.py account passwd admin'
                 return $false
@@ -874,7 +871,7 @@ Environment overrides (useful with `irm ... | iex`):
             Pop-Location
         }
 
-        Write-Ok "created ADMIN account 'admin'; its password is saved in data\client\client_config.json"
+        Write-Ok "created ADMIN account 'admin'; its password is saved in data\client\client_config.yaml"
         return $true
     }
 
@@ -1065,7 +1062,7 @@ Environment overrides (useful with `irm ... | iex`):
     $venvExists = Test-Path -LiteralPath (Join-Path $script:RepoRoot '.venv') -PathType Container
     if ($databaseReady -and ($script:SyncDone -or $venvExists)) {
         Write-Host ''
-        if (Confirm-Action "Create an ADMIN account 'admin' and save its credentials in data\client\client_config.json?") {
+        if (Confirm-Action "Create an ADMIN account 'admin' and save its credentials in data\client\client_config.yaml?") {
             Initialize-AdminAccount | Out-Null
         } else {
             Write-Note 'skipped, create an account with: uv run consortium.py account create <username> --role ADMIN'

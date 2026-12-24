@@ -4,13 +4,11 @@ from unittest.mock import AsyncMock, patch
 import aiohttp
 import pytest
 
-from consortium.client.client import Client
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
     DisconnectedSessionCommand,
 )
 from consortium.client.commands.core_commands.exit import ExitCommand
-from consortium.client.models.client_models import ClientConfig
 from consortium.client.models.context_models import (
     ConnectedContext,
     DisconnectedContext,
@@ -23,7 +21,7 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
-from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.conftest import build_client, connect_session, typed_input
 
 pytestmark = pytest.mark.anyio
 
@@ -153,14 +151,7 @@ async def test_client_exit_disconnects_every_session_even_after_a_logout_failure
     # A second session opened before the client exits must be disconnected too.
     other = await connect_session(client_sessions, "other")
     _fail_logout_for(fake_server, "failing")
-    client = Client(
-        ClientConfig(
-            username="failing",
-            password="failing-password",
-            remote_host="localhost",
-            remote_port=9999,
-        )
-    )
+    client = build_client(username="failing", password="failing-password")
 
     with typed_input("exit"):
         await asyncio.wait_for(client.run(), 10)

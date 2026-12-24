@@ -9,10 +9,18 @@ import pytest
 import yaml
 from pydantic import BaseModel
 
-from consortium.cli.commands import server as server_command
+from consortium.cli.commands import (
+    client as client_command,
+    server as server_command,
+)
+from consortium.client.models.client_models import ClientConfig
 from consortium.server.models.server_models import ServerConfigFileModel
 
 DATA_DIRECTORY = pathlib.Path(__file__).parents[2] / "data"
+
+
+# Settings that hold a collection of named entries, which can only be set in the file.
+FILE_ONLY = {"aliases.local", "aliases.global"}
 
 
 # The path of every setting in a config model, such as `server.ssl.keyfile`.
@@ -26,14 +34,14 @@ def _model_settings(model: type[BaseModel], prefix: str = "") -> set[str]:
                 model=field.annotation, prefix=f"{prefix}{name}."
             )
         else:
-            settings.add(prefix + name)
+            settings.add(prefix + (field.alias or name))
     return settings
 
 
 def _file_settings(section: dict[str, Any], prefix: str = "") -> set[str]:
     settings = set()
     for name, value in section.items():
-        if isinstance(value, dict):
+        if isinstance(value, dict) and prefix + name not in FILE_ONLY:
             settings |= _file_settings(section=value, prefix=f"{prefix}{name}.")
         else:
             settings.add(prefix + name)
@@ -49,8 +57,11 @@ def _option_settings(command: Any) -> set[str]:
 
 @pytest.mark.parametrize(
     ("model", "command", "file"),
-    [(ServerConfigFileModel, server_command, "server/server_config.yaml")],
-    ids=["server"],
+    [
+        (ServerConfigFileModel, server_command, "server/server_config.yaml"),
+        (ClientConfig, client_command, "client/client_config.yaml"),
+    ],
+    ids=["server", "client"],
 )
 def test_every_setting_is_in_the_shipped_file_and_has_an_option(model, command, file):
     content = yaml.safe_load((DATA_DIRECTORY / file).read_text(encoding="utf-8"))
@@ -58,4 +69,4 @@ def test_every_setting_is_in_the_shipped_file_and_has_an_option(model, command, 
 
     model.model_validate(content)
     assert _file_settings(section=content) == settings
-    assert _option_settings(command=command) == settings
+    assert _option_settings(command=command) == settings - FILE_ONLY

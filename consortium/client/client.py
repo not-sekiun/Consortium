@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import consortium.client.client_config as client_config_module
 import consortium.client.client_singletons as client_singletons
 from consortium.api._lifecycle import complete_cleanup
@@ -50,40 +52,47 @@ from consortium.client.utils.ui_utils import with_spinner
 
 
 class Client:
-    def __init__(self, client_config: ClientConfig):
+    def __init__(self, config: ClientConfig, config_path: Path):
         self._client_sessions_service = client_singletons.client_sessions_service
-        self._client_config = client_config
+        self._connection_config = config.connection
+        base_aliases = client_config_module.aliases_from_config(
+            config=config.aliases, source=config_path
+        )
         try:
-            aliases = client_config_module.load_aliases()
+            saved_aliases = client_config_module.load_saved_aliases()
         except ConfigLoadError as exc:
             print_error(f"Failed to load client aliases. {exc}")
-            aliases = {}
-        self._repl_state = ReplState(aliases=aliases)
+            saved_aliases = {}
+        self._repl_state = ReplState(
+            aliases=base_aliases | saved_aliases,
+            base_aliases=base_aliases,
+            config_path=config_path,
+        )
 
     @with_spinner()
     async def _connect(self) -> ClientSession | None:
         try:
             client_session = await self._client_sessions_service.create_client_session(
-                username=self._client_config.username,
-                password=self._client_config.password,
-                remote_host=self._client_config.remote_host,
-                remote_port=self._client_config.remote_port,
-                use_tls=self._client_config.use_tls,
-                tls_ca_file=self._client_config.tls_ca_file,
+                username=self._connection_config.username,
+                password=self._connection_config.password,
+                remote_host=self._connection_config.remote_host,
+                remote_port=self._connection_config.remote_port,
+                use_tls=self._connection_config.use_tls,
+                tls_ca_file=self._connection_config.tls_ca_file,
             )
         except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(
                 f"Failed to login to server at "
-                f"{self._client_config.remote_host}:{self._client_config.remote_port} "
-                f"as '{self._client_config.username}'.",
+                f"{self._connection_config.remote_host}:{self._connection_config.remote_port} "
+                f"as '{self._connection_config.username}'.",
                 exc=exc,
             )
             return None
 
         print_success(
             f"Logged in to server at "
-            f"{self._client_config.remote_host}:{self._client_config.remote_port} "
-            f"as '{self._client_config.username}'.",
+            f"{self._connection_config.remote_host}:{self._connection_config.remote_port} "
+            f"as '{self._connection_config.username}'.",
         )
         return client_session
 

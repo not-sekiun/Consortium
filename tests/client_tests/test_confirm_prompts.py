@@ -118,7 +118,7 @@ def alias_file(alias_file):
 async def test_alias_set_declined_keeps_original_alias_and_file(alias_file):
     original_bytes = alias_file.read_bytes()
     command = AliasCommand()
-    aliases = {"my_alias": Alias(command="help", is_global=False)}
+    aliases = {"my_alias": Alias(command="help", is_global=False, source=alias_file)}
     context = DisconnectedContext(
         command="alias",
         arguments=["set", "my_alias", "home"],
@@ -135,13 +135,15 @@ async def test_alias_set_declined_keeps_original_alias_and_file(alias_file):
         signal = await command.run(context)
 
     assert isinstance(signal, ContinueSignal)
-    assert aliases == {"my_alias": Alias(command="help", is_global=False)}
+    assert aliases == {
+        "my_alias": Alias(command="help", is_global=False, source=alias_file)
+    }
     assert alias_file.read_bytes() == original_bytes
 
 
 async def test_alias_set_confirmed_overwrites_existing_alias(alias_file):
     command = AliasCommand()
-    aliases = {"my_alias": Alias(command="help", is_global=False)}
+    aliases = {"my_alias": Alias(command="help", is_global=False, source=alias_file)}
     context = DisconnectedContext(
         command="alias",
         arguments=["set", "my_alias", "home"],
@@ -158,7 +160,9 @@ async def test_alias_set_confirmed_overwrites_existing_alias(alias_file):
         signal = await command.run(context)
 
     assert isinstance(signal, ContinueSignal)
-    assert aliases == {"my_alias": Alias(command="home", is_global=False)}
+    assert aliases == {
+        "my_alias": Alias(command="home", is_global=False, source=alias_file)
+    }
     assert json.loads(alias_file.read_text(encoding="utf-8")) == {
         "local_aliases": {"my_alias": "home"},
         "global_aliases": {},

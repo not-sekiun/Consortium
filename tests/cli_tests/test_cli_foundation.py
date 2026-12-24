@@ -181,36 +181,18 @@ def entry_point(monkeypatch):
                 "reload": False,
             },
         ),
-        ("client", [], {"client_config": None, "logging_config": None, "debug": False}),
+        ("client", [], {"client_config": None}),
         (
             "client",
-            ["-c", "client.json", "-l", "logging.json", "-d"],
-            {
-                "client_config": "client.json",
-                "logging_config": "logging.json",
-                "debug": True,
-            },
+            ["-c", "client.yaml", "-d"],
+            {"client_config": "client.yaml", "logging.level": "DEBUG"},
         ),
         (
             "client",
-            [
-                "--client-config",
-                "client.json",
-                "--logging-config",
-                "logging.json",
-                "--debug",
-            ],
-            {
-                "client_config": "client.json",
-                "logging_config": "logging.json",
-                "debug": True,
-            },
+            ["--client-config", "client.yaml", "--debug"],
+            {"client_config": "client.yaml", "logging.level": "DEBUG"},
         ),
-        (
-            "client",
-            ["-c", "-l"],
-            {"client_config": None, "logging_config": None, "debug": False},
-        ),
+        ("client", ["-c"], {"client_config": None}),
     ],
 )
 def test_flags_and_lazy_dispatch(command, flags, expected, entry_point):
