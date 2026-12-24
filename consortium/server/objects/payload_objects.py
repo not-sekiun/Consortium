@@ -63,6 +63,11 @@ class Payload:
         )
 
     @property
+    def agent_type(self) -> str:
+        """The name of the agent type recorded when the payload was created."""
+        return self._resource.data["agent_type"]
+
+    @property
     def resolved_agent_template(self) -> BaseAgentTemplate | None:
         """The live agent template that generated this payload, or `None` if it cannot
         be resolved.

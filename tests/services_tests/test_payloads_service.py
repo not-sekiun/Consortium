@@ -74,6 +74,7 @@ def _make_agent_template(
     agent_template.label = label
     agent_template.name = name
     agent_template.agent_type = MagicMock()
+    agent_template.agent_type.name = "test_type"
     return agent_template
 
 

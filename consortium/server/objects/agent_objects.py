@@ -170,7 +170,7 @@ class Agent:
         # to exist.
         if payload_id is None and agent_type is None:
             raise AgentTypeResolutionError._due_to_no_identifier_provided()
-        # Attempt to resolve the agent type via the payload ID if one was provided.
+        # The payload records the agent type of the template that built it.
         if payload_id is not None:
             payload_id = normalize_uuid(value=payload_id)
 
@@ -178,21 +178,21 @@ class Agent:
                 payload = payloads_service.get_payload_by_resource_id(
                     resource_id=payload_id
                 )
-                self.agent_type = payload.agent_type
             except ResourceNotFoundError:
                 raise AgentTypeResolutionError._due_to_payload_not_found_error(
                     payload_id=payload_id,
                 ) from None
-        # Attempt to resolve the agent type via the agent type if one was provided.
-        if agent_type is not None:
-            try:
-                self.agent_type = c2_types_service.get_agent_type_by_name(
-                    agent_type_name=agent_type,
-                )
-            except AgentTypeNotFoundError:
-                raise AgentTypeResolutionError._due_to_agent_type_not_found_error(
-                    agent_type_name=agent_type,
-                ) from None
+            # An agent type given alongside the payload takes precedence over it.
+            if agent_type is None:
+                agent_type = payload.agent_type
+        try:
+            self.agent_type = c2_types_service.get_agent_type_by_name(
+                agent_type_name=agent_type,
+            )
+        except AgentTypeNotFoundError:
+            raise AgentTypeResolutionError._due_to_agent_type_not_found_error(
+                agent_type_name=agent_type,
+            ) from None
 
         self.payload_id = payload_id
         self.name = generate_random_human_readable_name() if name is None else name
