@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 from typing import Annotated
 from unittest.mock import MagicMock
@@ -10,7 +10,8 @@ import httpx2
 import jwt
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from loguru import logger
 from pydantic import ValidationError
 from starlette.staticfiles import StaticFiles
 from starlette.testclient import TestClient
@@ -356,6 +357,90 @@ async def test_an_unhandled_router_error_is_a_standard_500(app_service, owner):
     assert "internal secret detail" not in response.text
 
 
+# Collects what the request log writes while it is entered.
+@contextmanager
+def _request_log():
+    lines = []
+    sink_id = logger.add(
+        lambda message: lines.append(message.record),
+        filter=lambda record: record["extra"].get("logger_name") == "REST API",
+        format="{message}",
+    )
+    try:
+        yield lines
+    finally:
+        logger.remove(sink_id)
+
+
+# Ended normally, the client would take what it got for the whole response.
+@pytest.mark.anyio
+async def test_a_stream_that_fails_half_way_is_logged_and_not_completed(
+    app_service, owner
+):
+    child = FastAPI()
+
+    @child.get("/export")
+    async def export():
+        async def chunks():
+            yield b"first half,"
+            raise RuntimeError("source failed")
+
+        return StreamingResponse(chunks())
+
+    app_service.mount(
+        path="/plugin", app=child, extension_label=owner.label, auth="public"
+    )
+    app_service.freeze()
+    app = app_service.get_app()
+    messages = []
+
+    async def recording_app(scope, receive, send):
+        async def record(message):
+            messages.append(message)
+            await send(message)
+
+        await app(scope, receive, record)
+
+    with _request_log() as log:
+        async with make_client(app=recording_app) as client:
+            with pytest.raises(RuntimeError, match="source failed"):
+                await client.get("/plugin/export")
+
+    assert [message["type"] for message in messages] == [
+        "http.response.start",
+        "http.response.body",
+    ]
+    assert messages[-1]["more_body"] is True
+    assert "/plugin/export - 200 OK" in log[0]["message"]
+    assert log[-1]["level"].name == "ERROR"
+    assert str(log[-1]["exception"].value) == "source failed"
+
+
+# Codes that Python's list of status codes does not have, as proxies use.
+@pytest.mark.anyio
+@pytest.mark.parametrize("status_code", [299, 499, 520, 600])
+async def test_a_response_with_an_unlisted_status_code_is_passed_on(
+    app_service, owner, status_code
+):
+    child = FastAPI()
+
+    @child.get("/")
+    async def respond():
+        return Response(content="from upstream", status_code=status_code)
+
+    app_service.mount(
+        path="/plugin", app=child, extension_label=owner.label, auth="public"
+    )
+    app_service.freeze()
+
+    with _request_log() as log:
+        async with make_client(app=app_service.get_app()) as client:
+            response = await client.get("/plugin/")
+
+    assert (response.status_code, response.text) == (status_code, "from upstream")
+    assert [f"/plugin/ - {status_code}" in line["message"] for line in log] == [True]
+
+
 @pytest.mark.anyio
 async def test_application_auth_preserves_mounted_challenge(app_service, owner):
     child = FastAPI()
@@ -495,6 +580,55 @@ async def test_explicit_mounted_lifespans_order_and_arguments(app_service, owner
     async with app.router.lifespan_context(app):
         assert events == ["enter 0", "enter 1"]
     assert events == ["enter 0", "enter 1", "exit 1", "exit 0"]
+
+
+# As Starlette does for the lifespan of the app that it runs.
+def test_requests_and_websockets_get_the_state_of_their_mounts_lifespan(
+    app_service, owner
+):
+    def make_child(name):
+        child = FastAPI()
+
+        @child.get("/")
+        async def read(request: Request):
+            request.state.seen = True
+            return getattr(request.state, "pool", None)
+
+        @child.websocket("/ws")
+        async def read_from_websocket(websocket: WebSocket):
+            await websocket.accept()
+            await websocket.send_json(websocket.state.pool)
+            await websocket.close()
+
+        @asynccontextmanager
+        async def lifespan(app):
+            yield {"pool": name}
+
+        return child, lifespan
+
+    for name in ("one", "two"):
+        child, lifespan = make_child(name)
+        app_service.mount(
+            path=f"/{name}",
+            app=child,
+            extension_label=owner.label,
+            auth="public",
+            lifespan=lifespan,
+        )
+    app_service.mount(
+        path="/without",
+        app=make_child("unused")[0],
+        extension_label=owner.label,
+        auth="public",
+    )
+    app_service.freeze()
+
+    with TestClient(app_service.get_app(), client=("127.0.0.1", 50000)) as client:
+        assert client.get("/one/").json() == "one"
+        assert client.get("/two/").json() == "two"
+        assert client.get("/without/").json() is None
+        with client.websocket_connect("/one/ws") as websocket:
+            assert websocket.receive_json() == "one"
 
 
 # Mounts, in order: one lifespan that works, one that fails at `point`, and one that works.
