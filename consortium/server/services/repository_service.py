@@ -134,7 +134,8 @@ class RepositoryService:
         Replaces the current in-memory index with the validated records. Records whose
         files or directories are missing from disk are warned about and stay in the
         index with `exists_on_disk == False`. Validation or database failures leave the
-        previous in-memory index untouched.
+        previous in-memory index untouched. Call it before any resource is created: one
+        that is being created meanwhile can be missing from the new index.
 
         Raises:
             RepositoryResourceDataSchemaError: If a persisted `data` field fails
@@ -232,63 +233,66 @@ class RepositoryService:
                 move_source.absolute() if move_source is not None else None
             )
             self._reserved_resource_ids.discard(resource_id_str)
-            resource: Resource | None = None
-            persisted_in_db = False
-            try:
-                resource, cancelled = await _await_uninterruptible(
-                    asyncio.to_thread(factory, destination)
-                )
-                if cancelled is not None:
-                    raise cancelled
 
-                resource.resource_id = unique_resource_id
-                persisted, cancelled = await _await_uninterruptible(
-                    _convert_database_errors(
-                        operation=f"persist the {self.repository_name} resource metadata",
-                        coro=self._repository_database.create_resource(
+        # Not under the lock, as a large file can take minutes. Nothing else can use the ID
+        # once its reservation is claimed, and the resource is only listed at the end.
+        resource: Resource | None = None
+        persisted_in_db = False
+        try:
+            resource, cancelled = await _await_uninterruptible(
+                asyncio.to_thread(factory, destination)
+            )
+            if cancelled is not None:
+                raise cancelled
+
+            resource.resource_id = unique_resource_id
+            persisted, cancelled = await _await_uninterruptible(
+                _convert_database_errors(
+                    operation=f"persist the {self.repository_name} resource metadata",
+                    coro=self._repository_database.create_resource(
+                        repository=self.repository_name,
+                        record=resource.to_record(),
+                    ),
+                )
+            )
+            persisted_in_db = True
+            resource.data = persisted.data
+            if cancelled is not None:
+                raise cancelled
+
+            self._resources[resource_id_str] = resource
+        except BaseException as exc:
+            if persisted_in_db:
+                # Cancellation arrived during SQL persistence; undo the row before
+                # rolling back disk. If SQL undo fails, keep the resource registered
+                # so memory, SQL, and disk remain consistent.
+                try:
+                    await _await_uninterruptible(
+                        self._repository_database.delete_resource_by_resource_id(
                             repository=self.repository_name,
-                            record=resource.to_record(),
-                        ),
+                            resource_id=unique_resource_id,
+                        )
                     )
-                )
-                persisted_in_db = True
-                resource.data = persisted.data
-                if cancelled is not None:
-                    raise cancelled
-
-                self._resources[resource_id_str] = resource
-            except BaseException as exc:
-                if persisted_in_db:
-                    # Cancellation arrived during SQL persistence; undo the row before
-                    # rolling back disk. If SQL undo fails, keep the resource registered
-                    # so memory, SQL, and disk remain consistent.
-                    try:
-                        await _await_uninterruptible(
-                            self._repository_database.delete_resource_by_resource_id(
-                                repository=self.repository_name,
-                                resource_id=unique_resource_id,
-                            )
-                        )
-                    except Exception:
-                        self._logger.exception(
-                            "Failed to undo SQL metadata for cancelled resource '{}' "
-                            "in '{}'; retaining the created resource",
-                            resource_id_str,
-                            self.repository_name,
-                        )
-                        if resource is not None:
-                            self._resources[resource_id_str] = resource
-                        raise exc from None
-                self._resources.pop(resource_id_str, None)
-                if resource_id is not None:
-                    self._reserved_resource_ids.add(resource_id_str)
-                await self._rollback_after_create_failure(
-                    resource=resource,
-                    destination=destination,
-                    move_source=resolved_move_source,
-                )
-                raise
-            return resource
+                except Exception:
+                    self._logger.exception(
+                        "Failed to undo SQL metadata for cancelled resource '{}' "
+                        "in '{}'; retaining the created resource",
+                        resource_id_str,
+                        self.repository_name,
+                    )
+                    if resource is not None:
+                        self._resources[resource_id_str] = resource
+                    raise exc from None
+            self._resources.pop(resource_id_str, None)
+            if resource_id is not None:
+                self._reserved_resource_ids.add(resource_id_str)
+            await self._rollback_after_create_failure(
+                resource=resource,
+                destination=destination,
+                move_source=resolved_move_source,
+            )
+            raise
+        return resource
 
     async def _rollback_after_create_failure(
         self,

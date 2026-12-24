@@ -1,6 +1,9 @@
+import asyncio
 import datetime
+import io
 import pathlib
 import shutil
+import threading
 import uuid
 
 import pytest
@@ -218,6 +221,50 @@ async def test_a_resource_id_must_be_reserved_before_use(
     assert str((await _make(reserved)).resource_id) == str(reserved)
     with pytest.raises(ResourceIDReservationNotFoundError):
         await _make(uuid.uuid4())
+
+
+# Content that is still arriving until `release` is set.
+class _SlowContent(io.RawIOBase):
+    def __init__(self) -> None:
+        self.reading = threading.Event()
+        self.release = threading.Event()
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        self.reading.set()
+        self.release.wait(timeout=10)
+        return b""
+
+
+async def test_a_large_file_does_not_hold_up_changes_to_other_resources(
+    service: RepositoryService,
+):
+    other = await service.create_file(content=b"other")
+    reserved = service.reserve_resource_id()
+    content = _SlowContent()
+    creation = asyncio.create_task(
+        service.create_file(content=content, resource_id=reserved)
+    )
+    try:
+        assert await asyncio.to_thread(content.reading.wait, 5)
+
+        async with asyncio.timeout(5):
+            await service.update_resource_by_resource_id(
+                resource_id=other.resource_id, name="renamed"
+            )
+            await service.delete_resource_by_resource_id(resource_id=other.resource_id)
+            created = await service.create_file(content=b"third")
+            # Its ID is taken, and it is not listed until it is complete.
+            with pytest.raises(ResourceIDReservationNotFoundError):
+                await service.create_file(content=b"again", resource_id=reserved)
+        assert service.get_all_resources() == [created]
+    finally:
+        content.release.set()
+
+    slow = await creation
+    assert service.get_all_resources() == [created, slow]
 
 
 async def test_adding_a_missing_source_is_a_resource_error(
