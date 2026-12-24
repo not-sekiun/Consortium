@@ -4,6 +4,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.api.models.enums import EventType
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentCreationParameterTypeError,
+)
 from consortium.server.services.agents_service import AgentsService
 from tests.services_tests.conftest import RecordingEventsService, flush_background_tasks
 
@@ -14,16 +17,20 @@ pytestmark = pytest.mark.anyio
 # The agent is updated first now, so the emitted payload describes this check-in.
 
 
-async def test_the_checked_in_event_describes_this_check_in():
-    events = RecordingEventsService()
-    service = AgentsService(
-        events_service=events,
+def _agents_service(events_service: RecordingEventsService) -> AgentsService:
+    return AgentsService(
+        events_service=events_service,
         tasks_service=MagicMock(),
         task_runtime_service=MagicMock(),
         listeners_service=MagicMock(),
         payloads_service=MagicMock(),
         agent_handlers_service=MagicMock(),
     )
+
+
+async def test_the_checked_in_event_describes_this_check_in():
+    events = RecordingEventsService()
+    service = _agents_service(events_service=events)
     agent = service.register_agent(
         listener_id=uuid.uuid4(), agent_type="mock_alpha", endpoint="127.0.0.1"
     )
@@ -35,3 +42,20 @@ async def test_the_checked_in_event_describes_this_check_in():
     [event] = events.events_of_type(EventType.AGENT_CHECKED_IN)
     assert event.data == agent.to_json()
     assert event.data["datetime_last_checked_in"] != before
+
+
+# A listener with a wire format of its own can pass text that no client could be sent.
+@pytest.mark.parametrize(
+    "details",
+    [{"hostname": "h\ud800"}, {"agent_data": {"a": ["h\ud800"]}}],
+    ids=["field", "agent-data"],
+)
+async def test_an_agent_with_text_that_cannot_be_encoded_is_not_registered(details):
+    service = _agents_service(events_service=RecordingEventsService())
+
+    with pytest.raises(AgentCreationParameterTypeError):
+        service.register_agent(
+            listener_id=uuid.uuid4(), agent_type="mock_alpha", **details
+        )
+
+    assert service.get_all_agents() == []

@@ -130,7 +130,7 @@ class AgentsService:
 
         Raises:
             AgentCreationParameterTypeError: If any of the provided parameters is not of
-                the type the agent expects.
+                the type the agent expects, or holds text that UTF-8 cannot encode.
             ListenerNotFoundError: If no listener with the given `listener_id` is
                 registered.
             AgentTypeResolutionError: If the agent's type cannot be resolved, either
@@ -480,14 +480,10 @@ class AgentsService:
 
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
-                and `success` were given, so there is no result to dispatch.
+                and `success` were given, or if a field is invalid, for example a
+                `task_id` that is not a valid UUID or `data` that is not JSON.
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found.
-            ValidationError: Raised if the arguments provided fail validation of the
-                task output message they are assembled into, for example a `task_id`
-                that is not a valid UUID or `data` that is not JSON serializable. Left
-                unwrapped as it describes the arguments the caller supplied rather than
-                a failure of the agent or its task.
 
         Note:
             A task output message whose task ID does not correspond to a running task
@@ -503,11 +499,13 @@ class AgentsService:
                     "dispatch_task_output_message requires either a "
                     "'task_output_message', or both a 'task_id' and a 'success'."
                 )
-            task_output_message = TaskOutputMessageModel(
-                task_id=task_id,
-                success=success,
-                message=message,
-                data=data if data is not None else {},
+            task_output_message = TaskOutputMessageModel.from_json(
+                message_json={
+                    "task_id": str(task_id),
+                    "success": success,
+                    "message": message,
+                    "data": data if data is not None else {},
+                },
                 payload=payload,
             )
 

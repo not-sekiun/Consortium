@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import tempfile
 import weakref
@@ -427,6 +428,9 @@ class _Message(BaseModel):
         JSON. A listener with a wire format of its own parses that format and constructs
         the message directly instead.
 
+        Characters that cannot be encoded as UTF-8 are replaced with `?`. JSON can carry
+        them, for example in the name of a file on Linux.
+
         Args:
             message_json: The message as raw JSON text or bytes, or as an already
                 decoded JSON object.
@@ -438,9 +442,13 @@ class _Message(BaseModel):
         Returns:
             The validated message.
         """
-        if isinstance(message_json, (str, bytes, bytearray)):
-            return cls.model_validate_json(message_json)
-        return cls.model_validate(message_json)
+        try:
+            if isinstance(message_json, (str, bytes, bytearray)):
+                message_json = json.loads(message_json)
+            text = json.dumps(message_json, ensure_ascii=False)
+        except (TypeError, RecursionError) as exc:
+            raise ValueError(f"The message is not valid JSON: {exc}") from None
+        return cls.model_validate_json(text.encode("utf-8", "replace"))
 
     def to_json(self) -> dict[str, JsonValue]:
         """Serialize the message to a JSON-compatible dictionary.
@@ -480,6 +488,9 @@ class _TaskMessage(_Message):
         The counterpart to `to_json`, for a listener whose agents speak the framework's
         JSON. A listener with a wire format of its own parses that format and constructs
         the message directly instead.
+
+        Characters that cannot be encoded as UTF-8 are replaced with `?`. JSON can carry
+        them, for example in the name of a file on Linux.
 
         Args:
             message_json: The message as raw JSON text or bytes, or as an already
