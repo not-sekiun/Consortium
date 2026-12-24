@@ -1000,11 +1000,11 @@ main() {
         if [ "$(status_of postgresd)" = "ok" ]; then
             printf '\n'
             if confirm "Create PostgreSQL role/database 'consortium' and configure data/server/server_config.yaml?"; then
-                if setup_postgres_database; then
-                    DATABASE_READY=1
-                else
-                    note "skipped PostgreSQL setup; create role/database 'consortium' manually or update data/server/server_config.yaml"
+                if ! setup_postgres_database; then
+                    note 'The server is not set up to use PostgreSQL. Fix this, then run this script again.'
+                    exit 1
                 fi
+                DATABASE_READY=1
             else
                 note "skipped, create PostgreSQL role/database 'consortium' and update data/server/server_config.yaml before starting the server"
             fi

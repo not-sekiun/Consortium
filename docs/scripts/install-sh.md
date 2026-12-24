@@ -206,7 +206,7 @@ Once prerequisites are ready:
 | Mode           | Code | Meaning                                                                                                                               |
 |----------------|------|---------------------------------------------------------------------------------------------------------------------------------------|
 | Normal         | `0`  | Required tools are present; repository is ready; sync succeeded, was declined, or was skipped. Optional database/account steps may be declined. |
-| Normal         | `1`  | The platform is unsupported, an option is unknown, the missing-prerequisites or clone prompt was declined, a required tool remains missing, or an attempted clone/sync failed. |
+| Normal         | `1`  | The platform is unsupported, an option is unknown, the missing-prerequisites or clone prompt was declined, a required tool remains missing, or an attempted clone, sync or PostgreSQL setup failed. |
 | `--check-only` | `0`  | All checked tools and services are present.                                                                                           |
 | `--check-only` | `1`  | A checked tool or service is missing.                                                                                                 |
 
