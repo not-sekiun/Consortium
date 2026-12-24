@@ -516,7 +516,11 @@ class AppService:
                         registration.extension_label,
                         _LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS,
                     )
+                    # Bounded, as a lifespan can ignore its cancellation.
                     task.cancel()
+                    await asyncio.wait(
+                        {task}, timeout=_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS
+                    )
 
     # Runs in a task of its own: a lifespan has to be exited by the task that entered it,
     # and one that is cancelled from the inside must not take the server with it.
