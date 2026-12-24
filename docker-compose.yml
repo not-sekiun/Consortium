@@ -62,6 +62,9 @@ services:
     image: consortium:local
     command: ["server"]
     restart: unless-stopped
+    # Shutting down stops every listener and tears down every extension, each with its own
+    # time limit. Docker's default of 10 seconds could end the server in the middle of it.
+    stop_grace_period: 60s
     volumes:
       - ./data:/consortium/data
       # Extensions are user content, like data/, so they are mounted rather than

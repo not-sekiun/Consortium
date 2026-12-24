@@ -563,6 +563,37 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
 
 
 @pytest.mark.anyio
+async def test_a_stuck_stop_event_or_listener_does_not_keep_the_server_from_stopping(
+    server, monkeypatch
+):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.2)
+    server, services = server
+    steps = []
+
+    async def never_returns(*args):
+        await asyncio.Event().wait()
+
+    async def while_serving():
+        listener, generator = await _create_listener_and_generator(services)
+        await _start(services, listener, generator)
+        monkeypatch.setattr(listener, "on_stopped", never_returns)
+        monkeypatch.setattr(generator, "on_stopped", never_returns)
+        services.events_service.register_event_handler_to_event_type(
+            event_type=EventType.STOP_SERVER, event_handler=never_returns
+        )
+        await services.extensions_service.load_extension(
+            loaded=_SteppedPlugin(steps), kind=services.plugin_kind
+        )
+
+    async with asyncio.timeout(20):
+        await run_server(server, services, while_serving)
+
+    assert steps == ["teardown plugin"]
+    assert not services.database_service.is_started
+
+
+@pytest.mark.anyio
 async def test_events_emitted_during_shutdown_arrive_before_teardown(
     server, monkeypatch
 ):
