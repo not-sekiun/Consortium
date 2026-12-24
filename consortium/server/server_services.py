@@ -1,3 +1,4 @@
+import datetime
 import pathlib
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any
@@ -299,6 +300,9 @@ def build_server_services(
     users_service = UsersService(
         events_service=events_service,
         logging_service=logging_service,
+        session_lifetime=datetime.timedelta(
+            hours=server_config.sessions.lifetime_hours
+        ),
     )
     user_accounts_service = UserAccountsService(
         users_service=users_service,

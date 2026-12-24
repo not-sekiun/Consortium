@@ -14,6 +14,7 @@ from consortium.api.models.enums import EventType, State
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
+from consortium.framework._core.utils import utc_now
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
@@ -252,10 +253,14 @@ async def test_ticket_expiry_enforced_at_handshake(
 async def test_expired_session_loses_http_open_sockets_and_tickets(
     app, ws_factory, services, monkeypatch
 ):
+    # A login from long enough ago that its session has two seconds left.
+    lifetime = datetime.timedelta(
+        hours=services.server_config_service.server_config.sessions.lifetime_hours
+    )
     monkeypatch.setattr(
         user_objects,
-        "JSON_WEB_TOKEN_EXPIRATION_DURATION",
-        datetime.timedelta(seconds=2),
+        "utc_now",
+        lambda: utc_now() - lifetime + datetime.timedelta(seconds=2),
     )
     async with login_as(app, "operator", "operator") as client:
         user_id = _user_id_of(client, services)

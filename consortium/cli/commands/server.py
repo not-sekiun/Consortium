@@ -121,6 +121,15 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         help="TLS certificate file, or `none`.",
     )
 
+    sessions = add_config_section(parser=parser, section="server.sessions")
+    sessions.add_argument(
+        "--session-lifetime-hours",
+        dest="server.sessions.lifetime_hours",
+        type=float,
+        metavar="HOURS",
+        help="End a session this many hours after its login.",
+    )
+
     database = add_config_section(parser=parser, section="server.database")
     database.add_argument(
         "-db",

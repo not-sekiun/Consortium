@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import json
 import uuid
 from types import SimpleNamespace
@@ -132,6 +133,7 @@ async def stack():
     users_service = UsersService(
         events_service=events_service,
         logging_service=logging_service,
+        session_lifetime=datetime.timedelta(hours=24),
     )
     events_websocket_service = EventsWebsocketService(
         events_service=events_service,

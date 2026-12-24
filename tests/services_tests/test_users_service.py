@@ -11,7 +11,6 @@ from consortium.server.exceptions.service_exceptions.users_service_exceptions im
     EmptyUserUsernameError,
     UserIDNotFoundError,
 )
-from consortium.server.objects import user_objects
 from consortium.server.objects.role_objects import RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.objects.user_objects import User
@@ -35,6 +34,7 @@ def users_service() -> UsersService:
     return UsersService(
         events_service=EventsService(),
         logging_service=LoggingService(),
+        session_lifetime=datetime.timedelta(hours=24),
     )
 
 
@@ -157,17 +157,12 @@ async def test_delete_user_by_user_id(users_service: UsersService):
         users_service.get_user_by_user_id(user_id=user.user_id)
 
 
-async def test_session_ends_once_when_its_token_expires(monkeypatch):
+async def test_session_ends_once_when_its_token_expires():
     events_service = RecordingEventsService()
     users_service = UsersService(
         events_service=cast(EventsService, events_service),
         logging_service=LoggingService(),
-    )
-    lasting_user = users_service.create_user(username="lasting", role=ADMIN)
-    monkeypatch.setattr(
-        user_objects,
-        "JSON_WEB_TOKEN_EXPIRATION_DURATION",
-        datetime.timedelta(seconds=0.1),
+        session_lifetime=datetime.timedelta(seconds=0.1),
     )
     expiring_user = users_service.create_user(username="expiring", role=ADMIN)
     # Logged out before it expires, so its expiry must not end it a second time.
@@ -183,7 +178,7 @@ async def test_session_ends_once_when_its_token_expires(monkeypatch):
     await flush_background_tasks()
 
     assert loop_errors == []
-    assert users_service.get_all_users() == [lasting_user]
+    assert users_service.get_all_users() == []
     assert [
         event.data["user_id"]
         for event in events_service.events_of_type(EventType.USER_LOGGED_OUT)
@@ -217,7 +212,9 @@ def test_user_to_json_with_and_without_user_account():
     account = UserAccount(
         user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
-    user_with_account = User(user_account=account)
+    user_with_account = User(
+        session_lifetime=datetime.timedelta(hours=24), user_account=account
+    )
     payload_with = user_with_account.to_json()
     assert payload_with["user_account"] == {
         "user_account_id": str(account.user_account_id),
@@ -226,6 +223,8 @@ def test_user_to_json_with_and_without_user_account():
 
     assert payload_with["role"] == ADMIN.to_json()
 
-    user_without_account = User(username="plugin", role=OPERATOR)
+    user_without_account = User(
+        session_lifetime=datetime.timedelta(hours=24), username="plugin", role=OPERATOR
+    )
     payload_without = user_without_account.to_json()
     assert payload_without["user_account"] is None

@@ -29,6 +29,14 @@ class InMemoryAdminConfigModel(BaseModel):
     password: SecretStr = Field(default=SecretStr("admin"), min_length=1)
 
 
+class SessionsConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    # How long after its login a session ends. At most ten years, which keeps the expiry
+    # a valid date.
+    lifetime_hours: float = Field(default=24, gt=0, le=87_600)
+
+
 class DatabaseConfigModel(BaseModel):
     model_config = _CONFIG_SECTION
 
@@ -50,6 +58,7 @@ class ServerConfigModel(BaseModel):
     # "all", in place of the list or in it, stands for every type.
     disabled_extension_types: Sequence[ExtensionType] = ()
     ssl: SSLConfigModel = SSLConfigModel()
+    sessions: SessionsConfigModel = SessionsConfigModel()
     database: DatabaseConfigModel = DatabaseConfigModel()
 
     @field_validator("disabled_extension_types", mode="before")

@@ -51,6 +51,7 @@ def test_missing_ok_uses_defaults(path):
             "server_header": None,
             "disabled_extension_types": (),
             "ssl": {"keyfile": None, "certfile": None},
+            "sessions": {"lifetime_hours": 24},
             "database": {
                 "url": None,
                 "in_memory_admin": {
@@ -127,6 +128,19 @@ logging:
         ("server:", "server: .*type=model_type"),
         ("server: {local_port: bad}", "server.local_port: .*type=int_parsing"),
         ("logging: {level: bad}", "logging.level: .*type=literal_error"),
+        ("server: {sessions: {lifetime_hours: 0}}", "lifetime_hours: .*greater_than"),
+        (
+            "server: {sessions: {lifetime_hours: 1000000}}",
+            "lifetime_hours: .*less_than_equal",
+        ),
+        (
+            "server: {sessions: {lifetime_hours: .inf}}",
+            "server.sessions.lifetime_hours",
+        ),
+        (
+            "server: {sessions: {lifetime_hours: .nan}}",
+            "server.sessions.lifetime_hours",
+        ),
         ("sever: {}", "sever: .*type=extra_forbidden"),
         ("server: {ssl: {keyfle: a}}", "server.ssl.keyfle: .*type=extra_forbidden"),
         ("logging: {levle: INFO}", "logging.levle: .*type=extra_forbidden"),

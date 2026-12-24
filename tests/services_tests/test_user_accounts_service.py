@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
@@ -50,6 +51,7 @@ def users_service(logging_service: LoggingService) -> UsersService:
     return UsersService(
         events_service=EventsService(),
         logging_service=logging_service,
+        session_lifetime=datetime.timedelta(hours=24),
     )
 
 
