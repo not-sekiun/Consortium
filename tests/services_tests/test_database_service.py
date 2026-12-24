@@ -22,7 +22,6 @@ from consortium.server.models.server_models import (
     InMemoryAdminConfigModel,
     ServerConfigModel,
 )
-from consortium.server.objects.c2_profile_objects import AgentProfile
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.database_service import DatabaseService
@@ -31,9 +30,6 @@ from consortium.server.services.extension_database_service import (
 )
 from consortium.server.services.extension_store_service import ExtensionStoreService
 from consortium.server.services.server_config_service import ServerConfigService
-from tests.api_tests.mocks.mock_agent_1.agent_template import (
-    AgentTemplate as MockAgentTemplate,
-)
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
 _API_MOCKS = pathlib.Path(__file__).parents[1] / "api_tests" / "mocks"
@@ -347,6 +343,9 @@ async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
 @pytest.mark.anyio
 async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
     services = _build_services(tmp_path=tmp_path)
+    await services.extensions_service.load_extension_from_directory(
+        directory=_API_MOCKS / "mock_handler_1"
+    )
     agent_profile = await services.extensions_service.load_extension_from_directory(
         directory=_API_MOCKS / "mock_agent_1", kind=services.agent_profile_kind
     )
@@ -357,7 +356,6 @@ async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
     generator = agent_profile.agent_template.create_agent_generator(parameters={})
     agent_objects = [
         agent_profile.agent_template,
-        agent_profile.agent_type,
         generator,
         *generator.agent_generator_build_steps,
     ]
@@ -375,34 +373,12 @@ async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
     )
     for listener_object in (
         listener_template,
-        listener_profile.listener_type,
         listener,
     ):
         assert (
             listener_object.services.extension_database_service.namespace
             == listener_profile.label
         )
-
-
-@pytest.mark.anyio
-async def test_a_pre_instantiated_agent_profile_binds_its_services_to_its_agent_type(
-    tmp_path,
-):
-    services = _build_services(tmp_path=tmp_path)
-    template = MockAgentTemplate()
-    agent_type = template.agent_type()
-    template.agent_type = agent_type
-    profile = AgentProfile(
-        agent_generator=template.agent_generator,
-        agent_template=template,
-        agent_type=agent_type,
-    )
-
-    await services.extensions_service.load_extension(
-        loaded=profile, kind=services.agent_profile_kind
-    )
-
-    assert agent_type.services.extension_database_service.namespace == template.label
 
 
 @pytest.mark.anyio

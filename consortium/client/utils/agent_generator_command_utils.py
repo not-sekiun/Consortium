@@ -33,7 +33,7 @@ def display_all_agent_generators(
             add_table_row(
                 table,
                 agent_generator.agent_generator_id,
-                agent_generator.agent_type.name,
+                agent_generator.agent_type,
                 agent_generator.name,
                 f"[{progress_bar_length * empty_chr}] 0/0: N/A (N/A)",
                 Text.from_markup(
@@ -76,7 +76,7 @@ def display_all_agent_generators(
         add_table_row(
             table,
             agent_generator.agent_generator_id,
-            agent_generator.agent_type.name,
+            agent_generator.agent_type,
             agent_generator.name,
             build_progress_text,
             Text.from_markup(

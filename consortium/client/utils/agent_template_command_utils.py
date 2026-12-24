@@ -19,7 +19,7 @@ def display_all_agent_templates(
         add_table_row(
             table,
             agent_template.agent_template_id,
-            agent_template.agent_type.name,
+            agent_template.agent_type,
             agent_template.name,
         )
     console.print(table, "")
@@ -55,7 +55,7 @@ def display_agent_template_info(agent_template: AgentTemplateModel) -> None:
     add_table_row(
         table,
         "Agent Type",
-        agent_template.agent_type.name,
+        agent_template.agent_type,
     )
     add_table_row(
         table,

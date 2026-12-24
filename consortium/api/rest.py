@@ -1004,7 +1004,7 @@ class RestAPI:
         Requires the `TASK_AGENT_BY_AGENT_ID` permission.
 
         Args:
-            command: Name of a command declared by the agent's type.
+            command: Name of a command in the agent's `capabilities`.
             arguments: Command options keyed by option name. Omitted optional options
                 take their declared defaults.
 
@@ -1015,7 +1015,7 @@ class RestAPI:
             RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
                 given ID.
             RestAPIOperationError: 422 `AGENT_CAPABILITY_NOT_FOUND_ERROR` if `command`
-                is not a command of the agent's type.
+                is not in the agent's `capabilities`.
             RestAPIOperationError: 422 `MISSING_REQUIRED_AGENT_CAPABILITY_OPTION_ERROR`
                 if a required option is absent from `arguments`.
             RestAPIOperationError: 422 `AGENT_CAPABILITY_OPTION_NOT_FOUND_ERROR` if

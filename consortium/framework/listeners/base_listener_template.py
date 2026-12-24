@@ -23,6 +23,7 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 )
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     DuplicateListenerTemplateOptionNameError,
+    EmptyListenerTypeNameError,
     ListenerTemplateOptionNotFoundError,
     ListenerTemplateOptionValueValidationError,
     ListenerTemplateValidatingFunctionError,
@@ -36,7 +37,6 @@ from consortium.framework.framework_types import (
     PrimitiveCollection,
 )
 from consortium.framework.listeners.base_listener import BaseListener
-from consortium.framework.listeners.base_listener_type import BaseListenerType
 from consortium.framework.options import (
     ChoiceValueOption,
     DictionaryValueOption,
@@ -61,7 +61,7 @@ class _ListenerTemplateMetadataModel(ExtensionMetadataModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     listener: type[BaseListener]
-    listener_type: type[BaseListenerType]
+    listener_type: str
     options: set[Options] | None = None
     validating_function: (
         Callable[[dict[str, Primitive | PrimitiveCollection]], None] | None
@@ -79,8 +79,9 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
     Attributes:
         listener: The listener class this template instantiates when creating a new
             listener.
-        listener_type: The listener type that identifies which agent types are
-            compatible with listeners created from this template.
+        listener_type: Name of the C2 transport protocol that listeners created from
+            this template speak. Agent templates name it in their
+            `compatible_listener_types`. Required and must be non-empty.
         options: Configuration options accepted when creating a listener from this
             template. Converted to a name-keyed dict at class definition time.
         validating_function: Optional single-argument callable that validates the full
@@ -90,7 +91,7 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
     _extension_metadata_model = _ListenerTemplateMetadataModel
 
     listener: type[BaseListener]
-    listener_type: type[BaseListenerType]
+    listener_type: str
     options: set[Options] | None = None
     validating_function: (
         Callable[[dict[str, Primitive | PrimitiveCollection]], None] | None
@@ -103,6 +104,9 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
         ).parents[0]
 
         cls._validate_metadata()
+
+        if not cls.listener_type:
+            raise EmptyListenerTypeNameError(listener_template_str=cls.name)
 
         # Check that options do not have duplicate names.
         option_names = []
@@ -308,8 +312,9 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
 
         Returns:
             A dictionary containing the template ID, label, name, description, version,
-            framework compatibility, authors, dependencies, listener type, options,
-            and any validating function documentation.
+            framework compatibility, authors, dependencies, listener type, references
+            to the loaded agent templates compatible with it, options, and any
+            validating function documentation.
         """
         return {
             "listener_template_id": str(self.listener_template_id),
@@ -321,7 +326,13 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             "authors": list(self.authors),
             "extension_dependencies": list(map(str, self.extension_dependencies)),
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
-            "listener_type": self.listener_type.to_json(),
+            "listener_type": self.listener_type,
+            "compatible_agent_templates": [
+                agent_template.to_json_reference()
+                for agent_template in self.services.agent_templates_service.get_agent_templates_by_compatible_listener_type(
+                    listener_type=self.listener_type,
+                )
+            ],
             "options": {
                 name: option.to_json() for name, option in self.options.items()
             },

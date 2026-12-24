@@ -81,11 +81,9 @@ class DiscoveryResult:
 #
 # The order of `kinds` is the kinds' priority, and it matters: extensions that are
 # independent of each other load in that order, and shut down in the reverse of it. The
-# intended order is listener profile, agent profile, event hook, plugin. It is the order
-# the server loaded them in before there was one service: profiles first, then event
-# hooks (so a hook is subscribed before a plugin emits events from its setup), then
-# plugins; and, reversed on shutdown, plugins stop and tear down before the event hooks
-# that listen to them and before the profiles they use.
+# intended order is listener profile, agent handler, agent profile, event hook, plugin.
+# This lets hooks subscribe before plugins emit events from setup. On shutdown, plugins
+# stop and tear down before the hooks that listen to them and the profiles they use.
 class ExtensionsService:
     def __init__(
         self,
@@ -322,9 +320,10 @@ class ExtensionsService:
                 schema.
             ExtensionManifestFileNotFoundError: If `manifest.json` is missing.
             InvalidExtensionManifestFileJSONError: If `manifest.json` is not valid JSON.
-            ExtensionLoadingError: Any other loading error, from the extension's kind
-                (a missing or incompatible dependency, a duplicate label, ...), as the
-                per-kind services raise them.
+            AgentHandlersServiceError: If handler registration fails or an agent
+                profile does not depend on the handler that owns its type.
+            ExtensionLoadingError: A missing or incompatible dependency, duplicate
+                label or other generic loading error.
             ExtensionsFrameworkError: Whatever the extension itself raises when it
                 is imported, set up or started, as the kind reports it.
         """
@@ -363,8 +362,8 @@ class ExtensionsService:
         undo the registration.
 
         Args:
-            loaded: The extension, as the kind keeps it (a plugin, an event hook, a
-                profile).
+            loaded: The extension, as the kind keeps it (a plugin, an event hook, an
+                agent handler or a profile).
             kind: Its kind.
             timeout: The seconds to wait for the extension to start. `None` waits
                 indefinitely.
@@ -374,8 +373,10 @@ class ExtensionsService:
 
         Raises:
             ExtensionsServiceShuttingDownError: If shutdown has begun.
-            ExtensionLoadingError: Any loading error, from the extension's kind (a
-                missing or incompatible dependency, a duplicate label or ID, ...).
+            AgentHandlersServiceError: If handler registration fails or an agent
+                profile does not depend on the handler that owns its type.
+            ExtensionLoadingError: A missing or incompatible dependency, duplicate
+                label or ID, or other generic loading error.
             ExtensionsFrameworkError: Whatever the extension itself raises when it
                 is set up or started, as the kind reports it.
         """
@@ -515,11 +516,12 @@ class ExtensionsService:
                 event hook even if it does not tear down cleanly, or is still handling
                 an event when `timeout` runs out. Either is cancelled first: a plugin's
                 run, a hook's running handler (waited for up to `timeout` more, so a
-                forced hook unload can take twice `timeout`). Profiles ignore it.
+                forced hook unload can take twice `timeout`). Profiles and agent
+                handlers ignore it.
             timeout: The seconds to wait for a plugin to finish starting, if it is
                 starting, and then to stop, or for an event hook's handlers that are
                 running to finish (it is unsubscribed first). `None` waits for as long
-                as it takes. Profiles ignore it.
+                as it takes. Profiles and agent handlers ignore it.
 
         Returns:
             The unloaded extension.
@@ -830,9 +832,9 @@ class ExtensionsService:
            sees another torn down while it runs.
         3. Every extension is torn down, never before one that depends on it,
            whatever their kinds. Otherwise the kinds go in the reverse of their
-           priority (plugins, event hooks, agent profiles, listener profiles), so an
-           event hook still receives the events plugins emit while they tear down,
-           and within a kind the last loaded goes first. Before each,
+           priority (plugins, event hooks, agent profiles, agent handlers, listener
+           profiles). An event hook still receives events from plugins during teardown.
+           Within a kind the last loaded goes first. Before each,
            `before_teardown` runs, then `ExtensionKind.on_shutdown`, and the extension
            is removed. An event hook is unsubscribed, and its handlers that are running
            waited for, before it tears down, so no event reaches it once its teardown
@@ -947,10 +949,9 @@ class ExtensionsService:
     ) -> list[tuple[ExtensionKind, Any]]:
         # An extension is torn down only once nothing left to tear down depends on it.
         # Among those that are free, the kinds go in the reverse of their priority
-        # (plugins, event hooks, agent profiles, listener profiles), so an event hook
-        # still receives the events that plugins emit while they tear down, as when
-        # they are loaded at startup; within a kind, last loaded first. `entries` is in
-        # reverse load order.
+        # (plugins, event hooks, agent profiles, agent handlers, listener profiles),
+        # so an event hook still receives the events plugins emit during teardown.
+        # Within a kind, last loaded first. `entries` is in reverse load order.
         remaining = list(entries)
         ordered: list[tuple[ExtensionKind, Any]] = []
         while remaining:

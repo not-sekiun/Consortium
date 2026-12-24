@@ -100,8 +100,9 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         choices=(*get_args(ExtensionType), "all"),
         metavar="TYPE",
         help=(
-            "A type of extension not to load: plugin, event-hook, listener, agent, or "
-            "all of them; repeat for each type."
+            "A type of extension not to load: "
+            + ", ".join(get_args(ExtensionType))
+            + ", or all of them; repeat for each type."
         ),
     )
 

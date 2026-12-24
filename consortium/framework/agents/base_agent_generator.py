@@ -52,8 +52,6 @@ from consortium.framework.signal_exceptions import (
 from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
-    from consortium.framework.agents.base_agent_type import BaseAgentType
-
     # Used by the quoted services type argument in the class bases, which ruff does
     # not read.
     from consortium.server.server_services import AgentGeneratorServices  # noqa: F401
@@ -392,7 +390,8 @@ class BaseAgentGenerator(
             optionally mirrored to the relevant system logger.
         root_directory: Directory containing the concrete generator's source file.
         services: Server services exposed to the concrete generator.
-        agent_type: Agent type of this instance, derived from its creating template.
+        agent_type: Name of the agent type of the agents it generates, derived from its
+            creating template.
         compatible_listener_types: Listener types that can create this generator's
             agents, derived from its creating template.
         creating_agent_template: Agent template that created this generator, set per
@@ -551,7 +550,7 @@ class BaseAgentGenerator(
         )
 
     @property
-    def agent_type(self) -> BaseAgentType | str:
+    def agent_type(self) -> str:
         # Derived from the creating template so instances that share a generator
         # class each report their own template's type.
         return self.creating_agent_template.agent_type
@@ -828,7 +827,7 @@ class BaseAgentGenerator(
                 agent_generator_build_step.to_json()
                 for agent_generator_build_step in self.agent_generator_build_steps
             ],
-            "agent_type": self.agent_type.to_json(),
+            "agent_type": self.agent_type,
             # Agent type and compatible listener types are derived from the creating
             # template, which is bound per instance at creation time.
             "compatible_listener_types": list(self.compatible_listener_types),
@@ -846,5 +845,5 @@ class BaseAgentGenerator(
         return {
             "agent_generator_id": str(self.agent_generator_id),
             "name": self.name,
-            "agent_type": self.agent_type.name,
+            "agent_type": self.agent_type,
         }

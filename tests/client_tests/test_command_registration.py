@@ -5,9 +5,9 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
-from consortium.api.models.c2_type_models import AgentCapabilityModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.agents_interpreter_commands import (
@@ -101,11 +101,7 @@ def _interaction(session, capability_names):
             AgentModel,
             agent_id="agent",
             name="Agent",
-            agent_type={
-                "agent_capabilities": {
-                    name: _capability(name) for name in capability_names
-                }
-            },
+            capabilities={name: _capability(name) for name in capability_names},
         ),
     )
 
@@ -271,7 +267,7 @@ def _build_interpreter(interpreter_type, session, repl_state=None):
             AgentModel,
             agent_id="agent",
             name="Agent",
-            agent_type={"agent_capabilities": {}},
+            capabilities={},
         )
     elif interpreter_type is UseAgentTemplateInterpreter:
         extra["agent_template"] = AgentTemplateModel.model_validate(
@@ -381,7 +377,7 @@ async def test_reentering_reuses_names_and_drops_capabilities_the_agent_lost(ses
         await _type(keyboard, interpreter)
         assert set(interpreter.commands) == names
 
-        interpreter.agent.agent_type.agent_capabilities = {
+        interpreter.agent.capabilities = {
             "other": wire_model(AgentCapabilityModel, **_capability("other"))
         }
         await _type(keyboard, interpreter)

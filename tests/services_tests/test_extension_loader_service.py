@@ -25,6 +25,9 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,
 )
+from consortium.server.services.extensions.kinds.agent_handler_kind import (
+    AgentHandlerKind,
+)
 from consortium.server.services.extensions.kinds.agent_profile_kind import (
     AgentProfileKind,
 )
@@ -176,7 +179,13 @@ def test_disabled_event_hook_returns_none(event_hook_loader):
 
 @pytest.mark.parametrize(
     "kind",
-    [PluginKind, EventHookKind, AgentProfileKind, ListenerProfileKind],
+    [
+        PluginKind,
+        EventHookKind,
+        AgentHandlerKind,
+        AgentProfileKind,
+        ListenerProfileKind,
+    ],
 )
 def test_a_metadata_error_passes_through_the_loader_for_every_kind(kind):
     # A bad label raised while an extension's class is defined is the extension author's
@@ -210,24 +219,16 @@ _RECORD_SERVICES_AT_INIT = """
 """
 
 
-@pytest.mark.parametrize(
-    ("kind", "mock", "type_module", "type_attribute"),
-    [
-        (AgentProfileKind, "mock_agent_1", "agent_type.py", "agent_type"),
-        (ListenerProfileKind, "mock_listener_1", "listener_type.py", "listener_type"),
-    ],
-    ids=["agent type", "listener type"],
-)
-def test_a_c2_type_can_use_its_services_in_init(
-    mock_release_service, extension_directory, kind, mock, type_module, type_attribute
+def test_an_extension_can_use_its_services_in_init(
+    mock_release_service, extension_directory
 ):
-    directory = extension_directory / mock
-    shutil.copytree(_API_MOCKS / mock, directory)
-    with (directory / type_module).open("a", encoding="utf-8") as source:
+    directory = extension_directory / "mock_handler_1"
+    shutil.copytree(_API_MOCKS / "mock_handler_1", directory)
+    with (directory / "agent_handler.py").open("a", encoding="utf-8") as source:
         source.write(_RECORD_SERVICES_AT_INIT)
     extension_services = object()
     loader = ExtensionLoaderService(
-        kind=kind(),
+        kind=AgentHandlerKind(),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(
             consortium_root=extension_directory.parent
@@ -235,9 +236,9 @@ def test_a_c2_type_can_use_its_services_in_init(
         get_extension_services=lambda extension_label: extension_services,
     )
 
-    profile = loader.create_extension(loader.discover_extension(directory))
+    handler = loader.create_extension(loader.discover_extension(directory))
 
-    assert getattr(profile, type_attribute).services_at_init is extension_services
+    assert handler.services_at_init is extension_services
 
 
 def test_a_failure_to_build_an_extensions_services_is_a_loader_error(

@@ -14,7 +14,7 @@ class ListenerTemplateCommand(
     use_current_template = True
 
     # Always retrieve template info from the server rather than cached state because
-    # registered compatible agent types may have changed.
+    # the set of loaded compatible agent templates may have changed.
     def _resolve_template_id(
         self,
         parsed_args: Namespace,

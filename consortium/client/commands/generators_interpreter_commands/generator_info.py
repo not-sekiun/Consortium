@@ -171,7 +171,7 @@ class GeneratorInfoCommand(BaseConnectedCommand):
         add_table_row(
             agent_generator_info_table,
             "Agent Type",
-            agent_generator.agent_type.name,
+            agent_generator.agent_type,
         )
         add_table_row(
             agent_generator_info_table,

@@ -155,7 +155,7 @@ def _agent_template(template_id=_AGENT_TEMPLATE_ID, name="AgentTpl"):
             "version": "1.0.0",
             "compatible_framework_version": "0.1.0",
             "authors": ["author1"],
-            "agent_type": {"name": "type_a"},
+            "agent_type": "type_a",
             "compatible_listener_types": ["http"],
             "options": _sample_options(),
         },
@@ -173,10 +173,14 @@ def _listener_template(template_id=_LISTENER_TEMPLATE_ID, name="ListenerTpl"):
             "version": "1.0.0",
             "compatible_framework_version": "0.1.0",
             "authors": ["author1"],
-            "listener_type": {
-                "name": "http",
-                "registered_compatible_agent_types": ["type_a"],
-            },
+            "listener_type": "http",
+            "compatible_agent_templates": [
+                {
+                    "agent_template_id": _AGENT_TEMPLATE_ID,
+                    "label": "agent_tpl",
+                    "name": "AgentTpl",
+                }
+            ],
             "options": _sample_options(),
         },
     )
@@ -788,7 +792,7 @@ def _make_agent_generator(
             "agent_generator_id": "gen-1",
             "name": "TestGenerator",
             "description": "Builds test agents",
-            "agent_type": {"name": "TestAgent"},
+            "agent_type": "TestAgent",
             "compatible_listener_types": ["HTTP"],
             "status": status or {"state": "INITIALIZED", "error": None},
             "datetime_created": "2026-11-25T00:00:00+00:00",

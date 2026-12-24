@@ -82,7 +82,7 @@ Stop a listener before updating or deleting it. Parameter values use the same ty
 rules as template options: annotate an individual value (for example `8443:int`) or use
 `-t/--value-type` for every value. Run `update --help-full` for detailed examples.
 
-A listener's compatible agent types determine which agents can connect through it. When
+A listener's compatible agent templates produce the agents that can connect through it. When
 you move on to producing agents, the agent template you use must declare a compatible
 listener type.
 See [Using Agent Templates](../agent-generators/using-agent-templates.md).

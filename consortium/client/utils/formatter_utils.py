@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 
-from consortium.api.models.c2_type_models import (
+from consortium.api.models.agent_capability_models import (
     MitreAttackTechniqueModel,
     OpSecLevelModel,
 )

@@ -36,7 +36,6 @@ if TYPE_CHECKING:
     from consortium.framework.listeners.base_listener_template import (
         BaseListenerTemplate,
     )
-    from consortium.framework.listeners.base_listener_type import BaseListenerType
     from consortium.server.objects.agent_objects import Agent
 
     # Used by the quoted services type argument in the class bases, which ruff does
@@ -68,8 +67,8 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
         description: Brief description of the listener's purpose and functionality.
         endpoint: Network endpoint identifier, typically a socket address, that
             uniquely identifies where this listener can be reached.
-        listener_type: Type descriptor that defines which agent types are compatible
-            with this listener.
+        listener_type: Name of the C2 transport protocol this listener speaks, derived
+            from its creating template.
         parameters: Configuration parameters used to customize the listener's behavior.
             Available parameters are defined in the associated listener template.
         datetime_created: Timestamp recording when this listener instance was created.
@@ -195,7 +194,7 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
         )
 
     @property
-    def listener_type(self) -> BaseListenerType:
+    def listener_type(self) -> str:
         # Derived from the creating template so instances that share a listener class
         # each report their own template's type.
         return self.creating_listener_template.listener_type
@@ -343,16 +342,22 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
 
         Returns:
             A dictionary containing the listener ID, name, description, endpoint,
-            listener type, parameters, status, creation timestamp, event log,
-            connected agents as references, and the creating listener template as a
-            reference.
+            listener type, references to the loaded agent templates compatible with
+            it, parameters, status, creation timestamp, event log, connected agents as
+            references, and the creating listener template as a reference.
         """
         return {
             "listener_id": str(self.listener_id),
             "name": self.name,
             "description": self.description,
             "endpoint": self.endpoint,
-            "listener_type": self.listener_type.to_json(),
+            "listener_type": self.listener_type,
+            "compatible_agent_templates": [
+                agent_template.to_json_reference()
+                for agent_template in self.services.agent_templates_service.get_agent_templates_by_compatible_listener_type(
+                    listener_type=self.listener_type,
+                )
+            ],
             "parameters": self.parameters,
             "status": self.status.to_json(),
             "event_log": self.event_logger.to_json(
@@ -375,10 +380,8 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
             suitable for embedding as a lightweight foreign key reference in other
             JSON objects.
         """
-        # A live reference: the listener is in memory here, so the full listener type
-        # descriptor is embedded, mirroring `Agent.to_json_reference`.
         return {
             "listener_id": str(self.listener_id),
             "name": self.name,
-            "listener_type": self.listener_type.to_json(),
+            "listener_type": self.listener_type,
         }

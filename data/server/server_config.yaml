@@ -14,7 +14,8 @@ server:
   remote_host_blacklist: []
   # Value of the Server response header. null sends none.
   server_header: null
-  # Types of extension not to load: plugin, event-hook, listener, agent, or all.
+  # Types of extension not to load: plugin, event-hook, listener, agent,
+  # agent-handler, or all.
   disabled_extension_types: []
 
   # Set both files to serve HTTPS and WSS.

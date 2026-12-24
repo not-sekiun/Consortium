@@ -6,6 +6,7 @@ import pytest
 
 from consortium.api.models.enums import EventType
 from consortium.framework._core.extensions import ExtensionServicesMixin
+from consortium.framework.agents import BaseAgentHandler
 from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
 from consortium.framework.agents.agent_message_models import (
     TaskInputMessageModel,
@@ -55,6 +56,11 @@ class ParkedCapability(ExtensionServicesMixin):
         self.cancelled = False
         type(self).instances.append(self)
 
+    # An agent lists its capabilities when it is serialized for an event.
+    @classmethod
+    def to_json(cls) -> dict:
+        return {"name": cls.name}
+
     # Mirrors BaseAgentCapability.execute(): run the body, then shut both queues down
     # gracefully so readers see end of stream once buffered output is drained.
     async def execute(self, task_launch_message: TaskLaunchMessageModel):
@@ -72,22 +78,13 @@ class ParkedCapability(ExtensionServicesMixin):
         await asyncio.Event().wait()
 
 
-class _AgentType:
-    def __init__(self) -> None:
-        self.agent_capabilities: dict[str, type] = {}
-        # What `AgentProfileKind` binds onto a loaded agent type. Artifact calls are
-        # awaited by the file manager a capability's services carry.
-        self.services = make_extension_services(artifacts_service=AsyncMock())
-
-    def __str__(self) -> str:
-        return "stub-agent-type"
-
-    def to_json(self) -> dict:
-        return {"name": str(self)}
+class _Handler(BaseAgentHandler):
+    label = "tests.stub_handler"
+    agent_type = "stub-agent-type"
 
 
 class AgentHarness:
-    """Real task, runtime and agent services around agents of one stub agent type."""
+    """Real task, runtime and agent services around agents of one stub handler."""
 
     def __init__(self) -> None:
         self.events = RecordingEventsService()
@@ -96,25 +93,33 @@ class AgentHarness:
             events_service=self.events,
             task_runtime_service=self.task_runtime_service,
         )
-        self.agent_type = _AgentType()
-        c2_types_service = MagicMock()
-        c2_types_service.get_agent_type_by_name.return_value = self.agent_type
+        self.agent_handler = _Handler()
+        self.agent_handler.capabilities = {}
+        # What the server binds onto a handler it loads. Artifact calls are awaited by
+        # the file manager a capability's services carry.
+        self.agent_handler._services = make_extension_services(
+            artifacts_service=AsyncMock()
+        )
+        agent_handlers_service = MagicMock()
+        agent_handlers_service.get_agent_handler_by_agent_type.return_value = (
+            self.agent_handler
+        )
         self.agents_service = AgentsService(
             events_service=self.events,
             tasks_service=self.tasks_service,
             task_runtime_service=self.task_runtime_service,
             listeners_service=MagicMock(),
             payloads_service=MagicMock(),
-            c2_types_service=c2_types_service,
+            agent_handlers_service=agent_handlers_service,
         )
 
     def register_agent(self) -> Agent:
         return self.agents_service.register_agent(
-            listener_id=uuid.uuid4(), agent_type="stub-agent-type"
+            listener_id=uuid.uuid4(), agent_type=self.agent_handler.agent_type
         )
 
     def offer(self, capability: type) -> None:
-        self.agent_type.agent_capabilities[capability.name] = capability
+        self.agent_handler.capabilities[capability.name] = capability
 
     async def submit(
         self,

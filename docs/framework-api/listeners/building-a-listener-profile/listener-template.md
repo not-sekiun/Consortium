@@ -1,8 +1,8 @@
 # ListenerTemplate
 
 `ListenerTemplate` is the configuration schema and factory for `Listener` instances. It
-declares what parameters an operator must supply when creating a listener, validates
-them, and derives the listener's network endpoint.
+names the transport the listener speaks, declares what parameters an operator must supply
+when creating a listener, validates them, and derives the listener's network endpoint.
 
 ## Required class attributes
 
@@ -10,7 +10,6 @@ them, and derives the listener's network endpoint.
 from consortium.framework.listeners import BaseListenerTemplate
 
 from .listener import Listener
-from .listener_type import ListenerType
 
 
 class ListenerTemplate(BaseListenerTemplate):
@@ -22,11 +21,11 @@ class ListenerTemplate(BaseListenerTemplate):
     authors = {"Your Name"}
 
     listener = Listener  # class to instantiate -- not an instance
-    listener_type = ListenerType  # transport family tag -- not an instance
+    listener_type = "tcp_json"  # name of the transport
 ```
 
-`listener` and `listener_type` are the two framework-required class attributes. Both
-must be the classes themselves, not instances. `create_listener()` binds
+`listener` and `listener_type` are the two framework-required class attributes.
+`listener` must be the class itself, not an instance. `create_listener()` binds
 `creating_listener_template` and `services` on each new listener before its
 constructor runs, so a constructor override can already use them. Calls that need the
 listener's identity, such as `self.services.connected_agents_service` and
@@ -34,6 +33,23 @@ listener's identity, such as `self.services.connected_agents_service` and
 The listener's
 `listener_type` property reads the type from that creating template, so templates can
 share a listener class while each instance retains its own binding.
+
+## The listener type
+
+`listener_type` names the transport protocol, so the framework can match this listener
+with the agents that can connect through it. It must be a non-empty string. Listener
+templates that speak the same protocol should use the same name.
+
+Agent templates list the names they support in `compatible_listener_types`:
+
+```python
+# In an agent template -- links back to the listener type by name
+class AgentTemplate(BaseAgentTemplate):
+    compatible_listener_types = {"tcp_json"}
+```
+
+Each listener and listener template the server sends to clients lists, under
+`compatible_agent_templates`, the loaded agent templates that name its listener type.
 
 ## Options
 

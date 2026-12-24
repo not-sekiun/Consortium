@@ -25,7 +25,7 @@ initialising.
 | `self.name`                       | `str`                    | Display name set at creation time                              |
 | `self.description`                | `str`                    | Description set at creation time                               |
 | `self.endpoint`                   | `str`                    | Network endpoint derived by `resolve_listener_endpoint`        |
-| `self.listener_type`              | `BaseListenerType`       | Property derived from this instance's creating template        |
+| `self.listener_type`              | `str`                    | Property derived from this instance's creating template        |
 | `self.parameters`                 | `dict`                   | Resolved option values from the template                       |
 | `self.datetime_created`           | `datetime`               | Creation timestamp                                             |
 | `self.environment`                | `SimpleNamespace`        | Mutable runtime state; use this instead of instance attributes |

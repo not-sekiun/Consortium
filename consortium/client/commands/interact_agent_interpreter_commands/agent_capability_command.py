@@ -12,7 +12,7 @@ from prompt_toolkit.completion import (
 )
 from prompt_toolkit.document import Document
 
-from consortium.api.models.c2_type_models import AgentCapabilityModel
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.api.models.enums import OptionType
 from consortium.api.models.option_models import OptionModel
 from consortium.client.models.context_models import InteractAgentContext

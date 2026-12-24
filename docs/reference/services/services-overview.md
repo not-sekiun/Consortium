@@ -15,8 +15,8 @@ objects receive one additional service scoped to their work.
 | Agent generator and its build steps | `AgentGeneratorServices` | [`agent_templates_payloads_service`](agent-templates-payloads-service-reference.md) |
 | Agent capability | `AgentCapabilityServices` | [`agent_file_manager_service`](agent-file-manager-service-reference.md) |
 
-Plugins, event hooks, templates and types receive the shared services only. The server
-keeps extension loading and unloading internal.
+Plugins, event hooks, templates and agent handlers receive the shared services only.
+The server keeps extension loading and unloading internal.
 
 ## Exceptions
 

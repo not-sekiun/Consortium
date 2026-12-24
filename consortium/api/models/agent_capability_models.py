@@ -23,13 +23,6 @@ class OpSecLevelModel(BaseModel):
     reason: str | None
 
 
-class ListenerTypeModel(BaseModel):
-    """Listener type and names of compatible agent types registered on the server."""
-
-    name: str
-    registered_compatible_agent_types: list[str]
-
-
 class AgentCapabilityModel(BaseModel):
     """Capability metadata and option definitions keyed by option name."""
 
@@ -42,10 +35,3 @@ class AgentCapabilityModel(BaseModel):
     opsec_level: OpSecLevelModel | None
     options: dict[str, OptionModel]
     validating_function: str | None
-
-
-class AgentTypeModel(BaseModel):
-    """Agent type and its capabilities keyed by name."""
-
-    name: str
-    agent_capabilities: dict[str, AgentCapabilityModel]

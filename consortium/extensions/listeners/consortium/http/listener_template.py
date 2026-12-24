@@ -11,7 +11,6 @@ from consortium.framework.signal_exceptions import (
 )
 
 from .listener import Listener
-from .listener_type import ListenerType
 
 
 def _validate_all_url_endpoints_unique(
@@ -47,7 +46,7 @@ class ListenerTemplate(BaseListenerTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"Sekiun (github.com/not-sekiun)"}
     listener = Listener
-    listener_type = ListenerType
+    listener_type = "http_consortium"
     options = {
         SingleValueOption(
             name="local_host",

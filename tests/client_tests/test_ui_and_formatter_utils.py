@@ -14,12 +14,12 @@ import consortium.client.utils.banner_command_utils as banner_command_utils
 import consortium.client.utils.formatter_utils as formatter_utils
 import consortium.client.utils.listener_command_utils as listener_command_utils
 import consortium.client.utils.printer_utils as printer_utils
-from consortium.api.models.agent_generator_models import AgentGeneratorModel
-from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.c2_type_models import (
+from consortium.api.models.agent_capability_models import (
     MitreAttackTechniqueModel,
     OpSecLevelModel,
 )
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.interpreters.interact_agent_interpreter import (
@@ -253,33 +253,31 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             "name": f"agent {adversarial}",
             "description": adversarial,
             "endpoint": f"http://example.com/{adversarial}",
-            "agent_type": {
-                "name": "TestAgent",
-                "agent_capabilities": {
-                    "exec": {
-                        "description": f"Run {adversarial}",
-                        "requires_admin": False,
-                        "supported_oses": ["linux"],
-                        "opsec_level": {
-                            "level": "HIGH",
-                            "description": "Most EDRs log or flag this.",
-                            "reason": f"Spawns shell :smile: {adversarial}",
-                        },
-                        "mitre_attack_techniques": [
-                            {
-                                "tactics": ["execution"],
-                                "mitre_attack_technique_id": "T1059",
-                                "name": f"Cmd :smile: {adversarial}",
-                            }
-                        ],
+            "agent_type": "TestAgent",
+            "capabilities": {
+                "exec": {
+                    "description": f"Run {adversarial}",
+                    "requires_admin": False,
+                    "supported_oses": ["linux"],
+                    "opsec_level": {
+                        "level": "HIGH",
+                        "description": "Most EDRs log or flag this.",
+                        "reason": f"Spawns shell :smile: {adversarial}",
                     },
-                    "noop": {
-                        "description": "No techniques",
-                        "requires_admin": False,
-                        "supported_oses": ["linux"],
-                        "opsec_level": None,
-                        "mitre_attack_techniques": [],
-                    },
+                    "mitre_attack_techniques": [
+                        {
+                            "tactics": ["execution"],
+                            "mitre_attack_technique_id": "T1059",
+                            "name": f"Cmd :smile: {adversarial}",
+                        }
+                    ],
+                },
+                "noop": {
+                    "description": "No techniques",
+                    "requires_admin": False,
+                    "supported_oses": ["linux"],
+                    "opsec_level": None,
+                    "mitre_attack_techniques": [],
                 },
             },
             "user": "root",
@@ -313,7 +311,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             _model(
                 AgentGeneratorModel,
                 agent_generator_id="22222222-2222-4222-8222-222222222222",
-                agent_type={"name": "TestAgent"},
+                agent_type="TestAgent",
                 name=adversarial,
                 status={"state": "RUNNING", "error": None},
                 agent_generator_build_steps=[
@@ -331,7 +329,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             _model(
                 ListenerModel,
                 listener_id="33333333-3333-4333-8333-333333333333",
-                listener_type={"name": "HTTP"},
+                listener_type="HTTP",
                 name=adversarial,
                 endpoint="http://127.0.0.1:8080",
                 status={"state": "RUNNING", "error": None},
@@ -439,7 +437,7 @@ async def test_task_completed_events_render_task_output_literally(
             AgentModel,
             name="agent",
             agent_id="agent-1",
-            agent_type={"agent_capabilities": {}},
+            capabilities={},
         ),
     )
 

@@ -27,7 +27,7 @@ def agent():
     return SimpleNamespace(
         agent_id=uuid.uuid4(),
         name="agent-name",
-        agent_type=SimpleNamespace(name="test_agent_type"),
+        agent_type="test_agent_type",
     )
 
 
