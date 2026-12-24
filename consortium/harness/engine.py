@@ -67,11 +67,12 @@ class Engine:
         permissions: Permissions | None = None,
         servers: Servers | None = None,
         tools: Sequence[BaseTool] | None = None,
+        overrides: dict[str, Any] | None = None,
         *,
         capability_resolver: CapabilityResolver | None = None,
     ) -> None:
-        config = load_config(config_path)
-        self.model = load_model(config_path=config_path)
+        config = load_config(config_path=config_path, overrides=overrides)
+        self.model = load_model(config_path=config_path, overrides=overrides)
         self._shell_jobs: ShellJobManager | None = None
         self._capability_resolver: CapabilityResolver | None = (
             capability_resolver
@@ -106,7 +107,7 @@ class Engine:
             self.permissions,
             capability_resolver=self._capability_resolver,
         )
-        self.audit = AuditLog(_audit_directory(config, Path(config_path)))
+        self.audit = AuditLog(_audit_directory(config))
         # Pausing for a review needs a checkpointer; each turn has its own thread in
         # it, deleted when the turn ends. The conversation is kept in `_history`.
         self._checkpointer = InMemorySaver()
@@ -340,7 +341,7 @@ def _history_middleware(
 def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
     if config.workspace is None:
         return None
-    root = config_path.parent / config.workspace.root
+    root = Path(config.workspace.root)
     try:
         root.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -348,7 +349,7 @@ def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
     # The agent must not loosen its own permissions, read the server password in the
     # config, or rewrite the record of what it did.
     protected = [config_path]
-    audit_directory = _audit_directory(config, config_path)
+    audit_directory = _audit_directory(config)
     if audit_directory is not None:
         protected.append(audit_directory)
     return Workspace(root=root, protected=protected)
@@ -385,7 +386,7 @@ def _is_summary(message: BaseMessage) -> bool:
     )
 
 
-def _audit_directory(config: HarnessConfig, config_path: Path) -> Path | None:
+def _audit_directory(config: HarnessConfig) -> Path | None:
     if config.permissions.audit_log is None:
         return None
-    return config_path.parent / config.permissions.audit_log
+    return Path(config.permissions.audit_log)

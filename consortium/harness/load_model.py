@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from langchain.chat_models import init_chat_model
 
@@ -12,13 +12,15 @@ if TYPE_CHECKING:
     from langchain_core.language_models import BaseChatModel
 
 
-def load_model(config_path: str | Path) -> BaseChatModel:
+def load_model(
+    config_path: str | Path, overrides: dict[str, Any] | None = None
+) -> BaseChatModel:
     """Read ``llm.provider``, ``llm.model``, and optional ``llm.options`` from YAML.
 
     LangChain selects the integration and initializes the client without sending
     a prompt; API keys are read by the integration from the environment.
     """
-    llm = load_config(config_path=config_path).llm
+    llm = load_config(config_path=config_path, overrides=overrides).llm
 
     provider = llm.provider
     try:

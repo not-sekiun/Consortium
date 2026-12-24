@@ -446,7 +446,6 @@ def test_the_interactive_harness_needs_a_terminal(tmp_path, monkeypatch, capsys)
     arguments = argparse.Namespace(
         harness_config=str(tmp_path / "x.yaml"),
         prompt=None,
-        permission_mode="ask_risky",
         dangerously_skip_permissions=False,
     )
 

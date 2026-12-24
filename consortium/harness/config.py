@@ -17,6 +17,8 @@ from consortium.api.models.enums import OpSecLevel
 from consortium.harness.exceptions import ModelConfigError
 from consortium.harness.permissions.policy import Mode, Risk, opsec_rank
 
+CONSORTIUM_ROOT = Path(__file__).resolve().parents[2]
+
 
 class LLMConfig(BaseModel):
     model_config = ConfigDict(
@@ -68,8 +70,7 @@ class ServerConfig(BaseModel):
     username: str = Field(min_length=1)
     password: SecretStr
     use_tls: bool = False
-    # The certificates to trust in place of the system's. Relative to the config file's
-    # folder unless absolute.
+    # The certificates to trust in place of the system's.
     tls_ca_file: str | None = Field(default=None, min_length=1)
 
     @field_validator("remote_host", "username", mode="before")
@@ -286,13 +287,11 @@ class PermissionRule(BaseModel):
 class PermissionsConfig(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
-    # `--permission-mode` overrides it.
     mode: Mode = Field(default=Mode.ASK_RISKY, strict=False)
     # Checked in order, before the tools' own rules: the first that matches wins.
     rules: list[PermissionRule] = Field(default_factory=list)
-    # The folder the permission audit log is written to, relative to the config file's
-    # folder unless absolute; `null` turns the log off.
-    audit_log: str | None = Field(default="logs", min_length=1)
+    # The folder the permission audit log is written to; `null` turns the log off.
+    audit_log: str | None = Field(default="data/harness/logs", min_length=1)
     # A turn that asks for more is ended, so a model stuck in a loop stops.
     max_tool_calls_per_turn: int = Field(default=50, ge=1)
 
@@ -305,7 +304,7 @@ class WorkspaceConfig(BaseModel):
 
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
-    # Relative to the config file's folder unless absolute; created if missing.
+    # Created if missing.
     root: str = Field(min_length=1)
     # A shell command that runs for longer is stopped.
     command_timeout_seconds: int = Field(default=120, ge=1)
@@ -332,6 +331,20 @@ class HistoryConfig(BaseModel):
         return self
 
 
+class LoggingConfig(BaseModel):
+    """The harness's own log, apart from the permission audit log."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    level: Literal[
+        "TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"
+    ] = "INFO"
+    # `null` turns the log off: it is never written to the terminal.
+    log_file: str | None = Field(default=None, min_length=1)
+    rotation: str | int | None = None
+    retention: str | int | None = 1
+
+
 class HarnessConfig(BaseModel):
     # Unknown keys are refused, so a misspelt `permissions:` is not silently dropped.
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
@@ -342,23 +355,54 @@ class HarnessConfig(BaseModel):
     workspace: WorkspaceConfig | None = None
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 
-def load_config(config_path: str | Path) -> HarnessConfig:
-    """Read and validate the harness YAML configuration file."""
+def load_config(
+    config_path: str | Path, overrides: dict[str, Any] | None = None
+) -> HarnessConfig:
+    """Read and validate the harness YAML configuration file.
+
+    `overrides` maps the path of a setting, such as `llm.model`, to the value that
+    replaces the one in the file. Relative paths in the result are resolved from the
+    Consortium project root.
+    """
     path = Path(config_path)
     try:
-        config = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError) as exc:
         raise ModelConfigError(f"Cannot read config file '{path}': {exc}") from exc
-    except yaml.YAMLError as exc:
+    # PyYAML raises a plain ValueError for an impossible date, such as 2026-13-01.
+    except (yaml.YAMLError, ValueError) as exc:
         raise ModelConfigError(f"Invalid YAML in config file '{path}'.") from exc
 
     try:
-        harness_config = HarnessConfig.model_validate(config)
+        config = HarnessConfig.model_validate(data)
     except ValidationError as exc:
         raise ModelConfigError(f"Invalid model config '{path}': {exc}") from exc
-    for server in harness_config.servers.values():
+    if overrides:
+        # Applied after the file is validated, so an error here is about an override.
+        for setting, value in overrides.items():
+            *sections, field = setting.split(".")
+            section = data
+            for name in sections:
+                section[name] = section.get(name) or {}
+                section = section[name]
+            section[field] = value
+        try:
+            config = HarnessConfig.model_validate(data)
+        except ValidationError as exc:
+            raise ModelConfigError(f"Invalid harness option: {exc}") from exc
+
+    for server in config.servers.values():
         if server.tls_ca_file is not None:
-            server.tls_ca_file = str(path.parent / server.tls_ca_file)
-    return harness_config
+            server.tls_ca_file = str(CONSORTIUM_ROOT / server.tls_ca_file)
+    if config.workspace is not None:
+        config.workspace.root = str(CONSORTIUM_ROOT / config.workspace.root)
+    if config.permissions.audit_log is not None:
+        config.permissions.audit_log = str(
+            CONSORTIUM_ROOT / config.permissions.audit_log
+        )
+    if config.logging.log_file is not None:
+        config.logging.log_file = str(CONSORTIUM_ROOT / config.logging.log_file)
+    return config

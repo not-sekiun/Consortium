@@ -3,7 +3,7 @@ options are kept in step: a setting added to one has to be added to the others."
 
 import argparse
 import pathlib
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 import yaml
@@ -11,30 +11,41 @@ from pydantic import BaseModel
 
 from consortium.cli.commands import (
     client as client_command,
+    harness as harness_command,
     server as server_command,
 )
 from consortium.client.models.client_models import ClientConfig
+from consortium.harness.config import HarnessConfig
 from consortium.server.models.server_models import ServerConfigFileModel
 
 DATA_DIRECTORY = pathlib.Path(__file__).parents[2] / "data"
 
 
 # Settings that hold a collection of named entries, which can only be set in the file.
-FILE_ONLY = {"aliases.local", "aliases.global"}
+FILE_ONLY = {
+    "aliases.local",
+    "aliases.global",
+    "llm.options",
+    "servers",
+    "permissions.rules",
+}
 
 
 # The path of every setting in a config model, such as `server.ssl.keyfile`.
 def _model_settings(model: type[BaseModel], prefix: str = "") -> set[str]:
     settings = set()
     for name, field in model.model_fields.items():
-        if isinstance(field.annotation, type) and issubclass(
-            field.annotation, BaseModel
+        setting = prefix + (field.alias or name)
+        # An optional section, such as the harness's workspace, is a union with None.
+        annotation, *_ = get_args(field.annotation) or [field.annotation]
+        if (
+            setting not in FILE_ONLY
+            and isinstance(annotation, type)
+            and issubclass(annotation, BaseModel)
         ):
-            settings |= _model_settings(
-                model=field.annotation, prefix=f"{prefix}{name}."
-            )
+            settings |= _model_settings(model=annotation, prefix=f"{setting}.")
         else:
-            settings.add(prefix + (field.alias or name))
+            settings.add(setting)
     return settings
 
 
@@ -60,8 +71,9 @@ def _option_settings(command: Any) -> set[str]:
     [
         (ServerConfigFileModel, server_command, "server/server_config.yaml"),
         (ClientConfig, client_command, "client/client_config.yaml"),
+        (HarnessConfig, harness_command, "harness/harness_config.yaml"),
     ],
-    ids=["server", "client"],
+    ids=["server", "client", "harness"],
 )
 def test_every_setting_is_in_the_shipped_file_and_has_an_option(model, command, file):
     content = yaml.safe_load((DATA_DIRECTORY / file).read_text(encoding="utf-8"))

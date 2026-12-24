@@ -37,10 +37,10 @@ def _engine(
     config.write_text(
         "llm: {provider: ollama, model: fake}\n"
         "permissions:\n"
-        "  audit_log: ws/logs\n"
+        f"  audit_log: '{folder / 'ws' / 'logs'}'\n"
         f"  max_tool_calls_per_turn: {max_tool_calls}\n"
         "workspace:\n"
-        "  root: ws\n"
+        f"  root: '{folder / 'ws'}'\n"
         f"  command_timeout_seconds: {timeout_seconds}\n",
         encoding="utf-8",
     )
