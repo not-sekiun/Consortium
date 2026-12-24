@@ -37,8 +37,8 @@ error; see [Managing Roles](managing-roles.md)):
 - **Interactive browser (`extension`, `repo`, `account`).** Running the command on its own
   (`consortium extension`) or with `browse` (`consortium extension browse`) opens a
   full-screen browser for that domain. `consortium extension browse --type <type>` opens
-  the extension browser filtered to one type (`plugin`, `event-hook`, `listener`, or
-  `agent`), and `consortium repo browse <repository>` opens the repository browser directly
+  the extension browser filtered to one type (`plugin`, `event-hook`, `listener`, `agent`,
+  or `agent-handler`), and `consortium repo browse <repository>` opens the repository browser directly
   on `assets`, `artifacts`, or `payloads`. After an action in the browser succeeds, the
   browser prints the equivalent direct command so you can reuse it in scripts. Passwords
   are never included in it.

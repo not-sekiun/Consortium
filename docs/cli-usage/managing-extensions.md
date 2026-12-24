@@ -1,7 +1,7 @@
 # Managing Extensions
 
 `consortium extension` manages the framework extensions under `consortium/extensions/`:
-plugins, event hooks, listener profiles and agent profiles. It scaffolds new extensions,
+plugins, event hooks, listener profiles, agent profiles and agent handlers. It scaffolds new extensions,
 installs existing ones, enables and disables them, shows their details and uninstalls them.
 
 ```shell
@@ -10,8 +10,8 @@ uv run consortium.py extension browse --type plugin # browser filtered to one ty
 uv run consortium.py extension list --json          # direct command
 ```
 
-Pass `--type <type>` (`plugin`, `event-hook`, `listener` or `agent`) to `extension browse`
-to open the browser pre-filtered to a single extension type.
+Pass `--type <type>` (`plugin`, `event-hook`, `listener`, `agent` or `agent-handler`) to
+`extension browse` to open the browser pre-filtered to a single extension type.
 
 Extension commands work on files only. They never open the database, and apart from
 `show --load` they never import extension code.
@@ -22,7 +22,7 @@ Commands take an extension's path relative to `consortium/extensions/`, such as
 `plugins/example` or `listeners/consortium/http`, or its short name when that is
 unambiguous. An ambiguous short name lists the matches and exits with code `2`.
 
-Types are written `plugin`, `event-hook`, `listener` and `agent`.
+Types are written `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`.
 
 ## How extensions are discovered
 

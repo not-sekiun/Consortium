@@ -71,7 +71,7 @@ type of extension it is:
 - `enabled` controls whether the loader picks the extension up. Set it to `false` to
   leave an extension in place but unloaded. The server configuration can also
   [disable whole types of extension](../server-usage/server-configuration.md#disabling-extensions).
-- `type` is required: `plugin`, `event-hook`, `listener` or `agent`. It, not the folder,
+- `type` is required: `plugin`, `event-hook`, `listener`, `agent` or `agent-handler`. It, not the folder,
   decides what kind of extension the loader treats it as. A manifest without a `type`, or
   with an unknown one, is not loaded.
 
