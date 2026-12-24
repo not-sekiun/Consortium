@@ -487,6 +487,23 @@ def test_create_refuses_an_invalid_label(extension_root, capsys, arguments):
     )
 
 
+def test_an_agent_and_a_handler_created_with_one_name_go_together(
+    extension_root, capsys
+):
+    metadata = {}
+    for kind in ("agent-handler", "agent"):
+        _, created = invoke(capsys=capsys, arguments=["create", kind, "Recon Agent"])
+        _, shown = invoke(
+            capsys=capsys, arguments=["show", created["result"]["identifier"], "--load"]
+        )
+        metadata[kind] = shown["result"]["metadata"]
+
+    # The dependency is what makes the server load the agent once the handler is loaded.
+    assert metadata["agent"]["extension_dependencies"] == [
+        metadata["agent-handler"]["label"]
+    ]
+
+
 def test_create_specific_options(extension_root, capsys):
     from consortium.framework.event_hooks import EventType
 
