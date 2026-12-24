@@ -22,7 +22,7 @@ The server reads its configuration from `data/server/server_config.yaml`:
 
 | Section   | Purpose                                                       | Reference                                                     |
 |-----------|---------------------------------------------------------------|---------------------------------------------------------------|
-| `server`  | Socket address, host allow/deny lists, server header, TLS paths, session lifetime, database and disabled extension types. | [Server Configuration](server-configuration.md) |
+| `server`  | Socket address, host allow/deny lists, server header, TLS paths, session lifetime, remote providers, database and disabled extension types. | [Server Configuration](server-configuration.md) |
 | `logging` | Log level, destination, rotation, and retention.              | [Logging](logging.md)                                         |
 
 See [Configuration precedence](server-configuration.md#configuration-precedence)
@@ -52,6 +52,11 @@ flags that accept it.
 | `--ssl-keyfile <path>`   | `server.ssl.keyfile`           | TLS private key file, or `none`.                                                               |
 | `--ssl-certfile <path>`  | `server.ssl.certfile`          | TLS certificate file, or `none`.                                                               |
 | `--session-lifetime-hours <hours>` | `server.sessions.lifetime_hours` | End a session this many hours after its login.                                     |
+| `--grpc`, `--no-grpc`    | `server.grpc.enabled`          | Let [remote providers](server-configuration.md#remote-providers) connect.                      |
+| `--grpc-host <address>`  | `server.grpc.local_host`       | Loopback address that remote providers connect to.                                             |
+| `--grpc-port <port>`     | `server.grpc.local_port`       | Port that remote providers connect to.                                                         |
+| `--grpc-heartbeat-timeout-seconds <seconds>` | `server.grpc.heartbeat_timeout_seconds` | Disconnect a remote provider that sends nothing for this long. |
+| `--grpc-max-payload-bytes <bytes>` | `server.grpc.max_payload_bytes` | Largest payload that a remote provider can upload.                                  |
 | `-db`, `--database [URL]`| `server.database.url`          | SQLAlchemy async database URL; overrides `CONSORTIUM_DATABASE_URL`. With no URL, uses an in-memory database. |
 | `--admin-username <username>`   | `server.database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.           |
 | `--admin-password [<password>]` | `server.database.in_memory_admin.password` | Password of that account. With no value, reads the first line of standard input, or prompts twice in a terminal. |

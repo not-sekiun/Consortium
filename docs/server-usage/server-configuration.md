@@ -3,7 +3,7 @@
 By default, the server loads its configuration from `data/server/server_config.yaml`. This
 file controls the socket address the server binds to, which remote hosts are allowed or
 denied, the value sent in the `Server` HTTP header, TLS certificate paths, how long
-sessions last, the SQL database connection, which types of extension are loaded, and
+sessions last, whether remote providers can connect, the SQL database connection, which types of extension are loaded, and
 [logging](logging.md). The server never writes to it. Restart the server to apply changes.
 
 The example shows the settings shipped with Consortium. Set `local_host` and `local_port`
@@ -22,6 +22,12 @@ server:
     certfile: null
   sessions:
     lifetime_hours: 24
+  grpc:
+    enabled: false
+    local_host: 127.0.0.1
+    local_port: 50051
+    heartbeat_timeout_seconds: 30
+    max_payload_bytes: 536870912
   database:
     url: sqlite+aiosqlite:///data/server/consortium.db
     in_memory_admin:
@@ -60,6 +66,11 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
 | `ssl.certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `sessions.lifetime_hours` | How many hours after its login a session ends. See [Session lifetime](#session-lifetime). | `24`    |
+| `grpc.enabled`          | Whether [remote providers](#remote-providers) can connect.                            | `false`       |
+| `grpc.local_host`       | The loopback address that remote providers connect to.                                | `127.0.0.1`   |
+| `grpc.local_port`       | The port that remote providers connect to.                                            | `50051`       |
+| `grpc.heartbeat_timeout_seconds` | Disconnects a provider, or ends its upload, after this many seconds without a message. | `30` |
+| `grpc.max_payload_bytes` | The largest payload that a provider can upload, in bytes. An archive counts as it is uploaded, not unpacked. | `536870912` |
 | `database.url`          | SQLAlchemy async database URL. See [Database](#database) for storage and startup behaviour. | `null` |
 | `database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.         | `admin`       |
 | `database.in_memory_admin.password` | Password of that account. Ignored, like the username, on a persistent database. | `admin` |
@@ -165,6 +176,31 @@ A session ends `server.sessions.lifetime_hours` after its login, however active 
 access token and WebSocket connections stop working, and the operator has to log in again. The value can be a fraction, such as `0.5`, and is at most `87600` (ten years). To
 change it for one run, pass `--session-lifetime-hours`. Sessions also end when the server
 stops.
+
+## Remote providers
+
+A remote provider is a program of its own that builds agents for the server, in any language
+that has gRPC. It connects to the server and registers agent templates, which operators then
+use like those of an extension. Their generators only start while the provider is connected.
+
+Install gRPC, which is optional, then enable `server.grpc` in the configuration file or start
+the server with `--grpc`:
+
+```shell
+uv sync --all-packages --extra grpc
+uv run consortium.py server --grpc
+```
+
+The server does not start if gRPC is enabled but not installed, or if its port is taken.
+
+!!! warning
+    Providers are not authenticated and the connection is not encrypted. Any program on the
+    server's machine can register templates and upload payloads, so the server only accepts a
+    loopback address. To connect a provider from another machine, use a tunnel, such as
+    `ssh -L 50051:127.0.0.1:50051 user@server` on the provider's machine.
+
+`proto/consortium/provider/v1/generator_provider.proto` in the repository describes the
+messages, for anyone writing a provider.
 
 ## HTTPS
 

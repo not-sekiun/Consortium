@@ -29,6 +29,19 @@ server:
     # a fraction, such as 0.5.
     lifetime_hours: 24
 
+  # Lets remote providers connect, which build agents outside the server. Needs the "grpc"
+  # extra: uv sync --all-packages --extra grpc
+  grpc:
+    enabled: false
+    # Has to be a loopback address, because providers are not authenticated yet. Use a
+    # tunnel, such as SSH, to connect one from another machine.
+    local_host: 127.0.0.1
+    local_port: 50051
+    # Seconds without a message after which a provider is disconnected.
+    heartbeat_timeout_seconds: 30
+    # Largest payload that a provider can upload. 536870912 is 512 MiB.
+    max_payload_bytes: 536870912
+
   database:
     # SQLAlchemy async URL. null uses an in-memory database, whose data is lost when the
     # server stops. The CONSORTIUM_DATABASE_URL environment variable overrides it.

@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 import io
+import pathlib
 import zipfile
 
 import grpc
@@ -21,9 +22,14 @@ from consortium.server.grpc.generated import (
     generator_provider_pb2 as pb2,
     generator_provider_pb2_grpc as pb2_grpc,
 )
+from consortium.server.models.logging_models import LoggingConfigModel
+from consortium.server.models.server_models import GrpcConfigModel, ServerConfigModel
 from consortium.server.remote import remote_agent_generator
+from consortium.server.server import Server
+from consortium.server.server_services import build_server_services
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
-from tests.server_tests.conftest import AGENT_TYPE, HANDLER_LABEL
+from tests.server_helpers import run_server
+from tests.server_tests.conftest import AGENT_TYPE, HANDLER_LABEL, unused_port
 from tests.services_tests.conftest import (
     RecordingEventsService,
     flush_background_tasks,
@@ -758,3 +764,61 @@ async def test_a_generator_that_does_not_run_cannot_be_stopped(
         await generators.stop_agent_generator_by_agent_generator_id(
             agent_generator_id=generator.agent_generator_id
         )
+
+
+# ---- The whole server ----
+
+
+async def test_shutdown_stops_a_build_while_its_provider_is_still_connected(
+    tmp_path, open_channel
+):
+    port = unused_port()
+    services = build_server_services(
+        server_config=ServerConfigModel(
+            local_host="127.0.0.1",
+            local_port=0,
+            # Keeps the extensions installed in `consortium/extensions` out.
+            disabled_extension_types="all",
+            grpc=GrpcConfigModel(enabled=True, local_port=port),
+        ),
+        logging_config=LoggingConfigModel(),
+        server_data_directory=tmp_path,
+    )
+    generators = services.agent_generators_service
+    accepting = None
+
+    async def accept_stop(provider: _Provider, build_id: str) -> None:
+        assert (await provider.receive("stop_build")).build_id == build_id
+        await provider.send(
+            stop_build_ack=pb2.StopBuildAck(build_id=build_id, accepted=True)
+        )
+
+    async def while_serving() -> None:
+        nonlocal accepting
+        await services.extensions_service.load_extension_from_directory(
+            directory=pathlib.Path(__file__).parents[1]
+            / "api_tests"
+            / "mocks"
+            / "mock_handler_1"
+        )
+        provider = _Provider(channel=await open_channel(port))
+        await provider.send(
+            hello=pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
+        )
+        await provider.receive("welcome")
+        assert (await provider.register(agent_type="mock_alpha")).accepted
+        generator = _create(generators, services.agent_templates_service)
+        build_id = await _start_build(generators, generator, provider)
+        accepting = asyncio.create_task(accept_stop(provider, build_id))
+
+    async with asyncio.timeout(30):
+        await run_server(
+            server=Server(services=services),
+            services=services,
+            while_serving=while_serving,
+        )
+
+    await accepting
+    (generator,) = generators.get_all_agent_generators()
+    assert generator.status.state is State.STOPPED
+    assert services.agent_templates_service.get_all_agent_templates() == []
