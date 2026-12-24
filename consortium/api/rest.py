@@ -556,7 +556,7 @@ class RestAPI:
             RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
                 not exist.
             RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if `parameters`
-                is given while the listener is running.
+                is given while the listener is starting, running or stopping.
             RestAPIOperationError: 422 `INVALID_LISTENER_PARAMETER_NAME_ERROR` if a
                 parameter is not declared by the listener's template.
             RestAPIOperationError: 422 `INVALID_LISTENER_PARAMETER_VALUE_ERROR` if a
@@ -578,7 +578,7 @@ class RestAPI:
             RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
                 not exist.
             RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if the listener
-                is running.
+                is starting, running or stopping.
         """
         await self._delete(f"/listeners/{_path_segment(listener_id, 'listener_id')}")
 
@@ -817,7 +817,8 @@ class RestAPI:
             RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
                 generator does not exist.
             RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if
-                `parameters` is given while the agent generator is running.
+                `parameters` is given while the agent generator is starting, running or
+                stopping.
             RestAPIOperationError: 422 `INVALID_AGENT_GENERATOR_PARAMETER_NAME_ERROR` if
                 a parameter is not declared by the generator's template.
             RestAPIOperationError: 422 `INVALID_AGENT_GENERATOR_PARAMETER_VALUE_ERROR`
@@ -842,7 +843,7 @@ class RestAPI:
             RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
                 generator does not exist.
             RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if the
-                agent generator is running.
+                agent generator is starting, running or stopping.
         """
         await self._delete(
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}"

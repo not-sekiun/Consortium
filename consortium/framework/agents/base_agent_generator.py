@@ -626,6 +626,11 @@ class BaseAgentGenerator(
                 await agent_generator_build_step.wait_until_stopped()
                 raise
 
+            # Before looking at the step: one that fails after the stop is not a failure
+            # of the generator.
+            if self.stop_event.is_set():
+                break
+
             # Since we are in the agent generator's on_running() method to communicate
             # upwards that the agent generator failed we must throw a
             # RunnableRuntimeError signalling error from consortium.framework.exceptions
@@ -644,9 +649,6 @@ class BaseAgentGenerator(
                         ],
                     },
                 )
-
-            if self.stop_event.is_set():
-                break
         else:
             # Every build step ran without the pipeline being stopped early.
             self.event_logger.update_progress(

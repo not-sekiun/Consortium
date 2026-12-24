@@ -8,6 +8,7 @@ from consortium.api.models.enums import EventType, State
 from consortium.api.models.listener_models import ListenerModel
 from consortium.framework._core.runnables import runnable_life_cycle
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
+    ListenerAlreadyRunningError,
     ListenerStopError,
 )
 from consortium.framework.listeners import (
@@ -82,6 +83,30 @@ class _FailingOnErroredTemplate(_ListenerTemplate):
 class _FatalTemplate(_ListenerTemplate):
     label = "consortium.listeners.fatal_test"
     listener = _FatalListener
+
+
+class _CompletingListener(BaseListener):
+    async def on_running(self) -> None:
+        pass
+
+
+class _CompletingTemplate(_ListenerTemplate):
+    listener = _CompletingListener
+
+
+class _SlowHooksListener(BaseListener):
+    async def on_started(self) -> None:
+        await self.environment.go_on.wait()
+
+    async def on_running(self) -> None:
+        await self.stop_event.wait()
+
+    async def on_stopped(self) -> None:
+        await self.environment.go_on.wait()
+
+
+class _SlowHooksTemplate(_ListenerTemplate):
+    listener = _SlowHooksListener
 
 
 class _StuckInHookListener(BaseListener):
@@ -224,9 +249,22 @@ async def test_added_listener_emits_runtime_error_on_repeated_runs_until_removed
     assert len(events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED)) == 2
 
 
-async def test_unhandled_listener_exception_does_not_emit_runtime_errored_event():
-    template = _make_template(_FatalTemplate)
-    service, events_service = _make_service(template)
+@pytest.mark.parametrize(
+    ("template_cls", "event_type", "state", "message"),
+    [
+        (_FatalTemplate, EventType.LISTENER_FATAL, State.FATAL, "unhandled crash"),
+        (
+            _CompletingTemplate,
+            EventType.LISTENER_COMPLETED,
+            State.COMPLETED,
+            "Completed listener",
+        ),
+    ],
+)
+async def test_a_listener_that_crashes_or_completes_emits_its_event(
+    template_cls, event_type, state, message
+):
+    service, events_service = _make_service(_make_template(template_cls))
 
     listener = service.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=uuid.uuid4(),
@@ -236,8 +274,45 @@ async def test_unhandled_listener_exception_does_not_emit_runtime_errored_event(
     await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
     await flush_background_tasks()
 
-    assert listener.status.state is State.FATAL
     assert events_service.events_of_type(EventType.LISTENER_RUNTIME_ERRORED) == []
+    [event] = events_service.events_of_type(event_type)
+    assert message in event.message
+    assert ListenerModel.model_validate(event.data).status.state is state
+
+
+# Changed or removed while on_started() or on_stopped() works, it would go on with its old
+# parameters, or run without being registered.
+@pytest.mark.parametrize("state", [State.STARTED, State.STOPPING])
+async def test_a_listener_that_is_starting_or_stopping_is_not_changed_or_removed(state):
+    service, _ = _make_service(_make_template(_SlowHooksTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(), parameters={}
+    )
+    listener_id = listener.listener_id
+    if state is State.STOPPING:
+        listener.environment.go_on = asyncio.Event()
+        listener.environment.go_on.set()
+        await service.start_listener_by_listener_id(listener_id, blocking=True)
+    listener.environment.go_on = asyncio.Event()
+    operation = asyncio.create_task(
+        service.start_listener_by_listener_id(listener_id)
+        if state is State.STARTED
+        else service.stop_listener_by_listener_id(listener_id)
+    )
+    await asyncio.sleep(0)
+    assert listener.status.state is state
+
+    with pytest.raises(ListenerAlreadyRunningError):
+        service.remove_listener_by_listener_id(listener_id)
+    with pytest.raises(ListenerAlreadyRunningError):
+        service.update_listener_by_listener_id(listener_id, parameters={})
+
+    listener.environment.go_on.set()
+    await asyncio.wait_for(operation, timeout=5)
+    if state is State.STARTED:
+        await listener.wait_until_started()
+        await service.stop_listener_by_listener_id(listener_id)
+    service.remove_listener_by_listener_id(listener_id)
 
 
 # `state` is the one it is left in: the stop itself did not happen, or only its run goes on.
