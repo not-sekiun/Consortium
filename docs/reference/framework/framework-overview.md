@@ -26,9 +26,8 @@ The framework has two exception packages, one for each direction an error travel
 | `consortium.framework.signal_exceptions` | [`BaseSignalException`][consortium.framework.signal_exceptions.base_signal_exception.BaseSignalException] | Your extension, from a lifecycle or validation hook, to tell the framework an operation failed |
 | `consortium.framework.framework_exceptions` | [`BaseFrameworkError`][consortium.framework.framework_exceptions.base_framework_exception.BaseFrameworkError] | The framework, when an operation on a framework primitive cannot be performed |
 
-Most exceptions can be imported directly from the package. Import
-`EmptyTemplateAgentTypeNameError` from
-`consortium.framework.framework_exceptions.agent_templates_framework_exceptions`.
+Both packages re-export every class they define, so you can import from the package
+directly:
 
 ```python
 from consortium.framework.signal_exceptions import ListenerStartError
