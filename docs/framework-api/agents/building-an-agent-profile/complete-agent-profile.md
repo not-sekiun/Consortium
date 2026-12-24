@@ -174,11 +174,13 @@ class AgentTemplate(BaseAgentTemplate):
 ## Further examples
 
 The bundled Eula agent profiles under `consortium/extensions/agents/consortium/eula/`
-(`python/` and `golang/`, sharing `eula/agent_type.py` and `eula/agent_capabilities/`)
-are the most complete reference implementations. Beyond the basic pattern above, they
-demonstrate:
+(`python/` and `golang/`) and their shared handler under
+`consortium/extensions/handlers/consortium/eula/` (`agent_handler.py` and
+`agent_capabilities/`) are the most complete reference implementations. Beyond the basic
+pattern above, they demonstrate:
 
-- A full suite of `BaseAgentCapability` subclasses in `eula/agent_capabilities/`, from
+- A full suite of `BaseAgentCapability` subclasses in
+  `handlers/consortium/eula/agent_capabilities/`, from
   simple request-response capabilities using the default `on_execute()` to capabilities
   with custom `on_launch()` and `on_execute()` hooks
 - `DownloadCapability` and `UploadCapability` streaming compressed binary payloads and
@@ -189,4 +191,4 @@ demonstrate:
 - `on_started()` in the generator to check for required external tools before the
   pipeline begins
 - `on_launch()` validating assets and stripping server-side arguments before they reach
-  the agent (for example in `eula/agent_capabilities/upload.py`)
+  the agent (for example in `handlers/consortium/eula/agent_capabilities/upload.py`)
