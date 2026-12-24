@@ -17,6 +17,9 @@ from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,
 )
+from consortium.server.services.extensions.kinds.agent_handler_kind import (
+    AgentHandlerKind,
+)
 from consortium.server.services.extensions.kinds.agent_profile_kind import (
     AgentProfileKind,
 )
@@ -64,8 +67,17 @@ _EXTENSION_CASES = [
         ),
         id="agent",
     ),
+    pytest.param(
+        (
+            "handlers",
+            "agent-handler",
+            AgentHandlerKind,
+            InvalidExtensionManifestFileSchemaError,
+        ),
+        id="agent-handler",
+    ),
 ]
-_PUBLIC_TYPES = ["plugin", "event-hook", "listener", "agent"]
+_PUBLIC_TYPES = ["plugin", "event-hook", "listener", "agent", "agent-handler"]
 _INVALID_MANIFEST_FIELDS = [
     pytest.param({"type": "generator"}, id="unknown-type"),
     pytest.param({"type": "invalid"}, id="invalid-type"),
@@ -93,6 +105,10 @@ def _make_loader(kind_class, tmp_path):
         kind = PluginKind()
     elif kind_class is EventHookKind:
         kind = EventHookKind(events_service=MagicMock())
+    elif kind_class is AgentProfileKind:
+        kind = AgentProfileKind(
+            extension_registry=MagicMock(), agent_handler_kind=MagicMock()
+        )
     else:
         kind = kind_class()
     return ExtensionLoaderService(

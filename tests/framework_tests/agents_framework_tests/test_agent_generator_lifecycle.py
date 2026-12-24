@@ -10,7 +10,6 @@ from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
     BaseAgentTemplate,
-    BaseAgentType,
 )
 from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorFatalError,
@@ -44,11 +43,6 @@ class _SlowFatalBuildStep(BaseAgentGeneratorBuildStep):
     async def on_fatal(self, exc, phase) -> None:
         self.environment.in_on_fatal.set()
         await self.environment.release_on_fatal.wait()
-
-
-class _AgentType(BaseAgentType):
-    name = "lifecycle_agent_type"
-    agent_capabilities = set()
 
 
 class _Generator(BaseAgentGenerator):
@@ -87,7 +81,7 @@ class _AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     agent_generator = _Generator
-    agent_type = _AgentType
+    agent_type = "lifecycle_agent_type"
     compatible_listener_types = set()
     options = set()
 

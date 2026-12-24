@@ -55,7 +55,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `remote_host_whitelist` | Remote IP addresses allowed to connect, over HTTP and WebSockets. Empty allows all.   | `[]`          |
 | `remote_host_blacklist` | Remote IP addresses refused a connection, over HTTP and WebSockets.                   | `[]`          |
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
-| `disabled_extension_types` | [Extension types](#disabling-extensions) not to load at startup: a list of `plugin`, `event-hook`, `listener` and `agent`, or `all`. | `[]` |
+| `disabled_extension_types` | [Extension types](#disabling-extensions) not to load at startup: a list of `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`, or `all`. | `[]` |
 | `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
 | `ssl.certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `sessions.lifetime_hours` | How many hours after its login a session ends. See [Session lifetime](#session-lifetime). | `24`    |

@@ -1,16 +1,16 @@
 # Framework Overview
 
 `consortium.framework` holds the base classes and helpers for building extensions:
-listeners, agents, plugins and event hooks. For guides, see the [Framework
-API](../../framework-api/framework-api-overview.md) section.
+listeners, agents, agent handlers, plugins and event hooks. For guides, see the
+[Framework API](../../framework-api/framework-api-overview.md) section.
 
 | Page | Contents |
 |---|---|
-| [Agents](agents-reference.md) | Agent templates, types, generators and capabilities, and the messages agents exchange with listeners |
+| [Agents](agents-reference.md) | Agent templates, handlers, generators, capabilities, capability references and the messages agents exchange with listeners |
 | [Event Hooks](event-hooks-reference.md) | Event hooks, which react to server events |
 | [Event Logger](event-logger-reference.md) | `EventLogger`, the structured event log every runnable writes to |
 | [Framework Types](framework-types-reference.md) | Shared type aliases such as `JSON` and `Primitive` |
-| [Listeners](listeners-reference.md) | Listener templates and types |
+| [Listeners](listeners-reference.md) | Listener templates and listeners |
 | [Options](options-reference.md) | The option classes templates and capabilities declare their inputs with |
 | [Plugins](plugins-reference.md) | Plugins, long-running server extensions |
 | [Utilities](utilities-reference.md) | Helpers for paths, shells, containers, networking and strings |

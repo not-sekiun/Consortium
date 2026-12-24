@@ -61,7 +61,7 @@ def display_all_agents(all_agents: list[AgentModel]) -> None:
         add_table_row(
             table,
             str(agent.agent_id),
-            str(agent.agent_type.name),
+            agent.agent_type,
             str(agent.name),
             str(agent.endpoint),
             format_datetime_as_human_readable_str(
@@ -96,12 +96,12 @@ def display_agent_info(
     add_table_row(agent_info_table, "Name", str(agent.name))
     add_table_row(agent_info_table, "Description", str(agent.description))
     add_table_row(agent_info_table, "Endpoint", str(agent.endpoint))
-    add_table_row(agent_info_table, "Agent Type", str(agent.agent_type.name))
+    add_table_row(agent_info_table, "Agent Type", agent.agent_type)
     add_table_row(
         agent_info_table,
         "Agent Capabilities",
         format_list_as_single_line_comma_separated_string(
-            sorted(agent.agent_type.agent_capabilities.keys())
+            sorted(agent.capabilities.keys())
         ),
     )
     add_table_row(agent_info_table, "User", str(agent.user))
@@ -184,9 +184,7 @@ def display_agent_info(
         agent_capabilities_description_table.add_column("Name")
         agent_capabilities_description_table.add_column("Description")
 
-        sorted_agent_capabilities = dict(
-            sorted(agent.agent_type.agent_capabilities.items())
-        )
+        sorted_agent_capabilities = dict(sorted(agent.capabilities.items()))
         for capability_name, capability in sorted_agent_capabilities.items():
             opsec_level_cell = (
                 Text.from_markup(

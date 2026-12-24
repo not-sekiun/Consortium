@@ -151,7 +151,7 @@ def summarize_agent(agent: AgentModel) -> dict[str, Any]:
         "agent_id": agent.agent_id,
         "name": agent.name,
         "description": agent.description,
-        "agent_type": agent.agent_type.name,
+        "agent_type": agent.agent_type,
         "status": agent.status.value,
         "user": agent.user,
         "is_admin": agent.is_admin,
@@ -196,7 +196,7 @@ def summarize_listener(listener: ListenerModel) -> dict[str, Any]:
         "name": listener.name,
         "description": listener.description,
         "endpoint": listener.endpoint,
-        "listener_type": listener.listener_type.name,
+        "listener_type": listener.listener_type,
         "status": listener.status.model_dump(mode="json"),
         "connected_agents_count": len(listener.connected_agents),
         "datetime_created": listener.datetime_created,
@@ -210,7 +210,7 @@ def summarize_listener_template(template: ListenerTemplateModel) -> dict[str, An
         "name": template.name,
         "description": template.description,
         "version": template.version,
-        "listener_type": template.listener_type.name,
+        "listener_type": template.listener_type,
     }
 
 
@@ -221,7 +221,7 @@ def summarize_agent_template(template: AgentTemplateModel) -> dict[str, Any]:
         "name": template.name,
         "description": template.description,
         "version": template.version,
-        "agent_type": template.agent_type.name,
+        "agent_type": template.agent_type,
         "compatible_listener_types": sorted(template.compatible_listener_types),
     }
 
@@ -231,7 +231,7 @@ def summarize_generator(generator: AgentGeneratorModel) -> dict[str, Any]:
         "agent_generator_id": generator.agent_generator_id,
         "name": generator.name,
         "description": generator.description,
-        "agent_type": generator.agent_type.name,
+        "agent_type": generator.agent_type,
         "compatible_listener_types": sorted(generator.compatible_listener_types),
         "status": generator.status.model_dump(mode="json"),
         "datetime_created": generator.datetime_created,

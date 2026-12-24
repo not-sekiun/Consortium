@@ -87,7 +87,7 @@ class _RecordContext(BaseCommand[AnyContext]):
                 AgentModel,
                 name="original",
                 agent_id="agent-1",
-                agent_type={"agent_capabilities": {}},
+                capabilities={},
             ),
         ),
     ],

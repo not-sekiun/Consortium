@@ -13,6 +13,12 @@ import zipfile
 from collections.abc import Callable, Generator
 from dataclasses import dataclass, field
 
+from consortium.cli.operations.bundles import (
+    BUNDLE_FILE_NAME,
+    BUNDLES_DIRECTORY,
+    find_bundle_directory,
+    read_bundle,
+)
 from consortium.cli.operations.extensions import (
     BatchResult,
     ItemFailure,
@@ -42,14 +48,31 @@ INSTALL_IGNORE = (
 
 
 @dataclass
+class SourceProject:
+    """An extension or a bundle found in an installation source."""
+
+    # `None` for a bundle, whose extensions each have their own.
+    extension_type: ExtensionType | None
+    # The category folder it is installed in, and its folder in there, by default.
+    category: str
+    folder: str
+    error: str | None
+    # The paths of a bundle's extensions inside it. Empty for an extension.
+    bundle_extensions: list[str]
+
+
+@dataclass
 class InstallationPlan:
     source: str
     identifier: str
     destination: pathlib.Path
-    extension_type: ExtensionType
+    # `None` for a bundle.
+    extension_type: ExtensionType | None
     valid: bool
     error: str | None
-    # The destination is not in `extension_type`'s category folder.
+    # The identifiers of a bundle's extensions. Empty for an extension.
+    bundle_extensions: list[str]
+    # The destination is not in the default category folder.
     outside_category: bool = False
 
 
@@ -77,37 +100,41 @@ def validate_destination_name(name: str) -> str:
     return name
 
 
-def outside_category_note(identifier: str, extension_type: ExtensionType) -> str:
+def outside_category_note(identifier: str, extension_type: ExtensionType | None) -> str:
+    if extension_type is None:
+        category, contents = BUNDLES_DIRECTORY, "bundles"
+    else:
+        category = EXTENSION_DIRECTORIES[extension_type]
+        contents = f"{extension_type} extensions"
     return (
-        f"Note: {identifier} is outside the {EXTENSION_DIRECTORIES[extension_type]}/ "
-        f"folder, where {extension_type} extensions go by default. The server still "
-        "loads it: folders are a convention, not a rule."
+        f"Note: {identifier} is outside the {category}/ folder, where {contents} go by "
+        "default. The server still loads it: folders are a convention, not a rule."
     )
 
 
 def resolve_destination(
     extensions_directory: pathlib.Path,
-    extension_type: ExtensionType,
+    category: str,
     folder: str,
     destination: str | None,
 ) -> tuple[pathlib.Path, bool]:
-    """Decides where a new extension goes.
+    """Decides where a new extension or bundle goes.
 
     Args:
         extensions_directory: The extensions directory.
-        extension_type: The kind of the extension, which picks its default category folder.
+        category: The category folder it goes in by default.
         folder: The folder name inside the category folder, used when there is no override.
         destination: The override: a path relative to the extensions directory, or an
             absolute one inside it.
 
     Returns:
-        The destination, and whether it is outside the kind's category folder.
+        The destination, and whether it is outside the category folder.
 
     Raises:
         CLIUsageError: If the override is outside the extensions directory, is not a
             chain of plain package names, or is inside another extension.
     """
-    category_path = extensions_directory / EXTENSION_DIRECTORIES[extension_type]
+    category_path = extensions_directory / category
     if destination is None:
         result = category_path / folder
         outside_category = False
@@ -323,10 +350,101 @@ def acquire_source(
 
 
 def discover_projects(source_directory: pathlib.Path) -> dict[str, pathlib.Path]:
-    return {
-        manifest.parent.relative_to(source_directory).as_posix(): manifest.parent
-        for manifest in find_manifests(directory=source_directory)
-    }
+    """Finds what can be installed from a source: its bundles, and the extensions that
+    are not in one.
+
+    A bundle inside another bundle is not listed. `read_source_project` refuses the
+    outer one.
+    """
+    projects = {}
+    for manifest in find_manifests(directory=source_directory):
+        project = manifest.parent
+        while bundle_directory := find_bundle_directory(
+            directory=project, root=source_directory
+        ):
+            project = bundle_directory
+        projects[project.relative_to(source_directory).as_posix()] = project
+    return projects
+
+
+def read_source_project(
+    relative: str, project: pathlib.Path, allow_invalid: bool
+) -> SourceProject:
+    """Reads and checks an extension or a bundle of an installation source.
+
+    Args:
+        relative: The project's path in the source, for error messages.
+        project: The project's directory.
+        allow_invalid: Whether to accept an extension with an invalid manifest.
+
+    Raises:
+        CLIOperationError: If a manifest or the bundle file is invalid, or the bundle's
+            layout is not one that can be installed.
+        CLIUsageError: If the name of the bundle, or of a folder in it, is not a plain
+            package name.
+    """
+    manifest_path = project / MANIFEST_FILE_NAME
+    is_bundle = (project / BUNDLE_FILE_NAME).is_file()
+    if is_bundle and manifest_path.is_file():
+        raise CLIOperationError(
+            f"{relative}: a folder cannot hold both {BUNDLE_FILE_NAME} and "
+            f"{MANIFEST_FILE_NAME}; put the extension in a folder of its own inside "
+            "the bundle."
+        )
+    if not is_bundle:
+        manifest, error = read_manifest(manifest_path=manifest_path)
+        if manifest is None and not allow_invalid:
+            raise CLIOperationError(f"{relative}: invalid manifest: {error}")
+        extension_type = (
+            manifest.type
+            if manifest is not None
+            else read_declared_type(manifest_path=manifest_path)
+        )
+        if extension_type is None:
+            raise CLIOperationError(
+                f"{relative}: manifest must declare a valid 'type' even with "
+                f"--allow-invalid: {error}"
+            )
+        return SourceProject(
+            extension_type=extension_type,
+            category=EXTENSION_DIRECTORIES[extension_type],
+            folder=project.name,
+            error=error,
+            bundle_extensions=[],
+        )
+    try:
+        bundle = read_bundle(bundle_directory=project)
+    except CLIOperationError as error:
+        raise CLIOperationError(f"{relative}: {error}") from error
+    bundle_extensions = []
+    errors = []
+    for member_manifest_path in find_manifests(directory=project):
+        directory = member_manifest_path.parent
+        member = directory.relative_to(project)
+        closest_bundle = find_bundle_directory(directory=directory, root=project)
+        if closest_bundle not in (None, project):
+            raise CLIOperationError(
+                f"{relative}: a bundle cannot contain another bundle: "
+                + closest_bundle.relative_to(project).as_posix()
+            )
+        # An extension is imported by its path, so every part must be a package name.
+        for part in member.parts:
+            validate_destination_name(name=part)
+        member_project = read_source_project(
+            relative=directory.relative_to(project.parent).as_posix(),
+            project=directory,
+            allow_invalid=allow_invalid,
+        )
+        bundle_extensions.append(member.as_posix())
+        if member_project.error is not None:
+            errors.append(f"{member.as_posix()}: {member_project.error}")
+    return SourceProject(
+        extension_type=None,
+        category=BUNDLES_DIRECTORY,
+        folder=validate_destination_name(name=bundle.name),
+        error="; ".join(errors) or None,
+        bundle_extensions=bundle_extensions,
+    )
 
 
 def plan_installations(
@@ -371,33 +489,29 @@ def plan_installations(
     destinations = set()
     for relative in selected:
         project = projects[relative]
-        manifest_path = project / "manifest.json"
-        manifest, error = read_manifest(manifest_path=manifest_path)
-        if manifest is None and not allow_invalid:
-            raise CLIOperationError(f"{relative}: invalid manifest: {error}")
-        kind = (
-            manifest.type
-            if manifest is not None
-            else read_declared_type(manifest_path=manifest_path)
+        source_project = read_source_project(
+            relative=relative, project=project, allow_invalid=allow_invalid
         )
-        if kind is None:
-            raise CLIOperationError(
-                f"{relative}: manifest must declare a valid 'type' even with "
-                f"--allow-invalid: {error}"
-            )
         # The folder name is used only for the default destination; an override names
         # its own (and is refused with --name).
         folder = (
-            validate_destination_name(name=name if name is not None else project.name)
+            validate_destination_name(
+                name=name if name is not None else source_project.folder
+            )
             if destination_override is None
             else ""
         )
         destination, outside_category = resolve_destination(
             extensions_directory=extensions_directory,
-            extension_type=kind,
+            category=source_project.category,
             folder=folder,
             destination=destination_override,
         )
+        # As in `discover_extensions`, the extensions directory itself is not a bundle.
+        if source_project.bundle_extensions and find_bundle_directory(
+            directory=destination, root=extensions_directory
+        ) not in (None, extensions_directory):
+            raise CLIUsageError("Cannot install a bundle inside another bundle.")
         if destination.resolve().is_relative_to(project.resolve()):
             raise CLIUsageError(
                 "Cannot install an extension inside its own source directory."
@@ -422,14 +536,19 @@ def plan_installations(
             raise CLIOperationError(
                 f"Source project contains a filesystem link: {relative}"
             )
+        identifier = destination.relative_to(extensions_directory).as_posix()
         plans.append(
             InstallationPlan(
                 source=relative,
-                identifier=destination.relative_to(extensions_directory).as_posix(),
+                identifier=identifier,
                 destination=destination,
-                extension_type=kind,
-                valid=manifest is not None,
-                error=error,
+                extension_type=source_project.extension_type,
+                valid=source_project.error is None,
+                error=source_project.error,
+                bundle_extensions=[
+                    f"{identifier}/{member}"
+                    for member in source_project.bundle_extensions
+                ],
                 outside_category=outside_category,
             )
         )
@@ -460,8 +579,9 @@ def place_installations(
                     populate=populate,
                     destination=plan.destination,
                 )
-            result.successes.append(
-                ItemSuccess(identifier=plan.identifier, changed=True)
+            result.successes.extend(
+                ItemSuccess(identifier=identifier, changed=True)
+                for identifier in (plan.identifier, *plan.bundle_extensions)
             )
         except (OSError, CLIOperationError) as error:
             result.failures.append(

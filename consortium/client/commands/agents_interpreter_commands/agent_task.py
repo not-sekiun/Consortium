@@ -258,7 +258,7 @@ class TaskCommand(BaseConnectedCommand):
                 for option_name, option in agent_capability.options.items()
                 if option.required
             ]
-            for agent_capability in agent.agent_type.agent_capabilities.values()
+            for agent_capability in agent.capabilities.values()
         }
 
     _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED"})

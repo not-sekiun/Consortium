@@ -57,15 +57,9 @@ _PAYLOAD_ID = str(uuid.uuid4())
 _ARTIFACT_ID = str(uuid.uuid4())
 _ASSET_ID = str(uuid.uuid4())
 
-_AGENT_TYPE: dict[str, Any] = {
-    "name": "consortium/eula/python",
-    "agent_capabilities": {},
-}
+_AGENT_TYPE = "consortium/eula/python"
 
-_LISTENER_TYPE: dict[str, Any] = {
-    "name": "consortium/http",
-    "registered_compatible_agent_types": ["consortium/eula/python"],
-}
+_LISTENER_TYPE = "consortium/http"
 
 _EVENT_LOG: dict[str, Any] = {
     "current_progress": None,
@@ -94,6 +88,7 @@ def _sample_agent(**overrides: Any) -> dict[str, Any]:
         "description": "Finance laptop",
         "endpoint": "10.0.0.5:443",
         "agent_type": _AGENT_TYPE,
+        "capabilities": {},
         "user": "alice",
         "is_admin": False,
         "os": "linux",
@@ -121,6 +116,7 @@ def _sample_listener(**overrides: Any) -> dict[str, Any]:
         "description": "Primary HTTP listener",
         "endpoint": "0.0.0.0:8080",
         "listener_type": _LISTENER_TYPE,
+        "compatible_agent_templates": [],
         "parameters": {"local_host": "0.0.0.0", "local_port": 8080},
         "status": {"state": "INITIALIZED", "error": None},
         "event_log": _EVENT_LOG,
@@ -174,6 +170,7 @@ def _sample_payload(**overrides: Any) -> dict[str, Any]:
                 "label": "consortium.agents.eula.python",
                 "name": "EULA Python Agent",
             },
+            "agent_type": "consortium/eula/python",
             "build_parameters": {"callback_host": "10.0.0.1"},
             "payload_data": {},
             "resolved_agent_template": None,

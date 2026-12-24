@@ -169,15 +169,15 @@ async def test_completion_that_lands_before_a_delete_still_announces(harness, ag
     assert harness.completions() == 1
 
 
-async def test_a_capability_runs_with_the_services_of_its_agent_type(harness):
-    agent_type_services = harness.agent_type.services
+async def test_a_capability_runs_with_the_services_of_its_agent_handler(harness):
+    handler_services = harness.agent_handler.services
     for agent in (harness.register_agent(), harness.register_agent()):
         _, capability = await harness.submit(agent)
 
-        assert capability.services.events_service is agent_type_services.events_service
+        assert capability.services.events_service is handler_services.events_service
         # Its file manager attributes what it creates to the capability's own agent.
         await capability.services.agent_file_manager_service.create_artifact_file(
             content=b"artifact"
         )
-        created_for = agent_type_services.artifacts_service.create_artifact_file
+        created_for = handler_services.artifacts_service.create_artifact_file
         assert created_for.await_args.kwargs["agent_id"] == agent.agent_id

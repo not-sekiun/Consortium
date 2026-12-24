@@ -365,8 +365,8 @@ docker compose restart server
     extensions you add later are synced automatically when the server starts.
 
 Consortium ships with a set of default extensions that extend the framework. They live in
-`consortium/extensions` and come in four types: **listeners**, **agents**, **plugins**,
-and **event-hooks**.
+`consortium/extensions` and come in five types: **listeners**, **agents**,
+**agent-handlers**, **plugins** and **event-hooks**.
 
 An extension that needs its own third-party Python packages declares them in a
 `pyproject.toml` of its own and is registered as a `uv` workspace member, so syncing the

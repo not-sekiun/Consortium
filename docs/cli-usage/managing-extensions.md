@@ -1,7 +1,7 @@
 # Managing Extensions
 
 `consortium extension` manages the framework extensions under `consortium/extensions/`:
-plugins, event hooks, listener profiles and agent profiles. It scaffolds new extensions,
+plugins, event hooks, listener profiles, agent profiles and agent handlers. It scaffolds new extensions,
 installs existing ones, enables and disables them, shows their details and uninstalls them.
 
 ```shell
@@ -10,8 +10,8 @@ uv run consortium.py extension browse --type plugin # browser filtered to one ty
 uv run consortium.py extension list --json          # direct command
 ```
 
-Pass `--type <type>` (`plugin`, `event-hook`, `listener` or `agent`) to `extension browse`
-to open the browser pre-filtered to a single extension type.
+Pass `--type <type>` (`plugin`, `event-hook`, `listener`, `agent` or `agent-handler`) to
+`extension browse` to open the browser pre-filtered to a single extension type.
 
 Extension commands work on files only. They never open the database, and apart from
 `show --load` they never import extension code.
@@ -22,7 +22,11 @@ Commands take an extension's path relative to `consortium/extensions/`, such as
 `plugins/example` or `listeners/consortium/http`, or its short name when that is
 unambiguous. An ambiguous short name lists the matches and exits with code `2`.
 
-Types are written `plugin`, `event-hook`, `listener` and `agent`.
+`show`, `enable`, `disable` and `uninstall` also take the path or short name of a
+[bundle](#extension-bundles), such as `bundles/acme_status`, which stands for all of its
+extensions.
+
+Types are written `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`.
 
 ## How extensions are discovered
 
@@ -30,13 +34,15 @@ The whole `consortium/extensions/` directory is searched recursively for `manife
 files, whatever folders they are in, with the same rules the server uses: a directory that
 holds a manifest is an extension, and manifests nested inside it are not separate extensions;
 hidden directories, `__pycache__` and symlinks are skipped. The extension's type is the
-`"type"` field of its manifest (`plugin`, `event-hook`, `listener` or `agent`), which is
-required: the server will not load an extension without one, so `list` and `show` report a
-manifest with no `"type"`, or an unknown one, as **invalid** and say why.
+`"type"` field of its manifest (`plugin`, `event-hook`, `listener`, `agent` or
+`agent-handler`), which is required: the server will not load an extension without one, so
+`list` and `show` report a manifest with no `"type"`, or an unknown one, as **invalid** and
+say why.
 
-The folders (`plugins/`, `event_hooks/`, `listeners/`, `agents/`) are a convention that
-`create` and `install` follow by default. They are never enforced: an extension in another
-folder works, and a type that differs from the folder it is in is not an error.
+The folders (`plugins/`, `event_hooks/`, `listeners/`, `agents/`, `handlers/`, `bundles/`) are a
+convention that `create` and `install` follow by default. They are never enforced: an
+extension in another folder works, and a type that differs from the folder it is in is not
+an error.
 
 Manifests that cannot be parsed or fail validation are listed with the state **invalid**
 rather than hidden, so you can find and fix or uninstall them.
@@ -46,10 +52,14 @@ rather than hidden, so you can find and fix or uninstall them.
 ```shell
 uv run consortium.py extension list [--type <type>] [--state enabled|disabled|invalid] [--json]
 uv run consortium.py extension show <extension> [--load] [--json]
+uv run consortium.py extension show <bundle> [--json]
 ```
 
-`show` reports what the manifest says: type, directory, entry point and whether the
-extension is enabled. `--load` also imports the extension's entry-point class and shows its
+`list` identifies the bundle each extension belongs to, if any. `show <bundle>` lists its
+extensions and their manifest states. `--load` requires an individual extension.
+
+For an extension, `show` reports the type, directory, entry point and whether the extension
+is enabled. `--load` also imports the extension's entry-point class and shows its
 metadata (label, name, description, version, compatible framework version, authors and
 extension dependencies). Only `--load` imports extension code, so use it only for extensions
 you trust.
@@ -57,8 +67,8 @@ you trust.
 ## Enabling and disabling
 
 ```shell
-uv run consortium.py extension enable <extension> [<extension> ...] [--dry-run] [--json]
-uv run consortium.py extension disable <extension> [<extension> ...] [--dry-run] [--json]
+uv run consortium.py extension enable <extension-or-bundle> [<extension-or-bundle> ...] [--dry-run] [--json]
+uv run consortium.py extension disable <extension-or-bundle> [<extension-or-bundle> ...] [--dry-run] [--json]
 ```
 
 These change only the `"enabled"` field in each manifest, written atomically, and leave every
@@ -109,8 +119,13 @@ type:
 |-------------|------------------------------------------------------------|--------------------------------------|
 | `plugin`    | `plugin.py`                                                | `plugin:Plugin`                      |
 | `event-hook`| `event_hook.py`                                            | `event_hook:EventHook`               |
-| `listener`  | `listener_type.py`, `listener_template.py`, `listener.py`  | `listener_template:ListenerTemplate` |
-| `agent`     | `agent_type.py`, `agent_generator.py`, `agent_template.py` | `agent_template:AgentTemplate`       |
+| `listener`  | `listener_template.py`, `listener.py`                      | `listener_template:ListenerTemplate` |
+| `agent`     | `agent_generator.py`, `agent_template.py`                  | `agent_template:AgentTemplate`       |
+| `agent-handler` | `agent_handler.py`                                     | `agent_handler:AgentHandler`         |
+
+A generated agent depends on the agent handler `consortium.handlers.<folder>` and does not
+load without it. `create agent-handler` with the same name and default label generates that
+handler.
 
 `--destination` is refused if the path is outside `consortium/extensions/`, if any part of it is
 not a Python package name, or if it is inside another extension. When it is outside the type's
@@ -127,26 +142,28 @@ uv run consortium.py extension install --interactive
 ```
 
 `install` copies existing extension projects into the extensions tree. An extension project
-is any directory containing a `manifest.json`.
+is any directory containing a `manifest.json`. A source can also hold
+[bundles](#extension-bundles), each of which is installed as a single project.
 
 | Option           | Description                                                                                                         |
 |------------------|---------------------------------------------------------------------------------------------------------------------|
 | `--source-kind`  | `local`, `git` or `archive`. Detected when omitted: see below.                                                      |
 | `--select`       | When the source contains several projects, install the one at this relative path; repeat for several.               |
 | `--all`          | Install every project in the source.                                                                                |
-| `--name`         | The destination folder name. Defaults to the source folder name.                                                    |
-| `--destination`  | Place the extension at this path instead of `<type directory>/<name>`, relative to `consortium/extensions/` or absolute inside it. Single extension only, not with `--name`. Allowed but discouraged. |
+| `--name`         | The destination folder name for a single project. Defaults to the source folder name for an extension or the `name` in `bundle.json` for a bundle. |
+| `--destination`  | Place a single extension or bundle at this path instead of its default location, relative to `consortium/extensions/` or absolute inside it. Cannot be combined with `--name`. Allowed but discouraged. |
 | `--ref`          | Git sources only: the branch or tag to check out.                                                                   |
-| `--allow-invalid`| Install even if the manifest fails validation (a valid `"type"` is still required).                                |
+| `--allow-invalid`| Allow invalid extension manifests. Each must still declare a valid `"type"`, and `bundle.json` must be valid. |
 
 When `--source-kind` is omitted, a source starting with `git@` or `ssh://`, or ending in
 `.git`, is cloned with Git. An `http://` or `https://` URL ending in `.zip`, `.tar`, `.tgz`,
 `.tar.gz`, `.tar.bz2` or `.tar.xz` is downloaded and extracted. Anything else is treated as a
 local directory.
 
-Each source manifest must declare a valid `"type"`, which determines its default category
-folder. `--destination` follows the same rules as for `create`, including the note when the
-destination is outside the type's usual folder.
+Each extension manifest must declare a valid `"type"`. For a standalone extension this
+determines the default category folder. Bundles default to `bundles/`. `--destination`
+follows the same rules as for `create`, including the note when the destination is outside
+the usual folder.
 
 `install` is careful about what it writes:
 
@@ -158,11 +175,92 @@ destination is outside the type's usual folder.
 - Each project is staged outside extension discovery and moved into place only once it is
   complete. Temporary clones and extracts are always cleaned up.
 
+## Extension bundles
+
+A bundle ships one or more extensions that belong together, such as a plugin and an event
+hook that depends on it, as one folder with a `bundle.json` at its root.
+
+```text
+acme_status/
+├── bundle.json
+├── README.md
+├── status_hook/
+│   ├── manifest.json
+│   └── event_hook.py
+└── status_plugin/
+    ├── manifest.json
+    ├── plugin.py
+    └── shared.py
+```
+
+```json
+{
+    "name": "acme_status",
+    "description": "Tracks agent status and reports changes."
+}
+```
+
+| Field         | Description                                                                     |
+|---------------|---------------------------------------------------------------------------------|
+| `name`        | Required. The default folder name for the bundle. Must be a Python package name. |
+| `description` | Optional. Shown by `extension show <bundle>`.                                   |
+
+Every extension inside the folder is part of the bundle, so `bundle.json` does not list them.
+Each one stays a complete extension with its own manifest, version and settings.
+
+`install` needs no extra options for a bundle, whether the source is a local folder, a Git
+repository or an archive:
+
+```shell
+uv run consortium.py extension install ./acme_status
+uv run consortium.py extension install https://github.com/acme/status.git --ref v1.0
+uv run consortium.py extension install https://github.com/acme/status/archive/refs/heads/main.zip
+```
+
+The whole folder goes to `consortium/extensions/bundles/<name>/` in one step, so either all
+of it is installed or none of it is. `--name` and `--destination` apply to the bundle's folder.
+A bundle is refused if any of its extensions is invalid (unless you pass `--allow-invalid`), if
+a folder on the way to an extension is not a Python package name, if it contains another
+bundle, or if `bundle.json` is next to a `manifest.json`.
+
+A bundle does not declare dependencies. If one of its extensions needs another, list it in
+[`extension_dependencies`](../framework-api/framework-api-overview.md#extension-dependencies-on-other-extensions)
+as usual: that is what makes the server load them in the right order. Because the folder is
+kept whole, extensions of a bundle can also import helpers and constants from each other:
+
+```python
+from ..status_plugin.shared import PLUGIN_LABEL, format_status
+```
+
+Do not share state this way. The server imports each extension afresh, so two extensions can
+end up with separate copies of the same module, with separate variables and classes. Keep the
+state on the plugin, and get the running plugin from the services:
+
+```python
+plugin = self.services.plugins_service.get_plugin_by_label(PLUGIN_LABEL)
+```
+
 ## Uninstalling an extension
 
 ```shell
-uv run consortium.py extension uninstall <extension> [<extension> ...] [--yes] [--dry-run] [--json]
+uv run consortium.py extension uninstall <extension-or-bundle> [<extension-or-bundle> ...] [--yes] [--dry-run] [--json]
 ```
+
+`uninstall` removes the selected directories. Selecting every extension in a
+[bundle](#extension-bundles) also removes the bundle directory and its other files.
+
+| Command                                        | Removes                                               |
+|------------------------------------------------|-------------------------------------------------------|
+| `uninstall bundles/acme_status`                | The whole bundle.                                     |
+| `uninstall bundles/acme_status/status_hook`    | That extension only. The rest of the bundle stays.    |
+| `uninstall` with every extension of the bundle | The whole bundle, including any shared files.         |
+
+A bundle that has another bundle in its folder is not removed until you uninstall or move the
+inner one.
+
+The command does not check whether another extension needs what you remove. At its next start,
+the server skips an extension whose dependency is missing, or that imports from one that is
+gone, and logs the reason.
 
 `uninstall` permanently deletes each extension's whole directory, including invalid ones. It
 asks for confirmation first, defaulting to **No**. Pass `--yes` to skip the prompt (or
@@ -177,3 +275,4 @@ required.
 - [Building an Event Hook](../framework-api/event-hooks/building-an-event-hook/project-setup.md)
 - [Building a Listener Profile](../framework-api/listeners/building-a-listener-profile/project-setup.md)
 - [Building an Agent Profile](../framework-api/agents/agents-overview.md)
+- [Building an Agent Handler](../framework-api/agents/building-an-agent-profile/agent-handler.md)

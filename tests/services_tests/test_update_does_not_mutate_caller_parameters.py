@@ -5,12 +5,10 @@ import pytest
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentTemplate,
-    BaseAgentType,
 )
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
-    BaseListenerType,
 )
 from consortium.framework.options import SingleValueOption
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
@@ -44,11 +42,6 @@ def _options() -> set[SingleValueOption]:
     }
 
 
-class _AgentType(BaseAgentType):
-    name = "mutation_agent_type"
-    agent_capabilities = set()
-
-
 class _Generator(BaseAgentGenerator):
     agent_generator_build_steps = []
 
@@ -61,13 +54,9 @@ class _AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     agent_generator = _Generator
-    agent_type = _AgentType
+    agent_type = "mutation_agent_type"
     compatible_listener_types = set()
     options = _options()
-
-
-class _ListenerType(BaseListenerType):
-    name = "mutation_listener_type"
 
 
 class _Listener(BaseListener):
@@ -82,7 +71,7 @@ class _ListenerTemplate(BaseListenerTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     listener = _Listener
-    listener_type = _ListenerType
+    listener_type = "mutation_listener_type"
     compatible_agent_types = set()
     options = _options()
 
@@ -94,9 +83,6 @@ class _ListenerTemplate(BaseListenerTemplate):
 async def test_updating_a_generator_leaves_the_caller_parameters_alone():
     template = _AgentTemplate()
     template._services = make_extension_services()
-    # The profile loader instantiates the declared type onto the loaded template, which
-    # is the shape the generator's to_json() expects.
-    template.agent_type = _AgentType()
     generator = template.create_agent_generator(parameters={"host": "127.0.0.1"})
 
     service = AgentGeneratorsService(
@@ -121,8 +107,6 @@ async def test_updating_a_generator_leaves_the_caller_parameters_alone():
 async def test_updating_a_listener_leaves_the_caller_parameters_alone():
     template = _ListenerTemplate()
     template._services = make_extension_services()
-    template.listener_type = _ListenerType()
-    template.listener_type._services = template._services
     listener = template.create_listener(parameters={"host": "127.0.0.1"})
 
     service = ListenersService(

@@ -86,13 +86,14 @@ class ArtifactModel(RepositoryResourceModel):
 
 
 class ResolvedPayloadDataModel(BaseModel):
-    """Recorded template and build metadata for a payload.
+    """Recorded template, agent type and build metadata for a payload.
 
     `resolved_agent_template` describes the currently loaded template with the
     recorded label, or is `None` if no such template is loaded.
     """
 
     agent_template: RecordedAgentTemplateReferenceModel
+    agent_type: str
     build_parameters: dict[str, JsonValue]
     payload_data: dict[str, JsonValue]
     resolved_agent_template: AgentTemplateModel | None

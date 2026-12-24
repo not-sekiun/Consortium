@@ -16,6 +16,22 @@ class AgentTemplatesFrameworkError(
     _EXTENSION_TYPE = "agent template"
 
 
+class EmptyTemplateAgentTypeNameError(
+    ExtensionConfigurationError, AgentTemplatesFrameworkError
+):
+    """Raised when an agent template's agent type is empty."""
+
+    code = "EMPTY_TEMPLATE_AGENT_TYPE_NAME_ERROR"
+
+    def __init__(self, agent_template_str: str):
+        super().__init__(
+            message=(
+                f"Failed to configure the agent template '{agent_template_str}'. Its "
+                f"`agent_type` cannot be empty."
+            ),
+        )
+
+
 class DuplicateAgentTemplateOptionNameError(
     ExtensionConfigurationError, AgentTemplatesFrameworkError
 ):

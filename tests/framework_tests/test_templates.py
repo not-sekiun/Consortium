@@ -7,22 +7,23 @@ from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
     BaseAgentTemplate,
-    BaseAgentType,
 )
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplateValidatingFunctionError,
+    EmptyTemplateAgentTypeNameError,
 )
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
     InvalidExtensionLabelError,
 )
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
+    EmptyListenerTypeNameError,
     ListenerTemplateValidatingFunctionError,
 )
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
-    BaseListenerType,
 )
 from consortium.framework.options import DictionaryValueOption, ListValueOption
 from consortium.framework.plugins import BasePlugin
@@ -32,26 +33,8 @@ from consortium.framework.signal_exceptions.options_signal_exceptions import (
 from tests.extension_services_helpers import make_extension_services
 
 
-class _AgentTypeA(BaseAgentType):
-    name = "type_a"
-    agent_capabilities = set()
-
-
-class _AgentTypeB(BaseAgentType):
-    name = "type_b"
-    agent_capabilities = set()
-
-
 class _SharedAgentGenerator(BaseAgentGenerator):
     agent_generator_build_steps = []
-
-
-class _ListenerTypeA(BaseListenerType):
-    name = "listener_type_a"
-
-
-class _ListenerTypeB(BaseListenerType):
-    name = "listener_type_b"
 
 
 class _SharedListener(BaseListener):
@@ -68,7 +51,7 @@ class _AgentTemplateA(BaseAgentTemplate):
     label = "consortium.agents.binding_a"
     name = "Binding Agent A"
     agent_generator = _SharedAgentGenerator
-    agent_type = _AgentTypeA
+    agent_type = "type_a"
     compatible_listener_types = {"listener_a"}
     options = {
         ListValueOption("flags", required=False, default_value=["initial"]),
@@ -82,7 +65,7 @@ class _AgentTemplateB(BaseAgentTemplate):
     label = "consortium.agents.binding_b"
     name = "Binding Agent B"
     agent_generator = _SharedAgentGenerator
-    agent_type = _AgentTypeB
+    agent_type = "type_b"
     compatible_listener_types = {"listener_b"}
     options = set()
 
@@ -91,7 +74,7 @@ class _ListenerTemplateA(BaseListenerTemplate):
     label = "consortium.listeners.binding_a"
     name = "Binding Listener A"
     listener = _SharedListener
-    listener_type = _ListenerTypeA
+    listener_type = "listener_type_a"
     options = {
         ListValueOption("flags", required=False, default_value=["initial"]),
         DictionaryValueOption(
@@ -107,7 +90,7 @@ class _ListenerTemplateB(BaseListenerTemplate):
     label = "consortium.listeners.binding_b"
     name = "Binding Listener B"
     listener = _SharedListener
-    listener_type = _ListenerTypeB
+    listener_type = "listener_type_b"
     options = set()
 
     def resolve_listener_endpoint(self, parameters) -> str:
@@ -130,8 +113,8 @@ def test_shared_agent_generator_class_binds_per_instance():
 
     assert generator_a.creating_agent_template is template_a
     assert generator_b.creating_agent_template is template_b
-    assert generator_a.agent_type is _AgentTypeA
-    assert generator_b.agent_type is _AgentTypeB
+    assert generator_a.agent_type == "type_a"
+    assert generator_b.agent_type == "type_b"
     assert generator_a.compatible_listener_types == {"listener_a"}
     assert generator_b.compatible_listener_types == {"listener_b"}
 
@@ -145,8 +128,8 @@ def test_shared_listener_class_binds_per_instance():
 
     assert listener_a.creating_listener_template is template_a
     assert listener_b.creating_listener_template is template_b
-    assert listener_a.listener_type is _ListenerTypeA
-    assert listener_b.listener_type is _ListenerTypeB
+    assert listener_a.listener_type == "listener_type_a"
+    assert listener_b.listener_type == "listener_type_b"
 
 
 @pytest.mark.anyio
@@ -321,13 +304,13 @@ def test_listener_template_validation_signal_is_translated():
 _VALID_TEMPLATE_BODIES = {
     BaseAgentTemplate: {
         "agent_generator": _SharedAgentGenerator,
-        "agent_type": _AgentTypeA,
+        "agent_type": "type_a",
         "compatible_listener_types": {"listener_a"},
         "options": set(),
     },
     BaseListenerTemplate: {
         "listener": _SharedListener,
-        "listener_type": _ListenerTypeA,
+        "listener_type": "listener_type_a",
         "options": set(),
         "resolve_listener_endpoint": lambda self, parameters: "",
     },
@@ -345,3 +328,39 @@ def test_each_kind_refuses_an_invalid_label(base):
 
     with pytest.raises(InvalidExtensionLabelError, match="'bad label'"):
         type("_BadLabel", (base,), {**body, "label": "bad label"})
+
+
+@pytest.mark.parametrize(
+    ("listener_type", "error"),
+    [
+        ("", EmptyListenerTypeNameError),
+        (123, InvalidExtensionConfigurationParameterTypeError),
+    ],
+)
+def test_a_listener_template_refuses_an_invalid_listener_type(listener_type, error):
+    body = {
+        **_VALID_TEMPLATE_BODIES[BaseListenerTemplate],
+        "__module__": __name__,
+        "label": "tests.bad_listener_type",
+        "listener_type": listener_type,
+    }
+    with pytest.raises(error):
+        type("_BadListenerType", (BaseListenerTemplate,), body)
+
+
+@pytest.mark.parametrize(
+    ("agent_type", "error"),
+    [
+        ("", EmptyTemplateAgentTypeNameError),
+        (123, InvalidExtensionConfigurationParameterTypeError),
+    ],
+)
+def test_an_agent_template_refuses_an_invalid_agent_type(agent_type, error):
+    body = {
+        **_VALID_TEMPLATE_BODIES[BaseAgentTemplate],
+        "__module__": __name__,
+        "label": "tests.bad_agent_type",
+        "agent_type": agent_type,
+    }
+    with pytest.raises(error):
+        type("_BadAgentType", (BaseAgentTemplate,), body)

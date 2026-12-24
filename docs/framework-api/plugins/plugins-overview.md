@@ -46,7 +46,7 @@ class Plugin(BasePlugin):
 
 ## Project structure
 
-Each plugin lives in its own directory under `consortium/extensions/plugins/`. The
+By default, a standalone plugin lives under `consortium/extensions/plugins/`. The
 directory must contain at minimum two files:
 
 ```

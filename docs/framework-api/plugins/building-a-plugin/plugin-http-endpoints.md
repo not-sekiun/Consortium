@@ -283,6 +283,7 @@ register endpoints before the routes are frozen, and when they answer:
 | Plugin | `on_setup()` | While the plugin is running |
 | Event hook | `on_setup()` | While the hook is loaded |
 | Listener or agent profile | The template's `__init__()` | While the profile is loaded |
+| Agent handler | The handler's `__init__()` | While the handler is loaded |
 
 Listeners, agent generators, build steps and agent capabilities created while the server
 runs have the service too, but registering from them raises `AppConfigurationFrozenError`.
