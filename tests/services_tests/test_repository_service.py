@@ -1,6 +1,9 @@
+import asyncio
 import datetime
+import io
 import pathlib
 import shutil
+import threading
 import uuid
 
 import pytest
@@ -65,7 +68,7 @@ def service(
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata - empty store & reconciliation
+# load_repository_metadata - empty store
 # ---------------------------------------------------------------------------
 
 
@@ -75,21 +78,6 @@ async def test_load_repository_metadata_empty_database_leaves_resources_empty(
     await service.load_repository_metadata()
     assert service.get_all_resources() == []
     assert not (repo_dir / ".repository.json").exists()
-
-
-async def test_load_repository_metadata_drops_missing_file(
-    service: RepositoryService, repository_database: RepositoryDatabase
-):
-    resource_id = uuid.uuid4()
-    await repository_database.create_resource(
-        repository=service.repository_name,
-        record=_resource_record(resource_id, "missing_file.txt"),
-    )
-
-    await service.load_repository_metadata()
-
-    assert service.get_all_resources() == []
-    assert await repository_database.get_all_resources(service.repository_name) == []
 
 
 # ---------------------------------------------------------------------------
@@ -233,6 +221,87 @@ async def test_a_resource_id_must_be_reserved_before_use(
     assert str((await _make(reserved)).resource_id) == str(reserved)
     with pytest.raises(ResourceIDReservationNotFoundError):
         await _make(uuid.uuid4())
+
+
+# Content that is still arriving until `release` is set.
+class _SlowContent(io.RawIOBase):
+    def __init__(self) -> None:
+        self.reading = threading.Event()
+        self.release = threading.Event()
+
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        self.reading.set()
+        self.release.wait(timeout=10)
+        return b""
+
+
+async def test_a_large_file_does_not_hold_up_changes_to_other_resources(
+    service: RepositoryService,
+):
+    other = await service.create_file(content=b"other")
+    reserved = service.reserve_resource_id()
+    content = _SlowContent()
+    creation = asyncio.create_task(
+        service.create_file(content=content, resource_id=reserved)
+    )
+    try:
+        assert await asyncio.to_thread(content.reading.wait, 5)
+
+        async with asyncio.timeout(5):
+            await service.update_resource_by_resource_id(
+                resource_id=other.resource_id, name="renamed"
+            )
+            await service.delete_resource_by_resource_id(resource_id=other.resource_id)
+            created = await service.create_file(content=b"third")
+            # Its ID is taken, and it is not listed until it is complete.
+            with pytest.raises(ResourceIDReservationNotFoundError):
+                await service.create_file(content=b"again", resource_id=reserved)
+        assert service.get_all_resources() == [created]
+    finally:
+        content.release.set()
+
+    slow = await creation
+    assert service.get_all_resources() == [created, slow]
+
+
+class _FailingContent(io.RawIOBase):
+    def readable(self) -> bool:
+        return True
+
+    def read(self, size: int = -1) -> bytes:
+        raise OSError("The upload broke off.")
+
+
+# The cleanup of a failed create must not remove what the next one puts under the same ID.
+# Whether the two overlap depends on timing, so it is tried many times.
+async def test_a_reserved_id_can_be_used_again_as_soon_as_a_create_fails(
+    service: RepositoryService,
+):
+    async def _retry(resource_id: uuid.UUID):
+        while True:
+            try:
+                return await service.create_file(
+                    content=b"kept", resource_id=resource_id
+                )
+            except ResourceIDReservationNotFoundError:
+                await asyncio.sleep(0)
+
+    for _ in range(200):
+        reserved = service.reserve_resource_id()
+        failing = asyncio.create_task(
+            service.create_file(content=_FailingContent(), resource_id=reserved)
+        )
+        # It takes the ID before the retry can.
+        await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            retried = await _retry(resource_id=reserved)
+        with pytest.raises(RepositoryResourceFileSystemError):
+            await failing
+
+        assert retried.path.read_bytes() == b"kept"
 
 
 async def test_adding_a_missing_source_is_a_resource_error(
@@ -387,23 +456,11 @@ async def test_load_repository_metadata_database_error_is_a_service_error(
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata(reconcile=False) and ServerServices exposure
+# load_repository_metadata - missing files, and ServerServices exposure
 # ---------------------------------------------------------------------------
 
 
-async def test_load_repository_metadata_non_reconciling_leaves_empty_database_unchanged(
-    service: RepositoryService,
-    repo_dir: pathlib.Path,
-    repository_database: RepositoryDatabase,
-):
-    await service.load_repository_metadata(reconcile=False)
-
-    assert not (repo_dir / ".repository.json").exists()
-    assert service.get_all_resources() == []
-    assert await repository_database.get_all_resources(service.repository_name) == []
-
-
-async def test_load_repository_metadata_non_reconciling_retains_missing_records(
+async def test_load_repository_metadata_retains_missing_records(
     service: RepositoryService,
     repo_dir: pathlib.Path,
     repository_database: RepositoryDatabase,
@@ -418,7 +475,7 @@ async def test_load_repository_metadata_non_reconciling_retains_missing_records(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await inspector.load_repository_metadata(reconcile=False)
+    await inspector.load_repository_metadata()
 
     resources_by_id = {str(r.resource_id): r for r in inspector.get_all_resources()}
     assert set(resources_by_id) == {str(present.resource_id), str(missing.resource_id)}
@@ -431,7 +488,7 @@ async def test_load_repository_metadata_non_reconciling_retains_missing_records(
     )
 
 
-async def test_delete_after_non_reconciling_load_preserves_unrelated_missing_record(
+async def test_delete_preserves_unrelated_missing_record(
     service: RepositoryService,
     repo_dir: pathlib.Path,
     repository_database: RepositoryDatabase,
@@ -447,7 +504,7 @@ async def test_delete_after_non_reconciling_load_preserves_unrelated_missing_rec
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await inspector.load_repository_metadata(reconcile=False)
+    await inspector.load_repository_metadata()
     await inspector.delete_resource_by_resource_id(resource_id=target.resource_id)
 
     persisted = await repository_database.get_all_resources(service.repository_name)

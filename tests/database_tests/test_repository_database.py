@@ -150,27 +150,6 @@ async def test_duplicate_resource_id_in_same_repository_raises_integrity_error(
     assert isinstance(error.value.__cause__, IntegrityError)
 
 
-async def test_batch_delete_removes_only_named_ids_in_repository(
-    database: RepositoryDatabase,
-):
-    one = await database.create_resource(RepositoryName.ASSETS, _record(name="one"))
-    two = await database.create_resource(RepositoryName.ASSETS, _record(name="two"))
-    three = await database.create_resource(RepositoryName.ASSETS, _record(name="three"))
-    other = await database.create_resource(
-        RepositoryName.ARTIFACTS, _record(name="other")
-    )
-
-    assert (
-        await database.delete_resources_by_resource_ids(RepositoryName.ASSETS, []) == 0
-    )
-    deleted = await database.delete_resources_by_resource_ids(
-        RepositoryName.ASSETS, [one.resource_id, three.resource_id, other.resource_id]
-    )
-    assert deleted == 2
-    assert await database.get_all_resources(RepositoryName.ASSETS) == [two]
-    assert await database.get_all_resources(RepositoryName.ARTIFACTS) == [other]
-
-
 async def test_non_json_serializable_data_raises_type_error(
     database: RepositoryDatabase,
 ):
@@ -237,8 +216,6 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
         await db.create_resource(RepositoryName.ASSETS, _record())
     with pytest.raises(BaseDatabaseError):
         await db.delete_resource_by_resource_id(RepositoryName.ASSETS, uuid.uuid4())
-    with pytest.raises(BaseDatabaseError):
-        await db.delete_resources_by_resource_ids(RepositoryName.ASSETS, [uuid.uuid4()])
 
 
 async def test_unknown_repository_name_is_rejected_before_reaching_sql(
