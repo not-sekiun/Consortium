@@ -84,6 +84,29 @@ Support live unloading, loading, and reloading of HTTP-owning extensions without
 6. **Transactional Rollback on Reload Failure**
    * If a reloaded plugin fails `on_setup()`, route/namespace validation, or mount lifespan startup, roll back cleanly without leaving partial registrations or broken middleware state.
 
+### Stopping Everything at the Same Time at Shutdown
+
+**Status:** something to consider, not decided.
+
+**Touches:** `consortium/server` (`Server._server_shutdown_procedure`, `ExtensionsService.shutdown_framework_extensions`); `docker-compose.yml` (`stop_grace_period`).
+
+#### Current State & Limitations
+
+At shutdown, listeners, agent generators and plugins are stopped one after another. A listener or agent generator has 10 seconds to stop, and 10 more to end once it is cancelled. A plugin has 5 and 5. The limits add up, so a few that are stuck can use up the 60 seconds that Docker Compose allows. The server is then killed before its extensions are torn down.
+
+#### Goal
+
+Have the time a shutdown takes depend on the slowest item, not on how many are stuck.
+
+#### What It Will Take
+
+1. **Listeners and Agent Generators**
+   * Stop them all at the same time. They declare no dependencies on each other, but all of them have to end before the first plugin is stopped, because they can use plugins.
+2. **Plugins**
+   * Keep the dependency order: a plugin is stopped only once every plugin that depends on it has ended. Those that do not depend on each other can be stopped at the same time.
+3. **Teardown**
+   * Decide whether `on_teardown()` runs at the same time too. It has to follow the dependency order across all kinds of extension, and event hooks still have to receive the events that plugins emit while they tear down.
+
 ### Terminal Task Event-Log Immutability
 
 **Touches:** `consortium/server` (`TasksDatabase`, `TaskExecution`, the tasks service); `consortium/framework` (`EventLogger` / `EventLogStore`).
