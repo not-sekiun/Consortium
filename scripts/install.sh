@@ -85,13 +85,6 @@ die() {
     exit 1
 }
 
-is_truthy() {
-    case "${1:-}" in
-        1 | true | TRUE | True | yes | YES | Yes) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 confirm() {
     if [ "$ASSUME_YES" -eq 1 ]; then
         printf '%s [Y/n] y (assumed)\n' "$1"
@@ -149,12 +142,6 @@ Options:
   -h, --help          Show this help and exit.
 
 Environment overrides:
-  CONSORTIUM_YES=1           Same as --yes
-  CONSORTIUM_CHECK_ONLY=1    Same as --check-only
-  CONSORTIUM_WITH_POSTGRES=1 Same as --with-postgres
-  CONSORTIUM_SKIP_DOCKER=1   Same as --skip-docker
-  CONSORTIUM_SKIP_SYNC=1     Same as --skip-sync
-  CONSORTIUM_INSTALL_DIR     Same as --dir
   CONSORTIUM_REPO_URL        Override the Git clone URL
   CONSORTIUM_BRANCH          Clone a specific Git branch or tag
 EOF
@@ -851,13 +838,6 @@ sync_dependencies() {
 # ---------------------------------------------------------------------------
 
 main() {
-    is_truthy "${CONSORTIUM_YES:-}" && ASSUME_YES=1
-    is_truthy "${CONSORTIUM_CHECK_ONLY:-}" && CHECK_ONLY=1
-    is_truthy "${CONSORTIUM_WITH_POSTGRES:-}" && WITH_POSTGRES=1
-    is_truthy "${CONSORTIUM_SKIP_DOCKER:-}" && SKIP_DOCKER=1
-    is_truthy "${CONSORTIUM_SKIP_SYNC:-}" && SKIP_SYNC=1
-    [ -n "${CONSORTIUM_INSTALL_DIR:-}" ] && INSTALL_DIR="$CONSORTIUM_INSTALL_DIR"
-
     while [ "$#" -gt 0 ]; do
         case "$1" in
             -y | --yes) ASSUME_YES=1 ;;
