@@ -28,12 +28,12 @@ from consortium.server.services.extensions.extension_loader_service import (
 from consortium.server.services.extensions.kinds.agent_handler_kind import (
     AgentHandlerKind,
 )
-from consortium.server.services.extensions.kinds.agent_profile_kind import (
-    AgentProfileKind,
+from consortium.server.services.extensions.kinds.agent_template_kind import (
+    AgentTemplateKind,
 )
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
+from consortium.server.services.extensions.kinds.listener_template_kind import (
+    ListenerTemplateKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -201,8 +201,8 @@ def test_disabled_event_hook_returns_none(event_hook_loader):
         PluginKind,
         EventHookKind,
         AgentHandlerKind,
-        AgentProfileKind,
-        ListenerProfileKind,
+        AgentTemplateKind,
+        ListenerTemplateKind,
     ],
 )
 def test_a_metadata_error_passes_through_the_loader_for_every_kind(kind):

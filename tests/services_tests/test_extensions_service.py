@@ -50,12 +50,12 @@ from consortium.server.services.extensions.extensions_service import ExtensionsS
 from consortium.server.services.extensions.kinds.agent_handler_kind import (
     AgentHandlerKind,
 )
-from consortium.server.services.extensions.kinds.agent_profile_kind import (
-    AgentProfileKind,
+from consortium.server.services.extensions.kinds.agent_template_kind import (
+    AgentTemplateKind,
 )
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
+from consortium.server.services.extensions.kinds.listener_template_kind import (
+    ListenerTemplateKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.release_service import ReleaseService
@@ -102,9 +102,9 @@ def env(extension_directory):
     kinds = SimpleNamespace(
         plugin=PluginKind(),
         event_hook=EventHookKind(events_service=events_service),
-        listener=ListenerProfileKind(),
+        listener=ListenerTemplateKind(),
         agent_handler=agent_handler_kind,
-        agent=AgentProfileKind(
+        agent=AgentTemplateKind(
             extension_registry=registry, agent_handler_kind=agent_handler_kind
         ),
     )
@@ -534,29 +534,20 @@ async def test_loading_an_instance_binds_the_server_services(env):
     assert Plugin._services is None
 
 
-# A profile is a wrapper: the services go to the template inside it, which the
-# listeners and agent generators it creates take theirs from.
-@pytest.mark.parametrize(
-    "kind,label,template",
-    [
-        ("listener", LISTENER, "listener_template"),
-        ("agent", AGENT, "agent_template"),
-    ],
-)
-async def test_loading_a_profile_binds_the_services_to_its_template(
-    env, kind, label, template
-):
+# The listeners and agent generators a template creates take their services from it.
+@pytest.mark.parametrize("kind,label", [("listener", LISTENER), ("agent", AGENT)])
+async def test_loading_a_template_instance_binds_its_services(env, kind, label):
     # An agent only loads if it depends on the handler of its agent type.
     handler = write(env, "handler", "agent-handler", HANDLER, agent_type="type")
     await env.service.load_extension_from_directory(handler)
     path = write(env, kind, kind, label, dependencies={HANDLER}, agent_type="type")
-    profile = await env.service.load_extension_from_directory(path)
+    template = await env.service.load_extension_from_directory(path)
     await env.service.unload_extension(label)
-    getattr(profile, template)._services = None
+    template._services = None
 
-    await env.service.load_extension(loaded=profile, kind=getattr(env.kinds, kind))
+    await env.service.load_extension(loaded=template, kind=getattr(env.kinds, kind))
 
-    assert getattr(profile, template).services.events_service is env.events
+    assert template.services.events_service is env.events
 
 
 async def test_loading_an_instance_keeps_services_already_bound(env):

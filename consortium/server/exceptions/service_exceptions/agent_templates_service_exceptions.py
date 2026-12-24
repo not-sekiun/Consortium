@@ -9,6 +9,9 @@ Exception hierarchy:
 """
 # TODO: The docstring generator tool for some reason missed out on InvalidFrameworkVersionSpecifierError agent template, listener template, event hooks and plugins exceptions
 
+from consortium.server.exceptions.service_exceptions import (
+    extensions_service_exceptions as ext_excs,
+)
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -36,21 +39,21 @@ class AgentTemplateNotFoundError(AgentTemplatesServiceError):
     code = "AGENT_TEMPLATE_NOT_FOUND_ERROR"
 
 
-class AgentTemplateIDNotFoundError(AgentTemplateNotFoundError):
+class AgentTemplateIDNotFoundError(
+    AgentTemplateNotFoundError,
+    ext_excs.ExtensionNotFoundError,
+):
     """Raised when the requested agent template with the provided agent template ID was
     not found in the agent templates service.
     """
 
     code = "AGENT_TEMPLATE_ID_NOT_FOUND_ERROR"
 
-    def __init__(self, agent_template_id: str):
-        super().__init__(
-            message=(
-                f"Failed to find the requested agent template. No agent template was "
-                f"found with the provided agent template ID '{agent_template_id}'."
-            ),
-            detail={"agent_template_id": agent_template_id},
-        )
+    _EXTENSION_TYPE = "agent template"
+
+    def __init__(self, extension_id: str):
+        super().__init__(extension_id=extension_id)
+        self.detail = {"agent_template_id": extension_id}
 
 
 class AgentTemplateLabelNotFoundError(AgentTemplateNotFoundError):
