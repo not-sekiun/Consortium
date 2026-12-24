@@ -1,0 +1,423 @@
+from google.protobuf import struct_pb2 as _struct_pb2
+from google.protobuf.internal import containers as _containers
+from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
+from google.protobuf import descriptor as _descriptor
+from google.protobuf import message as _message
+from collections.abc import Iterable as _Iterable, Mapping as _Mapping
+from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
+
+DESCRIPTOR: _descriptor.FileDescriptor
+
+class BuildStepState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    BUILD_STEP_STATE_UNSPECIFIED: _ClassVar[BuildStepState]
+    BUILD_STEP_STATE_RUNNING: _ClassVar[BuildStepState]
+    BUILD_STEP_STATE_COMPLETED: _ClassVar[BuildStepState]
+    BUILD_STEP_STATE_ERRORED: _ClassVar[BuildStepState]
+
+class LogEntryType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    LOG_ENTRY_TYPE_UNSPECIFIED: _ClassVar[LogEntryType]
+    LOG_ENTRY_TYPE_INFO: _ClassVar[LogEntryType]
+    LOG_ENTRY_TYPE_SUCCESS: _ClassVar[LogEntryType]
+    LOG_ENTRY_TYPE_WARNING: _ClassVar[LogEntryType]
+    LOG_ENTRY_TYPE_FAILURE: _ClassVar[LogEntryType]
+    LOG_ENTRY_TYPE_ERROR: _ClassVar[LogEntryType]
+    LOG_ENTRY_TYPE_ARTIFACT: _ClassVar[LogEntryType]
+
+class ValueType(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    VALUE_TYPE_UNSPECIFIED: _ClassVar[ValueType]
+    VALUE_TYPE_STRING: _ClassVar[ValueType]
+    VALUE_TYPE_INTEGER: _ClassVar[ValueType]
+    VALUE_TYPE_FLOAT: _ClassVar[ValueType]
+    VALUE_TYPE_BOOLEAN: _ClassVar[ValueType]
+BUILD_STEP_STATE_UNSPECIFIED: BuildStepState
+BUILD_STEP_STATE_RUNNING: BuildStepState
+BUILD_STEP_STATE_COMPLETED: BuildStepState
+BUILD_STEP_STATE_ERRORED: BuildStepState
+LOG_ENTRY_TYPE_UNSPECIFIED: LogEntryType
+LOG_ENTRY_TYPE_INFO: LogEntryType
+LOG_ENTRY_TYPE_SUCCESS: LogEntryType
+LOG_ENTRY_TYPE_WARNING: LogEntryType
+LOG_ENTRY_TYPE_FAILURE: LogEntryType
+LOG_ENTRY_TYPE_ERROR: LogEntryType
+LOG_ENTRY_TYPE_ARTIFACT: LogEntryType
+VALUE_TYPE_UNSPECIFIED: ValueType
+VALUE_TYPE_STRING: ValueType
+VALUE_TYPE_INTEGER: ValueType
+VALUE_TYPE_FLOAT: ValueType
+VALUE_TYPE_BOOLEAN: ValueType
+
+class ProviderEvent(_message.Message):
+    __slots__ = ("hello", "heartbeat", "register_template", "unregister_template", "start_build_ack", "stop_build_ack", "build_step_update", "build_log_entry", "build_progress", "build_finished")
+    HELLO_FIELD_NUMBER: _ClassVar[int]
+    HEARTBEAT_FIELD_NUMBER: _ClassVar[int]
+    REGISTER_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
+    UNREGISTER_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
+    START_BUILD_ACK_FIELD_NUMBER: _ClassVar[int]
+    STOP_BUILD_ACK_FIELD_NUMBER: _ClassVar[int]
+    BUILD_STEP_UPDATE_FIELD_NUMBER: _ClassVar[int]
+    BUILD_LOG_ENTRY_FIELD_NUMBER: _ClassVar[int]
+    BUILD_PROGRESS_FIELD_NUMBER: _ClassVar[int]
+    BUILD_FINISHED_FIELD_NUMBER: _ClassVar[int]
+    hello: ProviderHello
+    heartbeat: Heartbeat
+    register_template: RegisterTemplate
+    unregister_template: UnregisterTemplate
+    start_build_ack: StartBuildAck
+    stop_build_ack: StopBuildAck
+    build_step_update: BuildStepUpdate
+    build_log_entry: BuildLogEntry
+    build_progress: BuildProgress
+    build_finished: BuildFinished
+    def __init__(self, hello: _Optional[_Union[ProviderHello, _Mapping]] = ..., heartbeat: _Optional[_Union[Heartbeat, _Mapping]] = ..., register_template: _Optional[_Union[RegisterTemplate, _Mapping]] = ..., unregister_template: _Optional[_Union[UnregisterTemplate, _Mapping]] = ..., start_build_ack: _Optional[_Union[StartBuildAck, _Mapping]] = ..., stop_build_ack: _Optional[_Union[StopBuildAck, _Mapping]] = ..., build_step_update: _Optional[_Union[BuildStepUpdate, _Mapping]] = ..., build_log_entry: _Optional[_Union[BuildLogEntry, _Mapping]] = ..., build_progress: _Optional[_Union[BuildProgress, _Mapping]] = ..., build_finished: _Optional[_Union[BuildFinished, _Mapping]] = ...) -> None: ...
+
+class ProviderHello(_message.Message):
+    __slots__ = ("provider_name", "protocol_version")
+    PROVIDER_NAME_FIELD_NUMBER: _ClassVar[int]
+    PROTOCOL_VERSION_FIELD_NUMBER: _ClassVar[int]
+    provider_name: str
+    protocol_version: str
+    def __init__(self, provider_name: _Optional[str] = ..., protocol_version: _Optional[str] = ...) -> None: ...
+
+class Heartbeat(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class RegisterTemplate(_message.Message):
+    __slots__ = ("request_id", "label", "name", "description", "version", "compatible_framework_version", "authors", "agent_type", "compatible_listener_types", "options", "build_steps")
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    VERSION_FIELD_NUMBER: _ClassVar[int]
+    COMPATIBLE_FRAMEWORK_VERSION_FIELD_NUMBER: _ClassVar[int]
+    AUTHORS_FIELD_NUMBER: _ClassVar[int]
+    AGENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    COMPATIBLE_LISTENER_TYPES_FIELD_NUMBER: _ClassVar[int]
+    OPTIONS_FIELD_NUMBER: _ClassVar[int]
+    BUILD_STEPS_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    label: str
+    name: str
+    description: str
+    version: str
+    compatible_framework_version: str
+    authors: _containers.RepeatedScalarFieldContainer[str]
+    agent_type: str
+    compatible_listener_types: _containers.RepeatedScalarFieldContainer[str]
+    options: _containers.RepeatedCompositeFieldContainer[OptionSpec]
+    build_steps: _containers.RepeatedCompositeFieldContainer[BuildStepSpec]
+    def __init__(self, request_id: _Optional[str] = ..., label: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., version: _Optional[str] = ..., compatible_framework_version: _Optional[str] = ..., authors: _Optional[_Iterable[str]] = ..., agent_type: _Optional[str] = ..., compatible_listener_types: _Optional[_Iterable[str]] = ..., options: _Optional[_Iterable[_Union[OptionSpec, _Mapping]]] = ..., build_steps: _Optional[_Iterable[_Union[BuildStepSpec, _Mapping]]] = ...) -> None: ...
+
+class UnregisterTemplate(_message.Message):
+    __slots__ = ("label",)
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    label: str
+    def __init__(self, label: _Optional[str] = ...) -> None: ...
+
+class BuildStepSpec(_message.Message):
+    __slots__ = ("name", "description")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    description: str
+    def __init__(self, name: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
+
+class StartBuildAck(_message.Message):
+    __slots__ = ("build_id", "accepted", "error_message")
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    accepted: bool
+    error_message: str
+    def __init__(self, build_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class StopBuildAck(_message.Message):
+    __slots__ = ("build_id", "accepted", "error_message")
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    accepted: bool
+    error_message: str
+    def __init__(self, build_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class BuildStepUpdate(_message.Message):
+    __slots__ = ("build_id", "step_name", "state", "error_message")
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_NAME_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    step_name: str
+    state: BuildStepState
+    error_message: str
+    def __init__(self, build_id: _Optional[str] = ..., step_name: _Optional[str] = ..., state: _Optional[_Union[BuildStepState, str]] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class BuildLogEntry(_message.Message):
+    __slots__ = ("build_id", "type", "message")
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    TYPE_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    type: LogEntryType
+    message: str
+    def __init__(self, build_id: _Optional[str] = ..., type: _Optional[_Union[LogEntryType, str]] = ..., message: _Optional[str] = ...) -> None: ...
+
+class BuildProgress(_message.Message):
+    __slots__ = ("build_id", "percent_complete", "message")
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    PERCENT_COMPLETE_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    percent_complete: float
+    message: str
+    def __init__(self, build_id: _Optional[str] = ..., percent_complete: _Optional[float] = ..., message: _Optional[str] = ...) -> None: ...
+
+class BuildFinished(_message.Message):
+    __slots__ = ("build_id", "success", "error_message")
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    success: bool
+    error_message: str
+    def __init__(self, build_id: _Optional[str] = ..., success: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class ServerCommand(_message.Message):
+    __slots__ = ("welcome", "registration_result", "start_build", "stop_build", "cancel_build")
+    WELCOME_FIELD_NUMBER: _ClassVar[int]
+    REGISTRATION_RESULT_FIELD_NUMBER: _ClassVar[int]
+    START_BUILD_FIELD_NUMBER: _ClassVar[int]
+    STOP_BUILD_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_BUILD_FIELD_NUMBER: _ClassVar[int]
+    welcome: Welcome
+    registration_result: RegistrationResult
+    start_build: StartBuild
+    stop_build: StopBuild
+    cancel_build: CancelBuild
+    def __init__(self, welcome: _Optional[_Union[Welcome, _Mapping]] = ..., registration_result: _Optional[_Union[RegistrationResult, _Mapping]] = ..., start_build: _Optional[_Union[StartBuild, _Mapping]] = ..., stop_build: _Optional[_Union[StopBuild, _Mapping]] = ..., cancel_build: _Optional[_Union[CancelBuild, _Mapping]] = ...) -> None: ...
+
+class Welcome(_message.Message):
+    __slots__ = ("session_id", "heartbeat_timeout_seconds")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    HEARTBEAT_TIMEOUT_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    heartbeat_timeout_seconds: float
+    def __init__(self, session_id: _Optional[str] = ..., heartbeat_timeout_seconds: _Optional[float] = ...) -> None: ...
+
+class RegistrationResult(_message.Message):
+    __slots__ = ("request_id", "accepted", "error_message")
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    accepted: bool
+    error_message: str
+    def __init__(self, request_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class StartBuild(_message.Message):
+    __slots__ = ("build_id", "template_label", "payload_id", "parameters")
+    class ParametersEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: OptionValue
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[OptionValue, _Mapping]] = ...) -> None: ...
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    TEMPLATE_LABEL_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_ID_FIELD_NUMBER: _ClassVar[int]
+    PARAMETERS_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    template_label: str
+    payload_id: str
+    parameters: _containers.MessageMap[str, OptionValue]
+    def __init__(self, build_id: _Optional[str] = ..., template_label: _Optional[str] = ..., payload_id: _Optional[str] = ..., parameters: _Optional[_Mapping[str, OptionValue]] = ...) -> None: ...
+
+class StopBuild(_message.Message):
+    __slots__ = ("build_id",)
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    def __init__(self, build_id: _Optional[str] = ...) -> None: ...
+
+class CancelBuild(_message.Message):
+    __slots__ = ("build_id",)
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    build_id: str
+    def __init__(self, build_id: _Optional[str] = ...) -> None: ...
+
+class OptionSpec(_message.Message):
+    __slots__ = ("name", "description", "required", "single_value", "list_value", "choice_value", "toggleable_choices_value", "dictionary_value")
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    REQUIRED_FIELD_NUMBER: _ClassVar[int]
+    SINGLE_VALUE_FIELD_NUMBER: _ClassVar[int]
+    LIST_VALUE_FIELD_NUMBER: _ClassVar[int]
+    CHOICE_VALUE_FIELD_NUMBER: _ClassVar[int]
+    TOGGLEABLE_CHOICES_VALUE_FIELD_NUMBER: _ClassVar[int]
+    DICTIONARY_VALUE_FIELD_NUMBER: _ClassVar[int]
+    name: str
+    description: str
+    required: bool
+    single_value: SingleValueOption
+    list_value: ListValueOption
+    choice_value: ChoiceValueOption
+    toggleable_choices_value: ToggleableChoicesValueOption
+    dictionary_value: DictionaryValueOption
+    def __init__(self, name: _Optional[str] = ..., description: _Optional[str] = ..., required: _Optional[bool] = ..., single_value: _Optional[_Union[SingleValueOption, _Mapping]] = ..., list_value: _Optional[_Union[ListValueOption, _Mapping]] = ..., choice_value: _Optional[_Union[ChoiceValueOption, _Mapping]] = ..., toggleable_choices_value: _Optional[_Union[ToggleableChoicesValueOption, _Mapping]] = ..., dictionary_value: _Optional[_Union[DictionaryValueOption, _Mapping]] = ...) -> None: ...
+
+class SingleValueOption(_message.Message):
+    __slots__ = ("default_value", "constraints")
+    DEFAULT_VALUE_FIELD_NUMBER: _ClassVar[int]
+    CONSTRAINTS_FIELD_NUMBER: _ClassVar[int]
+    default_value: Primitive
+    constraints: PrimitiveConstraints
+    def __init__(self, default_value: _Optional[_Union[Primitive, _Mapping]] = ..., constraints: _Optional[_Union[PrimitiveConstraints, _Mapping]] = ...) -> None: ...
+
+class ListValueOption(_message.Message):
+    __slots__ = ("default_value", "constraints", "allow_duplicates", "minimum_elements", "maximum_elements")
+    DEFAULT_VALUE_FIELD_NUMBER: _ClassVar[int]
+    CONSTRAINTS_FIELD_NUMBER: _ClassVar[int]
+    ALLOW_DUPLICATES_FIELD_NUMBER: _ClassVar[int]
+    MINIMUM_ELEMENTS_FIELD_NUMBER: _ClassVar[int]
+    MAXIMUM_ELEMENTS_FIELD_NUMBER: _ClassVar[int]
+    default_value: PrimitiveList
+    constraints: PrimitiveConstraints
+    allow_duplicates: bool
+    minimum_elements: int
+    maximum_elements: int
+    def __init__(self, default_value: _Optional[_Union[PrimitiveList, _Mapping]] = ..., constraints: _Optional[_Union[PrimitiveConstraints, _Mapping]] = ..., allow_duplicates: _Optional[bool] = ..., minimum_elements: _Optional[int] = ..., maximum_elements: _Optional[int] = ...) -> None: ...
+
+class ChoiceValueOption(_message.Message):
+    __slots__ = ("default_value", "available_values")
+    DEFAULT_VALUE_FIELD_NUMBER: _ClassVar[int]
+    AVAILABLE_VALUES_FIELD_NUMBER: _ClassVar[int]
+    default_value: Primitive
+    available_values: _containers.RepeatedCompositeFieldContainer[Primitive]
+    def __init__(self, default_value: _Optional[_Union[Primitive, _Mapping]] = ..., available_values: _Optional[_Iterable[_Union[Primitive, _Mapping]]] = ...) -> None: ...
+
+class ToggleableChoicesValueOption(_message.Message):
+    __slots__ = ("default_value", "available_values")
+    class DefaultValueEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: bool
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[bool] = ...) -> None: ...
+    DEFAULT_VALUE_FIELD_NUMBER: _ClassVar[int]
+    AVAILABLE_VALUES_FIELD_NUMBER: _ClassVar[int]
+    default_value: _containers.ScalarMap[str, bool]
+    available_values: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, default_value: _Optional[_Mapping[str, bool]] = ..., available_values: _Optional[_Iterable[str]] = ...) -> None: ...
+
+class DictionaryValueOption(_message.Message):
+    __slots__ = ("default_value", "key_regex", "value_type", "value_regex")
+    DEFAULT_VALUE_FIELD_NUMBER: _ClassVar[int]
+    KEY_REGEX_FIELD_NUMBER: _ClassVar[int]
+    VALUE_TYPE_FIELD_NUMBER: _ClassVar[int]
+    VALUE_REGEX_FIELD_NUMBER: _ClassVar[int]
+    default_value: PrimitiveMap
+    key_regex: str
+    value_type: ValueType
+    value_regex: str
+    def __init__(self, default_value: _Optional[_Union[PrimitiveMap, _Mapping]] = ..., key_regex: _Optional[str] = ..., value_type: _Optional[_Union[ValueType, str]] = ..., value_regex: _Optional[str] = ...) -> None: ...
+
+class PrimitiveConstraints(_message.Message):
+    __slots__ = ("value_type", "minimum_length", "maximum_length", "regex", "greater_than", "less_than", "greater_than_or_equal_to", "less_than_or_equal_to")
+    VALUE_TYPE_FIELD_NUMBER: _ClassVar[int]
+    MINIMUM_LENGTH_FIELD_NUMBER: _ClassVar[int]
+    MAXIMUM_LENGTH_FIELD_NUMBER: _ClassVar[int]
+    REGEX_FIELD_NUMBER: _ClassVar[int]
+    GREATER_THAN_FIELD_NUMBER: _ClassVar[int]
+    LESS_THAN_FIELD_NUMBER: _ClassVar[int]
+    GREATER_THAN_OR_EQUAL_TO_FIELD_NUMBER: _ClassVar[int]
+    LESS_THAN_OR_EQUAL_TO_FIELD_NUMBER: _ClassVar[int]
+    value_type: ValueType
+    minimum_length: int
+    maximum_length: int
+    regex: str
+    greater_than: float
+    less_than: float
+    greater_than_or_equal_to: float
+    less_than_or_equal_to: float
+    def __init__(self, value_type: _Optional[_Union[ValueType, str]] = ..., minimum_length: _Optional[int] = ..., maximum_length: _Optional[int] = ..., regex: _Optional[str] = ..., greater_than: _Optional[float] = ..., less_than: _Optional[float] = ..., greater_than_or_equal_to: _Optional[float] = ..., less_than_or_equal_to: _Optional[float] = ...) -> None: ...
+
+class Primitive(_message.Message):
+    __slots__ = ("string_value", "integer_value", "float_value", "boolean_value")
+    STRING_VALUE_FIELD_NUMBER: _ClassVar[int]
+    INTEGER_VALUE_FIELD_NUMBER: _ClassVar[int]
+    FLOAT_VALUE_FIELD_NUMBER: _ClassVar[int]
+    BOOLEAN_VALUE_FIELD_NUMBER: _ClassVar[int]
+    string_value: str
+    integer_value: int
+    float_value: float
+    boolean_value: bool
+    def __init__(self, string_value: _Optional[str] = ..., integer_value: _Optional[int] = ..., float_value: _Optional[float] = ..., boolean_value: _Optional[bool] = ...) -> None: ...
+
+class PrimitiveList(_message.Message):
+    __slots__ = ("values",)
+    VALUES_FIELD_NUMBER: _ClassVar[int]
+    values: _containers.RepeatedCompositeFieldContainer[Primitive]
+    def __init__(self, values: _Optional[_Iterable[_Union[Primitive, _Mapping]]] = ...) -> None: ...
+
+class PrimitiveMap(_message.Message):
+    __slots__ = ("values",)
+    class ValuesEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: Primitive
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[Primitive, _Mapping]] = ...) -> None: ...
+    VALUES_FIELD_NUMBER: _ClassVar[int]
+    values: _containers.MessageMap[str, Primitive]
+    def __init__(self, values: _Optional[_Mapping[str, Primitive]] = ...) -> None: ...
+
+class OptionValue(_message.Message):
+    __slots__ = ("primitive", "list", "map")
+    PRIMITIVE_FIELD_NUMBER: _ClassVar[int]
+    LIST_FIELD_NUMBER: _ClassVar[int]
+    MAP_FIELD_NUMBER: _ClassVar[int]
+    primitive: Primitive
+    list: PrimitiveList
+    map: PrimitiveMap
+    def __init__(self, primitive: _Optional[_Union[Primitive, _Mapping]] = ..., list: _Optional[_Union[PrimitiveList, _Mapping]] = ..., map: _Optional[_Union[PrimitiveMap, _Mapping]] = ...) -> None: ...
+
+class UploadPayloadRequest(_message.Message):
+    __slots__ = ("header", "chunk")
+    HEADER_FIELD_NUMBER: _ClassVar[int]
+    CHUNK_FIELD_NUMBER: _ClassVar[int]
+    header: UploadPayloadHeader
+    chunk: bytes
+    def __init__(self, header: _Optional[_Union[UploadPayloadHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ...) -> None: ...
+
+class UploadPayloadHeader(_message.Message):
+    __slots__ = ("session_id", "build_id", "payload_id", "name", "description", "archive_format", "sha256_hex", "payload_data")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_ID_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
+    ARCHIVE_FORMAT_FIELD_NUMBER: _ClassVar[int]
+    SHA256_HEX_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_DATA_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    build_id: str
+    payload_id: str
+    name: str
+    description: str
+    archive_format: str
+    sha256_hex: str
+    payload_data: _struct_pb2.Struct
+    def __init__(self, session_id: _Optional[str] = ..., build_id: _Optional[str] = ..., payload_id: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., archive_format: _Optional[str] = ..., sha256_hex: _Optional[str] = ..., payload_data: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+
+class UploadPayloadResponse(_message.Message):
+    __slots__ = ("bytes_received",)
+    BYTES_RECEIVED_FIELD_NUMBER: _ClassVar[int]
+    bytes_received: int
+    def __init__(self, bytes_received: _Optional[int] = ...) -> None: ...
