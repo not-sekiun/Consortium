@@ -49,22 +49,16 @@ class DatabaseOperationError(DatabaseServiceError):
 
 
 class IncompatibleDatabaseSchemaError(DatabaseServiceError):
-    """Raised when an existing database was created by an earlier, unsupported version.
-
-    The server and the CLI never fall back to an in-memory database for this error, so
-    an old database is never silently ignored or used.
-    """
+    """Raised when an existing database was created by an earlier, unsupported version."""
 
     code = "INCOMPATIBLE_DATABASE_SCHEMA_ERROR"
 
 
 class PersistentDatabaseUnavailableError(DatabaseServiceError):
-    """Raised when a persistent database is required but cannot be used.
+    """Raised when the configured database cannot be reached or set up, or when a
+    persistent database is required and none is configured or it is an in-memory one.
 
-    This happens when the database is opened without allowing the in-memory fallback
-    and no database is configured, the configured database is an in-memory one, or the
-    configured database cannot be reached or set up. The underlying error, if any, is
-    available as the `__cause__` of this exception.
+    The underlying error, if any, is available as the `__cause__` of this exception.
     """
 
     code = "PERSISTENT_DATABASE_UNAVAILABLE_ERROR"

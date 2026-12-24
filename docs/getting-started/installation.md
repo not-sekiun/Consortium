@@ -145,9 +145,9 @@ distribution) or prefer to install prerequisites and configure Consortium by han
   configuration in `data/server/server_config.yaml` uses a persistent SQLite database at
   `data/server/consortium.db`, so no separate database server is required. Install
   PostgreSQL if you prefer to run the server against a PostgreSQL database (as the
-  [Docker install](#docker-install) does). If `server.database.url` is unset or connecting to the
-  configured database fails on startup, the server logs a warning and falls back to an
-  ephemeral in-memory SQLite database (see
+  [Docker install](#docker-install) does). If `server.database.url` is unset, the server
+  uses an ephemeral in-memory SQLite database. If connecting to the configured database
+  fails, the server does not start (see
   [Database](../server-usage/server-configuration.md#database)).
 - [Docker](https://docs.docker.com/get-started/get-docker/): Docker Engine on Linux, or
   Docker Desktop on Windows and macOS. Only bundled agent generators that compile their
