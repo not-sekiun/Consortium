@@ -59,7 +59,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
 | `ssl.certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `sessions.lifetime_hours` | How many hours after its login a session ends. See [Session lifetime](#session-lifetime). | `24`    |
-| `database.url`          | SQLAlchemy async database URL. See [Database](#database) for storage and fallback behaviour. | `null` |
+| `database.url`          | SQLAlchemy async database URL. See [Database](#database) for storage and startup behaviour. | `null` |
 | `database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.         | `admin`       |
 | `database.in_memory_admin.password` | Password of that account. Ignored, like the username, on a persistent database. | `admin` |
 
@@ -108,18 +108,18 @@ server handles missing files at startup.
 
 !!! warning
     When `server.database.url` is `null` or omitted (and no environment or command line override is
-    set), when an in-memory SQLite URL or bare `-db`/`--database` is passed, or when
-    connecting to or initializing the configured database fails, the server runs on an
-    in-memory `sqlite+aiosqlite` database whose data does not persist across restarts.
+    set), or when an in-memory SQLite URL or bare `-db`/`--database` is passed, the server
+    runs on an in-memory `sqlite+aiosqlite` database whose data does not persist across
+    restarts.
     Because `consortium account` cannot reach an in-memory database, the server creates an
     `ADMIN` account in it at startup (`admin` / `admin` by default, or the account given
     with `server.database.in_memory_admin` in the file, or `--admin-username`
     and `--admin-password`) and logs its username.
 
-    An incompatible database schema from an earlier version (such as the old plaintext
-    `password` column in `user_accounts`) is an exception to this fallback: startup fails
-    with `IncompatibleDatabaseSchemaError` rather than silently starting on an empty
-    in-memory database. See [Password storage](user-accounts.md#password-storage).
+If the configured database cannot be reached or set up, the server prints the error and
+exits with code 1. It does the same for an incompatible schema from an earlier version,
+such as the old plaintext `password` column in `user_accounts` (see
+[Password storage](user-accounts.md#password-storage)).
 
 When the server initializes a new persistent database (one that does not yet have a `roles`
 table), it seeds the default roles (see

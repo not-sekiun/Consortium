@@ -40,8 +40,7 @@ class SessionsConfigModel(BaseModel):
 class DatabaseConfigModel(BaseModel):
     model_config = _CONFIG_SECTION
 
-    # SQLAlchemy async connection string. When None (or when setup fails), falls back
-    # to an in-memory aiosqlite database.
+    # SQLAlchemy async connection string. None uses an in-memory aiosqlite database.
     url: str | None = None
     in_memory_admin: InMemoryAdminConfigModel = InMemoryAdminConfigModel()
 
