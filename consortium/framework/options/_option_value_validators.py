@@ -1,3 +1,4 @@
+import math
 import re
 from collections.abc import Callable
 from typing import Any
@@ -8,23 +9,45 @@ from consortium.framework.framework_exceptions.options_framework_exceptions impo
 from consortium.framework.framework_types import Primitive
 
 
+# Whether a value is of a type as JSON sees it, where a whole number is as good a float as
+# any other and a boolean is no number. Python has neither.
+def is_value_of_type(value: Any, value_type: type) -> bool:
+    if value_type is float:
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if value_type is int:
+        return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, value_type)
+
+
+def validate_value_is_finite(option_name: str, option_value: Any) -> None:
+    # JSON has no NaN or infinity, and NaN passes every range as no comparison with it
+    # is true.
+    if isinstance(option_value, float) and not math.isfinite(option_value):
+        raise OptionValueValidationError(
+            f"Value '{option_value}' for option '{option_name}' must be a finite number.",
+        )
+
+
 def validate_value_data_type(
     option_name: str,
     option_value: Any,
     *value_types: type,
 ) -> None:
-    if not isinstance(option_value, value_types):
+    if not any(
+        is_value_of_type(option_value, value_type) for value_type in value_types
+    ):
         if len(value_types) == 1:
             raise OptionValueValidationError(
                 f"Value '{option_value}' for option '{option_name}' must be of type "
-                f"'{value_types[0]}'.",
+                f"'{value_types[0].__name__}'.",
             )
         else:
             raise OptionValueValidationError(
                 f"Value '{option_value}' for option '{option_name}' must be of one of "
                 "the following types: "
-                f"{', '.join([str(value_type) for value_type in value_types])}.",
+                f"{', '.join(value_type.__name__ for value_type in value_types)}.",
             )
+    validate_value_is_finite(option_name=option_name, option_value=option_value)
 
 
 def validate_value_string_length(
@@ -105,6 +128,7 @@ def validate_value_on_validating_function(
             raise OptionValueValidationError(
                 f"Value '{option_value}' for option '{option_name}' failed against its "
                 f"validating function: {exc}",
+                detail=getattr(exc, "detail", None),
             ) from None
 
 
