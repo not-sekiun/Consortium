@@ -8,6 +8,7 @@ from pydantic_core import to_json
 
 from consortium.api.models.enums import EventType
 from consortium.framework._core.utils import utc_now
+from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
     Payload,
     RegistrationMessageModel,
@@ -315,7 +316,7 @@ class AgentsService:
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
         del self._agents[str(agent.agent_id)]
 
-        self._task_execution_service.stop_tasks_of_removed_agent(
+        await self._task_execution_service.stop_tasks_of_removed_agent(
             agent=agent,
             error_message="The owning agent deregistered before this task completed.",
         )
@@ -348,7 +349,7 @@ class AgentsService:
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
         del self._agents[str(agent.agent_id)]
 
-        self._task_execution_service.stop_tasks_of_removed_agent(
+        await self._task_execution_service.stop_tasks_of_removed_agent(
             agent=agent,
             error_message=(
                 "The owning agent was deleted by an operator before this task "
@@ -447,12 +448,15 @@ class AgentsService:
 
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
-                found.
+                found, or is removed while waiting.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await self._task_execution_service.get_outboxes(
+        task_message = await self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
         ).get_next_task_message_sequential(timeout=timeout)
+        if task_message is END_OF_STREAM:
+            raise AgentNotFoundError(agent_id=str(agent.agent_id))
+        return task_message
 
     @log_and_propagate_error_on_service_method
     async def get_next_task_message_any(
@@ -477,12 +481,15 @@ class AgentsService:
 
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
-                found.
+                found, or is removed while waiting.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await self._task_execution_service.get_outboxes(
+        task_message = await self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
         ).get_next_task_message_any(timeout=timeout)
+        if task_message is END_OF_STREAM:
+            raise AgentNotFoundError(agent_id=str(agent.agent_id))
+        return task_message
 
     async def drain_task_messages_by_task_id(
         self,
@@ -520,8 +527,8 @@ class AgentsService:
         """Drain task messages from an agent one capability at a time.
 
         Yields messages from the earliest started capability until it completes before
-        moving on to the next one, preserving a strict per-capability ordering. Loops
-        indefinitely, waiting for new capabilities to start as needed.
+        moving on to the next one, preserving a strict per-capability ordering. Waits for
+        new capabilities to start as needed, and ends when the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
@@ -546,8 +553,8 @@ class AgentsService:
         """Drain task messages from any running capability of an agent.
 
         Yields messages from any running capability, interleaving (muxing) them in the
-        order they become available. Loops indefinitely, waiting for new capabilities to
-        start as needed.
+        order they become available. Waits for new capabilities to start as needed, and
+        ends when the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.

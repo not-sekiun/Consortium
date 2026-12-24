@@ -16,7 +16,10 @@ that matches the ordering your wire protocol needs.
 
 `get_next_task_message_sequential` and `get_next_task_message_any` return a task message
 or `None` when `timeout` elapses with nothing ready. `timeout=None` waits indefinitely;
-`timeout=0` returns immediately when no message is ready.
+`timeout=0` returns immediately when no message is ready. Both raise `AgentNotFoundError`
+if the agent is removed while they wait. `drain_task_messages_sequential` and
+`drain_task_messages_any` end instead, so a listener that holds a connection open per
+agent can close it when the loop finishes.
 
 `get_next_task_message_by_task_id` distinguishes a transient miss from an exhausted
 stream:

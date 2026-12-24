@@ -148,7 +148,9 @@ class TaskExecutionService:
         execution.stop(outcome=outcome_of_cancellation())
         self._logger.info("Requested cancellation of task {}", execution.task_id)
 
-    def stop_tasks_of_removed_agent(self, agent: Agent, error_message: str) -> None:
+    async def stop_tasks_of_removed_agent(
+        self, agent: Agent, error_message: str
+    ) -> None:
         for execution in self._executions.values():
             if execution.agent is agent:
                 execution.stop(
@@ -161,7 +163,7 @@ class TaskExecutionService:
         # Nothing can collect these once the agent is gone.
         outboxes = self._outboxes.pop(agent.agent_id, None)
         if outboxes is not None:
-            outboxes.clear()
+            await outboxes.close()
 
     # A task counts as running from the moment its agent collected the launch message
     # until its capability is done.

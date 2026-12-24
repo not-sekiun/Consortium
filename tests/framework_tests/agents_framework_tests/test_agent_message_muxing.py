@@ -21,6 +21,9 @@ from consortium.server.exceptions.object_exceptions.agent_object_exceptions impo
     AgentTaskNotFoundError,
     MissingRequiredAgentCapabilityOptionError,
 )
+from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+    AgentNotFoundError,
+)
 from consortium.server.objects.agent_objects import Agent
 from tests.framework_tests.agents_framework_tests.conftest import (
     AgentHarness,
@@ -454,7 +457,7 @@ async def test_agent_removal_keeps_records_and_drops_waiting_messages(
     remove = getattr(harness.agents_service, f"{removal}_agent_by_agent_id")
     await remove(agent_id=agent.agent_id)
 
-    assert await outboxes.get_next_task_message_any(timeout=0) is None
+    assert await outboxes.get_next_task_message_any(timeout=0) is END_OF_STREAM
     errored = await harness.wait_for_terminal(unfinished_task.task_id)
     assert errored.state == TaskState.ERRORED
     kept = await harness.tasks_service.get_task_by_task_id(
@@ -462,6 +465,34 @@ async def test_agent_removal_keeps_records_and_drops_waiting_messages(
     )
     assert kept.state == TaskState.SUCCEEDED
     assert await asyncio.wait_for(reader, timeout=1) is END_OF_STREAM
+
+
+# Such as a listener that holds a connection open per agent. Without this it would never
+# learn that the agent is gone.
+@pytest.mark.parametrize("mode", ["sequential", "any"])
+async def test_removing_an_agent_ends_a_read_waiting_for_its_next_task(
+    harness: AgentHarness, mode: str
+):
+    agent = harness.register_agent()
+    service = harness.agents_service
+    read = asyncio.create_task(
+        getattr(service, f"get_next_task_message_{mode}")(agent_id=agent.agent_id)
+    )
+
+    async def _drain_all():
+        drain = getattr(service, f"drain_task_messages_{mode}")
+        return [message async for message in drain(agent_id=agent.agent_id)]
+
+    drain = asyncio.create_task(_drain_all())
+    await asyncio.sleep(0.05)
+    assert not read.done()
+    assert not drain.done()
+
+    await service.delete_agent_by_agent_id(agent_id=agent.agent_id)
+
+    with pytest.raises(AgentNotFoundError):
+        await asyncio.wait_for(read, timeout=1)
+    assert await asyncio.wait_for(drain, timeout=1) == []
 
 
 async def test_a_removed_agent_is_not_retained_by_its_surviving_task_record(
