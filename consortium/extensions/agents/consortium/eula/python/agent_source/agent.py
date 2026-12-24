@@ -230,8 +230,7 @@ def download_capability(context):
                     chunk = file.read(chunk_size)
                     if not chunk:
                         break
-                    if compression_level:
-                        chunk = zlib.compress(chunk, level=compression_level)
+                    chunk = zlib.compress(chunk, level=compression_level)
                     context.connection.post_task_message_to_listener(
                         task_id=context.task_id,
                         success=True,

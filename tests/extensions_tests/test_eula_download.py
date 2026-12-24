@@ -128,11 +128,15 @@ async def test_a_directory_arrives_with_its_subdirectories(
     assert _tree(download.artifacts.path) == _tree(docs)
 
 
-async def test_a_file_arrives_under_its_own_name(download, tmp_path):
+# Level 0 does not compress.
+@pytest.mark.parametrize("compression_level", [0, 9])
+async def test_a_file_arrives_under_its_own_name(download, tmp_path, compression_level):
     source = tmp_path / "notes.txt"
     source.write_bytes(b"notes")
 
-    task = await download.run(_python_agent, source=str(source))
+    task = await download.run(
+        _python_agent, source=str(source), compression_level=compression_level
+    )
 
     assert task.status.state == TaskState.SUCCEEDED, task.status
     assert download.artifacts.name == "notes.txt"
