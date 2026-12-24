@@ -147,6 +147,29 @@ def test_startup_applies_logging_options_without_a_logging_section(startup, tmp_
     assert (file.kwargs["rotation"], file.kwargs["retention"]) == ("10 MB", None)
 
 
+@pytest.mark.parametrize(
+    ("setting", "options", "shown"),
+    [
+        (None, (), False),
+        (None, ("--debug",), False),
+        (None, ("--log-traceback-variables",), True),
+        (True, (), True),
+        (True, ("--no-log-traceback-variables",), False),
+    ],
+)
+def test_tracebacks_show_variables_only_when_enabled(startup, setting, options, shown):
+    logging = {"log_file": "client.log"}
+    if setting is not None:
+        logging["log_traceback_variables"] = setting
+    write_client_config(startup.config_path, logging=logging)
+
+    startup.start(*options)
+
+    sinks = startup.logger.add.call_args_list
+    assert [sink.kwargs["diagnose"] for sink in sinks] == [shown, shown]
+    assert startup.logger.warning.called is shown
+
+
 def test_startup_enables_api_logging(startup):
     startup.start()
 

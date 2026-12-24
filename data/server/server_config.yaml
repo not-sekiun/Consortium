@@ -51,3 +51,6 @@ logging:
   colorize: true
   # Log session identifiers unmasked. Only for debugging on your own machine.
   log_secrets: false
+  # Show the values of variables in logged tracebacks, which can include passwords. Only
+  # for debugging on your own machine.
+  log_traceback_variables: false

@@ -44,6 +44,7 @@ logging:
   rotation: null
   retention: 1
   colorize: true
+  log_traceback_variables: false
 
 aliases:
   local:
@@ -105,7 +106,7 @@ uv run consortium.py client --host 10.0.0.5 --username alice --password
 The shipped [`logging` section](../server-usage/logging.md) writes client logs
 to `data/client/logs/`. At `DEBUG` the client logs one line per
 REST request with its method, URL, status, response length and duration, never the request
-or response body. Passwords are never logged; see
+or response body. Passwords are not logged unless `log_traceback_variables` is on; see
 [Passwords and secrets in logs](../server-usage/logging.md#passwords-and-secrets-in-logs).
 
 If the initial connection succeeds the client opens in the **Home** interpreter. If it

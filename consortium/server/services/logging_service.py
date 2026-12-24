@@ -153,6 +153,8 @@ class LoggingService:
         """Adds a new log sink to the logging service.
 
         All additional keyword arguments are forwarded directly to `loguru.logger.add`.
+        Unless `diagnose` is among them, tracebacks show the values of variables only when
+        `log_traceback_variables` is enabled.
 
         Args:
             sink: The sink target, for example `sys.stdout`, a file path, or a
@@ -188,7 +190,14 @@ class LoggingService:
             format = self._log_formatter
 
         # Consolidate all logger.add() params so modify_sink can reconstruct faithfully.
-        sink_kwargs = {"level": level, "format": format, **kwargs}
+        # Loguru turns `diagnose` on by default, which prints the value of every variable
+        # on a traceback's lines, such as a password passed to a service method.
+        sink_kwargs = {
+            "level": level,
+            "format": format,
+            "diagnose": self.logging_config.log_traceback_variables,
+            **kwargs,
+        }
         handler_id = self._add_sink_to_loguru(
             sink=sink, sink_kwargs=sink_kwargs, label=label, operation="add the sink"
         )
@@ -424,4 +433,9 @@ class LoggingService:
                 "log_secrets is enabled: sensitive diagnostic values such as session "
                 "ids will be written to the logs in the clear. Use for local "
                 "debugging only."
+            )
+        if logging_config.log_traceback_variables:
+            self._logger.warning(
+                "log_traceback_variables is enabled: tracebacks will show the values of "
+                "variables, which can include passwords. Use for local debugging only."
             )

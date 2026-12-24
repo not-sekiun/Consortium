@@ -35,6 +35,7 @@ logging:
   retention: 1
   colorize: true
   log_secrets: false
+  log_traceback_variables: false
 ```
 
 !!! warning

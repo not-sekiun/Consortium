@@ -3,6 +3,7 @@ import argparse
 from consortium.cli.commands.common import (
     add_config_section,
     add_log_colorize_option,
+    add_log_traceback_variables_option,
     add_logging_options,
     add_password_option,
     or_none,
@@ -91,6 +92,7 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
 
     logging = add_logging_options(parser=parser)
     add_log_colorize_option(logging=logging)
+    add_log_traceback_variables_option(logging=logging)
 
 
 def handle(arguments: argparse.Namespace) -> int:

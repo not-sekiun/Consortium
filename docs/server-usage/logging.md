@@ -11,13 +11,14 @@ logging:
   retention: 1
   colorize: true
   log_secrets: false
+  log_traceback_variables: false
 ```
 
 | Component | File | Ships with `log_file` | Differences |
 |-----------|------|-----------------------|-------------|
 | Server | `data/server/server_config.yaml` | `data/server/logs/{time}.log` | The only one with `log_secrets` |
 | [Client](../client-usage/client-usage-overview.md) | `data/client/client_config.yaml` | `data/client/logs/{time}.log` | |
-| [Harness](../harness-usage/configuration.md#logging-section-optional) | `data/harness/harness_config.yaml` | `data/harness/logs/{time}.log` | Logs to the file only, so it has no `colorize` |
+| [Harness](../harness-usage/configuration.md#logging-section-optional) | `data/harness/harness_config.yaml` | `data/harness/logs/{time}.log` | Logs to the file only, so it has no `colorize`. No `log_traceback_variables`: its tracebacks never show values |
 
 | Setting       | Description                                                                                                                                                          | If omitted |
 |---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------|
@@ -27,6 +28,7 @@ logging:
 | `retention`   | The number of log files to retain before deletion, or a time period (e.g. `"1 week"`). An integer or string, or `null` to keep all logs indefinitely.                | `1`                             |
 | `colorize`    | Whether to enable colorized output in the terminal/console. `true` to enable colored log messages in stdout, or `false` to disable.                                  | `true`                          |
 | `log_secrets` | Whether to log session diagnostics (such as session IDs) in the clear. `false` masks them as `**********`; `true` writes them verbatim. Never affects passwords. See the warning below. | `false`                         |
+| `log_traceback_variables` | Whether tracebacks in the logs show the values of the variables on each line. See the warning below. | `false` |
 
 !!! warning "log_secrets exposes session identifiers"
     `log_secrets` is off by default and should stay off outside of local debugging. When
@@ -35,12 +37,18 @@ logging:
     configured to make the choice visible. Anyone who can read those logs can use a
     logged session ID while the session is still active.
 
+!!! warning "log_traceback_variables exposes passwords"
+    `log_traceback_variables` helps to find out why an unexpected error happened, but the
+    values it shows can include account passwords and the database password. Turn it on
+    only for local debugging, and delete the logs afterwards. The server and client log a
+    `WARNING` when it is on. `--debug` does not turn it on.
+
 ## Passwords and secrets in logs
 
 The server and client protect credentials in their logs.
 
-- **Passwords are never logged.** This includes stored Argon2id password hashes.
-  `log_secrets` does not change this. A password change is logged as an event
+- **Passwords are not logged** unless `log_traceback_variables` is on. This includes
+  stored Argon2id password hashes. `log_secrets` does not change this. A password change is logged as an event
   ("Updated password for user account ..."), never with the old or new value.
 - **The server masks session diagnostics unless `log_secrets` is on.** Masked values appear as
   `**********`, the same mask Pydantic's `SecretStr` uses.
@@ -66,6 +74,7 @@ override the section for one run:
 | `--log-retention <keep>` | `retention` | How many old files to keep, or for how long, or `none`. |
 | `--log-colorize`, `--no-log-colorize` | `colorize` | Color the terminal output. Server and client only. |
 | `--log-secrets`, `--no-log-secrets` | `log_secrets` | Log session identifiers unmasked. Server only. |
+| `--log-traceback-variables`, `--no-log-traceback-variables` | `log_traceback_variables` | Show the values of variables in logged tracebacks. Server and client only. |
 
 ```shell
 uv run consortium.py server --debug --log-file none

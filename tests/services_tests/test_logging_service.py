@@ -259,6 +259,39 @@ def test_configure_default_logging_writes_log_secrets_warning_to_log_file(tmp_pa
     assert "log_secrets is enabled" in log_file.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_tracebacks_show_variables_only_when_enabled(enabled, tmp_path):
+    log_file = tmp_path / "server.log"
+    service = LoggingService()
+    # DEBUG, which must not turn the variables on by itself.
+    service.configure_default_logging(
+        LoggingConfigModel(
+            level="DEBUG", log_file=str(log_file), log_traceback_variables=enabled
+        )
+    )
+    # A sink added later, as an extension does, follows the setting too.
+    added = io.StringIO()
+    service.add_sink(sink=added, level="DEBUG", label="added", colorize=False)
+
+    def authenticate(password):
+        raise OSError("connection refused")
+
+    password = "hunter2"
+    try:
+        authenticate(password)
+    except OSError:
+        logger.exception("Login failed")
+    service.remove_all_sinks()
+
+    for output in (log_file.read_text(encoding="utf-8"), added.getvalue()):
+        assert "authenticate(password)" in output
+        assert "OSError: connection refused" in output
+        assert ("hunter2" in output) is enabled
+        assert ("log_traceback_variables is enabled" in output) is (
+            enabled and output != added.getvalue()
+        )
+
+
 def test_services_started_before_logging_is_configured_log_in_the_server_format(
     tmp_path,
 ):
