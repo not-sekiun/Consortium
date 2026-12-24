@@ -7,7 +7,7 @@ from typing import Any
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
-from consortium.framework._core.runnables import RunnableLifeCycle
+from consortium.framework._core.runnables import LIVE_STATES, RunnableLifeCycle
 from consortium.framework._core.runnables.runnable_status import RunnableStatusError
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
 from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
@@ -297,13 +297,13 @@ class AgentGeneratorsService:
 
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
-            AgentGeneratorAlreadyRunningError: If the agent generator is currently
-                running.
+            AgentGeneratorAlreadyRunningError: If the agent generator is running,
+                starting or stopping.
         """
         agent_generator = self.get_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
-        if agent_generator.status.state == State.RUNNING:
+        if agent_generator.status.state in LIVE_STATES:
             raise AgentGeneratorAlreadyRunningError(
                 runnable_str=str(agent_generator),
             )
@@ -384,7 +384,7 @@ class AgentGeneratorsService:
 
             # Cannot update running agent generators because the parameters change wont be
             # reflected in the agent generator.
-            if agent_generator.status.state == State.RUNNING:
+            if agent_generator.status.state in LIVE_STATES:
                 raise AgentGeneratorAlreadyRunningError(
                     runnable_str=str(agent_generator),
                 )

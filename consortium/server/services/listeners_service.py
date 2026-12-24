@@ -7,7 +7,7 @@ from typing import Any
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
-from consortium.framework._core.runnables import RunnableLifeCycle
+from consortium.framework._core.runnables import LIVE_STATES, RunnableLifeCycle
 from consortium.framework._core.runnables.runnable_status import RunnableStatusError
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
@@ -231,17 +231,18 @@ class ListenersService:
     def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
         """Removes a registered listener from the service.
 
-        The listener must not be currently running. Emits a `LISTENER_REMOVED` event.
+        The listener must not be running, starting or stopping. Emits a `LISTENER_REMOVED` event.
 
         Args:
             listener_id: The ID of the listener to remove.
 
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
-            ListenerAlreadyRunningError: If the listener is currently running.
+            ListenerAlreadyRunningError: If the listener is running, starting or
+                stopping.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
-        if listener.status.state == State.RUNNING:
+        if listener.status.state in LIVE_STATES:
             raise ListenerAlreadyRunningError(
                 runnable_str=str(listener),
             )
@@ -311,7 +312,7 @@ class ListenersService:
 
             # Cannot update running listeners because the parameters change wont be
             # reflected in the listener.
-            if listener.status.state == State.RUNNING:
+            if listener.status.state in LIVE_STATES:
                 raise ListenerAlreadyRunningError(
                     runnable_str=str(listener),
                 )

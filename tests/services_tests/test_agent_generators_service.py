@@ -13,6 +13,9 @@ from consortium.framework.agents import (
     BaseAgentTemplate,
     BaseAgentType,
 )
+from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
+    AgentGeneratorAlreadyRunningError,
+)
 from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
 )
@@ -152,6 +155,11 @@ class _FatalGenerator(_CompletingGenerator):
         raise ValueError("unhandled crash")
 
 
+class _SlowHooksGenerator(_CompletingGenerator):
+    async def on_started(self) -> None:
+        await self.environment.go_on.wait()
+
+
 class _AgentTemplate(BaseAgentTemplate):
     label = "consortium.agents.runtime_error_test"
     name = "Runtime Error Test Agent"
@@ -188,6 +196,11 @@ class _CompletingAgentTemplate(_AgentTemplate):
 class _FatalAgentTemplate(_AgentTemplate):
     label = "consortium.agents.fatal_test"
     agent_generator = _FatalGenerator
+
+
+class _SlowHooksAgentTemplate(_AgentTemplate):
+    label = "consortium.agents.slow_hooks_test"
+    agent_generator = _SlowHooksGenerator
 
 
 def _make_agent_template(
@@ -371,3 +384,29 @@ async def test_an_agent_generator_that_crashes_or_completes_emits_its_event(
     [event] = events_service.events_of_type(event_type)
     assert message in event.message
     assert AgentGeneratorModel.model_validate(event.data).status.state is state
+
+
+async def test_an_agent_generator_that_is_starting_is_not_changed_or_removed():
+    service, _ = _make_generator_service(_make_agent_template(_SlowHooksAgentTemplate))
+    generator = service.create_agent_generator_from_agent_template_by_agent_template_id(
+        agent_template_id=uuid.uuid4(), parameters={}
+    )
+    generator_id = generator.agent_generator_id
+    generator.environment.go_on = asyncio.Event()
+    start = asyncio.create_task(
+        service.start_agent_generator_by_agent_generator_id(generator_id)
+    )
+    await asyncio.sleep(0)
+    assert generator.status.state is State.STARTED
+
+    with pytest.raises(AgentGeneratorAlreadyRunningError):
+        service.remove_agent_generator_by_agent_generator_id(generator_id)
+    with pytest.raises(AgentGeneratorAlreadyRunningError):
+        service.update_agent_generator_by_agent_generator_id(
+            generator_id, parameters={}
+        )
+
+    generator.environment.go_on.set()
+    await asyncio.wait_for(start, timeout=5)
+    await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+    service.remove_agent_generator_by_agent_generator_id(generator_id)
