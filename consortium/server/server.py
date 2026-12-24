@@ -343,8 +343,8 @@ class Server:
         await self._services.assets_service.load_repository_metadata()
         await self._services.artifacts_service.load_repository_metadata()
         # Load every extension in one dependency order across all kinds. Independent
-        # extensions load in the order of the kinds (listener profiles, agent handlers,
-        # agent profiles, event hooks, plugins), so plugins load last and can use the other
+        # extensions load in the order of the kinds (listener templates, agent handlers,
+        # agent templates, event hooks, plugins), so plugins load last and can use the other
         # services, and the extensions they use, during their startup procedures.
         await self._services.extensions_service.load_framework_extensions(
             disabled_types=server_config.disabled_extension_types

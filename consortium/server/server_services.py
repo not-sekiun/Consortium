@@ -19,7 +19,6 @@ from consortium.server.services.agent_file_manager_service import (
 )
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from consortium.server.services.agent_handlers_service import AgentHandlersService
-from consortium.server.services.agent_profiles_service import AgentProfilesService
 from consortium.server.services.agent_templates_payloads_service import (
     AgentTemplatesPayloadsService,
 )
@@ -46,15 +45,14 @@ from consortium.server.services.extensions.extensions_service import ExtensionsS
 from consortium.server.services.extensions.kinds.agent_handler_kind import (
     AgentHandlerKind,
 )
-from consortium.server.services.extensions.kinds.agent_profile_kind import (
-    AgentProfileKind,
+from consortium.server.services.extensions.kinds.agent_template_kind import (
+    AgentTemplateKind,
 )
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
+from consortium.server.services.extensions.kinds.listener_template_kind import (
+    ListenerTemplateKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
-from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.listener_templates_service import (
     ListenerTemplatesService,
 )
@@ -90,10 +88,8 @@ class ExtensionServices:
     events_service: EventsService
     event_hooks_service: EventHooksService
     agent_handlers_service: AgentHandlersService
-    agent_profiles_service: AgentProfilesService
     agent_templates_service: AgentTemplatesService
     agent_generators_service: AgentGeneratorsService
-    listener_profiles_service: ListenerProfilesService
     listener_templates_service: ListenerTemplatesService
     listeners_service: ListenersService
     tasks_service: TasksService
@@ -185,10 +181,8 @@ class ServerServices:
     websocket_tickets_service: WebsocketTicketsService
     event_hooks_service: EventHooksService
     agent_handlers_service: AgentHandlersService
-    agent_profiles_service: AgentProfilesService
     agent_templates_service: AgentTemplatesService
     agent_generators_service: AgentGeneratorsService
-    listener_profiles_service: ListenerProfilesService
     listener_templates_service: ListenerTemplatesService
     listeners_service: ListenersService
     task_runtime_service: TaskRuntimeService
@@ -208,8 +202,8 @@ class ServerServices:
     plugin_kind: PluginKind
     event_hook_kind: EventHookKind
     agent_handler_kind: AgentHandlerKind
-    agent_profile_kind: AgentProfileKind
-    listener_profile_kind: ListenerProfileKind
+    agent_template_kind: AgentTemplateKind
+    listener_template_kind: ListenerTemplateKind
 
     def to_extension_services(self, extension_label: str) -> ExtensionServices:
         return ExtensionServices(
@@ -221,10 +215,8 @@ class ServerServices:
             events_service=self.events_service,
             event_hooks_service=self.event_hooks_service,
             agent_handlers_service=self.agent_handlers_service,
-            agent_profiles_service=self.agent_profiles_service,
             agent_templates_service=self.agent_templates_service,
             agent_generators_service=self.agent_generators_service,
-            listener_profiles_service=self.listener_profiles_service,
             listener_templates_service=self.listener_templates_service,
             listeners_service=self.listeners_service,
             tasks_service=self.tasks_service,
@@ -322,7 +314,7 @@ def build_server_services(
     app_service = AppService()
     event_hook_kind = EventHookKind(events_service=events_service)
     agent_handler_kind = AgentHandlerKind()
-    listener_profile_kind = ListenerProfileKind()
+    listener_template_kind = ListenerTemplateKind()
     plugin_kind = PluginKind()
     # One registry holds every kind of extension, and the extensions service is the one
     # place that loads and unloads them. The per-kind services below are views over the
@@ -331,15 +323,15 @@ def build_server_services(
     # hooks come before plugins so a hook is subscribed before a plugin emits events
     # from its setup, and are torn down after the plugins that emit them.
     extension_registry = ExtensionRegistry()
-    agent_profile_kind = AgentProfileKind(
+    agent_template_kind = AgentTemplateKind(
         extension_registry=extension_registry,
         agent_handler_kind=agent_handler_kind,
     )
     extensions_service = ExtensionsService(
         kinds=[
-            listener_profile_kind,
+            listener_template_kind,
             agent_handler_kind,
-            agent_profile_kind,
+            agent_template_kind,
             event_hook_kind,
             plugin_kind,
         ],
@@ -360,23 +352,17 @@ def build_server_services(
         extension_registry=extension_registry,
         agent_handler_kind=agent_handler_kind,
     )
-    agent_profiles_service = AgentProfilesService(
-        extension_registry=extension_registry,
-        agent_profile_kind=agent_profile_kind,
-    )
     agent_templates_service = AgentTemplatesService(
-        agent_profiles_service=agent_profiles_service,
+        extension_registry=extension_registry,
+        agent_template_kind=agent_template_kind,
     )
     agent_generators_service = AgentGeneratorsService(
         agent_templates_service=agent_templates_service,
         events_service=events_service,
     )
-    listener_profiles_service = ListenerProfilesService(
-        extension_registry=extension_registry,
-        listener_profile_kind=listener_profile_kind,
-    )
     listener_templates_service = ListenerTemplatesService(
-        listener_profiles_service=listener_profiles_service,
+        extension_registry=extension_registry,
+        listener_template_kind=listener_template_kind,
     )
     listeners_service = ListenersService(
         listener_templates_service=listener_templates_service,
@@ -453,10 +439,8 @@ def build_server_services(
         websocket_tickets_service=websocket_tickets_service,
         event_hooks_service=event_hooks_service,
         agent_handlers_service=agent_handlers_service,
-        agent_profiles_service=agent_profiles_service,
         agent_templates_service=agent_templates_service,
         agent_generators_service=agent_generators_service,
-        listener_profiles_service=listener_profiles_service,
         listener_templates_service=listener_templates_service,
         listeners_service=listeners_service,
         task_runtime_service=task_runtime_service,
@@ -473,7 +457,7 @@ def build_server_services(
         plugin_kind=plugin_kind,
         event_hook_kind=event_hook_kind,
         agent_handler_kind=agent_handler_kind,
-        agent_profile_kind=agent_profile_kind,
-        listener_profile_kind=listener_profile_kind,
+        agent_template_kind=agent_template_kind,
+        listener_template_kind=listener_template_kind,
     )
     return server_services

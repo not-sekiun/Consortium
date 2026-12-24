@@ -1306,7 +1306,7 @@ async def test_a_listener_template_serves_http_registered_in_its_init(server_ser
         return_value=DiscoveryResult(
             found=[
                 DiscoveredExtension(
-                    kind=server_services.listener_profile_kind,
+                    kind=server_services.listener_template_kind,
                     extension_class=_HttpListenerTemplate,
                     directory=_HttpListenerTemplate.root_directory,
                 )

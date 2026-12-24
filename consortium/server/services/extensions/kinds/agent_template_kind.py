@@ -14,10 +14,9 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
     UndeclaredAgentHandlerError,
 )
-from consortium.server.exceptions.service_exceptions.agent_profiles_service_exceptions import (
-    AgentProfileNotFoundError,
+from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
+    AgentTemplateIDNotFoundError,
 )
-from consortium.server.objects.c2_profile_objects import AgentProfile
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
@@ -29,7 +28,7 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 
 
-class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
+class AgentTemplateKind(ExtensionKind[BaseAgentTemplate]):
     manifest_type = "agent"
     entry_point_type = BaseAgentTemplate
     framework_error = (
@@ -40,7 +39,7 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
         ExtensionConfigurationError,
     )
     # What the registry raises when no extension of this kind has the ID asked for.
-    not_found = AgentProfileNotFoundError
+    not_found = AgentTemplateIDNotFoundError
 
     def __init__(
         self,
@@ -50,28 +49,18 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
         self._extension_registry = extension_registry
         self._agent_handler_kind = agent_handler_kind
 
-    def get_id(self, loaded: AgentProfile) -> uuid.UUID:
-        return loaded.agent_profile_id
-
-    def get_entry(self, loaded: AgentProfile) -> BaseAgentTemplate:
-        return loaded.agent_template
-
-    def assemble(self, entry: BaseAgentTemplate) -> AgentProfile:
-        return AgentProfile(
-            agent_generator=entry.agent_generator,
-            agent_template=entry,
-            agent_type=entry.agent_type,
-        )
+    def get_id(self, loaded: BaseAgentTemplate) -> uuid.UUID:
+        return loaded.agent_template_id
 
     # A template must depend on the handler of its agent type, not only name the type:
     # the dependency makes the handler load first, and keeps it loaded for as long as
     # agents can be built from the template.
     async def on_register(
         self,
-        loaded: AgentProfile,
+        loaded: BaseAgentTemplate,
         context: dict,
-        registered: Sequence[AgentProfile],
-    ) -> AgentProfile:
+        registered: Sequence[BaseAgentTemplate],
+    ) -> BaseAgentTemplate:
         dependency_labels = {
             dependency.name for dependency in loaded.extension_dependencies
         }
@@ -84,6 +73,6 @@ class AgentProfileKind(ExtensionKind[BaseAgentTemplate, AgentProfile]):
             ):
                 return loaded
         raise UndeclaredAgentHandlerError(
-            agent_template_str=str(loaded.agent_template),
+            agent_template_str=str(loaded),
             agent_type=loaded.agent_type,
         )

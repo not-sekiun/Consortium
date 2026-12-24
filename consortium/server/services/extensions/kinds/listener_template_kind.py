@@ -10,16 +10,15 @@ from consortium.framework.framework_exceptions.listeners_framework_exceptions im
     ListenersFrameworkError,
 )
 from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
-from consortium.server.exceptions.service_exceptions.listener_profiles_service_exceptions import (
-    ListenerProfileNotFoundError,
+from consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions import (
+    ListenerTemplateIDNotFoundError,
 )
-from consortium.server.objects.c2_profile_objects import ListenerProfile
 from consortium.server.services.extensions.kinds.extension_kind import (
     ExtensionKind,
 )
 
 
-class ListenerProfileKind(ExtensionKind[BaseListenerTemplate, ListenerProfile]):
+class ListenerTemplateKind(ExtensionKind[BaseListenerTemplate]):
     manifest_type = "listener"
     entry_point_type = BaseListenerTemplate
     framework_error = (
@@ -30,17 +29,7 @@ class ListenerProfileKind(ExtensionKind[BaseListenerTemplate, ListenerProfile]):
         ExtensionConfigurationError,
     )
     # What the registry raises when no extension of this kind has the ID asked for.
-    not_found = ListenerProfileNotFoundError
+    not_found = ListenerTemplateIDNotFoundError
 
-    def get_id(self, loaded: ListenerProfile) -> uuid.UUID:
-        return loaded.listener_profile_id
-
-    def get_entry(self, loaded: ListenerProfile) -> BaseListenerTemplate:
-        return loaded.listener_template
-
-    def assemble(self, entry: BaseListenerTemplate) -> ListenerProfile:
-        return ListenerProfile(
-            listener=entry.listener,
-            listener_template=entry,
-            listener_type=entry.listener_type,
-        )
+    def get_id(self, loaded: BaseListenerTemplate) -> uuid.UUID:
+        return loaded.listener_template_id
