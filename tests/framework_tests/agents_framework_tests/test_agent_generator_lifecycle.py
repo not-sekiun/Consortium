@@ -16,6 +16,7 @@ from consortium.framework.framework_exceptions.agent_generators_framework_except
     AgentGeneratorStopError,
 )
 from consortium.framework.signal_exceptions import (
+    AgentGeneratorBuildStepRuntimeError,
     AgentGeneratorStopError as RefuseStop,
 )
 
@@ -29,6 +30,15 @@ class _ParkedBuildStep(BaseAgentGeneratorBuildStep):
     async def build(self, parameters: dict) -> None:
         self.environment.building.set()
         await self.stop_event.wait()
+
+
+class _FailsWhenReleasedBuildStep(BaseAgentGeneratorBuildStep):
+    name = "Fails when released"
+
+    async def build(self, parameters: dict) -> None:
+        self.environment.building.set()
+        await self.environment.release.wait()
+        raise self.environment.build_error
 
 
 class _SlowFatalBuildStep(BaseAgentGeneratorBuildStep):
@@ -47,6 +57,10 @@ class _SlowFatalBuildStep(BaseAgentGeneratorBuildStep):
 
 class _Generator(BaseAgentGenerator):
     agent_generator_build_steps = [_ParkedBuildStep]
+
+
+class _FailsWhenReleasedGenerator(BaseAgentGenerator):
+    agent_generator_build_steps = [_FailsWhenReleasedBuildStep]
 
 
 class _FailingCleanupGenerator(BaseAgentGenerator):
@@ -89,6 +103,11 @@ class _AgentTemplate(BaseAgentTemplate):
 class _FailingCleanupAgentTemplate(_AgentTemplate):
     label = "consortium.agents.lifecycle_failing_cleanup"
     agent_generator = _FailingCleanupGenerator
+
+
+class _FailsWhenReleasedAgentTemplate(_AgentTemplate):
+    label = "consortium.agents.lifecycle_fails_when_released"
+    agent_generator = _FailsWhenReleasedGenerator
 
 
 class _SlowFatalAgentTemplate(_AgentTemplate):
@@ -138,6 +157,34 @@ async def test_ending_a_generator_ends_its_running_build_step(action, expected_s
     assert generator.status.state is expected_state
     assert build_step.status.state is expected_state
     assert build_step._runtime_loop_task is None
+
+
+# CONTRACT: a stopped generator stays stopped. Its build step only ends at the next chance it
+# gets, and one that fails until then, like a compiler that is ended halfway, is not a
+# failure of the generator.
+@pytest.mark.parametrize(
+    "error",
+    [AgentGeneratorBuildStepRuntimeError("compiler exited 1"), ValueError("crashed")],
+    ids=["errored", "fatal"],
+)
+async def test_a_build_step_that_fails_after_the_stop_leaves_the_generator_stopped(
+    error,
+):
+    generator = _create_generator(_FailsWhenReleasedAgentTemplate)
+    generator.environment.building = asyncio.Event()
+    generator.environment.release = asyncio.Event()
+    generator.environment.build_error = error
+    (build_step,) = generator.agent_generator_build_steps
+    await generator.start()
+    await asyncio.wait_for(generator.environment.building.wait(), timeout=5)
+
+    await generator.stop()
+    generator.environment.release.set()
+    await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
+
+    assert build_step.status.state in (State.ERRORED, State.FATAL)
+    assert generator.status.state is State.STOPPED
+    assert generator.status.error is None
 
 
 # CONTRACT: the build step is cancelled before on_cancelled() runs, so the hook never

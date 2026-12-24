@@ -329,7 +329,8 @@ class AgentGeneratorStateError(
 
 class AgentGeneratorNotRunningError(RunnableNotRunningError, AgentGeneratorStateError):
     """Raised when an operation is attempted on an agent generator that requires the agent
-    generator to already be running but the agent generator is not running.
+    generator to already be running but the agent generator is not running, or has not
+    finished starting.
     """
 
     code = "AGENT_GENERATOR_NOT_RUNNING_ERROR"
@@ -339,9 +340,8 @@ class AgentGeneratorAlreadyRunningError(
     RunnableAlreadyRunningError,
     AgentGeneratorStateError,
 ):
-    """Raised when an operation is attempted on an agent generator that requires the agent
-    generator to not already be started or running but the agent generator is already
-    started or running.
+    """Raised when an operation is attempted on an agent generator that cannot be done
+    while the agent generator is starting, running or stopping.
     """
 
     code = "AGENT_GENERATOR_ALREADY_RUNNING_ERROR"

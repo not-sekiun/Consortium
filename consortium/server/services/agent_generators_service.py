@@ -7,13 +7,11 @@ from typing import Any
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
-from consortium.framework._core.runnables import RunnableLifeCycle
+from consortium.framework._core.runnables import LIVE_STATES, RunnableLifeCycle
+from consortium.framework._core.runnables.runnable_status import RunnableStatusError
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
 from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorAlreadyRunningError,
-)
-from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
-    RunnableRuntimeError,
 )
 from consortium.framework.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError,
@@ -43,8 +41,8 @@ class AgentGeneratorsService:
         self._agent_templates_service = agent_templates_service
         self._events_service = events_service
         self._agent_generators = {}
-        self._runtime_error_callbacks: dict[
-            str, Callable[[RunnableRuntimeError], None]
+        self._run_ended_callbacks: dict[
+            str, Callable[[State, RunnableStatusError | None], None]
         ] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -61,46 +59,56 @@ class AgentGeneratorsService:
             f")"
         )
 
-    def _handle_agent_generator_runtime_error(
+    def _handle_agent_generator_run_ended(
         self,
         agent_generator: BaseAgentGenerator,
-        error: RunnableRuntimeError,
+        state: State,
+        error: RunnableStatusError | None,
     ) -> None:
+        if state is State.COMPLETED:
+            event_type = EventType.AGENT_GENERATOR_COMPLETED
+            message = f"Completed agent generator: {agent_generator}"
+            self._logger.info("{}", message)
+        else:
+            event_type = (
+                EventType.AGENT_GENERATOR_RUNTIME_ERRORED
+                if state is State.ERRORED
+                else EventType.AGENT_GENERATOR_FATAL
+            )
+            message = str(error)
+            self._logger.error("{}", message)
+        self._logger.debug("- {!r}", agent_generator)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
-                event_type=EventType.AGENT_GENERATOR_RUNTIME_ERRORED,
-                message=str(error),
+                event_type=event_type,
+                message=message,
                 data=agent_generator.to_json(),
             )
         )
-        self._logger.error("{}", error)
-        self._logger.debug("- {!r}", agent_generator)
 
-    def _attach_runtime_error_handler(
+    def _attach_run_ended_handler(
         self,
         agent_generator: BaseAgentGenerator,
     ) -> None:
         if not isinstance(agent_generator, RunnableLifeCycle):
             return
         callback = functools.partial(
-            self._handle_agent_generator_runtime_error,
+            self._handle_agent_generator_run_ended,
             agent_generator,
         )
-        self._runtime_error_callbacks[str(agent_generator.agent_generator_id)] = (
-            callback
-        )
-        agent_generator._add_on_runtime_errored_callback(callback)
+        self._run_ended_callbacks[str(agent_generator.agent_generator_id)] = callback
+        agent_generator._add_on_run_ended_callback(callback)
 
-    def _detach_runtime_error_handler(
+    def _detach_run_ended_handler(
         self,
         agent_generator: BaseAgentGenerator,
     ) -> None:
-        callback = self._runtime_error_callbacks.pop(
+        callback = self._run_ended_callbacks.pop(
             str(agent_generator.agent_generator_id),
             None,
         )
         if callback is not None and isinstance(agent_generator, RunnableLifeCycle):
-            agent_generator._remove_on_runtime_errored_callback(callback)
+            agent_generator._remove_on_run_ended_callback(callback)
 
     @log_and_propagate_error_on_service_method
     def get_agent_generator_by_agent_generator_id(
@@ -213,7 +221,7 @@ class AgentGeneratorsService:
         self._agent_generators[str(agent_generator.agent_generator_id)] = (
             agent_generator
         )
-        self._attach_runtime_error_handler(agent_generator)
+        self._attach_run_ended_handler(agent_generator)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -255,7 +263,7 @@ class AgentGeneratorsService:
         self._agent_generators[str(agent_generator.agent_generator_id)] = (
             agent_generator
         )
-        self._attach_runtime_error_handler(agent_generator)
+        self._attach_run_ended_handler(agent_generator)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -289,13 +297,13 @@ class AgentGeneratorsService:
 
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
-            AgentGeneratorAlreadyRunningError: If the agent generator is currently
-                running.
+            AgentGeneratorAlreadyRunningError: If the agent generator is running,
+                starting or stopping.
         """
         agent_generator = self.get_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
-        if agent_generator.status.state == State.RUNNING:
+        if agent_generator.status.state in LIVE_STATES:
             raise AgentGeneratorAlreadyRunningError(
                 runnable_str=str(agent_generator),
             )
@@ -303,7 +311,7 @@ class AgentGeneratorsService:
         removed_agent_generator = self._agent_generators.pop(
             str(agent_generator.agent_generator_id)
         )
-        self._detach_runtime_error_handler(removed_agent_generator)
+        self._detach_run_ended_handler(removed_agent_generator)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -346,7 +354,7 @@ class AgentGeneratorsService:
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorAlreadyRunningError: If a parameter update is attempted while
-                the agent generator is running.
+                the agent generator is starting, running or stopping.
             InvalidAgentGeneratorParameterNameError: If a key in `parameters` is not a
                 valid parameter for the creating agent template.
             InvalidAgentGeneratorParameterValueError: If a value in `parameters` fails
@@ -376,7 +384,7 @@ class AgentGeneratorsService:
 
             # Cannot update running agent generators because the parameters change wont be
             # reflected in the agent generator.
-            if agent_generator.status.state == State.RUNNING:
+            if agent_generator.status.state in LIVE_STATES:
                 raise AgentGeneratorAlreadyRunningError(
                     runnable_str=str(agent_generator),
                 )
@@ -512,9 +520,9 @@ class AgentGeneratorsService:
     ) -> None:
         """Starts an agent generator by its ID.
 
-        Emits an `AGENT_GENERATOR_STARTED` event after starting. If the agent generator
-        subsequently encounters a runtime error while running, an
-        `AGENT_GENERATOR_RUNTIME_ERRORED` event is emitted.
+        Emits an `AGENT_GENERATOR_STARTED` event after starting. When its run later ends
+        without being stopped or cancelled, an `AGENT_GENERATOR_COMPLETED`,
+        `AGENT_GENERATOR_RUNTIME_ERRORED` or `AGENT_GENERATOR_FATAL` event is emitted.
 
         Args:
             agent_generator_id: The ID of the agent generator to

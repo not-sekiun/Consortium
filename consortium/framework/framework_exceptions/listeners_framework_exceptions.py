@@ -76,7 +76,7 @@ class ListenerNotRunningError(
     ListenerStateError,
 ):
     """Raised when an operation is attempted on a listener that requires the listener to
-    already be running but the listener is not running.
+    already be running but the listener is not running, or has not finished starting.
     """
 
     code = "LISTENER_NOT_RUNNING_ERROR"
@@ -86,8 +86,8 @@ class ListenerAlreadyRunningError(
     RunnableAlreadyRunningError,
     ListenerStateError,
 ):
-    """Raised when an operation is attempted on a listener that requires the listener to
-    not already be started or running but the listener is already started or running.
+    """Raised when an operation is attempted on a listener that cannot be done while the
+    listener is starting, running or stopping.
     """
 
     code = "LISTENER_ALREADY_RUNNING_ERROR"
