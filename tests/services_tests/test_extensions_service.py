@@ -52,7 +52,6 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.extensions_service import ExtensionsService
 from consortium.server.services.extensions.kinds import (
     event_hook_kind,
-    extension_kind,
     plugin_kind as plugin_kind_module,
 )
 from consortium.server.services.extensions.kinds.agent_handler_kind import (
@@ -68,6 +67,7 @@ from consortium.server.services.extensions.kinds.listener_template_kind import (
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.utils import background_task_utils
 from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks import extension_recorder as recorder
@@ -2103,7 +2103,7 @@ def short_hook_limits(monkeypatch):
     for module in (plugin_kind_module, event_hook_kind):
         monkeypatch.setattr(module, "SETUP_TIMEOUT_SECONDS", 0.05)
         monkeypatch.setattr(module, "TEARDOWN_TIMEOUT_SECONDS", 0.05)
-    monkeypatch.setattr(extension_kind, "_CANCEL_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(background_task_utils, "_CANCEL_TIMEOUT_SECONDS", 0.05)
 
 
 # What a hook can do instead of returning, each with what the log says about it.
