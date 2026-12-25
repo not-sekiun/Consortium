@@ -352,7 +352,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
                 agent_generator_id="22222222-2222-4222-8222-222222222222",
                 agent_type="TestAgent",
                 name=adversarial,
-                status={"state": "RUNNING", "error": None},
+                status={"state": "COMPLETED", "error": None},
                 agent_generator_build_steps=[
                     {
                         "name": f"step {adversarial}",
@@ -607,3 +607,30 @@ def test_a_datetime_is_shown_in_the_time_zone_of_the_user(time_zone, expected):
     ).stdout
 
     assert shown.strip() == expected
+
+
+@pytest.mark.parametrize(
+    ("step_states", "expected"),
+    [
+        ([], "────────── 0/0"),
+        (["INITIALIZED", "INITIALIZED"], "────────── 1/2 step 1"),
+        (["COMPLETED", "FATAL"], "━━━━━───── 2/2 step 2"),
+        (["COMPLETED", "RUNNING", "INITIALIZED"], "━━━─────── 2/3 step 2"),
+        (["COMPLETED", "COMPLETED"], "━━━━━━━━━━ 2/2 step 2"),
+    ],
+)
+def test_the_generator_list_shows_how_far_a_build_got(
+    terminal, monkeypatch, step_states, expected
+):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    steps = [
+        {"name": f"step {number}", "status": {"state": state, "error": None}}
+        for number, state in enumerate(step_states, start=1)
+    ]
+
+    agent_generator_command_utils.display_all_agent_generators(
+        [_model(AgentGeneratorModel, agent_generator_build_steps=steps)]
+    )
+
+    cells = [cell.strip() for cell in terminal.export_text().split("│")]
+    assert expected in cells
