@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import uuid
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any, get_type_hints
@@ -370,11 +371,12 @@ class Agent:
 
         # Fill in default option values for options that were not provided in the
         # arguments dictionary. For options that do not have a default value
-        # they fill in as `None`
-        resolved_arguments: dict[str, JsonValue] = dict(arguments)
+        # they fill in as `None`. Copied, as a validating function or the capability may
+        # change them.
+        resolved_arguments: dict[str, JsonValue] = copy.deepcopy(arguments)
         for option_name, option in agent_capability.options.items():
             if option_name not in resolved_arguments:
-                resolved_arguments[option_name] = option.default_value
+                resolved_arguments[option_name] = copy.deepcopy(option.default_value)
 
         # Validate entire constructed argument set.
         for option_name, value in resolved_arguments.items():
