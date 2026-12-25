@@ -156,6 +156,13 @@ class ServerConfigModel(BaseModel):
     def _freeze_sequences(cls, value: Sequence[str]) -> tuple[str, ...]:
         return tuple(value)
 
+    # Windows lets both listen on it, and gives some of the connections to the wrong one.
+    @model_validator(mode="after")
+    def _validate_ports(self) -> Self:
+        if self.grpc.enabled and self.grpc.local_port == self.local_port:
+            raise ValueError("gRPC needs another port than the REST API.")
+        return self
+
 
 # The whole of server_config.yaml. Only the loader and startup see it: they hand each
 # section to what needs it.

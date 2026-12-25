@@ -100,7 +100,8 @@ message RegisterTemplate {
   repeated BuildStepSpec build_steps = 11;
 }
 
-// Builds of the template that are running go on, but cannot upload a payload any more.
+// Builds of the template that are running go on, but cannot upload a payload any more. A
+// label that the provider has no template for is ignored.
 message UnregisterTemplate {
   string label = 1;
 }
@@ -398,6 +399,7 @@ message OptionValue {
 message UploadPayloadRequest {
   oneof part {
     UploadPayloadHeader header = 1;
+    // The server refuses a message of more than 4 MiB, so keep chunks smaller.
     bytes chunk = 2;
   }
 }

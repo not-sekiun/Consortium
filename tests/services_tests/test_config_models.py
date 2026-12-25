@@ -161,3 +161,11 @@ def test_grpc_does_not_accept_incomplete_authentication(ssl, auth, missing):
         GrpcConfigModel(ssl=ssl, auth=auth)
     (error,) = exc_info.value.errors()
     assert missing in f"{'.'.join(error['loc'])} {error['msg']}"
+
+
+def test_grpc_and_rest_need_different_ports():
+    with pytest.raises(ValidationError):
+        ServerConfigModel(
+            local_port=50051, grpc=GrpcConfigModel(enabled=True, local_port=50051)
+        )
+    ServerConfigModel(local_port=50051, grpc=GrpcConfigModel(local_port=50051))
