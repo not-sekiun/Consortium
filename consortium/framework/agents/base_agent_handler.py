@@ -63,6 +63,12 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
         super().__init__()
 
     def __init_subclass__(cls, **kwargs):
+        # A subclass inherits what its base class declared in the form it was remapped to
+        # below, so put it back together.
+        if "capabilities" not in vars(cls) and isinstance(cls.capabilities, dict):
+            cls.capabilities = (
+                set(cls.capabilities.values()) | cls.capability_references
+            )
         cls.capabilities = cls.capabilities or set()
         cls.root_directory = pathlib.Path(
             resolve_extension_filepath(cls),

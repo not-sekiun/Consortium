@@ -9,6 +9,7 @@ import pytest
 from rich.console import Console
 
 import consortium.client.commands.base_commands.base_template_commands as base_template_commands_module
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.enums import OptionType
@@ -598,7 +599,8 @@ async def test_template_create_command_starts_unless_no_start(
     getattr(rest_api, start_method).assert_awaited_once_with(
         **{id_key: getattr(created_payload, id_key)}
     )
-    assert "Created and started" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert output.index("Created ") < output.index("Started ")
 
     getattr(rest_api, start_method).reset_mock()
     await cmd.run(
@@ -609,7 +611,19 @@ async def test_template_create_command_starts_unless_no_start(
         )
     )
     getattr(rest_api, start_method).assert_not_awaited()
-    assert "Created " in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Created " in output
+    assert "Started " not in output
+
+    # A start that fails does not hide what was created.
+    getattr(rest_api, start_method).side_effect = RestAPIOperationError(
+        status_code=409, code="START_ERROR", message="Port in use.", detail=None
+    )
+    with pytest.raises(RestAPIOperationError):
+        await cmd.run(
+            _context(rest_api, cmd.parse_arguments([]), **{context_attr: template})
+        )
+    assert getattr(created_payload, id_key) in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

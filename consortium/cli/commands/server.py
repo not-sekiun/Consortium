@@ -254,7 +254,10 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
 
 def handle(arguments: argparse.Namespace) -> int:
     from consortium.server import start_server
+    from consortium.server.server_reloader import is_started_by_reloader
 
+    if is_started_by_reloader():
+        arguments.reload = False
     # A password given on the command line is checked before the sync, which can
     # install packages and restart the server; one read from standard input after.
     admin_password = vars(arguments).get(_ADMIN_PASSWORD_SETTING)

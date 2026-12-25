@@ -10,6 +10,7 @@ from consortium.framework.agents import (
 )
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
+    AgentTemplateOptionValueValidationError,
     AgentTemplateValidatingFunctionError,
     EmptyTemplateAgentTypeNameError,
 )
@@ -19,13 +20,18 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 )
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     EmptyListenerTypeNameError,
+    ListenerTemplateOptionValueValidationError,
     ListenerTemplateValidatingFunctionError,
 )
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
 )
-from consortium.framework.options import DictionaryValueOption, ListValueOption
+from consortium.framework.options import (
+    DictionaryValueOption,
+    ListValueOption,
+    SingleValueOption,
+)
 from consortium.framework.plugins import BasePlugin
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError,
@@ -297,6 +303,101 @@ def test_listener_template_validation_signal_is_translated():
     assert "Validating Listener" in exc_info.value.message
     assert "listener template options are incompatible" in exc_info.value.message
     assert exc_info.value.detail == {"reason": "incompatible"}
+
+
+def _refuse_port(_value):
+    raise OptionValueValidationError(message="Reserved.", detail={"allowed": [8080]})
+
+
+class _PortAgentTemplate(_AgentTemplateB):
+    label = "consortium.agents.port"
+    options = {
+        SingleValueOption(
+            "port", required=True, value_type=int, validating_function=_refuse_port
+        )
+    }
+
+
+class _PortListenerTemplate(_ListenerTemplateB):
+    label = "consortium.listeners.port"
+    options = {
+        SingleValueOption(
+            "port", required=True, value_type=int, validating_function=_refuse_port
+        )
+    }
+
+
+# The validating function of one option, unlike the ones above.
+@pytest.mark.parametrize(
+    ("create", "error"),
+    [
+        (
+            _PortAgentTemplate().create_agent_generator,
+            AgentTemplateOptionValueValidationError,
+        ),
+        (
+            _PortListenerTemplate().create_listener,
+            ListenerTemplateOptionValueValidationError,
+        ),
+    ],
+    ids=["agent-template", "listener-template"],
+)
+def test_a_rejected_option_value_carries_the_detail_of_its_validating_function(
+    create, error
+):
+    with pytest.raises(error) as exc_info:
+        create(parameters={"port": 22})
+
+    assert exc_info.value.detail["option_value"] == 22
+    assert exc_info.value.detail["error_detail"] == {"allowed": [8080]}
+
+
+class _NullableOptionsAgentTemplate(_AgentTemplateB):
+    label = "consortium.agents.nullable_options"
+    options = {
+        SingleValueOption(
+            "with_default", required=False, default_value=1.0, value_type=float
+        ),
+        SingleValueOption(
+            "without_default", required=False, default_value=None, value_type=str
+        ),
+    }
+
+
+class _NullableOptionsListenerTemplate(_ListenerTemplateB):
+    label = "consortium.listeners.nullable_options"
+    options = {
+        SingleValueOption(
+            "with_default", required=False, default_value=1.0, value_type=float
+        ),
+        SingleValueOption(
+            "without_default", required=False, default_value=None, value_type=str
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    ("create", "error"),
+    [
+        (
+            _bound(_NullableOptionsAgentTemplate()).create_agent_generator,
+            AgentTemplateOptionValueValidationError,
+        ),
+        (
+            _bound(_NullableOptionsListenerTemplate()).create_listener,
+            ListenerTemplateOptionValueValidationError,
+        ),
+    ],
+    ids=["agent-template", "listener-template"],
+)
+def test_optional_option_with_concrete_default_rejects_none_while_unset_default_allows_it(
+    create, error
+):
+    created = create(parameters={"without_default": None})
+    assert created.parameters == {"with_default": 1.0, "without_default": None}
+
+    with pytest.raises(error):
+        create(parameters={"with_default": None})
 
 
 # Every kind of extension refuses an invalid label with its own error. The template

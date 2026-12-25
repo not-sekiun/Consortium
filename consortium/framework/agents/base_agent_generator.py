@@ -621,8 +621,8 @@ class BaseAgentGenerator(
                 # cancel it here, before the generator settles on CANCELLED and runs
                 # on_cancelled(), so the step never outlives the generator's run.
                 await self._end_build_step(agent_generator_build_step, cancel=True)
-                # The step may have left RUNNING on its own and still be unwinding (in
-                # an async on_fatal(), say), so join it whichever way it ended.
+                # The step may have ended on its own just before, so join it whichever
+                # way it ended.
                 await agent_generator_build_step.wait_until_stopped()
                 raise
 

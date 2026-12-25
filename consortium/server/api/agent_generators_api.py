@@ -62,11 +62,6 @@ _agent_generator_already_running_error = api_excs.AgentGeneratorAlreadyRunningEr
         runnable_str="<agent_generator_str>"
     )
 )
-_agent_generator_not_running_error = api_excs.AgentGeneratorNotRunningError.from_consortium_exception(
-    consortium_exception=agent_generators_framework_exceptions.AgentGeneratorNotRunningError(
-        runnable_str="<agent_generator_str>"
-    )
-)
 _invalid_uuid_error = InvalidUUIDError(
     resource_name="agent generator", uuid_value="<uuid_value>"
 )
@@ -216,7 +211,7 @@ async def stop_agent_generator_by_agent_generator_id(
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
-        409: {"model": _agent_generator_not_running_error.to_pydantic_model()},
+        409: {"model": AgentGeneratorStopConflictErrorResponse},
         422: {"model": RequestValidationErrorResponse},
     },
     status_code=202,
@@ -231,6 +226,10 @@ async def cancel_agent_generator_by_agent_generator_id(
         await services.agent_generators_service.cancel_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
+    except agent_generators_framework_exceptions.AgentGeneratorStopError as exc:
+        raise api_excs.AgentGeneratorStopError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
     except svc_excs.AgentGeneratorNotFoundError as exc:
         raise api_excs.AgentGeneratorNotFoundError.from_consortium_exception(
             consortium_exception=exc,

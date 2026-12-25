@@ -236,6 +236,28 @@ async def test_delete_needs_admin_or_operator(
         )
 
 
+async def test_update_reports_the_detail_of_an_options_validating_function(
+    admin_client, services, listener, monkeypatch
+):
+    def _reject(value):
+        raise OptionValueValidationError("Taken.", detail={"allowed": ["free"]})
+
+    listener_id = listener["listener_id"]
+    template = services.listeners_service.get_listener_by_listener_id(
+        listener_id
+    ).creating_listener_template
+    monkeypatch.setattr(template.options["name"], "validating_function", _reject)
+
+    response = validate_response(
+        test_response=await admin_client.patch(
+            f"/api/listeners/{listener_id}", json={"parameters": {"name": "other"}}
+        ),
+        expected_error_code="INVALID_LISTENER_PARAMETER_VALUE_ERROR",
+        expected_status_code=422,
+    )
+    assert response.json()["error"]["detail"] == {"allowed": ["free"]}
+
+
 async def test_update_reports_why_the_template_rejects_the_parameters(
     admin_client, services, listener, monkeypatch
 ):

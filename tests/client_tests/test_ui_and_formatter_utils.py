@@ -472,3 +472,50 @@ async def test_task_completed_events_render_task_output_literally(
     assert "C:\\Temp\\\\" not in plain_output
     assert "\U0001f604" not in plain_output
     assert is_styled(terminal.export_text(styles=True), "SUCCESS")
+
+
+# Clears the screen, sets the clipboard, and does the same with one 8-bit character.
+_HOSTILE = "\x1b[2J\x1b]52;c;YQ==\x07\x9b2J"
+
+
+# The host name, the user and the errors are what an agent says they are.
+@pytest.mark.parametrize(
+    "show",
+    [
+        lambda console, text: console.print(text, markup=False),
+        lambda console, text: console.print(Panel(Text(text, style="red"))),
+        lambda console, text: printer_utils.print_error("x", exc=ValueError(text)),
+        lambda console, text: printer_utils.print_error_detail({"host": text}),
+    ],
+    ids=["text", "panel", "error", "detail"],
+)
+def test_text_cannot_control_the_terminal(terminal, show):
+    show(terminal, _HOSTILE)
+    output = terminal.export_text(styles=True)
+    assert "\x1b[2J" not in output
+    assert "\x1b]" not in output
+    assert "\x9b" not in output
+    assert "x1b" in output
+
+
+def test_a_table_shows_control_characters_as_text(terminal):
+    table = Table()
+    table.add_column("Host")
+    add_table_row(table, f"{_HOSTILE}\tend")
+    terminal.print(table)
+    output = terminal.export_text(clear=False)
+    # Whole, so the column is as wide as what is shown.
+    assert r"\x1b[2J\x1b]52;c;YQ==\x07\x9b2J" in output
+    assert "\x1b[2J" not in terminal.export_text(styles=True)
+
+
+async def test_an_agent_with_a_control_character_in_its_name_can_be_used(
+    client_sessions,
+):
+    session = await connect_session(client_sessions)
+    agent = wire_model(AgentModel, name="a\x1b[2Jb", capabilities={})
+    interpreter = InteractAgentInterpreter(
+        client_session=session, repl_state=ReplState(), agent=agent
+    )
+    async with running(interpreter):
+        pass

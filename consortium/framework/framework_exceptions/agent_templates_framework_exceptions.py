@@ -109,6 +109,7 @@ class AgentTemplateOptionValueValidationError(AgentTemplateOptionError):
         option_name: str,
         option_value: Any,
         error_message: str,
+        detail: dict[str, Any] | None = None,
     ):
         super().__init__(
             message=(
@@ -120,6 +121,7 @@ class AgentTemplateOptionValueValidationError(AgentTemplateOptionError):
                 "option_str": option_name,
                 "option_value": option_value,
                 "error_message": error_message,
+                "error_detail": detail,
             },
         )
 
