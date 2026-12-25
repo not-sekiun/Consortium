@@ -19,8 +19,9 @@ llm:
   options:
     base_url: http://localhost:11434
     temperature: 0.7
-    # The context window in tokens. Must hold `history.summarize_at_tokens` and the
-    # descriptions of the tools. A larger one takes more memory.
+    # Ollama's context window, in tokens. Keep it well above
+    # `history.summarize_at_tokens`: the tool descriptions and the reply need room too.
+    # Lower both if the model does not fit in memory.
     num_ctx: 32768
 
 # The Consortium servers the harness can log in to, each under a name you choose. It
