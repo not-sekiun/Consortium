@@ -97,7 +97,7 @@ class RemoteProviderCommand(BaseConnectedCommand):
         )
 
         table = Table(title="Remote Providers", highlight=True)
-        add_id_column(table=table, name="Provider ID")
+        add_id_column(table=table)
         table.add_column("Name")
         table.add_column("Remote Address")
         table.add_column("Last Seen")

@@ -18,7 +18,7 @@ def display_all_listener_templates(
     full_id: bool,
 ) -> None:
     table = Table(title="Listener Templates", highlight=True)
-    add_id_column(table=table, name="Listener Template ID")
+    add_id_column(table=table)
     table.add_column("Name")
     table.add_column("Listener Type")
     for listener_template in all_listener_templates:

@@ -43,7 +43,6 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
     )
     resource_plural = "payloads"
     resource_article = "a"
-    resource_id_column = "Payload ID"
     resource_list_extra_column = "Agent Type"
     info_verbose_help = "Display full agent template information including all options."
     info_verbose_epilog_line = "Display agent template info"
