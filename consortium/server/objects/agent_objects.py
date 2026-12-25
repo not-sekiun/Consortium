@@ -397,6 +397,7 @@ class Agent:
                     option_value=value,
                     agent_str=str(self),
                     error_message=str(exc),
+                    detail=exc.detail,
                 ) from None
 
         # Run validation function on the entire set of arguments if one was provided.

@@ -133,6 +133,7 @@ class AgentCapabilityOptionValueValidationError(AgentTaskingError):
         option_name: str,
         option_value: Any,
         error_message: str,
+        detail: dict[str, Any] | None = None,
     ):
         super().__init__(
             message=(
@@ -140,6 +141,7 @@ class AgentCapabilityOptionValueValidationError(AgentTaskingError):
                 f"'{option_value}' for the option '{option_name}' is invalid. "
                 f"{error_message}"
             ),
+            detail=detail,
         )
 
 
