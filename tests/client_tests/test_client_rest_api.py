@@ -508,3 +508,36 @@ async def test_a_response_that_does_not_match_its_model_is_a_protocol_error(
 
     with pytest.raises(RestAPIProtocolError):
         await api.get_all_assets()
+
+
+@pytest.mark.parametrize(
+    ("remote_host", "remote_port"), [("::1", 9999), ("127.0.0.1", 99999), ("a..b", 80)]
+)
+async def test_an_address_that_cannot_exist_is_a_connection_error(
+    remote_host, remote_port
+):
+    rest_api = RestAPI(
+        username="user",
+        password="secret",
+        remote_host=remote_host,
+        remote_port=remote_port,
+    )
+    with pytest.raises(RestAPIConnectionError):
+        await rest_api.connect()
+
+
+async def test_a_server_that_does_not_speak_http_is_a_connection_error():
+    async def answer(_reader, writer):
+        writer.write(b"SSH-2.0-OpenSSH_9.6\r\n")
+        await writer.drain()
+        writer.close()
+
+    async with await asyncio.start_server(answer, "127.0.0.1", 0) as server:
+        rest_api = RestAPI(
+            username="user",
+            password="secret",
+            remote_host="127.0.0.1",
+            remote_port=server.sockets[0].getsockname()[1],
+        )
+        with pytest.raises(RestAPIConnectionError):
+            await rest_api.connect()

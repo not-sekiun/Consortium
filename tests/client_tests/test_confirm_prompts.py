@@ -8,6 +8,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 import consortium.client.utils.ui_utils as ui_utils
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.core_commands.alias import AliasCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
@@ -214,3 +215,20 @@ async def test_task_watch_high_limit_confirmed_fetches_task(
     assert fake_server.bodies("GET", f"/tasks/{_TASK_ID}")[0]["params"] == {
         "limit": 150
     }
+
+
+@pytest.mark.parametrize(("answer", "deletions"), [("yes", 1), ("n", 0), ("\x04", 0)])
+async def test_deleting_an_active_agent_asks_first(
+    client_sessions, fake_server, answer, deletions
+):
+    path = f"/agents/{_TASK_ID}"
+    fake_server.respond(
+        "GET", path, body=wire_payload(AgentModel, agent_id=_TASK_ID, status="ACTIVE")
+    )
+    fake_server.respond("DELETE", path, 204)
+    session = await connect_session(client_sessions)
+    interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
+    with typed_input(f"delete {_TASK_ID}", answer, "exit"):
+        await asyncio.wait_for(interpreter.run(), 5)
+
+    assert fake_server.calls("DELETE", path) == deletions
