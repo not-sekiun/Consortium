@@ -1,5 +1,4 @@
 import asyncio
-import textwrap
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from collections import defaultdict
 from uuid import UUID
@@ -370,10 +369,13 @@ class TaskCommand(BaseConnectedCommand):
             event_log = task.event_log
             entries = event_log.entries
             total_count = event_log.total_count
-            print(f"Task Events (showing {len(entries)} of {total_count} entries)\n")
+            console.print(
+                f"Task Events (showing {len(entries)} of {total_count} entries)\n",
+                highlight=False,
+            )
             for entry in entries:
                 print(entry.message)
-            print()
+            console.print()
         else:
             console.print(task_events_table, "")
 
@@ -443,11 +445,8 @@ class TaskCommand(BaseConnectedCommand):
                 print_info(
                     "No tasks found for the following agents with the specified "
                     "filters:\n"
-                    + textwrap.indent(
-                        format_list_as_multi_line_bulleted_string(
-                            input_list=agents_with_no_tasks
-                        ),
-                        "    ",
+                    + format_list_as_multi_line_bulleted_string(
+                        input_list=agents_with_no_tasks
                     )
                 )
         else:

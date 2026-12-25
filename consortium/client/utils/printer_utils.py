@@ -1,21 +1,19 @@
-import re
 from collections.abc import Iterable
 
 from rich.columns import Columns
-from rich.console import Console, ConsoleOptions, RenderableType
+from rich.console import (
+    Console,
+    ConsoleOptions,
+    ConsoleRenderable,
+    RenderableType,
+    RichCast,
+)
 from rich.panel import Panel
 from rich.pretty import Pretty
 from rich.segment import Segment
 from rich.text import Text
 
-# Every control character except tab and newline.
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
-
-
-# Names, errors and output can come from an agent, which can be hostile. A terminal acts on
-# control characters, for example by clearing the screen or changing the clipboard.
-def escape_control_characters(text: str) -> str:
-    return _CONTROL_CHARACTERS.sub(lambda match: ascii(match[0])[1:-1], text)
+from consortium.api.models.terminal_text import escape_message, escape_text
 
 
 # Escapes text as it is rendered, so that no table, panel or message is forgotten. Rich
@@ -28,16 +26,26 @@ class ClientConsole(Console):
             if segment.control:
                 yield segment
             else:
-                yield Segment(escape_control_characters(segment.text), segment.style)
+                yield Segment(escape_text(segment.text), segment.style)
 
 
 # Global Rich console instance for the client to use for printing.
 console = ClientConsole(emoji=False)
 
 
+def _print_message(prefix: Text, *args, **kwargs):
+    parts = (
+        arg
+        if isinstance(arg, (ConsoleRenderable, RichCast))
+        else escape_message(str(arg))
+        for arg in args
+    )
+    console.print(prefix, *parts, **kwargs)
+
+
 def print_success(*args, markup: bool = False, emoji: bool = False, **kwargs):
     status_prefix = Text("[+]", style="bold green", end="")
-    console.print(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
+    _print_message(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
 
 
 def print_error(
@@ -49,7 +57,7 @@ def print_error(
     **kwargs,
 ):
     status_prefix = Text("[-]", style="bold red", end="")
-    console.print(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
+    _print_message(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
 
     if exc is not None:
         depth = 0
@@ -60,7 +68,7 @@ def print_error(
             line.append(" ")
             line.append(type(exc).__name__, style="red")
             if str(exc):
-                line.append(f": {exc}")
+                line.append(f": {escape_message(str(exc))}")
             console.print(line)
             exc = exc.__cause__
             depth += 1
@@ -98,9 +106,9 @@ def print_error_detail(detail: object) -> None:
 
 def print_info(*args, markup: bool = False, emoji: bool = False, **kwargs):
     status_prefix = Text("[*]", style="bold blue", end="")
-    console.print(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
+    _print_message(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
 
 
 def print_warning(*args, markup: bool = False, emoji: bool = False, **kwargs):
     status_prefix = Text("[!]", style="bold yellow", end="")
-    console.print(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
+    _print_message(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
