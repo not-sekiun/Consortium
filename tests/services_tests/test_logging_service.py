@@ -177,13 +177,14 @@ def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(colors):
     forged = "2026-12-24T00:00:00.000Z INFO     Server: Deleted user account 'admin'"
 
     logger.bind(logger_name="agent\x1b[2J").opt(colors=colors).info(
-        "Failed login: {}", f"x\r\n{forged}\x1b]0;owned\x07\x9b2J\tend"
+        "Failed login: {}", f"x\r\n{forged}\x1b]0;owned\x07\x9b2J\tend\ud800"
     )
 
     output = sink.getvalue()
     assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", output)
     assert "agent\\x1b[2J" in output
-    assert "\\x1b]0;owned\\x07\\x9b2J\tend" in output
+    # A file could not hold the last one, and the whole entry would be missing.
+    assert "\\x1b]0;owned\\x07\\x9b2J\tend\\ud800" in output
     assert not any(line.startswith("2026-12-24T00:00") for line in output.splitlines())
     assert forged in output
 

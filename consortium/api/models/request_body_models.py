@@ -1,10 +1,37 @@
-from pydantic import UUID4, BaseModel, ConfigDict, Field, JsonValue
+from typing import Any
+
+from pydantic import (
+    UUID4,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+)
+from pydantic_core import PydanticSerializationError, to_json
 
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 
 
-class AgentTaskRequestBodyModel(BaseModel):
+# JSON can escape half of a surrogate pair, which UTF-8 cannot encode. Once stored, no
+# response that contains it could be sent, such as a list for every user.
+class RequestModel(BaseModel):
+    # On the fields and not on the model, which would make FastAPI ignore the
+    # `allow_inf_nan` of the models below.
+    @field_validator("*")
+    @classmethod
+    def _require_encodable(cls, value: Any) -> Any:
+        try:
+            to_json(value)
+        except PydanticSerializationError:
+            raise ValueError(
+                "Text must not have characters that UTF-8 cannot encode."
+            ) from None
+        return value
+
+
+class AgentTaskRequestBodyModel(RequestModel):
     """Command and arguments in a task request."""
 
     # NaN and infinity cannot be written back as JSON.
@@ -14,7 +41,7 @@ class AgentTaskRequestBodyModel(BaseModel):
     arguments: dict[str, JsonValue] | list[JsonValue]
 
 
-class CreateUserAccountRequestBodyModel(BaseModel):
+class CreateUserAccountRequestBodyModel(RequestModel):
     """Initial credentials and role assignment for a new account."""
 
     username: str
@@ -22,7 +49,7 @@ class CreateUserAccountRequestBodyModel(BaseModel):
     role_id: UUID4
 
 
-class CreateRoleRequestBodyModel(BaseModel):
+class CreateRoleRequestBodyModel(RequestModel):
     """Name, optional description and initial permissions of a new role."""
 
     name: str
@@ -30,7 +57,7 @@ class CreateRoleRequestBodyModel(BaseModel):
     permissions: list[UserPermissions]
 
 
-class CreateListenerRequestBodyModel(BaseModel):
+class CreateListenerRequestBodyModel(RequestModel):
     """Listener template options and separate display name and description."""
 
     # NaN and infinity cannot be written back as JSON.
@@ -41,7 +68,7 @@ class CreateListenerRequestBodyModel(BaseModel):
     description: str = ""
 
 
-class CreateAgentGeneratorRequestBodyModel(BaseModel):
+class CreateAgentGeneratorRequestBodyModel(RequestModel):
     """Generator template options and separate display name and description."""
 
     # NaN and infinity cannot be written back as JSON.
@@ -52,14 +79,14 @@ class CreateAgentGeneratorRequestBodyModel(BaseModel):
     description: str = ""
 
 
-class UpdateAgentRequestBodyModel(BaseModel):
+class UpdateAgentRequestBodyModel(RequestModel):
     """Partial update to an agent's display name and description."""
 
     name: str | None = None
     description: str | None = None
 
 
-class UpdateAgentGeneratorRequestBodyModel(BaseModel):
+class UpdateAgentGeneratorRequestBodyModel(RequestModel):
     """Generator changes. Omitted parameter keys retain their current values."""
 
     # NaN and infinity cannot be written back as JSON.
@@ -70,7 +97,7 @@ class UpdateAgentGeneratorRequestBodyModel(BaseModel):
     parameters: dict[str, JsonValue] | None = None
 
 
-class UpdateListenerRequestBodyModel(BaseModel):
+class UpdateListenerRequestBodyModel(RequestModel):
     """Listener changes. Omitted parameter keys retain their current values."""
 
     # NaN and infinity cannot be written back as JSON.
@@ -81,13 +108,13 @@ class UpdateListenerRequestBodyModel(BaseModel):
     parameters: dict[str, JsonValue] | None = None
 
 
-class UpdateDisplayNameRequestBodyModel(BaseModel):
+class UpdateDisplayNameRequestBodyModel(RequestModel):
     """New display name for one session. The account username stays unchanged."""
 
     display_name: str
 
 
-class UpdateRepositoryResourceRequestBodyModel(BaseModel):
+class UpdateRepositoryResourceRequestBodyModel(RequestModel):
     """Changes to a resource's display metadata. Content and attribution stay unchanged."""
 
     name: str | None = None
