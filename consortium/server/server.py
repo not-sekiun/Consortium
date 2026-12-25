@@ -475,7 +475,8 @@ class Server:
             raise
         finally:
             announcement.cancel()
-            await asyncio.wait({announcement})
+            # A handler of the start event can ignore its cancellation.
+            await asyncio.wait({announcement}, timeout=_STOP_TIMEOUT_SECONDS)
 
     async def start_server(self) -> None:
         if not await self._is_port_available():

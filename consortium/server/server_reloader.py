@@ -23,29 +23,37 @@ _SHUTDOWN_TIMEOUT_SECONDS = 60
 # A file is often saved as several events, so the server restarts once there have been none
 # for this long.
 _QUIET_SECONDS = 1.0
+# Set for the server that the reloader runs. It gets the reloader's own arguments, in which
+# the reload flag can be written in many ways, such as `-rs FILE`.
+_STARTED_BY_RELOADER = "CONSORTIUM_STARTED_BY_RELOADER"
+
+
+def is_started_by_reloader() -> bool:
+    return _STARTED_BY_RELOADER in os.environ
 
 
 class _ServerSubprocessManager:
     def __init__(self, server_subprocess_arguments: list[str]):
         self._server_subprocess_arguments = server_subprocess_arguments
-        self._process = None
-        self.start_server()
+        self._process: subprocess.Popen | None = None
 
     # The server runs in a process group of its own, so that a signal can be sent to it and
     # to the process that it runs in after a dependency sync, but not to the reloader.
     def start_server(self) -> None:
+        environment = {**os.environ, _STARTED_BY_RELOADER: "1"}
         if sys.platform == "win32":
             self._process = subprocess.Popen(
                 self._server_subprocess_arguments,
+                env=environment,
                 creationflags=subprocess.CREATE_NEW_PROCESS_GROUP,
             )
         else:
             self._process = subprocess.Popen(
-                self._server_subprocess_arguments, process_group=0
+                self._server_subprocess_arguments, env=environment, process_group=0
             )
 
     def stop_server(self) -> None:
-        if self._process.poll() is not None:
+        if self._process is None or self._process.poll() is not None:
             return
         if sys.platform == "win32":
             self._process.send_signal(signal.CTRL_BREAK_EVENT)
@@ -57,7 +65,7 @@ class _ServerSubprocessManager:
             self.kill_server()
 
     def kill_server(self) -> None:
-        if self._process.poll() is not None:
+        if self._process is None or self._process.poll() is not None:
             return
         if sys.platform == "win32":
             subprocess.run(
@@ -127,10 +135,7 @@ def _build_server_subprocess_arguments(
     # The entry point script is run by its absolute path rather than with
     # `-m consortium`: the project is not installed into the environment, so `-m`
     # only finds the package when the working directory is the project root.
-    filtered_arguments = [
-        argument for argument in argv[1:] if argument not in ("-r", "--reload")
-    ]
-    return [executable, str(consortium_root / "consortium.py"), *filtered_arguments]
+    return [executable, str(consortium_root / "consortium.py"), *argv[1:]]
 
 
 def main(consortium_root: pathlib.Path) -> None:
@@ -151,15 +156,16 @@ def main(consortium_root: pathlib.Path) -> None:
     observer = Observer()
     for directory in _observed_directories(consortium_root=consortium_root):
         observer.schedule(event_handler, directory, recursive=True)
-    observer.start()
-
     # The server is not in the reloader's process group, so the reloader has to stop it when
     # it is told to stop itself.
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     if sys.platform == "win32":
         signal.signal(signal.SIGBREAK, signal.default_int_handler)
 
+    # Everything that can fail comes before the server, which nothing would stop then.
+    observer.start()
     try:
+        server_subprocess_manager.start_server()
         while True:
             time.sleep(0.2)
             if event_handler.take_change():

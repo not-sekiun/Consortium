@@ -234,6 +234,30 @@ async def test_routes_are_frozen_before_the_server_start_event(server, monkeypat
 
 
 @pytest.mark.anyio
+async def test_a_start_event_handler_that_does_not_end_does_not_block_the_stop(
+    server, monkeypatch
+):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.2)
+    server, services = server
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def ignores_its_cancellation(event):
+        entered.set()
+        while not release.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await release.wait()
+
+    services.events_service.register_event_handler_to_event_type(
+        event_type=EventType.START_SERVER, event_handler=ignores_its_cancellation
+    )
+    try:
+        await asyncio.wait_for(run_server(server, services, entered.wait), 10)
+    finally:
+        release.set()
+
+
+@pytest.mark.anyio
 async def test_extensions_load_with_accounts_and_roles_ready_and_routes_still_open(
     server, monkeypatch
 ):
