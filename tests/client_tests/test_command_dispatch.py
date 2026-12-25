@@ -1,4 +1,5 @@
 import asyncio
+import signal as signals
 from argparse import ArgumentParser
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -73,6 +74,16 @@ class _TextCommand(_InspectCommand):
         parser.add_argument("values", nargs="*")
 
 
+class _InterruptedCommand(BaseCommand[AnyContext]):
+    name = "wait"
+
+    async def run(self, context: AnyContext) -> InterpreterSignal:
+        # Ctrl+C, while the command waits for something that does not come.
+        asyncio.get_running_loop().call_soon(signals.raise_signal, signals.SIGINT)
+        await asyncio.Event().wait()
+        return SwitchHomeInterpreterSignal()
+
+
 async def _interpreter(command: BaseCommand, client_sessions=None):
     commands = [command, ExitCommand]
     if client_sessions is not None:
@@ -92,6 +103,21 @@ async def _interpreter(command: BaseCommand, client_sessions=None):
 async def _type(interpreter, line: str) -> InterpreterSignal:
     with typed_input(line, "exit"):
         return await asyncio.wait_for(interpreter.run(), 5)
+
+
+@pytest.mark.parametrize("connected", [False, True])
+async def test_ctrl_c_ends_only_the_running_command(connected, client_sessions, capsys):
+    interpreter = await _interpreter(
+        _InterruptedCommand(), client_sessions if connected else None
+    )
+    handler = signals.getsignal(signals.SIGINT)
+
+    # The prompt is back: it reads `exit`.
+    assert isinstance(await _type(interpreter, "wait"), ExitClientSignal)
+
+    assert "interrupted" in capsys.readouterr().out
+    assert len(client_sessions.get_all_client_sessions()) == connected
+    assert signals.getsignal(signals.SIGINT) is handler
 
 
 @pytest.mark.parametrize("connected", [False, True])
