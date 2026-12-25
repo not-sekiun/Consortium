@@ -94,6 +94,67 @@ def test_a_termination_signal_shuts_the_server_down(tmp_path):
     assert process.returncode == 0
 
 
+# In a process of its own, which must end. The server itself is not needed for it.
+@pytest.mark.parametrize("leftover", ["task", "thread"])
+def test_work_left_after_the_shutdown_does_not_keep_the_process_going(leftover):
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio, sys, time\n"
+            "from consortium.server import start_server\n"
+            "async def ignores_its_cancellation():\n"
+            "    while True:\n"
+            "        try:\n"
+            "            await asyncio.sleep(60)\n"
+            "        except asyncio.CancelledError:\n"
+            "            pass\n"
+            "async def serve(arguments):\n"
+            "    work = (\n"
+            "        ignores_its_cancellation()\n"
+            "        if sys.argv[1] == 'task'\n"
+            "        else asyncio.to_thread(time.sleep, 60)\n"
+            "    )\n"
+            "    serve.task = asyncio.create_task(work)\n"
+            "    await asyncio.sleep(0.1)\n"
+            "start_server._start_server = serve\n"
+            "start_server._LEFTOVER_WORK_TIMEOUT_SECONDS = 0.5\n"
+            "start_server.main(type('Arguments', (), {'reload': False}))\n",
+            leftover,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert process.returncode == 0, process.stderr
+    assert "still running" in process.stderr
+
+
+# In a process of its own, which would be ended early.
+def test_work_that_ends_after_the_shutdown_does_not_end_the_process():
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio, time\n"
+            "from consortium.server import start_server\n"
+            "async def serve(arguments):\n"
+            "    await asyncio.to_thread(time.sleep, 0)\n"
+            "start_server._start_server = serve\n"
+            "start_server._LEFTOVER_WORK_TIMEOUT_SECONDS = 0.2\n"
+            "start_server.main(type('Arguments', (), {'reload': False}))\n"
+            "time.sleep(1)\n"
+            "print('went on')\n",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert process.stdout == "went on\n", process.stderr
+
+
 def test_start_server_reports_a_config_that_cannot_be_loaded(monkeypatch, capsys):
     monkeypatch.setattr(
         start_server,
