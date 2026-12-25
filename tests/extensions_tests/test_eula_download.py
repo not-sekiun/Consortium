@@ -382,3 +382,20 @@ async def test_ignore_empty_dirs_skips_direct_and_nested_empty_directories(
         "populated/deep": None,
         "populated/deep/file.txt": b"data",
     }
+
+
+async def test_name_option_overrides_downloaded_artifact_display_name(
+    download, tmp_path
+):
+    source = tmp_path / "original.txt"
+    source.write_bytes(b"hello")
+
+    task = await download.run(
+        _python_agent,
+        source=str(source),
+        name="custom-label.txt",
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert download.artifacts.name == "custom-label.txt"
+    assert download.artifacts.path.read_bytes() == b"hello"
