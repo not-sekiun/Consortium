@@ -280,6 +280,34 @@ async def test_a_listener_that_crashes_or_completes_emits_its_event(
     assert ListenerModel.model_validate(event.data).status.state is state
 
 
+class _IgnoresItsStopTemplate(_CompletingTemplate):
+    class _IgnoresItsStop(_CompletingTemplate.listener):
+        async def on_running(self):
+            await asyncio.Event().wait()
+
+    listener = _IgnoresItsStop
+
+
+# Removed, nothing could end its run any more, which may hold a port.
+async def test_a_stopped_listener_whose_run_goes_on_is_not_changed_or_removed():
+    service, _ = _make_service(_make_template(_IgnoresItsStopTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(), parameters={}
+    )
+    listener_id = listener.listener_id
+    await service.start_listener_by_listener_id(listener_id, blocking=True)
+    await service.stop_listener_by_listener_id(listener_id)
+    assert listener.status.state is State.STOPPED
+
+    with pytest.raises(ListenerAlreadyRunningError):
+        service.remove_listener_by_listener_id(listener_id)
+    with pytest.raises(ListenerAlreadyRunningError):
+        service.update_listener_by_listener_id(listener_id, parameters={})
+
+    await service.cancel_listener_by_listener_id(listener_id)
+    service.remove_listener_by_listener_id(listener_id)
+
+
 # Changed or removed while on_started() or on_stopped() works, it would go on with its old
 # parameters, or run without being registered.
 @pytest.mark.parametrize("state", [State.STARTED, State.STOPPING])
@@ -311,7 +339,7 @@ async def test_a_listener_that_is_starting_or_stopping_is_not_changed_or_removed
     await asyncio.wait_for(operation, timeout=5)
     if state is State.STARTED:
         await listener.wait_until_started()
-        await service.stop_listener_by_listener_id(listener_id)
+        await service.stop_listener_by_listener_id(listener_id, blocking=True)
     service.remove_listener_by_listener_id(listener_id)
 
 

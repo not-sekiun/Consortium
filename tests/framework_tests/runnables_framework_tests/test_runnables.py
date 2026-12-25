@@ -1,6 +1,8 @@
 import asyncio
+import contextlib
 import inspect
 from collections.abc import Callable
+from unittest.mock import AsyncMock
 
 import pytest
 from packaging import requirements, specifiers, version
@@ -74,6 +76,10 @@ def _raises(exc: BaseException) -> Callable[[], None]:
         raise exc
 
     return _behaviour
+
+
+async def _hang() -> None:
+    await asyncio.Event().wait()
 
 
 # Yield control to the event loop enough times for a pending runtime loop task to make
@@ -816,6 +822,87 @@ async def test_a_run_still_draining_after_its_stop_can_be_cancelled(
     assert runnable.status.state is State.STOPPED
     # Nothing left to cancel, and a RUNNING runnable is cancel()'s, not this.
     assert not await runnable._cancel_run_still_draining()
+
+
+# A run that has ended its work but not returned would hold up the next start forever, so
+# cancel() ends it in every state it can be in, and leaves that state as it is.
+@pytest.mark.parametrize(
+    ("behaviours", "stopped", "state"),
+    [
+        ({"on_running": _hang}, True, State.STOPPED),
+        (
+            {"on_running": _hang, "on_stopped": _raises(OSError("closed"))},
+            True,
+            State.FATAL,
+        ),
+        ({"on_completed": _hang}, False, State.COMPLETED),
+        (
+            {
+                "on_running": _raises(sig_excs.RunnableRuntimeError(message="failed")),
+                "on_errored": _hang,
+            },
+            False,
+            State.ERRORED,
+        ),
+        (
+            {"on_running": _raises(OSError("closed")), "on_fatal": _hang},
+            False,
+            State.FATAL,
+        ),
+    ],
+)
+async def test_a_run_that_goes_on_after_its_end_can_be_cancelled(
+    runnable: _RecordingRunnable, behaviours, stopped, state
+):
+    runnable.behaviours.update(behaviours)
+    await runnable.start()
+    await _settle()
+    if stopped:
+        with contextlib.suppress(frmwrk_excs.RunnableFatalError):
+            await runnable.stop()
+    assert runnable.status.state is state
+    with pytest.raises(frmwrk_excs.RunnableAlreadyRunningError):
+        runnable.reset()
+
+    await asyncio.wait_for(runnable.cancel(), timeout=_TIMEOUT)
+
+    assert runnable.status.state is state
+    runnable.behaviours.clear()
+    await asyncio.wait_for(runnable.start(), timeout=_TIMEOUT)
+
+
+# A hook at the end of a run cannot cancel that run, which would wait for itself.
+async def test_a_run_cannot_be_cancelled_from_its_own_last_hook(
+    runnable: _RecordingRunnable,
+):
+    refused = []
+
+    async def _cancel_itself() -> None:
+        try:
+            await runnable.cancel()
+        except frmwrk_excs.RunnableNotRunningError as exc:
+            refused.append(exc)
+
+    runnable.behaviours["on_completed"] = _cancel_itself
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    assert refused
+    assert runnable.status.state is State.COMPLETED
+
+
+# What the stopped run still has going, such as a build step, is wound down even if the
+# time limit of the stop ends it in on_fatal().
+async def test_a_stop_that_times_out_in_on_fatal_is_wound_down(
+    blocking_runnable: _RecordingRunnable, monkeypatch
+):
+    wind_down = AsyncMock()
+    monkeypatch.setattr(blocking_runnable, "_on_stop_committed", wind_down)
+    await _bring_to_running(blocking_runnable)
+    blocking_runnable.behaviours["on_stopped"] = _raises(OSError("closed"))
+    blocking_runnable.behaviours["on_fatal"] = _hang
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(blocking_runnable.stop(), timeout=0.05)
+    wind_down.assert_awaited_once()
 
 
 # A cancel() called from a task that is itself being cancelled (from its `except
