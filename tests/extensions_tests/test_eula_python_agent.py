@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import pathlib
+import socket
 import subprocess
 import sys
 import threading
@@ -472,3 +473,131 @@ def test_debug_logging_formats_received_task_and_debug_stripping_compiles():
 
     assert errors == []
     assert any("GET" in line and "pwd" in line for line in formatted)
+
+
+def test_connection_rotates_task_paths_and_preserves_agent_cookie(monkeypatch):
+    seen_paths = []
+    seen_cookies = []
+    task_body = json.dumps(
+        {
+            "task_id": "t1",
+            "command": "pwd",
+            "arguments": {},
+            "data": {},
+        }
+    ).encode("utf-8")
+    register_body = json.dumps({"agent_id": "real-agent-id"}).encode("utf-8")
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(register_body)))
+            self.end_headers()
+            self.wfile.write(register_body)
+
+        def do_GET(self):
+            seen_paths.append(self.path)
+            seen_cookies.append(self.headers.get("Cookie"))
+            if len(seen_paths) < 12:
+                self.send_response(204)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(task_body)))
+            self.end_headers()
+            self.wfile.write(task_body)
+
+        def log_message(self, format, *args):
+            pass
+
+    monkeypatch.setattr(
+        eula_agent,
+        "EXTRA_HEADERS",
+        {"User-Agent": "test", "Cookie": "decoy-cookie"},
+    )
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = Connection(
+            remote_host="127.0.0.1",
+            remote_port=port,
+            sleep_time=0,
+            sleep_time_jitter=0,
+            tasks_url_paths=["/t1", "/t2", "/t3", "/t4"],
+            results_url_paths=["/results"],
+            registration_url_paths=["/register"],
+        )
+        conn.register_with_listener(agent_data={})
+        msg = conn.get_task_launch_message_from_listener()
+        assert msg.command == "pwd"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert len(set(seen_paths)) > 1
+    assert all(cookie == "real-agent-id" for cookie in seen_cookies)
+
+
+def test_connection_brackets_ipv6_host_and_rejects_multipart_without_json():
+    register_body = json.dumps({"agent_id": "ipv6-agent"}).encode("utf-8")
+    boundary = "test-boundary"
+    multipart_body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="payload"\r\n'
+        "Content-Type: application/octet-stream\r\n"
+        "\r\n"
+        "rawbytes\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("ascii")
+
+    class _IPv6Server(http.server.ThreadingHTTPServer):
+        address_family = socket.AF_INET6
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(register_body)))
+            self.end_headers()
+            self.wfile.write(register_body)
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", f"multipart/mixed; boundary={boundary}")
+            self.send_header("Content-Length", str(len(multipart_body)))
+            self.end_headers()
+            self.wfile.write(multipart_body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = _IPv6Server(("::1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = Connection(
+            remote_host="::1",
+            remote_port=port,
+            sleep_time=0,
+            sleep_time_jitter=0,
+            tasks_url_paths=["/tasks"],
+            results_url_paths=["/results"],
+            registration_url_paths=["/register"],
+        )
+        assert conn.register_with_listener(agent_data={}) == "ipv6-agent"
+        with pytest.raises(ValueError, match="json"):
+            conn.get_task_launch_message_from_listener()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
