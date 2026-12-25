@@ -11,6 +11,8 @@ import consortium.client.interpreters.agents_interpreter as agents_interpreter
 from consortium.api.models.repository_models import AssetModel
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
+from consortium.client.interpreters.generators_interpreter import GeneratorsInterpreter
+from consortium.client.interpreters.listeners_interpreter import ListenersInterpreter
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
@@ -106,6 +108,55 @@ async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
     assert isinstance(signal, ExitClientSessionSignal)
     # Only a revoked session is dropped; other entry errors keep it for a retry.
     assert (client_sessions.get_all_client_sessions() == []) is (failure == "revoked")
+
+
+@pytest.mark.parametrize(
+    ("interpreter_type", "refused", "missing", "other_list"),
+    [
+        (AgentsInterpreter, "/agents/all", "agents", None),
+        (ListenersInterpreter, "/listeners/all", "listeners", "Listener Templates"),
+        (
+            ListenersInterpreter,
+            "/listener-templates/all",
+            "listener templates",
+            "Listeners",
+        ),
+        (
+            GeneratorsInterpreter,
+            "/agent-generators/all",
+            "agent generators",
+            "Agent Templates",
+        ),
+        (
+            GeneratorsInterpreter,
+            "/agent-templates/all",
+            "agent templates",
+            "Agent Generators",
+        ),
+    ],
+)
+async def test_entering_leaves_out_only_the_lists_without_permission(
+    client_sessions,
+    fake_server,
+    terminal,
+    interpreter_type,
+    refused,
+    missing,
+    other_list,
+):
+    session = await connect_session(client_sessions)
+    fake_server.fail("GET", refused, 403, "FORBIDDEN_ERROR", "No permission")
+    interpreter = interpreter_type(client_session=session, repl_state=ReplState())
+
+    # Reaching `exit` proves the interpreter was entered.
+    with typed_input("exit"):
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+
+    assert isinstance(signal, ExitClientSignal)
+    shown = terminal.export_text()
+    assert f"permission to list {missing}." in shown
+    if other_list is not None:
+        assert other_list in shown
 
 
 @pytest.mark.parametrize(

@@ -13,6 +13,7 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
+    skip_list_without_permission,
 )
 from consortium.client.utils.listener_command_utils import display_all_listeners
 from consortium.client.utils.listener_template_command_utils import (
@@ -49,11 +50,13 @@ class ListenersInterpreter(BaseConnectedInterpreter):
         )
 
     async def on_enter(self) -> None:
-        all_listeners = await self.client_session.rest_api.get_all_listeners()
-        all_listener_templates = (
-            await self.client_session.rest_api.get_all_listener_templates()
-        )
-        display_all_listeners(all_listeners=all_listeners, full_id=False)
-        display_all_listener_templates(
-            all_listener_templates=all_listener_templates, full_id=False
-        )
+        rest_api = self.client_session.rest_api
+        with skip_list_without_permission(listed="listeners"):
+            display_all_listeners(
+                all_listeners=await rest_api.get_all_listeners(), full_id=False
+            )
+        with skip_list_without_permission(listed="listener templates"):
+            display_all_listener_templates(
+                all_listener_templates=await rest_api.get_all_listener_templates(),
+                full_id=False,
+            )

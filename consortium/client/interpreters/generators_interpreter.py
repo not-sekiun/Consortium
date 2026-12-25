@@ -13,6 +13,7 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
+    skip_list_without_permission,
 )
 from consortium.client.utils.agent_generator_command_utils import (
     display_all_agent_generators,
@@ -50,15 +51,14 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
         )
 
     async def on_enter(self) -> None:
-        all_agent_generators = (
-            await self.client_session.rest_api.get_all_agent_generators()
-        )
-        all_agent_templates = (
-            await self.client_session.rest_api.get_all_agent_templates()
-        )
-        display_all_agent_generators(
-            all_agent_generators=all_agent_generators, full_id=False
-        )
-        display_all_agent_templates(
-            all_agent_templates=all_agent_templates, full_id=False
-        )
+        rest_api = self.client_session.rest_api
+        with skip_list_without_permission(listed="agent generators"):
+            display_all_agent_generators(
+                all_agent_generators=await rest_api.get_all_agent_generators(),
+                full_id=False,
+            )
+        with skip_list_without_permission(listed="agent templates"):
+            display_all_agent_templates(
+                all_agent_templates=await rest_api.get_all_agent_templates(),
+                full_id=False,
+            )

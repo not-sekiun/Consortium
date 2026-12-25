@@ -247,6 +247,17 @@ async def test_failed_completion_refresh_is_reported_without_breaking_the_sessio
     assert "Assets unavailable" in capsys.readouterr().out
 
 
+async def test_completions_without_permission_are_empty_and_say_nothing(
+    client_sessions, fake_server, capsys
+):
+    session = await connect_session(client_sessions, "operator")
+    fake_server.fail("GET", "/roles/all", 403, "FORBIDDEN_ERROR", "No permission")
+    capsys.readouterr()
+
+    assert not await session.completion_store.get(Autocomplete.ROLE_ID)
+    assert capsys.readouterr().out == ""
+
+
 def _info_context(session, *flags: str) -> tuple:
     command = ConnectedSessionCommand()
     arguments = ["info", *flags]
