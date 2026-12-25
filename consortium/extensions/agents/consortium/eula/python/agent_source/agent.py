@@ -78,7 +78,7 @@ def kill_capability(context):
         success=True,
         message="Agent is killing itself...",
     )
-    exit()
+    sys.exit(0)
 
 
 def delay_capability(context):

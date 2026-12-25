@@ -1,17 +1,25 @@
 import asyncio
 import os
+import pathlib
 import subprocess
 import sys
 from types import SimpleNamespace
 
 import pytest
 
+from consortium.extensions.agents.consortium.eula.python.agent_source import (
+    agent as eula_agent,
+)
 from consortium.extensions.agents.consortium.eula.python.agent_source.agent import (
     cp_capability,
+    kill_capability,
     rm_capability,
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.cp import (
     CpCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.kill import (
+    KillCapability,
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.rm import (
     RmCapability,
@@ -189,3 +197,37 @@ async def test_rm_removes_symlink_to_directory_without_touching_target(
     assert task.status.state == TaskState.SUCCEEDED, task.status
     assert not link.exists() and not link.is_symlink()
     assert target_file.read_bytes() == b"intact"
+
+
+async def test_kill_exits_cleanly_without_site_module_and_completes_task():
+    # Verify kill_capability exits cleanly under `python -S` where site's `exit()`
+    # builtin is absent (matching frozen PyInstaller executables).
+    agent_dir = str(pathlib.Path(eula_agent.__file__).parent)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-S",
+            "-c",
+            (
+                f"import sys; sys.path.insert(0, {agent_dir!r}); "
+                "from types import SimpleNamespace; "
+                "import agent; "
+                "sent = []; "
+                "conn = SimpleNamespace(post_task_message_to_listener=lambda **kw: sent.append(kw)); "
+                "agent.kill_capability(SimpleNamespace(task_id='t1', connection=conn))"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    # Verify the handler and agent cooperate when kill_capability raises SystemExit.
+    def _run_kill(context):
+        with pytest.raises(SystemExit) as exc_info:
+            kill_capability(context)
+        assert exc_info.value.code == 0
+
+    task = await _run_capability(KillCapability, _run_kill)
+    assert task.status.state == TaskState.SUCCEEDED, task.status
