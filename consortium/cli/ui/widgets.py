@@ -1,4 +1,3 @@
-import os
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -10,6 +9,7 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.layout import HSplit, Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
+from prompt_toolkit.utils import is_dumb_terminal
 from rich.cells import cell_len, set_cell_size, split_text
 from rich.console import Console
 from rich.text import Text
@@ -31,11 +31,7 @@ from consortium.terminal.text import escape_text
 
 
 def is_interactive_tty() -> bool:
-    return (
-        sys.stdin.isatty()
-        and sys.stdout.isatty()
-        and os.environ.get("TERM", "").lower() not in {"dumb", "unknown"}
-    )
+    return sys.stdin.isatty() and sys.stdout.isatty() and not is_dumb_terminal()
 
 
 def require_interactive_tty(direct_command_hint: str) -> None:

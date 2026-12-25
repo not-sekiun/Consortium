@@ -13,20 +13,30 @@ from rich.pretty import Pretty
 from rich.segment import Segment
 from rich.text import Text
 
+from consortium.terminal.support import supports_unicode
 from consortium.terminal.text import escape_message, escape_text
 
 
 # Escapes text as it is rendered, so that no table, panel or message is forgotten. Rich
 # keeps its own control sequences apart from text.
 class ClientConsole(Console):
+    # Rich draws tables, panels and progress bars with ASCII for an encoding that is not
+    # UTF-8. It does not look at whether the terminal can show more.
+    @property
+    def encoding(self) -> str:
+        return super().encoding if supports_unicode() else "ascii"
+
     def render(
         self, renderable: RenderableType, options: ConsoleOptions | None = None
     ) -> Iterable[Segment]:
+        unicode = supports_unicode()
         for segment in super().render(renderable, options):
             if segment.control:
                 yield segment
-            else:
-                yield Segment(escape_text(segment.text), segment.style)
+                continue
+            text = escape_text(segment.text)
+            # Rich marks text it cuts off with an ellipsis, whatever the encoding.
+            yield Segment(text if unicode else text.replace("…", "~"), segment.style)
 
 
 # Global Rich console instance for the client to use for printing.
@@ -64,7 +74,7 @@ def print_error(
 
         while exc is not None and depth < exc_cause_depth:
             line = Text(f"    {'   ' * depth}")
-            line.append("╰─", style="red")
+            line.append("╰─" if supports_unicode() else "`-", style="red")
             line.append(" ")
             line.append(type(exc).__name__, style="red")
             if str(exc):
@@ -89,7 +99,7 @@ def print_error_detail(detail: object) -> None:
     console.print(
         Columns(
             [
-                Text("╰─", style="bold cyan"),
+                Text("╰─" if supports_unicode() else "`-", style="bold cyan"),
                 Panel(
                     Pretty(detail),
                     title="Error Detail",

@@ -24,6 +24,10 @@ uv run consortium.py client
     `exec`, and loopback addresses behave differently. See
     [Running the Client in Docker](running-the-client-in-docker.md).
 
+On a terminal that cannot show Unicode, the client draws its logo, tables, bullets and
+progress with ASCII characters. If its output goes to a file or a pipe with an encoding that
+lacks a character, that character is written out, for example as `\u4f60`.
+
 At startup the client reads `data/client/client_config.yaml` and attempts to connect. The
 client never writes to this file; restart it to apply changes. The shipped file contains the
 following settings. The installer may have replaced the credentials when it created your
