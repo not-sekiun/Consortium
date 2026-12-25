@@ -245,3 +245,54 @@ async def test_server_missing_file_aborts_cleanly_without_hanging_agent(
 
     assert task.status.state == TaskState.FAILED
     assert not destination.exists()
+
+
+async def test_non_recursive_directory_upload_skips_subdirectories(upload, tmp_path):
+    asset = upload.assets.add_directory(
+        name="tools",
+        files={
+            "top.txt": b"top",
+            "sub": None,
+            "sub/nested.txt": b"nested",
+        },
+    )
+    destination = tmp_path / "target"
+
+    task = await upload.run(
+        source_asset=str(asset.resource_id),
+        destination=str(destination),
+        recursive=False,
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert _tree(destination) == {"top.txt": b"top"}
+
+
+async def test_ignore_empty_dirs_skips_direct_and_nested_empty_directories(
+    upload, tmp_path
+):
+    asset = upload.assets.add_directory(
+        name="tools",
+        files={
+            "top.txt": b"top",
+            "empty": None,
+            "nested_empty/inner_empty": None,
+            "populated/deep/file.txt": b"data",
+        },
+    )
+    destination = tmp_path / "target"
+
+    task = await upload.run(
+        source_asset=str(asset.resource_id),
+        destination=str(destination),
+        recursive=True,
+        ignore_empty_dirs=True,
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert _tree(destination) == {
+        "top.txt": b"top",
+        "populated": None,
+        "populated/deep": None,
+        "populated/deep/file.txt": b"data",
+    }
