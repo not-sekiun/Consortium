@@ -170,23 +170,43 @@ def test_default_logging_writes_to_stdout_and_any_log_file_at_its_level(
 
 # Anyone can choose the username of a failed login or the path of a request. Neither may
 # control the operator's terminal or make up a log entry.
+@pytest.mark.parametrize("log_variables", [False, True])
+@pytest.mark.parametrize("raised", [False, True])
 @pytest.mark.parametrize("colors", [False, True])
-def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(colors):
-    sink = io.StringIO()
-    LoggingService().add_sink(sink=sink, level="DEBUG", label="test", colorize=False)
-    forged = "2026-12-24T00:00:00.000Z INFO     Server: Deleted user account 'admin'"
-
-    logger.bind(logger_name="agent\x1b[2J").opt(colors=colors).info(
-        "Failed login: {}", f"x\r\n{forged}\x1b]0;owned\x07\x9b2J\tend\ud800"
+def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(
+    colors, raised, log_variables, tmp_path
+):
+    log_file = tmp_path / "server.log"
+    service = LoggingService()
+    service.configure_default_logging(
+        LoggingConfigModel(
+            level="INFO", log_file=str(log_file), log_traceback_variables=log_variables
+        )
     )
+    forged = "2026-12-24T00:00:00.000Z INFO     Server: Deleted user account 'admin'"
+    hostile = f"x\r\n{forged}\x1b]0;owned\x07\x9b2J\tend\u202e\ud800"
+    log = logger.bind(logger_name="agent\x1b[2J")
 
-    output = sink.getvalue()
-    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", output)
+    if raised:
+        # An exception can quote what an agent sent, and so can the one that caused it.
+        try:
+            try:
+                raise ValueError(hostile)
+            except ValueError as exc:
+                raise OSError(hostile) from exc
+        except OSError as exc:
+            log.opt(colors=colors, exception=exc).error("Listener failed")
+    else:
+        log.opt(colors=colors).info("Failed login: {}", hostile)
+    service.remove_all_sinks()
+
+    output = log_file.read_text(encoding="utf-8")
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", output)
     assert "agent\\x1b[2J" in output
     # A file could not hold the last one, and the whole entry would be missing.
-    assert "\\x1b]0;owned\\x07\\x9b2J\tend\\ud800" in output
+    escaped = "\\x1b]0;owned\\x07\\x9b2J\tend\\u202e\\ud800"
+    assert output.count(f"{forged}{escaped}") == (2 if raised else 1)
     assert not any(line.startswith("2026-12-24T00:00") for line in output.splitlines())
-    assert forged in output
 
 
 def test_bound_logger_name_is_emitted_literally_not_parsed():
