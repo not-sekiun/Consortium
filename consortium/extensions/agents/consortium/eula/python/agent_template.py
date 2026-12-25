@@ -7,6 +7,7 @@ from consortium.framework.options import (
     DictionaryValueOption,
     ListValueOption,
     SingleValueOption,
+    validate_is_url_path,
 )
 from consortium.framework.signal_exceptions import (
     OptionValueValidationError,
@@ -19,9 +20,9 @@ def _check_filename_does_not_traverse_directories(filename: str):
     """
     Checks that the filename does not attempt to traverse directories.
     """
-    if filename != Path(filename).name:
+    if not filename or filename in (".", "..") or filename != Path(filename).name:
         raise OptionValueValidationError(
-            "Filename cannot traverse directories.",
+            "Filename cannot be empty or traverse directories.",
         )
 
 
@@ -87,9 +88,10 @@ class AgentTemplate(BaseAgentTemplate):
             ),
             default_value=["/tasks"],
             allow_duplicates=False,
+            minimum_elements=1,
             value_type=str,
             required=False,
-            validating_regex=r"^\/[\w-]+(\.[\w-]+)*$",
+            validating_function=validate_is_url_path,
         ),
         ListValueOption(
             name="results_url_paths",
@@ -99,9 +101,10 @@ class AgentTemplate(BaseAgentTemplate):
             ),
             default_value=["/results"],
             allow_duplicates=False,
+            minimum_elements=1,
             value_type=str,
             required=False,
-            validating_regex=r"^\/[\w-]+(\.[\w-]+)*$",
+            validating_function=validate_is_url_path,
         ),
         ListValueOption(
             name="registration_url_paths",
@@ -110,15 +113,18 @@ class AgentTemplate(BaseAgentTemplate):
                 "registering with a listener."
             ),
             default_value=["/register"],
+            allow_duplicates=False,
+            minimum_elements=1,
             value_type=str,
             required=False,
-            validating_regex=r"^\/[\w-]+(\.[\w-]+)*$",
+            validating_function=validate_is_url_path,
         ),
         SingleValueOption(
             name="sleep_time",
             description="Time in seconds to sleep between HTTP requests to the listener.",
             default_value=1.0,
             value_type=float,
+            greater_than_or_equal_to=0.0,
             required=False,
         ),
         SingleValueOption(
@@ -149,6 +155,8 @@ class AgentTemplate(BaseAgentTemplate):
                 "automatically appended based on format."
             ),
             default_value="agent",
+            value_type=str,
+            minimum_length=1,
             validating_function=_check_filename_does_not_traverse_directories,
             required=False,
         ),
