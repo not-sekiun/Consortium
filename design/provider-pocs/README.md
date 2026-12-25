@@ -1,14 +1,16 @@
 # Provider proofs of concept
 
-Two throwaway remote providers, kept as a reference for trimming the contract in
+Three throwaway remote providers, kept as a reference for trimming the contract in
 `proto/consortium/provider/v1/generator_provider.proto`. They are not maintained, tested or
-shipped. Each compiles a Go hello world that prints the options it was built with, so both need
-Go.
+shipped. The two generator providers compile a Go hello world that prints the options it was
+built with, so both need Go. The listener provider speaks the built-in `http_consortium`
+protocol so built-in HTTP agents can talk to it.
 
-| | Options | Lines | Of which protocol |
+| | Role / options | Lines | Of which protocol |
 |---|---|---|---|
-| `go/` | 21: every kind of option, value type and constraint | 443 | about 180 |
-| `python/provider.py` | 2 | 185 | about 100 |
+| `go/` | Generator — 21: every kind of option, value type and constraint | 443 | about 180 |
+| `python/provider.py` | Generator — 2 | 185 | about 100 |
+| `python/listener_provider.py` | Listener (`http_consortium`) — 2 | 222 | about 110 |
 
 ## Running them
 
@@ -19,10 +21,11 @@ uv sync --all-packages --extra grpc
 uv run consortium.py server -db --grpc
 ```
 
-The Python provider uses the generated code of the server:
+The Python providers use the generated code of the server:
 
 ```shell
 uv run python -m design.provider-pocs.python.provider 127.0.0.1:50051
+uv run python -m design.provider-pocs.python.listener_provider 127.0.0.1:50051
 ```
 
 The Go provider needs its own generated code, which is not committed:

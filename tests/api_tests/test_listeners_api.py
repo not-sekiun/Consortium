@@ -3,7 +3,12 @@ import uuid
 import pytest
 
 from consortium.api.models.listener_models import ListenerModel
+from consortium.framework.options import SingleValueOption
 from consortium.framework.signal_exceptions import OptionValueValidationError
+from consortium.server.objects.remote_provider_objects import RemoteProviderSession
+from consortium.server.remote.remote_listener_template import (
+    RemoteListenerTemplateRegistration,
+)
 from tests.api_tests.utils import create_listener_from_template, validate_response
 
 pytestmark = pytest.mark.anyio
@@ -251,3 +256,91 @@ async def test_update_reports_why_the_template_rejects_the_parameters(
         expected_status_code=422,
         validator_function=lambda r: "these do not go together" in r.text,
     )
+
+
+async def test_update_handles_remote_listener_after_template_options_change(
+    admin_client, services
+):
+    providers = services.remote_providers_service
+    session = RemoteProviderSession(
+        provider_name="listener-box",
+        protocol_version="1.0",
+        remote_address="ipv4:127.0.0.1:53125",
+    )
+    providers.add_remote_provider_session(session=session)
+    listener_id = None
+    try:
+        v1 = providers.add_remote_listener_template(
+            session=session,
+            registration=RemoteListenerTemplateRegistration(
+                label="tests.listeners.schema_change",
+                name="Remote DNS",
+                description="",
+                version="1.0.0",
+                compatible_framework_version=">=0.1.0a1",
+                authors=["tests"],
+                listener_type="dns",
+                options=[
+                    SingleValueOption(name="domain", value_type=str, required=True),
+                    SingleValueOption(
+                        name="ttl", value_type=int, default_value=60, required=False
+                    ),
+                ],
+            ),
+        )
+        created = (
+            await admin_client.post(
+                f"/api/listener-templates/{v1.listener_template_id}",
+                json={"name": "remote-dns", "options": {"domain": "example.com"}},
+            )
+        ).json()
+        listener_id = created["listener_id"]
+
+        # Template drops `ttl` and adds required `port`, and the listener adopts it.
+        providers.remove_remote_listener_template(
+            session=session, label="tests.listeners.schema_change"
+        )
+        v2 = providers.add_remote_listener_template(
+            session=session,
+            registration=RemoteListenerTemplateRegistration(
+                label="tests.listeners.schema_change",
+                name="Remote DNS",
+                description="",
+                version="2.0.0",
+                compatible_framework_version=">=0.1.0a1",
+                authors=["tests"],
+                listener_type="dns",
+                options=[
+                    SingleValueOption(name="domain", value_type=str, required=True),
+                    SingleValueOption(name="port", value_type=int, required=True),
+                ],
+            ),
+        )
+        listener_obj = services.listeners_service.get_listener_by_listener_id(
+            listener_id
+        )
+        listener_obj.creating_listener_template = v2
+
+        validate_response(
+            test_response=await admin_client.patch(
+                f"/api/listeners/{listener_id}",
+                json={"parameters": {"domain": "new.example.com"}},
+            ),
+            expected_error_code="MISSING_REQUIRED_LISTENER_TEMPLATE_OPTION_ERROR",
+            expected_status_code=422,
+        )
+
+        updated = validate_response(
+            test_response=await admin_client.patch(
+                f"/api/listeners/{listener_id}",
+                json={"parameters": {"port": 443}},
+            ),
+            expected_model=ListenerModel,
+            expected_status_code=200,
+        ).json()
+        assert updated["parameters"] == {"domain": "example.com", "port": 443}
+    finally:
+        if listener_id is not None:
+            await admin_client.delete(f"/api/listeners/{listener_id}")
+        if session in providers.get_all_remote_provider_sessions():
+            providers.remove_remote_provider_session(session=session)
