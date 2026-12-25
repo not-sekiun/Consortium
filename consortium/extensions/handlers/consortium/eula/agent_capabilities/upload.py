@@ -124,6 +124,7 @@ class UploadCapability(BaseAgentCapability):
         source_asset_id = self.task_launch_message.arguments["source_asset"]
         recursive = self.task_launch_message.arguments["recursive"]
         chunk_size = self.task_launch_message.arguments["chunk_size"]
+        ignore_empty_dirs = self.task_launch_message.arguments["ignore_empty_dirs"]
         compression_level = self.task_launch_message.arguments["compression_level"]
 
         try:
@@ -219,17 +220,29 @@ class UploadCapability(BaseAgentCapability):
                 )
                 return False
 
+            def has_files(path: pathlib.Path) -> bool:
+                for _, _, walk_files in os.walk(path):
+                    if walk_files:
+                        return True
+                return False
+
             for root, dirs, files in os.walk(directory_path):
                 root_path = pathlib.Path(root)
-                for directory in dirs:
-                    dir_path = root_path / directory
-                    # Announce new directory
-                    await self.send_to_agent(
-                        data={
-                            "type": "directory",
-                            "path": dir_path.relative_to(directory_path).as_posix(),
-                        },
-                    )
+                if recursive:
+                    kept_dirs = []
+                    for directory in dirs:
+                        dir_path = root_path / directory
+                        if ignore_empty_dirs and not has_files(dir_path):
+                            continue
+                        kept_dirs.append(directory)
+                        # Announce new directory
+                        await self.send_to_agent(
+                            data={
+                                "type": "directory",
+                                "path": dir_path.relative_to(directory_path).as_posix(),
+                            },
+                        )
+                    dirs[:] = kept_dirs
                 for file in files:
                     file_path = root_path / file
                     relative_path = file_path.relative_to(directory_path).as_posix()
