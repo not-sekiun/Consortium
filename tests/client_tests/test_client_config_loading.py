@@ -436,7 +436,7 @@ def test_the_client_can_print_to_an_output_that_only_takes_ascii(tmp_path):
             "-c",
             f"""
 import random
-from consortium.cli.main import run
+from consortium.cli.main import main
 from consortium.client import start_client
 from consortium.client.utils.banner_command_utils import display_banner
 from consortium.client.utils.formatter_utils import format_list_as_multi_line_bulleted_string
@@ -451,7 +451,7 @@ class Client:
 
 random.choice = lambda banners: banners[-1]
 start_client.Client = Client
-run(argv=["client", "-c", {str(config_path)!r}])
+main(argv=["client", "-c", {str(config_path)!r}])
 """,
         ],
         cwd=Path(__file__).resolve().parents[2],

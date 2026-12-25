@@ -106,4 +106,6 @@ def run(argv: list[str] | None = None) -> int:
 
 
 def main(argv: list[str] | None = None) -> None:
+    # Output to a file or a pipe can have an encoding that lacks a character of a name.
+    sys.stdout.reconfigure(errors="backslashreplace")
     sys.exit(run(argv=argv))
