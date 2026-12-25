@@ -88,6 +88,14 @@ def _attach_runtime(
 # --- record store queries ---
 
 
+def test_changing_a_serialized_task_does_not_change_the_task():
+    task = Task(agent_id=uuid.uuid4(), command="scan", arguments={"hosts": ["a"]})
+
+    task.to_json()["arguments"]["hosts"].append("b")
+
+    assert task.arguments == {"hosts": ["a"]}
+
+
 async def test_registered_tasks_are_queryable_by_owner_and_state():
     tasks_service, _, _ = _make_services()
     first_agent = _StubAgent()
