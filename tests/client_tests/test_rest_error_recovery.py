@@ -3,6 +3,7 @@ import asyncio
 import aiohttp
 import pytest
 from prompt_toolkit.application import create_app_session
+from prompt_toolkit.formatted_text import fragment_list_to_text, to_formatted_text
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
@@ -135,7 +136,13 @@ def test_bottom_toolbars_reflect_connected_and_disconnected_modes():
     session = type(
         "Session",
         (),
-        {"remote_host": "localhost", "remote_port": 9999, "username": "operator"},
+        {
+            "remote_host": "localhost",
+            "remote_port": 9999,
+            "username": "operator",
+            "name": "<lab>",
+            "client_session_id": "0660b60a-34e4-4587-9afa-995e29689f82",
+        },
     )()
     connected = BaseConnectedInterpreter(
         prompt="> ", commands=[], client_session=session, repl_state=ReplState()
@@ -144,10 +151,13 @@ def test_bottom_toolbars_reflect_connected_and_disconnected_modes():
         prompt="> ", commands=[], repl_state=ReplState()
     )
 
-    connected_text = connected._get_bottom_toolbar().value
+    connected_text = fragment_list_to_text(
+        to_formatted_text(connected._get_bottom_toolbar())
+    )
     assert "CONNECTED" in connected_text
-    assert "localhost:9999" in connected_text
-    assert "operator" in connected_text
+    server = connected_text.index("operator@localhost:9999")
+    session_shown = "'<lab>': 0660b60a-34e4-4587-9afa-995e29689f82"
+    assert server < connected_text.index(session_shown)
     assert "DISCONNECTED" in disconnected._get_bottom_toolbar().value
 
 
