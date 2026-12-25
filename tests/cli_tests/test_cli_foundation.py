@@ -381,11 +381,13 @@ logger.error("after-command-marker")
         assert result.stderr == ""
 
 
-def test_verbose_tracebacks_do_not_show_variables(server_data_directory, capsys):
+def test_verbose_tracebacks_show_neither_variables_nor_raw_text(
+    server_data_directory, capsys
+):
     from loguru import logger
 
     def create_account(password):
-        raise OSError("connection refused")
+        raise OSError("connection refused\x1b[2J")
 
     password = "hunter2"
     with CLIContext(verbose=True) as context:
@@ -398,6 +400,21 @@ def test_verbose_tracebacks_do_not_show_variables(server_data_directory, capsys)
     stderr = capsys.readouterr().err
     assert "create_account(password)" in stderr
     assert "hunter2" not in stderr
+    assert "connection refused" in stderr
+    assert "\x1b[2J" not in stderr
+
+
+@pytest.mark.parametrize(
+    "show",
+    [output.print_error, output.print_warning, output.print_note, output.print_success],
+)
+def test_no_line_of_a_message_can_pass_for_another_message(capsys, show):
+    show("No entry 'a\x1b[2J\nError: forged'")
+    captured = capsys.readouterr()
+    shown = captured.out + captured.err
+    assert r"a\x1b[2J" in shown
+    assert "Error: forged" in shown
+    assert "Error: forged'" not in shown.splitlines()
 
 
 @pytest.mark.parametrize("ok", [False, True])

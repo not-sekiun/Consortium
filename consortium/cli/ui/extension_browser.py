@@ -17,6 +17,7 @@ from consortium.cli.output import (
     extension_status,
     print_error,
     print_fields,
+    print_line,
     stdout_console,
 )
 from consortium.cli.ui import widgets
@@ -24,7 +25,7 @@ from consortium.server.models.extension_models import ExtensionType
 
 
 def _tip(arguments: list[str]) -> None:
-    print("Tip: " + shlex.join(["consortium", "extension", *arguments]))
+    print_line("Tip: " + shlex.join(["consortium", "extension", *arguments]))
 
 
 def _mutate(context: CLIContext, action: str, targets: list[str]) -> None:
@@ -64,9 +65,9 @@ def _wizard(context: CLIContext, action: str) -> None:
     if result is None:
         return
     if action == "create":
-        print(f"Created {result.identifier} at {result.destination}.")
+        print_line(f"Created {result.identifier} at {result.destination}.")
         if result.outside_category:
-            print(
+            print_line(
                 outside_category_note(
                     identifier=result.identifier, extension_type=arguments.type
                 )

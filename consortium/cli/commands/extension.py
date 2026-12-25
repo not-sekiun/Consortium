@@ -25,6 +25,7 @@ from consortium.cli.output import (
     extension_status,
     print_error,
     print_fields,
+    print_line,
     print_listing,
     status_text,
     supports_layout,
@@ -507,9 +508,9 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             kind = extension.extension_type or "unknown"
             if not layout:
                 bundle = f"  bundle: {extension.bundle}" if extension.bundle else ""
-                print(f"{extension.identifier}  {kind}  manifest: {state}{bundle}")
+                print_line(f"{extension.identifier}  {kind}  manifest: {state}{bundle}")
                 if extension.error:
-                    print(f"  {extension.error}")
+                    print_line(f"  {extension.error}")
                 continue
             identifier = Text(extension.identifier)
             if extension.bundle:
@@ -532,10 +533,10 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
                 )
             else:
                 message = f"{'Uninstalled' if command == 'uninstall' else 'Installed'} {item.identifier}."
-            print(("Dry run: " if arguments.dry_run else "") + message)
+            print_line(("Dry run: " if arguments.dry_run else "") + message)
         for plan in getattr(result, "plan", []):
             if plan.outside_category:
-                print(
+                print_line(
                     outside_category_note(
                         identifier=plan.identifier,
                         extension_type=plan.extension_type,
@@ -553,11 +554,11 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
         if result["error"]:
             fields["Validation error"] = result["error"]
         print_fields(fields)
-        print("Extensions:")
+        print_line("Extensions:")
         for extension in result["extensions"]:
             state = extension_status(extension["enabled"], extension["valid"])
             kind = extension["extension_type"] or "unknown"
-            print(f"  {extension['identifier']}  {kind}  manifest: {state}")
+            print_line(f"  {extension['identifier']}  {kind}  manifest: {state}")
     elif command == "show":
         extension = result["extension"]
         state = extension_status(extension["enabled"], extension["valid"])
@@ -575,19 +576,19 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             fields["Validation error"] = extension["error"]
         print_fields(fields)
         if "metadata" in result:
-            print("Metadata:")
+            print_line("Metadata:")
             for key, value in result["metadata"].items():
                 if isinstance(value, list):
                     formatted = ", ".join(str(item) for item in value) or "none"
                 else:
                     formatted = str(value)
-                print(f"  {key}: {formatted}")
+                print_line(f"  {key}: {formatted}")
     elif command == "create":
         prefix = "Dry run: would create" if result.dry_run else "Created"
-        print(f"{prefix} {result.identifier} at {result.destination}.")
-        print("Files: " + ", ".join(result.files))
+        print_line(f"{prefix} {result.identifier} at {result.destination}.")
+        print_line("Files: " + ", ".join(result.files))
         if result.outside_category:
-            print(
+            print_line(
                 outside_category_note(
                     identifier=result.identifier, extension_type=arguments.type
                 )

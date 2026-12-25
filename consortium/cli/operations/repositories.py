@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from consortium.api.models.terminal_text import escape_text
 from consortium.cli.context import CLIContext
 from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
@@ -394,7 +395,8 @@ def safe_export_filename(name: str, resource_id: str) -> str:
     # Keep only the final path segment so names containing separators cannot write
     # outside the export directory or concatenate parent path segments.
     leaf = re.split(r"[/\\]", name)[-1]
-    sanitized = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", leaf).rstrip(" .")
+    # Escaped, since a character that reverses text can make an .exe look like a .pdf.
+    sanitized = re.sub(r'[<>:"/\\|?*\t\n]', "", escape_text(leaf)).rstrip(" .")
     if not sanitized or sanitized in (".", "..") or ntpath.isreserved(sanitized):
         return resource_id
     return sanitized
