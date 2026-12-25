@@ -454,7 +454,7 @@ def construct_agent_capability_command(
                 # Always parse as str and use _UNSET so unpassed defaults bypass -t.
                 parser.add_argument(
                     *option_flags,
-                    help=_escape_percent_signs(text=option.description) + help_default,
+                    help=_escape_percent_signs(text=option.description + help_default),
                     nargs=nargs,
                     type=str,
                     required=option.required,
