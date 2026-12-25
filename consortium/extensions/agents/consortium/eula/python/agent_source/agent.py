@@ -314,87 +314,109 @@ def upload_capability(context):
     )
 
     header = context.connection.get_task_input_message_from_listener()
+    if header.data.get("type") == "abort":
+        return
 
-    is_dir = header.data["type"] == "directory"
+    is_dir = header.data.get("type") == "directory"
     current_file_handle = None
+    error_message = None
 
-    # Ensure root destination exists if it's meant to be a directory upload
-    if is_dir:
-        os.makedirs(destination, exist_ok=True)
-
-    while True:
-        response = context.connection.get_task_input_message_from_listener()
-
-        msg_type = response.data.get("type")
-
-        if msg_type == "file":
-            if current_file_handle:
-                current_file_handle.close()
-
-            relative_path = response.data["path"]
-
-            if is_dir:
-                # Uploading a directory: reconstruct path
-                current_file_path = os.path.join(destination, relative_path)
-            else:
-                # Uploading a single file: check if destination is meant to be a folder
-                if os.path.isdir(destination):
-                    current_file_path = os.path.join(destination, relative_path)
-                else:
-                    current_file_path = destination
-
-            # Ensure the parent directory for the incoming file exists
-            parent_dir = os.path.dirname(current_file_path)
-            if parent_dir:
-                os.makedirs(parent_dir, exist_ok=True)
-
+    try:
+        # Ensure root destination exists if it's meant to be a directory upload
+        if is_dir:
             try:
-                current_file_handle = open(current_file_path, "wb")
-            except PermissionError:
-                context.connection.post_task_message_to_listener(
-                    task_id=context.task_id,
-                    success=False,
-                    message=f"Permission denied writing to '{current_file_path}'.",
-                )
-                return
-        elif msg_type == "chunk":
-            try:
-                # Decode and write the chunk
-                chunk = zlib.decompress(response.payload)
-                if current_file_handle:
-                    current_file_handle.write(chunk)
-            except zlib.error as exc:
-                context.connection.post_task_message_to_listener(
-                    task_id=context.task_id,
-                    success=False,
-                    message=f"Failed to decompress file chunk: {exc}",
-                )
+                os.makedirs(destination, exist_ok=True)
+            except OSError as exc:
+                error_message = f"Failed to create directory '{destination}': {exc}"
+
+        while True:
+            response = context.connection.get_task_input_message_from_listener()
+
+            msg_type = response.data.get("type")
+
+            if msg_type == "abort":
+                break
+
+            if msg_type == "end_of_transfer":
                 if current_file_handle:
                     current_file_handle.close()
-                return
-        elif msg_type == "directory":
-            # Reconstruct and create empty/nested directories
-            dir_path = os.path.join(destination, response.data["path"])
-            os.makedirs(dir_path, exist_ok=True)
-        elif msg_type == "end_of_file":
-            if current_file_handle:
-                current_file_handle.close()
-                current_file_handle = None
-        elif msg_type == "end_of_transfer":
-            if current_file_handle:
-                current_file_handle.close()
-            context.connection.post_task_message_to_listener(
-                task_id=context.task_id,
-                success=True,
-            )
-            break
-        else:
-            context.connection.post_task_message_to_listener(
-                task_id=context.task_id,
-                success=False,
-                message=f"Unknown message type received during upload: {msg_type}",
-            )
-            break
+                    current_file_handle = None
+                if error_message is not None:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message=error_message,
+                    )
+                else:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=True,
+                    )
+                break
+
+            if error_message is not None:
+                # Drain remaining messages for this transfer until end_of_transfer or
+                # abort so no orphaned TaskInputMessages remain queued for the next task.
+                continue
+
+            if msg_type == "file":
+                if current_file_handle:
+                    current_file_handle.close()
+                    current_file_handle = None
+
+                relative_path = response.data["path"].replace("/", os.sep)
+
+                if is_dir:
+                    # Uploading a directory: reconstruct path
+                    current_file_path = os.path.join(destination, relative_path)
+                else:
+                    # Uploading a single file: check if destination is meant to be a folder
+                    if os.path.isdir(destination):
+                        current_file_path = os.path.join(destination, relative_path)
+                    else:
+                        current_file_path = destination
+
+                try:
+                    # Ensure the parent directory for the incoming file exists
+                    parent_dir = os.path.dirname(current_file_path)
+                    if parent_dir:
+                        os.makedirs(parent_dir, exist_ok=True)
+                    current_file_handle = open(current_file_path, "wb")
+                except OSError as exc:
+                    error_message = (
+                        f"Failed to open '{current_file_path}' for writing: {exc}"
+                    )
+            elif msg_type == "chunk":
+                try:
+                    # Decode and write the chunk
+                    chunk = zlib.decompress(response.payload)
+                    if current_file_handle:
+                        current_file_handle.write(chunk)
+                except (zlib.error, OSError) as exc:
+                    if current_file_handle:
+                        current_file_handle.close()
+                        current_file_handle = None
+                    error_message = f"Failed to write file chunk: {exc}"
+            elif msg_type == "directory":
+                # Reconstruct and create empty/nested directories
+                dir_path = os.path.join(
+                    destination, response.data["path"].replace("/", os.sep)
+                )
+                try:
+                    os.makedirs(dir_path, exist_ok=True)
+                except OSError as exc:
+                    error_message = f"Failed to create directory '{dir_path}': {exc}"
+            elif msg_type == "end_of_file":
+                if current_file_handle:
+                    current_file_handle.close()
+                    current_file_handle = None
+            else:
+                error_message = (
+                    f"Unknown message type received during upload: {msg_type}"
+                )
+    finally:
+        if current_file_handle:
+            current_file_handle.close()
 
 
 def open_capability(context):
