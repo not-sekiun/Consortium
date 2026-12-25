@@ -943,6 +943,18 @@ async def test_a_plugin_that_fails_to_start_stays_loaded_and_the_error_is_raised
     await env.service.unload_extension("fake.plugin", force=True)
 
 
+async def test_a_plugin_that_does_not_start_in_time_at_startup_is_logged_with_the_reason(
+    env, log_messages
+):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    recorder.callbacks[("start", "fake.plugin")] = asyncio.Event().wait
+
+    await env.service.load_framework_extensions(timeout=0.05)
+
+    assert labels(env) == ["fake.plugin"]
+    assert any("0.05 seconds" in message for message in log_messages)
+
+
 async def test_a_plugin_that_fails_to_start_at_startup_stays_loaded_with_its_dependents(
     env,
 ):
