@@ -14,6 +14,7 @@ from consortium.cli.output import (
     CLIUsageError,
     print_error,
     print_fields,
+    print_line,
     print_note,
     print_warning,
 )
@@ -40,7 +41,9 @@ def _run[T](
 
 def _tip(arguments: list[str], server_config: str | None) -> None:
     config_args = ["-s", server_config] if server_config is not None else []
-    print("Tip: " + shlex.join(["consortium", "account", *arguments, *config_args]))
+    print_line(
+        "Tip: " + shlex.join(["consortium", "account", *arguments, *config_args])
+    )
 
 
 def _items(entries: list[accounts.AccountEntry]) -> list[BrowserItem]:
@@ -137,7 +140,7 @@ def _create(context_factory: ContextFactory, server_config: str | None) -> None:
             context=context, username=username, password=password, role=role
         ),
     )
-    print(f"Created account {entry.username} with role {entry.role}.")
+    print_line(f"Created account {entry.username} with role {entry.role}.")
     _tip(
         arguments=["create", entry.username, "--role", entry.role, "--password"],
         server_config=server_config,
@@ -186,7 +189,7 @@ def _update(
         ),
     )
     fields = ", ".join(result.changed_fields) or "nothing (already up to date)"
-    print(f"Updated {result.account.username}: {fields}.")
+    print_line(f"Updated {result.account.username}: {fields}.")
     if "role" in result.changed_fields:
         print_note(message=accounts.LIVE_SESSION_NOTE)
     command = "passwd" if field == "password" else "update"
@@ -225,7 +228,9 @@ def _delete(
             ),
         )
         result.failures = [*plan.failures, *result.failures]
-    print(f"Deleted {len(result.successes)} accounts; {len(result.failures)} failed.")
+    print_line(
+        f"Deleted {len(result.successes)} accounts; {len(result.failures)} failed."
+    )
     for failure in result.failures:
         print_error(message=f"{failure.identifier}: {failure.error}")
     if result.no_accounts_remain:

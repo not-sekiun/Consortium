@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from consortium.server.models.server_models import ServerConfigModel
     from consortium.server.server_services import ServerServices
+    from consortium.server.services.logging_service import LoggingService
     from consortium.server.services.paths_service import PathsService
 
 
@@ -52,6 +53,7 @@ class CLIContext:
     @property
     def paths_service(self) -> PathsService:
         if self._paths_service is None:
+            from consortium.server.services.logging_service import LoggingService
             from consortium.server.services.paths_service import PathsService
 
             self._configure_logging()
@@ -60,7 +62,7 @@ class CLIContext:
             )
             # Added after construction so --verbose shows what the command does, not
             # the "Started Paths Service" startup line.
-            self._add_verbose_sink()
+            self._add_verbose_sink(logging_service=LoggingService())
         return self._paths_service
 
     def load_server_config(self) -> ServerConfigModel:
@@ -119,7 +121,7 @@ class CLIContext:
             # services' "Started ... Service" lines were logged before this point and
             # so stay out of --verbose output, which is intended: it shows what the
             # command does, not startup chatter.
-            self._add_verbose_sink()
+            self._add_verbose_sink(logging_service=services.logging_service)
             self._server_services = services
         return self._server_services
 
@@ -170,14 +172,12 @@ class CLIContext:
         logger.remove()
         self._logging_configured = True
 
-    def _add_verbose_sink(self) -> None:
+    def _add_verbose_sink(self, logging_service: LoggingService) -> None:
         if not self._verbose:
             return
-        from loguru import logger
-
-        # Loguru turns `diagnose` on by default, which prints the values of variables in
-        # tracebacks, such as the password of an account being created.
-        logger.add(sys.stderr, level="DEBUG", diagnose=False)
+        # Not `logger.add`: the service escapes what others wrote, and keeps the values of
+        # variables, such as the password of an account being created, out of tracebacks.
+        logging_service.add_sink(sink=sys.stderr, level="DEBUG", label="verbose")
 
     def _close_logging(self) -> None:
         if self._logging_configured:

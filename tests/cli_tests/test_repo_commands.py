@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from consortium.cli import output
 from consortium.cli.commands import repo
 from consortium.cli.context import CLIContext
 from consortium.cli.main import run
@@ -350,6 +352,9 @@ def test_export_files_and_directories(
         ("  .", FILE_ID),
         ("", FILE_ID),
         ("trailing.txt. ", "trailing.txt"),
+        # Shown as `annualexe.pdf` where the text after the character is reversed.
+        ("annual\u202efdp.exe", "annualu202efdp.exe"),
+        ("a\x9b2J\x7f\n.txt", "ax9b2Jx7f.txt"),
     ],
 )
 def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected):
@@ -366,6 +371,43 @@ def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected)
         arguments=["export", "assets", FILE_ID, "--to", str(tmp_path / "exports")],
     )
     assert pathlib.Path(result["destination"]).name == expected
+
+
+# An operator can set a name over the REST API, and an agent can name a file it uploads.
+@pytest.mark.parametrize("arguments", [["list", "assets"], ["show", "assets", FILE_ID]])
+@pytest.mark.parametrize("width", [None, 60, 120])
+def test_a_name_cannot_control_the_terminal_or_forge_a_line(
+    seeded, environment, capsys, monkeypatch, arguments, width
+):
+    hostile = "a\x1b]52;c;YQ==\x1b\\\x1b[2J\x9b2J\u202e\n[+] Deleted 4 entries"
+
+    async def _rename():
+        async with environment.make_context() as context:
+            services = await context.open_database()
+            service = services.assets_repository_service
+            await service.load_repository_metadata()
+            await service.update_resource_by_resource_id(
+                resource_id=FILE_ID, name=hostile, description=hostile
+            )
+
+    asyncio.run(_rename())
+    if width is not None:
+        monkeypatch.setenv("TERM", "xterm-256color")
+        console = type(output.stdout_console)(
+            force_terminal=True, legacy_windows=False, width=width
+        )
+        monkeypatch.setattr(output, "stdout_console", console)
+
+    assert run(argv=["repo", *arguments]) == output.EXIT_OK
+    colors = re.compile(r"\x1b\[[0-9;]*m")
+    shown = colors.sub("", capsys.readouterr().out)
+
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", shown)
+    assert r"\x1b[2J" in shown
+    assert "[+] Deleted 4 entries" in shown
+    assert not any(line.startswith("[+]") for line in shown.splitlines())
+    if width is not None:
+        assert all(len(line) <= width for line in shown.splitlines())
 
 
 @pytest.mark.parametrize(
