@@ -27,6 +27,9 @@ from consortium.extensions.agents.consortium.eula.python.agent_source.agent impo
     rm_capability,
     shell_capability,
 )
+from consortium.extensions.agents.consortium.eula.python.agent_template import (
+    AgentTemplate,
+)
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.cat import (
     CatCapability,
 )
@@ -46,10 +49,14 @@ from consortium.framework.agents.agent_message_models import (
     Payload,
     TaskOutputMessageModel,
 )
+from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
+    AgentTemplateOptionValueValidationError,
+)
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentCapabilityOptionValueValidationError,
 )
 from consortium.server.objects.task_objects import TaskState
+from tests.extension_services_helpers import make_extension_services
 from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
 
 pytestmark = pytest.mark.anyio
@@ -601,3 +608,59 @@ def test_connection_brackets_ipv6_host_and_rejects_multipart_without_json():
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    "bad_parameters",
+    [
+        {"filename": 123},
+        {"filename": ""},
+        {"filename": ".."},
+        {"filename": "dir/agent"},
+        {"tasks_url_paths": []},
+        {"results_url_paths": []},
+        {"registration_url_paths": []},
+        {"registration_url_paths": ["/reg", "/reg"]},
+        {"sleep_time": -1.0},
+    ],
+)
+def test_agent_template_rejects_invalid_option_values(bad_parameters):
+    template = AgentTemplate()
+    template._services = make_extension_services()
+
+    with pytest.raises(AgentTemplateOptionValueValidationError):
+        template.create_agent_generator(parameters=bad_parameters)
+
+
+async def test_agent_generator_accepts_nested_url_paths_and_substitutes_in_single_pass():
+    created_payloads = []
+
+    class _PayloadsService:
+        async def create_payload_file(self, **kwargs):
+            created_payloads.append(kwargs)
+
+    template = AgentTemplate()
+    template._services = make_extension_services(payloads_service=_PayloadsService())
+    generator = template.create_agent_generator(
+        parameters={
+            "remote_host": "REMOTE_PORT = 1337",
+            "remote_port": 8443,
+            "tasks_url_paths": ["/api/v1/tasks"],
+            "results_url_paths": ["/api/v1/results"],
+            "registration_url_paths": ["/api/v1/register"],
+            "extra_headers": {"X-Note": "café"},
+            "debug": False,
+        }
+    )
+
+    await generator.start()
+    await generator.wait_until_stopped()
+
+    assert len(created_payloads) == 1
+    content = created_payloads[0]["content"]
+    compile(content, "agent.py", "exec")
+    # Single-pass substitution must not rewrite REMOTE_PORT inside REMOTE_HOST's value.
+    assert "REMOTE_HOST = 'REMOTE_PORT = 1337'" in content
+    assert "REMOTE_PORT = 8443" in content
+    assert "TASKS_URL_PATHS = ['/api/v1/tasks']" in content
+    assert "'X-Note': 'café'" in content
