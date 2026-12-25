@@ -297,12 +297,13 @@ async def test_a_label_can_be_registered_again_once_it_is_free(
     assert (await provider.register()).accepted
 
 
-async def test_unregistering_a_template_of_another_provider_ends_the_connection(
+async def test_unregistering_a_template_of_another_provider_does_nothing(
     provider, connect_provider, templates
 ):
     other = await connect_provider()
     await other.send(unregister_template=pb2.UnregisterTemplate(label=LABEL))
-    assert await other.stream.code() == grpc.StatusCode.NOT_FOUND
+    # Still connected: it is answered.
+    assert not (await other.register()).accepted
     assert len(templates.get_all_agent_templates()) == 1
 
 
