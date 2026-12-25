@@ -1,6 +1,6 @@
 import asyncio
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -14,7 +14,7 @@ from langchain.agents.middleware import (
     ToolErrorMiddleware,
 )
 from langchain.agents.middleware.human_in_the_loop import Decision as HITLDecision
-from langchain.messages import AIMessage, AnyMessage, HumanMessage
+from langchain.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langchain.tools import BaseTool, ToolException
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
@@ -32,6 +32,7 @@ from consortium.harness.permissions.middleware import (
     permission_middleware,
 )
 from consortium.harness.permissions.policy import (
+    Classification,
     Decision,
     Permissions,
     Verdict,
@@ -88,7 +89,12 @@ class Engine:
             if workspace is not None:
                 self._shell_jobs = ShellJobManager()
             self.tools = _workspace_tools(
-                config=config, workspace=workspace, shell_jobs=self._shell_jobs
+                config=config,
+                workspace=workspace,
+                classify_read=lambda path: self._check.policy.classify(
+                    "read_file", {"path": path}
+                ),
+                shell_jobs=self._shell_jobs,
             )
             if servers is not None:
                 self.tools += build_consortium_tools(
@@ -159,7 +165,8 @@ class Engine:
     async def arun(self, prompt: str, reviewer: Reviewer) -> str:
         """Send a prompt, after the conversation so far, and return the reply's text.
 
-        A turn that fails or is cancelled is not remembered.
+        A turn that fails or is cancelled is remembered up to its last tool call, so
+        that the model does not repeat what it did. One without a call is forgotten.
         """
         thread_id = uuid4().hex
         config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
@@ -174,15 +181,47 @@ class Engine:
                 call_ids = await self._reviewed_call_ids(config)
                 decisions = await self._review(interrupt, reviewer, call_ids)
                 request = Command(resume={"decisions": decisions})
+        except BaseException:
+            await self._remember_unfinished_turn(config)
+            raise
         finally:
             self._checkpointer.delete_thread(thread_id)
+        self._remember(output.value["messages"])
+        return self._history[-1].text
+
+    def _remember(self, messages: Sequence[AnyMessage]) -> None:
         earlier = {message.id for message in self._history}
-        self._history = list(output.value["messages"])
+        self._history = list(messages)
         self.summarized = any(
             _is_summary(message) and message.id not in earlier
             for message in self._history
         )
-        return self._history[-1].text
+
+    async def _remember_unfinished_turn(self, config: RunnableConfig) -> None:
+        state = await self.agent.aget_state(config)
+        messages: list[AnyMessage] = list(state.values.get("messages", []))
+        # The calls of the model's last message are reviewed before any of them runs.
+        if state.interrupts:
+            messages.pop()
+        answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+        # Providers refuse a call without a result.
+        messages += [
+            ToolMessage(
+                content="The turn ended before this call returned. It may have run, in "
+                "part or in full.",
+                name=tool_call["name"],
+                tool_call_id=tool_call["id"],
+                status="error",
+                id=uuid4().hex,
+            )
+            for message in messages
+            if isinstance(message, AIMessage)
+            for tool_call in message.tool_calls
+            if tool_call["id"] not in answered
+        ]
+        earlier = {message.id for message in self._history}
+        if any(isinstance(m, ToolMessage) and m.id not in earlier for m in messages):
+            self._remember(messages)
 
     def reset(self) -> None:
         """Forget the conversation: the next prompt starts a new one."""
@@ -369,13 +408,14 @@ def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
 def _workspace_tools(
     config: HarnessConfig,
     workspace: Workspace | None,
+    classify_read: Callable[[str], Classification],
     shell_jobs: ShellJobManager | None = None,
 ) -> list[BaseTool]:
     if workspace is None:
         return []
     assert config.workspace is not None
     return [
-        *build_file_tools(workspace=workspace),
+        *build_file_tools(workspace=workspace, classify_read=classify_read),
         *build_shell_tools(
             root=workspace.root,
             timeout_seconds=config.workspace.command_timeout_seconds,

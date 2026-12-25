@@ -6,7 +6,7 @@ import re
 import threading
 import time
 import zipfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePath
 from stat import S_ISREG
@@ -426,8 +426,14 @@ class Workspace:
         return any(os.path.samestat(found, other.stat()) for other in others)
 
 
-def build_file_tools(workspace: Workspace) -> list[BaseTool]:
-    """Return the tools that list, search, read and change files in the workspace."""
+def build_file_tools(
+    workspace: Workspace, classify_read: Callable[[str], Classification]
+) -> list[BaseTool]:
+    """Return the tools that list, search, read and change files in the workspace.
+
+    `classify_read` gives the risk of `read_file` on a path, the operator's rules
+    included, so that a search returns nothing that `read_file` would not.
+    """
 
     @risk(workspace.classify_walk)
     @tool
@@ -457,8 +463,9 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
         """Find the lines that contain a text, as `path:line: content`.
 
         The text is matched literally, ignoring case; it is not a regular expression.
-        The pattern limits which files are searched, as in list_files. Files that may
-        hold secrets, binary files and very large files are skipped.
+        The pattern limits which files are searched, as in list_files. Files that
+        read_file refuses or needs approval for, such as ones that may hold secrets,
+        are skipped, and so are binary and very large files.
         """
         if not text:
             raise ToolException("The text to search for is empty.")
@@ -467,7 +474,7 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
         def work() -> str:
             found: list[str] = []
             for name, target in workspace.walk(directory=directory, pattern=pattern):
-                if not target.is_file() or _may_hold_secrets(target):
+                if not target.is_file() or classify_read(name).risk is not Risk.SAFE:
                     continue
                 try:
                     content = _read_text(target)

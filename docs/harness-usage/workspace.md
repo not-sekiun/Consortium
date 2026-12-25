@@ -13,7 +13,7 @@ enables file tools and a shell. Without it the agent has neither.
 | Tool | Description | Risk |
 |------|-------------|------|
 | `list_files` | List files and folders that match a pattern. | safe |
-| `search_files` | Find the lines that contain a text. Skips files that may hold secrets. | safe |
+| `search_files` | Find the lines that contain a text. Skips every file that `read_file` would not read as a safe call, your [rules](permissions.md#permission-rules) included. | safe |
 | `read_file` | Read a text file, in parts if it is long. | safe, or risky for files that may hold secrets (`.env`, `*.pem`, `id_rsa` and so on) |
 | `write_file` | Create or replace a text file. | risky |
 | `edit_file` | Replace one piece of text that occurs exactly once. | risky |

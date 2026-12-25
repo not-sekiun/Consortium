@@ -19,6 +19,9 @@ llm:
   options:
     base_url: http://localhost:11434
     temperature: 0.7
+    # The context window in tokens. Must hold `history.summarize_at_tokens` and the
+    # descriptions of the tools. A larger one takes more memory.
+    num_ctx: 32768
 
 # The Consortium servers the harness can log in to, each under a name you choose. It
 # connects to the first at startup, and to the others with /connect <name>, or when the
@@ -93,9 +96,8 @@ workspace:
 
 # How long the conversation can grow. Once it reaches about `summarize_at_tokens`, the
 # model summarizes its older part and the summary replaces it, keeping the most recent
-# `keep_tokens` word for word. Set the limit below the model's context window (Ollama's
-# default is small: raise `num_ctx` in llm.options for longer conversations); null keeps
-# every message.
+# `keep_tokens` word for word. Set the limit below the model's context window (for
+# Ollama, `num_ctx` in llm.options); null keeps every message.
 history:
   summarize_at_tokens: 24000
   keep_tokens: 6000

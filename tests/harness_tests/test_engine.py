@@ -7,6 +7,7 @@ from unittest.mock import ANY, AsyncMock, patch
 import pytest
 from langchain.messages import AIMessage, ToolMessage
 from langchain.tools import BaseTool, tool
+from langchain_core.outputs import ChatResult
 from loguru import logger
 
 from consortium.cli.commands.harness import PERMISSION_MODES, PROVIDERS
@@ -20,8 +21,18 @@ from consortium.harness.exceptions import (
     HarnessError,
     ModelConfigError,
 )
-from consortium.harness.permissions.policy import Mode, Permissions, Risk
-from consortium.harness.permissions.review import Approve, Reject, ReviewItem
+from consortium.harness.permissions.policy import (
+    Classification,
+    Mode,
+    Permissions,
+    Risk,
+)
+from consortium.harness.permissions.review import (
+    Approve,
+    Reject,
+    ReviewItem,
+    reject_all,
+)
 from consortium.harness.permissions.tagging import risk
 from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
 from tests.harness_tests.fakes import (
@@ -84,20 +95,88 @@ def test_reset_starts_a_new_conversation() -> None:
     assert [message.content for message in model.prompts[-1]] == ["What is my name?"]
 
 
-def test_a_failed_turn_is_not_remembered() -> None:
-    with (
-        patch("consortium.harness.engine.load_config", return_value=harness_config()),
-        patch("consortium.harness.engine.load_model"),
-        patch("consortium.harness.engine.create_agent") as create,
-    ):
-        create.return_value.ainvoke = AsyncMock(side_effect=RuntimeError("down"))
-        engine = Engine(config_path="config.yaml")
+def test_a_turn_that_fails_before_any_tool_call_is_not_remembered() -> None:
+    # The script has no answer, so the model fails.
+    engine = _engine_with(ScriptedModel.replying())
     with pytest.raises(AgentRunError):
         engine.run(prompt="Hello?")
     assert engine.history == []
 
 
-def test_a_turn_cancelled_during_review_is_not_remembered() -> None:
+def _summary(engine: Engine) -> list[tuple[str, str]]:
+    return [(message.type, message.text) for message in engine.history]
+
+
+def test_a_turn_that_fails_later_keeps_the_calls_it_made() -> None:
+    model = ScriptedModel.replying(tool_call("act", {"command": "safe make"}))
+    engine = _engine_with(model, tools=[act])
+    for _ in range(2):
+        with pytest.raises(AgentRunError):
+            engine.run(prompt="Build it.")
+    # The second turn fails before it makes a call.
+    kept = [("human", "Build it."), ("ai", ""), ("tool", "Did: safe make")]
+    assert _summary(engine) == kept
+
+    model.messages = iter([AIMessage("Built.")])
+    engine.run(prompt="Carry on.")
+    assert [(m.type, m.text) for m in model.prompts[-1]] == [
+        *kept,
+        ("human", "Carry on."),
+    ]
+
+
+def test_a_call_cancelled_while_it_runs_is_kept_with_a_result() -> None:
+    started = asyncio.Event()
+
+    @risk(lambda args: Classification(Risk.SAFE, "It only waits."))
+    @tool
+    async def wait() -> str:
+        """Wait for ever."""
+        started.set()
+        await asyncio.Event().wait()
+        return ""
+
+    model = ScriptedModel.replying(
+        tool_call("act", {"command": "safe make"}), tool_calls(("wait", {}))
+    )
+    engine = _engine_with(model, tools=[act, wait])
+
+    async def cancel_it() -> None:
+        turn = asyncio.create_task(engine.arun("Go.", reviewer=reject_all))
+        await started.wait()
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+
+    asyncio.run(cancel_it())
+    *_, first, asked, second = engine.history
+    assert first.text == "Did: safe make"
+    # Providers refuse a call without a result.
+    assert isinstance(asked, AIMessage) and isinstance(second, ToolMessage)
+    assert second.tool_call_id == asked.tool_calls[0]["id"]
+    assert second.status == "error"
+
+
+def test_a_call_cancelled_during_its_review_is_not_kept() -> None:
+    model = ScriptedModel.replying(
+        tool_call("act", {"command": "safe make"}),
+        tool_call("act", {"command": "risky make install"}),
+    )
+    engine = _engine_with(model, tools=[act])
+
+    async def cancel(item: ReviewItem) -> Reject:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(engine.arun("Install it.", reviewer=cancel))
+    assert _summary(engine) == [
+        ("human", "Install it."),
+        ("ai", ""),
+        ("tool", "Did: safe make"),
+    ]
+
+
+def test_a_turn_cancelled_during_its_first_review_is_not_remembered() -> None:
     model = ScriptedModel.replying(
         "Hello, Ada.",
         tool_call("act", {"command": "risky touch notes.txt"}),
@@ -121,17 +200,13 @@ def test_provider_failure_is_reported_without_exposing_credentials() -> None:
     class RateLimitError(Exception):
         status_code = 429
 
+    class RefusingModel(ScriptedModel):
+        def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+            raise RateLimitError("secret-api-key")
+
     logged: list[str] = []
     sink = logger.add(logged.append)
-    with (
-        patch("consortium.harness.engine.load_config", return_value=harness_config()),
-        patch("consortium.harness.engine.load_model"),
-        patch("consortium.harness.engine.create_agent") as create,
-    ):
-        create.return_value.ainvoke = AsyncMock(
-            side_effect=RateLimitError("secret-api-key")
-        )
-        engine = Engine(config_path="config.yaml")
+    engine = _engine_with(RefusingModel.replying())
     try:
         with pytest.raises(AgentRunError) as raised:
             engine.run()
