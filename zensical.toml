@@ -99,13 +99,28 @@ nav = [
         "server-api/server-api-overview.md",
         "server-api/python-client.md",
         { "REST API" = [
-            "server-api/rest-api/introduction.md"
+            "server-api/rest-api/rest-api-overview.md",
+            "server-api/rest-api/authentication.md",
+            "server-api/rest-api/error-responses.md",
+            "server-api/rest-api/middleware.md",
+            "server-api/rest-api/limits.md",
+            "server-api/rest-api/pagination.md",
+            "server-api/rest-api/workflows.md",
+            "server-api/rest-api/file-transfers.md"
         ] },
         { "Events WebSocket API" = [
-            "server-api/events-websockets-api/introduction.md",
+            "server-api/events-websockets-api/events-websocket-api-overview.md",
             "server-api/events-websockets-api/authentication.md",
             "server-api/events-websockets-api/sending-action-commands.md",
             "server-api/events-websockets-api/server-messages.md"
+        ] },
+        { "Remote Providers gRPC API" = [
+            "server-api/remote-providers-api/remote-providers-grpc-api-overview.md",
+            "server-api/remote-providers-api/connecting.md",
+            "server-api/remote-providers-api/registering-templates.md",
+            "server-api/remote-providers-api/building-agents.md",
+            "server-api/remote-providers-api/running-listeners.md",
+            "server-api/remote-providers-api/message-reference.md"
         ] }
     ] },
     { "Framework API" = [

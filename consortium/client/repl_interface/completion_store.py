@@ -129,6 +129,14 @@ _SOURCES: tuple[_Source, ...] = (
         Autocomplete.AGENT_TEMPLATE_ID,
     ),
     _Source(
+        "remote providers",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_remote_providers(),
+            lambda remote_provider: remote_provider.provider_id,
+        ),
+        Autocomplete.REMOTE_PROVIDER_ID,
+    ),
+    _Source(
         "users",
         _fetch_rows(
             lambda rest_api: rest_api.get_all_users_info(), lambda user: user.user_id

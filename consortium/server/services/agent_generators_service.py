@@ -23,6 +23,7 @@ from consortium.server.exceptions.service_exceptions.agent_generators_service_ex
     InvalidAgentGeneratorParameterValueError,
 )
 from consortium.server.models.logging_models import LoggerType
+from consortium.server.remote.remote_agent_generator import RemoteAgentGenerator
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils.background_task_utils import run_async_background_task
@@ -61,7 +62,7 @@ class AgentGeneratorsService:
 
     def _handle_agent_generator_run_ended(
         self,
-        agent_generator: BaseAgentGenerator,
+        agent_generator: BaseAgentGenerator | RemoteAgentGenerator,
         state: State,
         error: RunnableStatusError | None,
     ) -> None:
@@ -88,7 +89,7 @@ class AgentGeneratorsService:
 
     def _attach_run_ended_handler(
         self,
-        agent_generator: BaseAgentGenerator,
+        agent_generator: BaseAgentGenerator | RemoteAgentGenerator,
     ) -> None:
         if not isinstance(agent_generator, RunnableLifeCycle):
             return
@@ -101,7 +102,7 @@ class AgentGeneratorsService:
 
     def _detach_run_ended_handler(
         self,
-        agent_generator: BaseAgentGenerator,
+        agent_generator: BaseAgentGenerator | RemoteAgentGenerator,
     ) -> None:
         callback = self._run_ended_callbacks.pop(
             str(agent_generator.agent_generator_id),
@@ -114,7 +115,7 @@ class AgentGeneratorsService:
     def get_agent_generator_by_agent_generator_id(
         self,
         agent_generator_id: str | uuid.UUID,
-    ) -> BaseAgentGenerator:
+    ) -> BaseAgentGenerator | RemoteAgentGenerator:
         """Returns an agent generator by its ID.
 
         Args:
@@ -143,7 +144,9 @@ class AgentGeneratorsService:
         return agent_generator
 
     @log_and_propagate_error_on_service_method
-    def get_all_agent_generators(self) -> list[BaseAgentGenerator]:
+    def get_all_agent_generators(
+        self,
+    ) -> list[BaseAgentGenerator | RemoteAgentGenerator]:
         """Returns all agent generators currently held by the service.
 
         Returns:
@@ -163,7 +166,7 @@ class AgentGeneratorsService:
         parameters: dict[str, Any],
         name: str | None = None,
         description: str = "",
-    ) -> BaseAgentGenerator:
+    ) -> BaseAgentGenerator | RemoteAgentGenerator:
         """Creates and registers a new agent generator from the specified agent template.
 
         Emits an `AGENT_GENERATOR_CREATED` event.
@@ -241,7 +244,9 @@ class AgentGeneratorsService:
         return agent_generator
 
     @log_and_propagate_error_on_service_method
-    def add_agent_generator(self, agent_generator: BaseAgentGenerator) -> None:
+    def add_agent_generator(
+        self, agent_generator: BaseAgentGenerator | RemoteAgentGenerator
+    ) -> None:
         """Adds an already-instantiated agent generator to the service.
 
         Unlike `create_agent_generator_from_agent_template_by_agent_template_id`, this
@@ -330,7 +335,7 @@ class AgentGeneratorsService:
         name: str | None = None,
         description: str | None = None,
         parameters: dict[str, Any] | None = None,
-    ) -> BaseAgentGenerator:
+    ) -> BaseAgentGenerator | RemoteAgentGenerator:
         """Updates the name, description, and/or parameters of an agent generator.
 
         Parameter updates are applied atomically: if validation of any parameter fails,
@@ -462,7 +467,9 @@ class AgentGeneratorsService:
                     self._logger.info(
                         "- Updated parameter '{}' from {!r} to {!r}",
                         parameter_name,
-                        old_parameters[parameter_name],
+                        # Not there if the template got the option after the
+                        # generator was created, which a remote one can.
+                        old_parameters.get(parameter_name),
                         agent_generator.parameters[parameter_name],
                     )
                 self._logger.debug("- {!r}", agent_generator)

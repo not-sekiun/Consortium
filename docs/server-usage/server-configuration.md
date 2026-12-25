@@ -3,7 +3,7 @@
 By default, the server loads its configuration from `data/server/server_config.yaml`. This
 file controls the socket address the server binds to, which remote hosts are allowed or
 denied, the value sent in the `Server` HTTP header, TLS certificate paths, how long
-sessions last, the SQL database connection, which types of extension are loaded, and
+sessions last, whether remote providers can connect, the SQL database connection, which types of extension are loaded, and
 [logging](logging.md). The server never writes to it. Restart the server to apply changes.
 
 The example shows the settings shipped with Consortium. Set `local_host` and `local_port`
@@ -22,6 +22,19 @@ server:
     certfile: null
   sessions:
     lifetime_hours: 24
+  grpc:
+    enabled: false
+    local_host: 127.0.0.1
+    local_port: 50051
+    heartbeat_timeout_seconds: 30
+    max_payload_bytes: 536870912
+    ssl:
+      keyfile: null
+      certfile: null
+      client_ca_file: null
+    auth:
+      mode: none
+      token: null
   database:
     url: sqlite+aiosqlite:///data/server/consortium.db
     in_memory_admin:
@@ -60,6 +73,16 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
 | `ssl.certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `sessions.lifetime_hours` | How many hours after its login a session ends. See [Session lifetime](#session-lifetime). | `24`    |
+| `grpc.enabled`          | Whether [remote providers](#remote-providers) can connect.                            | `false`       |
+| `grpc.local_host`       | The address that remote providers connect to. Has to be a loopback address if `grpc.auth.mode` is `none`. | `127.0.0.1` |
+| `grpc.local_port`       | The port that remote providers connect to.                                            | `50051`       |
+| `grpc.heartbeat_timeout_seconds` | Disconnects a provider, or ends its upload, after this many seconds without a message. | `30` |
+| `grpc.max_payload_bytes` | The largest payload that a provider can upload, in bytes. An archive counts as it is uploaded, not unpacked. | `536870912` |
+| `grpc.ssl.keyfile`      | Path to the TLS private key file for remote providers. Set it together with `grpc.ssl.certfile`. | `null` |
+| `grpc.ssl.certfile`     | Path to the TLS certificate file for remote providers.                                | `null`        |
+| `grpc.ssl.client_ca_file` | Path to the certificate of the authority that signs the certificates of providers. Only used if `grpc.auth.mode` is `mtls`. | `null` |
+| `grpc.auth.mode`        | How [providers authenticate](#authenticating-providers): `none`, `token` or `mtls`.   | `none`        |
+| `grpc.auth.token`       | The token that providers send. Only used if `grpc.auth.mode` is `token`.               | `null`        |
 | `database.url`          | SQLAlchemy async database URL. See [Database](#database) for storage and startup behaviour. | `null` |
 | `database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.         | `admin`       |
 | `database.in_memory_admin.password` | Password of that account. Ignored, like the username, on a persistent database. | `admin` |
@@ -165,6 +188,90 @@ A session ends `server.sessions.lifetime_hours` after its login, however active 
 access token and WebSocket connections stop working, and the operator has to log in again. The value can be a fraction, such as `0.5`, and is at most `87600` (ten years). To
 change it for one run, pass `--session-lifetime-hours`. Sessions also end when the server
 stops.
+
+## Remote providers
+
+A remote provider is an external program, written in any language with gRPC support, that
+builds agents, runs listeners, or both for the server. It connects to the server and
+registers agent templates or listener templates, which operators use like those of an
+extension. Their generators and listeners can only start while the provider is connected.
+
+Install gRPC, which is optional, then enable `server.grpc` in the configuration file or start
+the server with `--grpc`:
+
+```shell
+uv sync --all-packages --extra grpc
+uv run consortium.py server --grpc
+```
+
+The server does not start if gRPC is enabled but not installed, or if its port is taken.
+
+To see which providers are connected, use `remote_provider list` in the client or
+`GET /api/remote-providers/all` in the REST API. For details about a specific provider,
+including the agent and listener templates it has registered, use
+`remote_provider info <provider_id>` or `GET /api/remote-providers/{provider_id}`. A provider
+gets a new provider ID each time it connects.
+
+To write a provider, see the
+[Remote Providers gRPC API](../server-api/remote-providers-api/remote-providers-grpc-api-overview.md).
+
+### Authenticating providers
+
+By default, `server.grpc.auth.mode` is `none`: any program on the server's machine can
+register templates and upload payloads. The server then only accepts a loopback address for
+`server.grpc.local_host`.
+
+To connect providers from other machines, choose one of the other modes. Both need TLS, so
+set `server.grpc.ssl.keyfile` and `server.grpc.ssl.certfile` too. These are separate from the
+files for [HTTPS](#https), but can be the same ones.
+
+=== "token"
+
+    Every provider sends the same token. Make a random one, for example with
+    `openssl rand -hex 32`:
+
+    ```yaml
+    server:
+      grpc:
+        enabled: true
+        local_host: 0.0.0.0
+        ssl:
+          keyfile: server.key
+          certfile: server.pem
+        auth:
+          mode: token
+          token: "<token>"
+    ```
+
+    A provider sends the metadata `authorization: Bearer <token>` with every call. The server
+    refuses a call without it with the status `UNAUTHENTICATED`.
+
+=== "mtls"
+
+    Every provider has a TLS certificate of its own:
+
+    ```yaml
+    server:
+      grpc:
+        enabled: true
+        local_host: 0.0.0.0
+        ssl:
+          keyfile: server.key
+          certfile: server.pem
+          client_ca_file: provider_ca.pem
+        auth:
+          mode: mtls
+    ```
+
+    The server refuses the connection of a provider whose certificate is not signed by
+    `client_ca_file`. It accepts every certificate that is, so use an authority that signs
+    certificates for providers only.
+
+Providers have to trust the server's certificate, or the authority that signed it.
+
+!!! warning
+    `remote_host_whitelist` and `remote_host_blacklist` do not apply to remote providers. Use
+    a firewall to limit which hosts can reach `server.grpc.local_port`.
 
 ## HTTPS
 

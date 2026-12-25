@@ -17,6 +17,7 @@ from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
 )
+from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.repository_service import RepositoryService
@@ -51,7 +52,7 @@ class PayloadsService:
 
     @staticmethod
     def _build_payload_resource_data(
-        agent_template: BaseAgentTemplate,
+        agent_template: BaseAgentTemplate | RemoteAgentTemplate,
         build_parameters: dict[str, JsonValue],
         payload_data: dict[str, JsonValue] | None,
     ) -> dict[str, JsonValue]:

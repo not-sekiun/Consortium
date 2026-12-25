@@ -36,6 +36,10 @@ from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
+from consortium.api.models.remote_provider_models import (
+    RemoteProviderModel,
+    RemoteProviderSummaryModel,
+)
 from consortium.api.models.repository_models import (
     ArtifactModel,
     AssetModel,
@@ -55,6 +59,7 @@ _LISTENER_TEMPLATE_LIST = TypeAdapter(list[ListenerTemplateModel])
 _LISTENER_LIST = TypeAdapter(list[ListenerModel])
 _AGENT_TEMPLATE_LIST = TypeAdapter(list[AgentTemplateModel])
 _AGENT_GENERATOR_LIST = TypeAdapter(list[AgentGeneratorModel])
+_REMOTE_PROVIDER_LIST = TypeAdapter(list[RemoteProviderSummaryModel])
 _AGENT_LIST = TypeAdapter(list[AgentModel])
 _TASK_LIST = TypeAdapter(list[TaskModel])
 _USER_LIST = TypeAdapter(list[UserModel])
@@ -929,6 +934,36 @@ class RestAPI:
         """
         await self._post(
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}/cancel"
+        )
+
+    async def get_all_remote_providers(self) -> list[RemoteProviderSummaryModel]:
+        """List the remote providers that are connected to the server.
+
+        Requires the `READ_ALL_REMOTE_PROVIDERS` permission.
+
+        Returns:
+            A summary of every connected provider. Empty if the server does not let
+            remote providers connect.
+        """
+        return await self._request_model(
+            "GET", "/remote-providers/all", _REMOTE_PROVIDER_LIST
+        )
+
+    async def get_remote_provider_by_provider_id(
+        self, provider_id: str
+    ) -> RemoteProviderModel:
+        """Return the specified remote provider with its registered templates.
+
+        Requires the `READ_REMOTE_PROVIDER_BY_PROVIDER_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `REMOTE_PROVIDER_NOT_FOUND_ERROR` if no connected
+                provider has the given provider ID.
+        """
+        return await self._request_model(
+            "GET",
+            f"/remote-providers/{_path_segment(provider_id, 'provider_id')}",
+            RemoteProviderModel,
         )
 
     async def get_all_agents(self) -> list[AgentModel]:

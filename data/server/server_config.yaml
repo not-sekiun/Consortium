@@ -29,6 +29,29 @@ server:
     # a fraction, such as 0.5.
     lifetime_hours: 24
 
+  # Lets remote providers connect, which build agents outside the server. Needs the "grpc"
+  # extra: uv sync --all-packages --extra grpc
+  grpc:
+    enabled: false
+    # Has to be a loopback address while the auth mode is none.
+    local_host: 127.0.0.1
+    local_port: 50051
+    # Seconds without a message after which a provider is disconnected.
+    heartbeat_timeout_seconds: 30
+    # Largest payload that a provider can upload. 536870912 is 512 MiB.
+    max_payload_bytes: 536870912
+    # Set the key and certificate to use TLS, which the auth modes token and mtls need.
+    ssl:
+      keyfile: null
+      certfile: null
+      # The authority that signs the certificates of providers, for the auth mode mtls.
+      client_ca_file: null
+    auth:
+      # none, token (providers send the token below) or mtls (providers have a certificate
+      # signed by client_ca_file).
+      mode: none
+      token: null
+
   database:
     # SQLAlchemy async URL. null uses an in-memory database, whose data is lost when the
     # server stops. The CONSORTIUM_DATABASE_URL environment variable overrides it.

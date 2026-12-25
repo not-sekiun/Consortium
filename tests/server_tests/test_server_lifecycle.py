@@ -3,6 +3,7 @@ import contextlib
 import datetime
 import pathlib
 import socket
+import sys
 import uuid
 
 import httpx2
@@ -27,6 +28,7 @@ from consortium.server.exceptions.service_exceptions.app_service_exceptions impo
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (
     DatabaseConfigModel,
+    GrpcConfigModel,
     InMemoryAdminConfigModel,
     ServerConfigModel,
     SessionsConfigModel,
@@ -385,10 +387,16 @@ async def test_the_server_accepts_requests_when_it_announces_its_start(tmp_path,
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("is_grpc_port", [False, True])
 async def test_a_taken_port_is_reported_before_anything_loads(
-    tmp_path, port, monkeypatch
+    tmp_path, port, monkeypatch, is_grpc_port
 ):
-    server, services = _build(tmp_path, local_port=port)
+    server, services = _build(
+        tmp_path,
+        **{"grpc": GrpcConfigModel(enabled=True, local_port=port)}
+        if is_grpc_port
+        else {"local_port": port},
+    )
     steps = []
 
     async def on_load():
@@ -407,6 +415,25 @@ async def test_a_taken_port_is_reported_before_anything_loads(
         await server.start_server()
 
     assert steps == []
+    assert not services.database_service.is_started
+
+
+@pytest.mark.anyio
+async def test_enabling_grpc_without_installing_it_is_reported_before_anything_loads(
+    tmp_path, port, monkeypatch
+):
+    server, services = _build(
+        tmp_path, grpc=GrpcConfigModel(enabled=True, local_port=port)
+    )
+    # What `import grpc` finds if it is not installed.
+    monkeypatch.setitem(sys.modules, "grpc", None)
+    messages = []
+    handler_id = logger.add(messages.append, level="ERROR")
+
+    await server.start_server()
+
+    logger.remove(handler_id)
+    assert "--extra grpc" in "".join(messages)
     assert not services.database_service.is_started
 
 

@@ -113,6 +113,10 @@ class UserPermissions(StrEnum):
         "DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID"
     )
 
+    # Permissions for the /api/remote-providers endpoint
+    READ_ALL_REMOTE_PROVIDERS = "READ_ALL_REMOTE_PROVIDERS"
+    READ_REMOTE_PROVIDER_BY_PROVIDER_ID = "READ_REMOTE_PROVIDER_BY_PROVIDER_ID"
+
     # Permissions for the /api/agents endpoint
     READ_ALL_AGENTS = "READ_ALL_AGENTS"
     READ_AGENT_BY_AGENT_ID = "READ_AGENT_BY_AGENT_ID"

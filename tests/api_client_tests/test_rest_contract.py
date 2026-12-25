@@ -35,6 +35,7 @@ async def test_listing_routes_return_lists_of_models(admin_api: RestAPI):
         admin_api.get_all_listeners,
         admin_api.get_all_agent_templates,
         admin_api.get_all_agent_generators,
+        admin_api.get_all_remote_providers,
         admin_api.get_all_agents,
         admin_api.get_all_agent_tasks,
         admin_api.get_all_users_info,

@@ -132,6 +132,85 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         help="End a session this many hours after its login.",
     )
 
+    grpc = add_config_section(parser=parser, section="server.grpc")
+    grpc.add_argument(
+        "--grpc",
+        dest="server.grpc.enabled",
+        action=argparse.BooleanOptionalAction,
+        help="Let remote providers connect, which build agents outside the server.",
+    )
+    grpc.add_argument(
+        "--grpc-host",
+        dest="server.grpc.local_host",
+        metavar="HOST",
+        help="Address that remote providers connect to.",
+    )
+    grpc.add_argument(
+        "--grpc-port",
+        dest="server.grpc.local_port",
+        type=int,
+        metavar="PORT",
+        help="Port that remote providers connect to.",
+    )
+    grpc.add_argument(
+        "--grpc-heartbeat-timeout-seconds",
+        dest="server.grpc.heartbeat_timeout_seconds",
+        type=float,
+        metavar="SECONDS",
+        help="Disconnect a remote provider that sends nothing for this long.",
+    )
+    grpc.add_argument(
+        "--grpc-max-payload-bytes",
+        dest="server.grpc.max_payload_bytes",
+        type=int,
+        metavar="BYTES",
+        help="Largest payload that a remote provider can upload.",
+    )
+
+    grpc_ssl = add_config_section(parser=parser, section="server.grpc.ssl")
+    grpc_ssl.add_argument(
+        "--grpc-ssl-keyfile",
+        dest="server.grpc.ssl.keyfile",
+        type=or_none(path_option),
+        metavar="PATH",
+        help="TLS private key file for remote providers, or `none`.",
+    )
+    grpc_ssl.add_argument(
+        "--grpc-ssl-certfile",
+        dest="server.grpc.ssl.certfile",
+        type=or_none(path_option),
+        metavar="PATH",
+        help="TLS certificate file for remote providers, or `none`.",
+    )
+    grpc_ssl.add_argument(
+        "--grpc-ssl-client-ca-file",
+        dest="server.grpc.ssl.client_ca_file",
+        type=or_none(path_option),
+        metavar="PATH",
+        help=(
+            "Certificate of the authority that signs the certificates of remote "
+            "providers, or `none`. Used by the auth mode `mtls`."
+        ),
+    )
+
+    grpc_auth = add_config_section(parser=parser, section="server.grpc.auth")
+    grpc_auth.add_argument(
+        "--grpc-auth-mode",
+        dest="server.grpc.auth.mode",
+        choices=("none", "token", "mtls"),
+        help="How remote providers authenticate.",
+    )
+    grpc_auth.add_argument(
+        "--grpc-auth-token",
+        dest="server.grpc.auth.token",
+        type=or_none(str),
+        metavar="TOKEN",
+        help=(
+            "Token that remote providers send with the auth mode `token`, or `none`. A "
+            "value given here is visible in shell history and process listings."
+        ),
+    )
+
     database = add_config_section(parser=parser, section="server.database")
     database.add_argument(
         "-db",

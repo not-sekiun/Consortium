@@ -26,9 +26,16 @@ dependencies = [
     "argon2-cffi>=25.1.0",
 ]
 
+[project.optional-dependencies]
+grpc = [
+    "grpcio>=1.86.1",
+    "protobuf>=7.36.2",
+]
+
 [dependency-groups]
 dev = [
     "anyio>=4.16.0",
+    "grpcio-tools>=1.86.1",
     "httpx2>=2.16.2",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
@@ -74,7 +81,11 @@ members = [
 [tool.ruff]
 # Intentionally invalid pyproject.toml used as a test fixture; ruff would
 # otherwise try to parse it as a nested config and abort.
-extend-exclude = ["tests/services_tests/mocks/plugins/mock_plugin_bad_toml"]
+extend-exclude = [
+    "tests/services_tests/mocks/plugins/mock_plugin_bad_toml",
+    # Written by tools/generate_grpc_code.py.
+    "consortium/server/grpc/generated",
+]
 
 [tool.ruff.lint]
 select = [

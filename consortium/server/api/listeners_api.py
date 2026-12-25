@@ -18,6 +18,7 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.exceptions.api_exceptions.listener_templates_api_exceptions import (
     ListenerTemplateValidatingFunctionError,
+    MissingRequiredListenerTemplateOptionError,
 )
 from consortium.server.exceptions.service_exceptions import (
     listeners_service_exceptions as consortium_exceptions,
@@ -287,6 +288,10 @@ async def update_listener_by_listener_id(
         ) from None
     except consortium_exceptions.InvalidListenerParameterValueError as exc:
         raise api_excs.InvalidListenerParameterValueError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except listener_templates_framework_exceptions.MissingRequiredListenerTemplateOptionError as exc:
+        raise MissingRequiredListenerTemplateOptionError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
     except (
