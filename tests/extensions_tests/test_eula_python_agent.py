@@ -1,8 +1,13 @@
 import asyncio
+import http.server
+import json
+import logging
 import os
 import pathlib
 import subprocess
 import sys
+import threading
+import urllib.error
 from types import SimpleNamespace
 
 import pytest
@@ -11,9 +16,18 @@ from consortium.extensions.agents.consortium.eula.python.agent_source import (
     agent as eula_agent,
 )
 from consortium.extensions.agents.consortium.eula.python.agent_source.agent import (
+    Agent,
+    Connection,
+    ModuleLoader,
+    TaskLaunchMessage,
+    cat_capability,
     cp_capability,
     kill_capability,
     rm_capability,
+    shell_capability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.cat import (
+    CatCapability,
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.cp import (
     CpCapability,
@@ -23,6 +37,9 @@ from consortium.extensions.handlers.consortium.eula.agent_capabilities.kill impo
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.rm import (
     RmCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.shell import (
+    ShellCapability,
 )
 from consortium.framework.agents.agent_message_models import (
     Payload,
@@ -231,3 +248,177 @@ async def test_kill_exits_cleanly_without_site_module_and_completes_task():
 
     task = await _run_capability(KillCapability, _run_kill)
     assert task.status.state == TaskState.SUCCEEDED, task.status
+
+
+async def test_cat_and_shell_report_failure_on_broad_os_errors(tmp_path):
+    regular_file = tmp_path / "file.txt"
+    regular_file.write_text("hello", encoding="utf-8")
+
+    # Traversing through a regular file triggers NotADirectoryError (not in old tuple).
+    cat_task = await _run_capability(
+        CatCapability,
+        cat_capability,
+        path=str(regular_file / "child"),
+    )
+    assert cat_task.status.state == TaskState.FAILED
+
+    # Passing an existing directory as the shell binary triggers PermissionError/OSError.
+    shell_task = await _run_capability(
+        ShellCapability,
+        shell_capability,
+        command="echo hi",
+        shell=str(tmp_path),
+    )
+    assert shell_task.status.state == TaskState.FAILED
+
+
+def test_run_agent_recovers_from_capability_exceptions_and_transient_network_errors():
+    class _StopTest(BaseException):
+        pass
+
+    registrations = 0
+    posted = []
+    poll_results = [
+        # Transient network blip should NOT trigger re-registration
+        urllib.error.URLError("temporary glitch"),
+        # Capability raising an unexpected error should post failure and stay registered
+        TaskLaunchMessage(
+            task_id="task-boom",
+            command="boom",
+            arguments={},
+            data={},
+            payload=None,
+        ),
+        # HTTP 401 indicates invalid/expired registration and SHOULD trigger re-registration
+        urllib.error.HTTPError(
+            url="http://127.0.0.1/tasks",
+            code=401,
+            msg="Unauthorized",
+            hdrs=None,
+            fp=None,
+        ),
+        _StopTest(),
+    ]
+
+    class _FakeConnection:
+        sleep_time = 0
+        sleep_time_jitter = 0
+
+        def register_with_listener(self, agent_data):
+            nonlocal registrations
+            registrations += 1
+            return f"agent-{registrations}"
+
+        def get_task_launch_message_from_listener(self):
+            item = poll_results.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        def post_task_message_to_listener(
+            self, task_id, success, message="", data=None, payload=None
+        ):
+            posted.append((task_id, success, message, data))
+
+    agent = Agent(connection=_FakeConnection(), module_loader=ModuleLoader())
+    agent.capability_dispatch["boom"] = lambda ctx: (_ for _ in ()).throw(
+        RuntimeError("unexpected crash")
+    )
+
+    with pytest.raises(_StopTest):
+        agent.run_agent()
+
+    # Initial registration + one re-registration after 401 (none for URLError or boom).
+    assert registrations == 2
+    assert len(posted) == 1
+    assert posted[0][0] == "task-boom"
+    assert posted[0][1] is False
+
+
+def test_debug_logging_formats_received_task_and_debug_stripping_compiles():
+    # Verify debug-stripped source (the exact logic used when debug=False) is valid syntax.
+    source_text = pathlib.Path(eula_agent.__file__).read_text(encoding="utf-8")
+    stripped = "\n".join(
+        line
+        for line in source_text.splitlines()
+        if not line.rstrip().endswith("# DEBUG")
+    )
+    compile(stripped, "agent.py", "exec")
+
+    # Verify logging.debug on GET does not raise a formatting TypeError when debug=True.
+    payload_body = json.dumps(
+        {
+            "task_id": "task-1",
+            "command": "pwd",
+            "arguments": {},
+            "data": {"note": "%s 100%"},
+        }
+    ).encode("utf-8")
+
+    register_body = json.dumps({"agent_id": "test-agent-id"}).encode("utf-8")
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(register_body)))
+            self.end_headers()
+            self.wfile.write(register_body)
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload_body)))
+            self.end_headers()
+            self.wfile.write(payload_body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    errors = []
+    formatted = []
+
+    class _CaptureHandler(logging.Handler):
+        def emit(self, record):
+            try:
+                formatted.append(self.format(record))
+            except Exception:
+                self.handleError(record)
+
+        def handleError(self, record):
+            errors.append(record)
+
+    root_logger = logging.getLogger()
+    capture = _CaptureHandler(level=logging.DEBUG)
+    prev_level = root_logger.level
+    root_logger.setLevel(logging.DEBUG)
+    root_logger.addHandler(capture)
+    try:
+        conn = Connection(
+            remote_host="127.0.0.1",
+            remote_port=port,
+            sleep_time=0,
+            sleep_time_jitter=0,
+            tasks_url_paths=["/tasks"],
+            results_url_paths=["/results"],
+            registration_url_paths=["/register"],
+        )
+        conn.register_with_listener(agent_data={})
+        msg = conn.get_task_launch_message_from_listener()
+        assert msg.command == "pwd"
+    finally:
+        root_logger.removeHandler(capture)
+        root_logger.setLevel(prev_level)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert errors == []
+    assert any("GET" in line and "pwd" in line for line in formatted)
