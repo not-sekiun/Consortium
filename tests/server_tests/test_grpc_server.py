@@ -1,4 +1,5 @@
 import asyncio
+import pathlib
 import socket
 import subprocess
 import sys
@@ -14,11 +15,31 @@ from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.server_models import GrpcConfigModel
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 from tests.server_tests.conftest import unused_port
+from tests.tls_helpers import (
+    PROVIDER_TLS_CA,
+    PROVIDER_TLS_CERTIFICATE,
+    PROVIDER_TLS_KEY,
+    TLS_CERTIFICATE,
+    TLS_KEY,
+)
 
 HELLO = pb2.ProviderEvent(
     hello=pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
 )
 HEARTBEAT = pb2.ProviderEvent(heartbeat=pb2.Heartbeat())
+
+TOKEN_CONFIG = {
+    "ssl": {"keyfile": TLS_KEY, "certfile": TLS_CERTIFICATE},
+    "auth": {"mode": "token", "token": "secret"},
+}
+MTLS_CONFIG = {
+    "ssl": {
+        "keyfile": TLS_KEY,
+        "certfile": TLS_CERTIFICATE,
+        "client_ca_file": PROVIDER_TLS_CA,
+    },
+    "auth": {"mode": "mtls"},
+}
 
 
 @pytest.fixture(scope="module")
@@ -31,6 +52,22 @@ def anyio_backend():
 @pytest.fixture(scope="module", autouse=True)
 async def event_loop_of_module(anyio_backend):
     yield
+
+
+# A channel that trusts the server, and has a certificate of its own if it is given one.
+def _tls_channel(
+    port: int, certificate: str | None = None, key: str | None = None
+) -> grpc.aio.Channel:
+    return grpc.aio.secure_channel(
+        f"127.0.0.1:{port}",
+        grpc.ssl_channel_credentials(
+            root_certificates=pathlib.Path(TLS_CERTIFICATE).read_bytes(),
+            private_key=pathlib.Path(key).read_bytes() if key else None,
+            certificate_chain=(
+                pathlib.Path(certificate).read_bytes() if certificate else None
+            ),
+        ),
+    )
 
 
 async def _welcome(stream) -> pb2.Welcome:
@@ -138,6 +175,80 @@ async def test_a_second_hello_ends_the_connection(
     await stream.write(HELLO)
     assert await stream.code() == grpc.StatusCode.FAILED_PRECONDITION
     await _wait_for_sessions(remote_providers_service, expected=[])
+
+
+@pytest.mark.anyio
+async def test_a_provider_with_the_token_can_connect(start_server):
+    _, port = await start_server(**TOKEN_CONFIG)
+    async with _tls_channel(port=port) as channel:
+        stream = pb2_grpc.ProviderControlStub(channel).Connect(
+            metadata=[("authorization", "Bearer secret")]
+        )
+        assert (await _welcome(stream)).session_id
+
+
+# None of the calls sends a message, so they are refused before the server reads one.
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        [],
+        [("authorization", "Bearer wrong")],
+        [("authorization", "Bearer ")],
+        [("authorization", "secret")],
+        [("authorization", "Basic secret")],
+        [("token", "secret")],
+    ],
+    ids=["none", "wrong", "empty", "no-scheme", "wrong-scheme", "wrong-key"],
+)
+async def test_every_call_without_the_token_is_refused(start_server, metadata):
+    _, port = await start_server(**TOKEN_CONFIG)
+    async with _tls_channel(port=port) as channel, asyncio.timeout(5):
+        listener_bridge = pb2_grpc.ListenerBridgeStub(channel)
+        for call in (
+            pb2_grpc.ProviderControlStub(channel).Connect(metadata=metadata),
+            pb2_grpc.GeneratorBridgeStub(channel).UploadPayload(metadata=metadata),
+            listener_bridge.RegisterAgent(
+                pb2.RegisterAgentRequest(), metadata=metadata
+            ),
+            listener_bridge.GetNextTaskMessage(
+                pb2.GetNextTaskMessageRequest(), metadata=metadata
+            ),
+            listener_bridge.SubmitTaskOutput(metadata=metadata),
+        ):
+            assert await call.code() == grpc.StatusCode.UNAUTHENTICATED
+
+
+@pytest.mark.anyio
+async def test_a_provider_with_a_signed_certificate_can_connect(start_server):
+    _, port = await start_server(**MTLS_CONFIG)
+    async with _tls_channel(
+        port=port, certificate=PROVIDER_TLS_CERTIFICATE, key=PROVIDER_TLS_KEY
+    ) as channel:
+        stream = pb2_grpc.ProviderControlStub(channel).Connect()
+        assert (await _welcome(stream)).session_id
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("certificate", "key"),
+    [(None, None), (TLS_CERTIFICATE, TLS_KEY)],
+    ids=["none", "other-authority"],
+)
+async def test_a_provider_without_a_signed_certificate_is_refused(
+    start_server, certificate, key
+):
+    _, port = await start_server(**MTLS_CONFIG)
+    async with _tls_channel(port=port, certificate=certificate, key=key) as channel:
+        stream = pb2_grpc.ProviderControlStub(channel).Connect()
+        assert await stream.code() == grpc.StatusCode.UNAVAILABLE
+
+
+@pytest.mark.anyio
+async def test_a_provider_without_tls_is_refused(start_server, connect):
+    _, port = await start_server(**TOKEN_CONFIG)
+    stream = await connect(port)
+    assert await stream.code() == grpc.StatusCode.UNAVAILABLE
 
 
 @pytest.mark.anyio

@@ -1,6 +1,6 @@
 # Final Design Spec: Decoupled Agent Handlers & Remote gRPC Generators
 
-- **Status:** Stage 1 implemented on `feature/decouple-agent-handlers`, with the shared core handler deferred. Stage 2a is started, see 4.7. Its design blockers are settled in 4.0.
+- **Status:** Stage 1 implemented on `feature/decouple-agent-handlers`, with the shared core handler deferred. Stage 2a and 2b are implemented, see 4.7. Their design blockers are settled in 4.0.
 - **Branch / Worktree:** `feature/remote-grpc-generators` (`.worktrees/remote-grpc-generators`)
 - **Human-Readable HTML Version:** `design/remote-grpc-generators.html`
 - **Execution Order:** Stage 1 (Decouple) → Stage 2a (Authless gRPC Generators) → Stage 2b (gRPC TLS/mTLS & Token Auth)
@@ -254,9 +254,9 @@ What Stage 1 did differently from section 3:
   - [ ] Mid-build disconnect transitions generator to `ERRORED`, cleans up the spool; unowned `UploadPayload` rejected with `PERMISSION_DENIED`; oversized upload rejected with `RESOURCE_EXHAUSTED`.
   - [ ] `GET /api/remote-providers/all` reflects live connected providers and removes them on disconnect.
 - **Stage 2b (Auth Hardening):**
-  - [ ] The server does not start with `auth.mode = "token"` without TLS.
-  - [ ] `auth.mode = "token"` rejects missing/invalid bearer tokens with `UNAUTHENTICATED`.
-  - [ ] `auth.mode = "mtls"` enforces TLS + client certificate signed by `ssl.client_ca_file`.
+  - [x] The server does not start with `auth.mode = "token"` without TLS.
+  - [x] `auth.mode = "token"` rejects missing/invalid bearer tokens with `UNAUTHENTICATED`.
+  - [x] `auth.mode = "mtls"` enforces TLS + client certificate signed by `ssl.client_ca_file`.
   - [ ] All tests, `tests/architecture_tests`, and `pre-commit` pass.
 
 ### 4.7 Progress and changes to this spec
@@ -287,4 +287,9 @@ Known gaps:
 - Left out: `supported_capabilities` (deferred in Stage 1), `max_concurrency` (a provider refuses a build when it is busy) and `HeartbeatAck` (nothing would use it).
 - Any event counts as a heartbeat.
 
-`GrpcConfigModel` only accepts a loopback address. Its `ssl` and `auth` settings come with Stage 2b.
+Stage 2b adds the `ssl` and `auth` settings of 4.1, with these rules:
+
+- `mode: none` still only accepts a loopback address, also with TLS. `token` and `mtls` accept any address, and both need TLS.
+- The modes do not combine: `mtls` does not check a token, and `token` does not ask for a client certificate.
+- One token is shared by all providers. Neither mode ties the name in a provider's hello to who it is.
+- The host whitelist and blacklist do not apply to gRPC.

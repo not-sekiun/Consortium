@@ -2,6 +2,10 @@
 // server, builds payloads for it, and runs listeners for it. The provider connects to the
 // server, never the other way around.
 //
+// If the auth mode of the server is "token", every call needs the metadata
+// "authorization: Bearer <token>", and gets UNAUTHENTICATED without it. If it is "mtls", the
+// provider needs a TLS client certificate instead.
+//
 // After changing this file run: uv run tools/generate_grpc_code.py
 syntax = "proto3";
 
