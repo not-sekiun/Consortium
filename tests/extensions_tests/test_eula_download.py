@@ -61,13 +61,19 @@ class _Download:
         launch = await self.agent.get_next_task_message_by_task_id(
             task_id=task.task_id, timeout=5
         )
-        for data, payload in agent_side(launch.arguments):
+        for item in agent_side(launch.arguments):
             if task.status.state != TaskState.RUNNING:
                 break
+            if len(item) == 2:
+                data, payload = item
+                success, message = True, ""
+            else:
+                success, message, data, payload = item
             await self.agent.dispatch_task_output_message(
                 task_output_message=TaskOutputMessageModel(
                     task_id=task.task_id,
-                    success=True,
+                    success=success,
+                    message=message,
                     data=data,
                     payload=None if payload is None else Payload.from_bytes(payload),
                 )
@@ -87,8 +93,8 @@ async def download(tmp_path):
 def _python_agent(arguments):
     messages = []
     connection = SimpleNamespace(
-        post_task_message_to_listener=lambda task_id, success, data, payload=None: (
-            messages.append((data, payload))
+        post_task_message_to_listener=lambda task_id, success, message="", data=None, payload=None: (
+            messages.append((success, message, data or {}, payload))
         )
     )
     download_capability(
@@ -204,3 +210,135 @@ async def test_a_chunk_cannot_expand_beyond_the_chunk_size(download):
 
     assert task.status.state == TaskState.FAILED
     assert not download.artifacts.path.exists()
+
+
+async def test_directory_with_trailing_slash_preserves_directory_name(
+    download, tmp_path
+):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.txt").write_bytes(b"hello")
+
+    task = await download.run(_python_agent, source=f"{docs}/", recursive=True)
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert download.artifacts.name == "docs"
+    assert _tree(download.artifacts.path) == {"a.txt": b"hello"}
+
+
+async def test_agent_aborts_cleanly_on_unreadable_file_without_trailing_messages(
+    download, tmp_path, monkeypatch
+):
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.txt").write_bytes(b"first")
+    (docs / "b.txt").write_bytes(b"second")
+
+    real_open = open
+
+    def _deny_first(file, *args, **kwargs):
+        if pathlib.Path(file).name == "a.txt":
+            raise PermissionError("denied")
+        return real_open(file, *args, **kwargs)
+
+    # Windows does not enforce chmod read-denial for the file owner and creating
+    # symlinks requires elevated privilege, so intercepting open() is the portable
+    # way to trigger a real mid-directory PermissionError.
+    monkeypatch.setattr("builtins.open", _deny_first)
+    messages = _python_agent(
+        {
+            "source": str(docs),
+            "recursive": True,
+            "chunk_size": 1024,
+            "ignore_empty_dirs": False,
+            "compression_level": 5,
+            "expand": False,
+        }
+    )
+
+    # Should send directory header, then a single failure and stop — no end_of_transfer.
+    assert messages[-1][0] is False
+    assert all(msg[2].get("type") != "end_of_transfer" for msg in messages)
+
+    task = await download.run(lambda arguments: messages, source=str(docs))
+    assert task.status.state == TaskState.FAILED
+    assert not download.artifacts.path.exists()
+
+
+@pytest.mark.parametrize("reported_size", [1, -5])
+async def test_growing_file_or_negative_size_does_not_crash_progress(
+    download, reported_size
+):
+    task = await download.run(
+        lambda arguments: [
+            ({"type": "file", "path": "growing.log", "size": reported_size}, None),
+            ({"type": "chunk"}, zlib.compress(b"0123456789")),
+            ({"type": "end_of_file"}, None),
+            ({"type": "end_of_transfer"}, None),
+        ],
+        source="growing.log",
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert download.artifacts.path.read_bytes() == b"0123456789"
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        # Chunk before any file announcement in directory mode
+        [
+            ({"type": "directory", "path": "docs"}, None),
+            ({"type": "chunk"}, zlib.compress(b"data")),
+            ({"type": "end_of_transfer"}, None),
+        ],
+        # Chunk without binary payload
+        [
+            ({"type": "file", "path": "a.txt", "size": 4}, None),
+            ({"type": "chunk"}, None),
+            ({"type": "end_of_transfer"}, None),
+        ],
+        # File targeting directory root itself (".")
+        [
+            ({"type": "directory", "path": "docs"}, None),
+            ({"type": "file", "path": "."}, None),
+            ({"type": "chunk"}, zlib.compress(b"data")),
+            ({"type": "end_of_transfer"}, None),
+        ],
+        # File entry sent during single-file download
+        [
+            ({"type": "file", "path": "single.txt", "size": 4}, None),
+            ({"type": "file", "path": "other.txt", "size": 4}, None),
+            ({"type": "end_of_transfer"}, None),
+        ],
+        # Malformed header
+        [
+            ({"type": "invalid", "path": "docs"}, None),
+        ],
+    ],
+)
+async def test_malformed_agent_download_messages_fail_cleanly(download, messages):
+    task = await download.run(lambda arguments: messages, source="docs")
+
+    assert task.status.state == TaskState.FAILED
+    assert not download.artifacts.path.exists()
+
+
+async def test_nested_file_creates_missing_parent_directories(download):
+    task = await download.run(
+        lambda arguments: [
+            ({"type": "directory", "path": "docs"}, None),
+            ({"type": "file", "path": "nested/deep/file.txt", "size": 2}, None),
+            ({"type": "chunk"}, zlib.compress(b"ok")),
+            ({"type": "end_of_file"}, None),
+            ({"type": "end_of_transfer"}, None),
+        ],
+        source="docs",
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert _tree(download.artifacts.path) == {
+        "nested": None,
+        "nested/deep": None,
+        "nested/deep/file.txt": b"ok",
+    }

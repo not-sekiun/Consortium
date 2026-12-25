@@ -213,19 +213,20 @@ def download_capability(context):
 
     def send_file(file_path, relative_path=None):
         try:
-            context.connection.post_task_message_to_listener(
-                task_id=context.task_id,
-                success=True,
-                data={
-                    "type": "file",
-                    # Exclude the base dir within the relative path
-                    "path": relative_path
-                    if relative_path
-                    else os.path.basename(file_path),
-                    "size": os.path.getsize(file_path),
-                },
-            )
             with open(file_path, mode="rb") as file:
+                file_size = os.fstat(file.fileno()).st_size
+                context.connection.post_task_message_to_listener(
+                    task_id=context.task_id,
+                    success=True,
+                    data={
+                        "type": "file",
+                        # Exclude the base dir within the relative path
+                        "path": relative_path.replace(os.sep, "/")
+                        if relative_path
+                        else os.path.basename(os.path.abspath(file_path)),
+                        "size": file_size,
+                    },
+                )
                 while True:
                     chunk = file.read(chunk_size)
                     if not chunk:
@@ -246,50 +247,74 @@ def download_capability(context):
                     "type": "end_of_file",
                 },
             )
-        except PermissionError:
+            return True
+        except OSError as exc:
             context.connection.post_task_message_to_listener(
                 task_id=context.task_id,
                 success=False,
-                message=f"Permission denied reading file '{file_path}'.",
+                message=f"Failed to read file '{file_path}': {exc}",
             )
+            return False
 
     def send_directory(directory_path):
+        dir_name = os.path.basename(os.path.abspath(directory_path)) or directory_path
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
             success=True,
-            data={"type": "directory", "path": os.path.basename(directory_path)},
+            data={"type": "directory", "path": dir_name},
         )
         for root, dirs, files in os.walk(directory_path):
             for directory in dirs:
                 dir_path = os.path.join(root, directory)
-                if ignore_empty_dirs and not os.listdir(dir_path):
-                    continue
+                if ignore_empty_dirs:
+                    try:
+                        if not os.listdir(dir_path):
+                            continue
+                    except OSError as exc:
+                        context.connection.post_task_message_to_listener(
+                            task_id=context.task_id,
+                            success=False,
+                            message=f"Failed to inspect directory '{dir_path}': {exc}",
+                        )
+                        return False
                 context.connection.post_task_message_to_listener(
                     task_id=context.task_id,
                     success=True,
                     data={
                         "type": "directory",
                         # Exclude the base dir within the relative path
-                        "path": os.path.relpath(dir_path, directory_path),
+                        "path": os.path.relpath(dir_path, directory_path).replace(
+                            os.sep, "/"
+                        ),
                     },
                 )
             for file in files:
                 file_path = os.path.join(root, file)
                 relative_path = os.path.relpath(file_path, directory_path)
-                send_file(file_path=file_path, relative_path=relative_path)
+                if not send_file(file_path=file_path, relative_path=relative_path):
+                    return False
             if not recursive:
                 break
+        return True
 
     if os.path.isfile(source):
-        send_file(file_path=source)
+        transfer_succeeded = send_file(file_path=source)
+    elif os.path.isdir(source):
+        transfer_succeeded = send_directory(directory_path=source)
     else:
-        send_directory(directory_path=source)
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=False,
+            message=f"Failed to start download. Path '{source}' is not a file or directory.",
+        )
+        return
 
-    context.connection.post_task_message_to_listener(
-        task_id=context.task_id,
-        success=True,
-        data={"type": "end_of_transfer"},
-    )
+    if transfer_succeeded:
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=True,
+            data={"type": "end_of_transfer"},
+        )
 
 
 def upload_capability(context):
