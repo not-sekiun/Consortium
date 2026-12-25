@@ -1,4 +1,5 @@
 import asyncio
+import traceback
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -19,6 +20,7 @@ from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
+from loguru import logger
 
 from consortium.harness.config import HarnessConfig, load_config
 from consortium.harness.exceptions import AgentRunError, ModelConfigError
@@ -196,11 +198,20 @@ class Engine:
         try:
             return await self.agent.ainvoke(request, config, version="v2")
         except Exception as exc:
-            # Provider exceptions can contain API keys or other config values.
+            # Provider exceptions can contain API keys or other config values, so only
+            # the type and place of the error are shown and logged.
+            name = type(exc).__name__
+            status_code = getattr(exc, "status_code", None)
+            if isinstance(status_code, int):
+                name += f" (HTTP {status_code})"
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            logger.error(
+                "Agent run failed: {} at {}:{}", name, frame.filename, frame.lineno
+            )
             raise AgentRunError(
-                "Agent run failed. Check the model name, credentials, and backend "
-                "connection. For Ollama, ensure the server is running and the "
-                "model is installed."
+                f"Agent run failed: {name}. If it comes from the model provider, check "
+                "the model name, credentials, and backend connection. For Ollama, ensure "
+                "the server is running and the model is installed."
             ) from exc
 
     async def _reviewed_call_ids(self, config: RunnableConfig) -> list[str | None]:

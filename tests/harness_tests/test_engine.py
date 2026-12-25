@@ -7,6 +7,7 @@ from unittest.mock import ANY, AsyncMock, patch
 import pytest
 from langchain.messages import AIMessage, ToolMessage
 from langchain.tools import BaseTool, tool
+from loguru import logger
 
 from consortium.cli.commands.harness import PERMISSION_MODES, PROVIDERS
 from consortium.cli.main import run
@@ -117,18 +118,29 @@ def test_a_turn_cancelled_during_review_is_not_remembered() -> None:
 
 
 def test_provider_failure_is_reported_without_exposing_credentials() -> None:
+    class RateLimitError(Exception):
+        status_code = 429
+
+    logged: list[str] = []
+    sink = logger.add(logged.append)
     with (
         patch("consortium.harness.engine.load_config", return_value=harness_config()),
         patch("consortium.harness.engine.load_model"),
         patch("consortium.harness.engine.create_agent") as create,
     ):
         create.return_value.ainvoke = AsyncMock(
-            side_effect=RuntimeError("secret-api-key")
+            side_effect=RateLimitError("secret-api-key")
         )
         engine = Engine(config_path="config.yaml")
-    with pytest.raises(AgentRunError) as raised:
-        engine.run()
-    assert "secret-api-key" not in str(raised.value)
+    try:
+        with pytest.raises(AgentRunError) as raised:
+            engine.run()
+    finally:
+        logger.remove(sink)
+    # The kind of failure is in the message and the log, its text in neither.
+    for text in (str(raised.value), "".join(logged)):
+        assert "RateLimitError (HTTP 429)" in text
+        assert "secret-api-key" not in text
 
 
 def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> None:

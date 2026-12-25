@@ -4,8 +4,9 @@ import io
 import re
 
 from prompt_toolkit.formatted_text import ANSI, StyleAndTextTuples, to_formatted_text
-from rich.console import Console
-from rich.markdown import Heading, Markdown
+from rich.console import Console, ConsoleOptions, RenderResult
+from rich.markdown import Heading, Markdown, TableElement
+from rich.table import Table
 from rich.theme import Theme
 
 from consortium.harness.ui.terminal import TerminalSupport
@@ -28,8 +29,24 @@ class _LeftHeading(Heading):
     LEVEL_ALIGN = {}
 
 
+# Rich cuts a word that is longer than its column, such as a path or a hash.
+class _FoldedTable(TableElement):
+    def __rich_console__(
+        self, console: Console, options: ConsoleOptions
+    ) -> RenderResult:
+        for table in super().__rich_console__(console, options):
+            assert isinstance(table, Table)
+            for column in table.columns:
+                column.overflow = "fold"
+            yield table
+
+
 class _ReplyMarkdown(Markdown):
-    elements = {**Markdown.elements, "heading_open": _LeftHeading}
+    elements = {
+        **Markdown.elements,
+        "heading_open": _LeftHeading,
+        "table_open": _FoldedTable,
+    }
 
 
 def format_reply(

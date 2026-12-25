@@ -155,6 +155,7 @@ def test_windows_names_with_a_special_meaning_are_forbidden(tmp_path, workspace,
         ("docker run --rm alpine ls /", Risk.RISKY),
         ("Remove-Item -Recurse C:\\temp\\x", Risk.RISKY),
         ("rm -rf /", Risk.FORBIDDEN),
+        ("echo a\0b", Risk.FORBIDDEN),
         ("sudo rm -rf --no-preserve-root /", Risk.FORBIDDEN),
         ("rm -rf ~", Risk.FORBIDDEN),
         ("rm -rf ~/*", Risk.FORBIDDEN),
@@ -325,6 +326,30 @@ def test_editing_keeps_the_files_line_endings(tmp_path, workspace):
     assert (workspace / "a.txt").read_bytes() == b"1\r\n2\r\nthree\r\n"
 
 
+@pytest.mark.parametrize(
+    ("old_text", "new_text", "expected"),
+    [
+        ("one\ntwo", "1\n2", b"1\n2\nthree\r\nfour\r\n"),
+        ("\nthree\nfour", "\n3\n4", b"one\ntwo\n3\n4\r\n"),
+        ("four", "4\n5", b"one\ntwo\nthree\r\n4\r\n5\r\n"),
+        ("one", "0\n1", b"0\n1\ntwo\nthree\r\nfour\r\n"),
+    ],
+)
+def test_a_file_with_both_line_endings_can_be_edited(
+    tmp_path, workspace, old_text, new_text, expected
+):
+    (workspace / "a.txt").write_bytes(b"one\ntwo\nthree\r\nfour\r\n")
+    _call(tmp_path, "edit_file", path="a.txt", old_text=old_text, new_text=new_text)
+    assert (workspace / "a.txt").read_bytes() == expected
+
+
+def test_text_that_utf_8_cannot_encode_is_refused(tmp_path, workspace):
+    (workspace / "a.txt").write_bytes(b"one")
+    result = _call(tmp_path, "write_file", path="a.txt", content="x\ud83d")
+    assert result.status == "error"
+    assert (workspace / "a.txt").read_bytes() == b"one"
+
+
 @pytest.mark.parametrize("old_text", ["missing", "same", ""])
 def test_an_edit_that_is_not_unique_changes_nothing(tmp_path, workspace, old_text):
     (workspace / "a.txt").write_bytes(b"same same")
@@ -427,10 +452,10 @@ def test_a_command_returns_its_output_and_exit_code(tmp_path, workspace):
         "print(os.getcwd())\n"
         "sys.stderr.write('oops\\n')\n"
         "sys.stdout.buffer.write('é'.encode())\n"
-        "sys.exit(1)\n",
+        "sys.exit(5)\n",
     )
-    text = _call(tmp_path, "run_shell", command=command).text
-    assert text.startswith("Exit code: 1\n")
+    text = _call(tmp_path, "run_shell", command=f"{command} # comment").text
+    assert text.startswith("Exit code: 5\n")
     assert str(workspace.resolve()) in text
     assert "oops" in text
     assert "é" in text
