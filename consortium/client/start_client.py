@@ -86,4 +86,6 @@ async def _start_client(arguments: argparse.Namespace) -> None:
 
 
 def main(arguments: argparse.Namespace) -> None:
+    # Output to a file or a pipe can have an encoding that lacks a character of a name.
+    sys.stdout.reconfigure(errors="backslashreplace")
     asyncio.run(_start_client(arguments))
