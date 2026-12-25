@@ -297,6 +297,7 @@ def format_seconds_as_human_readable_str(seconds: float) -> str:
     return " ".join(parts)
 
 
+# In the time zone of the user, such as "26 Dec 2026, 04:14 AM +08".
 def format_datetime_as_human_readable_str(
     datetime_str: str | datetime, include_elapsed_time: bool = False
 ) -> str:
@@ -307,14 +308,16 @@ def format_datetime_as_human_readable_str(
         datetime_obj = datetime_obj.astimezone(UTC)
     elapsed_seconds = (datetime.now(UTC) - datetime_obj).total_seconds()
 
+    local = datetime_obj.astimezone()
+    # The offset, such as "+08" or "+0530", since Windows has only long names for time zones.
+    offset = f"{local:%z}".removesuffix("00")
+    local_datetime = f"{local:%d %b %Y, %I:%M %p} {offset}"
     if include_elapsed_time:
-        datetime_to_nearest_second = datetime_obj.strftime("%Y-%m-%d %H:%M:%S")
         return (
-            f"{datetime_to_nearest_second} "
+            f"{local_datetime} "
             f"({format_seconds_as_human_readable_str(elapsed_seconds)} ago)"
         )
-    else:
-        return datetime_obj.strftime("%Y-%m-%d %H:%M:%S")
+    return local_datetime
 
 
 def format_value_type_specification_epilog() -> str:

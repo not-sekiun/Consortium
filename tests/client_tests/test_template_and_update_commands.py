@@ -81,6 +81,9 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseListenerTemplateInterpreterSignal,
 )
 from consortium.client.models.template_models import TemplateInUse
+from consortium.client.utils.formatter_utils import (
+    format_datetime_as_human_readable_str,
+)
 from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
@@ -915,7 +918,8 @@ async def test_generator_info_formats_elapsed_time_and_forwards_pagination(
     assert isinstance(signal, ContinueSignal)
     assert "Total Build Time Elapsed" in output
     assert "2m" in output
-    assert ("2026-11-25 00:05:00" in output) is (first_datetime_started is not None)
+    started = format_datetime_as_human_readable_str("2026-11-25T00:05:00+00:00")
+    assert (started in output) is (first_datetime_started is not None)
     rest_api.get_agent_generator_by_agent_generator_id.assert_awaited_once_with(
         agent_generator_id="gen-1",
         limit=20,
