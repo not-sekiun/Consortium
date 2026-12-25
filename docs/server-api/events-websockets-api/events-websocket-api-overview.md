@@ -1,3 +1,5 @@
+# Events WebSocket API Overview
+
 The Events WebSocket API lets you subscribe to framework events and receive real-time
 notifications at `/api/ws/events`. The server's OpenAPI schema covers the REST API.
 For the WebSocket protocol, see [Authentication](authentication.md),

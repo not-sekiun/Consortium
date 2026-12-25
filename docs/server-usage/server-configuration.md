@@ -191,9 +191,10 @@ stops.
 
 ## Remote providers
 
-A remote provider is a program of its own that builds agents for the server, in any language
-that has gRPC. It connects to the server and registers agent templates, which operators then
-use like those of an extension. Their generators only start while the provider is connected.
+A remote provider is an external program, written in any language with gRPC support, that
+builds agents, runs listeners, or both for the server. It connects to the server and
+registers agent templates or listener templates, which operators use like those of an
+extension. Their generators and listeners can only start while the provider is connected.
 
 Install gRPC, which is optional, then enable `server.grpc` in the configuration file or start
 the server with `--grpc`:
@@ -206,13 +207,13 @@ uv run consortium.py server --grpc
 The server does not start if gRPC is enabled but not installed, or if its port is taken.
 
 To see which providers are connected, use `remote_provider list` in the client or
-`GET /api/remote-providers/all` in the REST API. For everything about one of them, including
-the agent templates it has registered, use `remote_provider info <session_id>` or
-`GET /api/remote-providers/{session_id}`. A provider gets a new session ID each time it
-connects.
+`GET /api/remote-providers/all` in the REST API. For details about a specific provider,
+including the agent and listener templates it has registered, use
+`remote_provider info <session_id>` or `GET /api/remote-providers/{session_id}`. A provider
+gets a new session ID each time it connects.
 
-`proto/consortium/provider/v1/generator_provider.proto` in the repository describes the
-messages, for anyone writing a provider.
+To write a provider, see the
+[Remote Providers gRPC API](../server-api/remote-providers-api/remote-providers-grpc-api-overview.md).
 
 ### Authenticating providers
 
