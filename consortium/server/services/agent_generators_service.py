@@ -422,6 +422,7 @@ class AgentGeneratorsService:
                         parameter_name=parameter_name,
                         parameter_value=str(parameter_value),
                         error_message=str(exc),
+                        detail=exc.detail,
                     ) from None
 
             if resolved_parameters == agent_generator.parameters:

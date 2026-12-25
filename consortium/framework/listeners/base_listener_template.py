@@ -250,6 +250,7 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
                     option_value=value,
                     listener_template_str=str(self),
                     error_message=str(exc),
+                    detail=exc.detail,
                 ) from None
 
         # Run validation function on the entire set of parameters if one was provided.
