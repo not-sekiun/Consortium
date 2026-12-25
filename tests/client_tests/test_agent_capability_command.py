@@ -330,3 +330,15 @@ async def test_capability_help_displays_opsec_safety_when_declared(
     await _type(session, fake_server, [loud, unspecified], "unspecified --help")
     unspecified_help = capsys.readouterr().out
     assert "OPSEC Safety:" not in unspecified_help
+
+
+# argparse uses percent signs for string formatting, also in the defaults it shows.
+async def test_a_default_value_with_a_percent_sign_is_shown_and_sent(
+    session, fake_server, capsys
+):
+    path = _option("path", default_value="%TEMP%\\out.txt")
+    dump = _capability("dump", {"path": path})
+    assert await _type(session, fake_server, [dump], "dump --help", "dump") == [
+        {"command": "dump", "arguments": {"path": "%TEMP%\\out.txt"}}
+    ]
+    assert "%TEMP%\\out.txt" in capsys.readouterr().out

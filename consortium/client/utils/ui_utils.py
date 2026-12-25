@@ -5,6 +5,7 @@ from functools import wraps
 from typing import Any
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import ConsoleRenderable, RichCast
 from rich.live import Live
@@ -40,7 +41,7 @@ def add_table_row(
     table.add_row(*sanitized_cells, style=style, end_section=end_section)
 
 
-async def confirm_yes_no(prompt: str) -> bool:
+async def confirm_yes_no(prompt: AnyFormattedText) -> bool:
     # Let CancelledError propagate so task or session cancellation is not swallowed.
     try:
         with patch_stdout(raw=True):

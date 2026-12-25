@@ -2,10 +2,15 @@ import asyncio
 
 import aiohttp
 import pytest
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
 import consortium.client.interpreters.agents_interpreter as agents_interpreter
+from consortium.api.models.repository_models import AssetModel
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
+from consortium.client.models.alias_models import Alias
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
@@ -16,6 +21,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseDisconnectedInterpreter,
 )
 from tests.client_tests.conftest import build_client, connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -197,3 +203,53 @@ async def test_an_unexpected_error_still_disconnects_every_session(
     assert client_sessions.get_all_client_sessions() == []
     assert not other.connected
     assert fake_server.calls("POST", "/logout", user="operator") == 1
+
+
+async def test_a_file_that_cannot_be_written_ends_only_the_command(
+    client_sessions, fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    session = await connect_session(client_sessions)
+    asset = wire_payload(AssetModel, name="a.bin", is_directory=False)
+    path = f"/assets/{asset['resource_id']}"
+    fake_server.respond("GET", path, 200, asset)
+
+    async def content():
+        yield b"data"
+
+    fake_server.respond("GET", f"/assets/download/{asset['resource_id']}", 200, content)
+    command = f"asset download {asset['resource_id']} -o missing/a.bin"
+    with typed_input(command, "exit"):
+        signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
+
+    assert isinstance(signal, ExitClientSignal)
+    assert session.connected
+    assert "FileNotFoundError" in capsys.readouterr().out
+
+
+async def test_an_alias_from_a_file_with_an_open_quote_ends_only_the_command(
+    client_sessions, capsys
+):
+    session = await connect_session(client_sessions)
+    interpreter = _command_interpreter(session)
+    interpreter.repl_state.aliases["broken"] = Alias(
+        command="asset 'list", is_global=False, source="aliases.json"
+    )
+    with typed_input("broken", "exit"):
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+
+    assert isinstance(signal, ExitClientSignal)
+    assert "UnclosedQuotesError" in capsys.readouterr().out
+
+
+async def test_ctrl_d_exits_the_client():
+    interpreter = BaseDisconnectedInterpreter(
+        prompt="> ", commands=[], repl_state=ReplState()
+    )
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        pipe.send_text("\x04")
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+    assert isinstance(signal, ExitClientSignal)

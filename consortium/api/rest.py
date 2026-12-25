@@ -1880,11 +1880,8 @@ class RestAPI:
                 yield response
         except aiohttp.ClientSSLError as exc:
             raise RestAPITLSError(method=method, url=url, reason=str(exc)) from exc
-        except (
-            aiohttp.ClientConnectionError,
-            aiohttp.ClientPayloadError,
-            TimeoutError,
-        ) as exc:
+        # The last two are about a host name or port that cannot exist.
+        except (aiohttp.ClientError, TimeoutError, UnicodeError, OverflowError) as exc:
             raise RestAPIConnectionError(method=method, url=url) from exc
         finally:
             self._log_request(

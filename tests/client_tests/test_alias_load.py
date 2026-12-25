@@ -220,3 +220,10 @@ async def test_an_alias_for_the_alias_command_takes_names_as_typed(
     )
 
     assert aliases == {"al": "alias"}
+
+
+async def test_an_alias_with_an_open_quote_is_not_set(alias_file, type_lines, capsys):
+    saved = alias_file.read_text(encoding="utf-8")
+    assert "oops" not in await type_lines('alias set oops "exec echo it\'s"')
+    assert alias_file.read_text(encoding="utf-8") == saved
+    assert "UnclosedQuotesError" in capsys.readouterr().out

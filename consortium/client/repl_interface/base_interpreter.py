@@ -22,6 +22,9 @@ from consortium.client.commands.resource_management_commands import (
     RESOURCE_MANAGEMENT_COMMANDS,
 )
 from consortium.client.exceptions.base_client_exception import BaseClientError
+from consortium.client.exceptions.client_interpreter_exceptions import (
+    UnclosedQuotesError,
+)
 from consortium.client.models.context_models import (
     AnyContext,
     ConnectedContext,
@@ -30,6 +33,7 @@ from consortium.client.models.context_models import (
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     ExitClientSessionSignal,
+    ExitClientSignal,
     InterpreterSignal,
 )
 from consortium.client.models.repl_state_model import ReplState
@@ -137,16 +141,30 @@ class _BaseInterpreter(ABC):
     async def _prompt_and_dispatch(self) -> InterpreterSignal:
         await self._loop()
 
-        input_string = await self.prompt_reader.read_complete_input()
+        try:
+            input_string = await self.prompt_reader.read_complete_input()
+        except EOFError:
+            print_info("Exiting...")
+            return ExitClientSignal()
         if not input_string.strip():
             return ContinueSignal()
 
-        parsed_command = self.command_registry.parse_input_string(
-            input_string, self.repl_state.aliases
-        )
-        interpreter_signal = await self.command_registry.dispatch(
-            parsed_command, self._build_command_context
-        )
+        # The input itself is complete, but an alias from a file may not be.
+        try:
+            parsed_command = self.command_registry.parse_input_string(
+                input_string, self.repl_state.aliases
+            )
+        except UnclosedQuotesError as exc:
+            print_error("Failed to expand an alias.", exc=exc)
+            return ContinueSignal()
+        # Such as a missing directory or a full disk, which end only the command.
+        try:
+            interpreter_signal = await self.command_registry.dispatch(
+                parsed_command, self._build_command_context
+            )
+        except OSError as exc:
+            print_error(f"Command '{parsed_command.command}' failed.", exc=exc)
+            return ContinueSignal()
         if not isinstance(interpreter_signal, InterpreterSignal):
             raise AssertionError(
                 "Unsupported interpreter signal returned from command. "

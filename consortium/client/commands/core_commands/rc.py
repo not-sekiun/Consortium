@@ -45,7 +45,7 @@ class RcCommand(BaseCommand[AnyContext]):
         resource_file = parsed_args.resource_file
 
         try:
-            with open(resource_file) as f:
+            with open(resource_file, encoding="utf-8") as f:
                 commands = [
                     line
                     for line in f.read().splitlines()
@@ -54,7 +54,7 @@ class RcCommand(BaseCommand[AnyContext]):
                 for command in commands:
                     context.repl_state.resource_commands.append(command)
                 print_info(f"Loaded resource file: {resource_file}")
-        except OSError as exc:
+        except (OSError, UnicodeDecodeError) as exc:
             print_error(f"Failed to read resource file '{resource_file}'.", exc=exc)
 
         return ContinueSignal()
