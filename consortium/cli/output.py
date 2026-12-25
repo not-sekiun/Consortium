@@ -10,7 +10,7 @@ from rich.segment import Segment
 from rich.table import Table
 from rich.text import Text
 
-from consortium.api.models.terminal_text import escape_message, escape_text
+from consortium.terminal.text import escape_message, escape_text
 
 EXIT_OK = 0
 EXIT_ERROR = 1

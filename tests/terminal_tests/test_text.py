@@ -1,6 +1,6 @@
 import pytest
 
-from consortium.api.models.terminal_text import escape_message, escape_text
+from consortium.terminal.text import escape_message, escape_text
 
 
 @pytest.mark.parametrize(

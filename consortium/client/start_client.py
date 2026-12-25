@@ -5,7 +5,6 @@ import sys
 
 from loguru import logger
 
-from consortium.api.models.terminal_text import escape_message
 from consortium.client.client import Client
 from consortium.client.client_config import (
     CLIENT_CONFIG_YAML_FILE,
@@ -15,6 +14,7 @@ from consortium.client.client_config import (
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.utils.logging_utils import log_formatter
 from consortium.client.utils.printer_utils import console, print_error, print_info
+from consortium.terminal.text import escape_message
 
 
 async def _start_client(arguments: argparse.Namespace) -> None:

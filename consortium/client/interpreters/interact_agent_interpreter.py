@@ -9,7 +9,6 @@ from consortium.api.events import EventHandler
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.event_models import EventMessageModel
 from consortium.api.models.task_models import TaskModel
-from consortium.api.models.terminal_text import escape_text
 from consortium.client.commands.core_commands.agents import AgentsCommand
 from consortium.client.commands.interact_agent_interpreter_commands import (
     INTERACT_AGENT_INTERPRETER_COMMANDS,
@@ -38,6 +37,7 @@ from consortium.client.utils.printer_utils import (
     print_info,
     print_warning,
 )
+from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession

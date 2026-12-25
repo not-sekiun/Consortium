@@ -13,7 +13,7 @@ from rich.pretty import Pretty
 from rich.segment import Segment
 from rich.text import Text
 
-from consortium.api.models.terminal_text import escape_message, escape_text
+from consortium.terminal.text import escape_message, escape_text
 
 
 # Escapes text as it is rendered, so that no table, panel or message is forgotten. Rich

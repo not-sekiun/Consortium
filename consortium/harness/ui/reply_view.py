@@ -9,8 +9,8 @@ from rich.markdown import Heading, Markdown, TableElement
 from rich.table import Table
 from rich.theme import Theme
 
-from consortium.api.models.terminal_text import escape_text
 from consortium.harness.ui.terminal import TerminalSupport
+from consortium.terminal.text import escape_text
 
 _MIN_COLUMNS = 20
 

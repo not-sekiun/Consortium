@@ -8,7 +8,6 @@ from typing import Any
 from loguru import logger
 from pydantic import SecretStr
 
-from consortium.api.models.terminal_text import escape_message
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     SinkConfigurationError,
     SinkFileSystemError,
@@ -18,6 +17,7 @@ from consortium.server.exceptions.service_exceptions.logging_service_exceptions 
 )
 from consortium.server.models.logging_models import LoggerType, LoggingConfigModel
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
+from consortium.terminal.text import escape_message
 
 # Sentinel used to distinguish "not passed" from None in modify_sink's sink argument.
 # TODO: Transition to using Sentinel() in python 3.15
