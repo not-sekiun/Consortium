@@ -26,6 +26,7 @@ class Autocomplete(Enum):
     PAYLOAD_ID = auto()
     USER_ID = auto()
     USER_ACCOUNT_ID = auto()
+    ROLE_ID = auto()
     # The options of whichever template the current interpreter is scoped to
     TEMPLATE_OPTION = auto()
 
