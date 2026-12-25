@@ -29,6 +29,7 @@ class ShellCapability(BaseAgentCapability):
             required=False,
             value_type=int,
             default_value=10,
+            greater_than=0,
         ),
         SingleValueOption(
             name="blind",
@@ -49,15 +50,5 @@ class ShellCapability(BaseAgentCapability):
             ),
             required=False,
             value_type=str,
-        ),
-        SingleValueOption(
-            name="expand",
-            description=(
-                "Expand environment variables in paths. Applies when changing "
-                "directories."
-            ),
-            required=False,
-            value_type=bool,
-            default_value=False,
         ),
     }

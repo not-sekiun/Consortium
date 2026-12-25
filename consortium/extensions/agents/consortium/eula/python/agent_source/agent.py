@@ -101,7 +101,6 @@ def shell_capability(context):
     timeout = context.arguments["timeout"]
     blind = context.arguments["blind"]
     shell = context.arguments["shell"]
-    expand = context.arguments["expand"]
 
     if shell and not os.path.exists(shell):
         context.connection.post_task_message_to_listener(
@@ -111,28 +110,6 @@ def shell_capability(context):
                 f"Failed to execute command '{command}'. The provided shell binary "
                 "file path does not exist."
             ),
-        )
-        return
-
-    if command[:3].lstrip().lower() == "cd ":
-        directory_to_change_to = command.replace("cd ", "", 1)
-        if expand:
-            directory_to_change_to = os.path.expandvars(directory_to_change_to)
-        try:
-            os.chdir(directory_to_change_to)
-        except OSError as exc:
-            context.connection.post_task_message_to_listener(
-                task_id=context.task_id,
-                success=False,
-                message=(
-                    f"Failed to change to directory '{directory_to_change_to}'. {exc}"
-                ),
-            )
-            return
-        context.connection.post_task_message_to_listener(
-            task_id=context.task_id,
-            success=True,
-            message=f"Changed to directory '{directory_to_change_to}'",
         )
         return
 
