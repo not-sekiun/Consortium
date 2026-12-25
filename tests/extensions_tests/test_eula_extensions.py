@@ -51,6 +51,7 @@ _EULA_CAPABILITY_NAMES = {
     "kill",
     "ls",
     "mv",
+    "open",
     "ping",
     "pwd",
     "rm",

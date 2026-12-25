@@ -9,6 +9,7 @@ from .agent_capabilities.download import DownloadCapability
 from .agent_capabilities.kill import KillCapability
 from .agent_capabilities.ls import LsCapability
 from .agent_capabilities.mv import MvCapability
+from .agent_capabilities.open import OpenCapability
 from .agent_capabilities.ping import PingCapability
 from .agent_capabilities.pwd import PwdCapability
 from .agent_capabilities.rm import RmCapability
@@ -37,6 +38,7 @@ class AgentHandler(BaseAgentHandler):
         ShellCapability,
         DownloadCapability,
         UploadCapability,
+        OpenCapability,
         CdCapability,
         CatCapability,
         PwdCapability,

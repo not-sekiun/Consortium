@@ -352,6 +352,54 @@ def test_a_rejected_option_value_carries_the_detail_of_its_validating_function(
     assert exc_info.value.detail["error_detail"] == {"allowed": [8080]}
 
 
+class _NullableOptionsAgentTemplate(_AgentTemplateB):
+    label = "consortium.agents.nullable_options"
+    options = {
+        SingleValueOption(
+            "with_default", required=False, default_value=1.0, value_type=float
+        ),
+        SingleValueOption(
+            "without_default", required=False, default_value=None, value_type=str
+        ),
+    }
+
+
+class _NullableOptionsListenerTemplate(_ListenerTemplateB):
+    label = "consortium.listeners.nullable_options"
+    options = {
+        SingleValueOption(
+            "with_default", required=False, default_value=1.0, value_type=float
+        ),
+        SingleValueOption(
+            "without_default", required=False, default_value=None, value_type=str
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    ("create", "error"),
+    [
+        (
+            _bound(_NullableOptionsAgentTemplate()).create_agent_generator,
+            AgentTemplateOptionValueValidationError,
+        ),
+        (
+            _bound(_NullableOptionsListenerTemplate()).create_listener,
+            ListenerTemplateOptionValueValidationError,
+        ),
+    ],
+    ids=["agent-template", "listener-template"],
+)
+def test_optional_option_with_concrete_default_rejects_none_while_unset_default_allows_it(
+    create, error
+):
+    created = create(parameters={"without_default": None})
+    assert created.parameters == {"with_default": 1.0, "without_default": None}
+
+    with pytest.raises(error):
+        create(parameters={"with_default": None})
+
+
 # Every kind of extension refuses an invalid label with its own error. The template
 # bodies are otherwise valid, so the label is the only thing wrong.
 _VALID_TEMPLATE_BODIES = {
