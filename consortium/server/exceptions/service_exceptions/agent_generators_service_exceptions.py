@@ -10,6 +10,8 @@ Exception hierarchy:
             - [`InvalidAgentGeneratorParameterValueError`][consortium.server.exceptions.service_exceptions.agent_generators_service_exceptions.InvalidAgentGeneratorParameterValueError]
 """
 
+from typing import Any
+
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -97,6 +99,7 @@ class InvalidAgentGeneratorParameterValueError(AgentGeneratorParameterUpdateErro
         parameter_name: str,
         parameter_value: str,
         error_message: str,
+        detail: dict[str, Any] | None = None,
     ):
         super().__init__(
             message=(
@@ -104,4 +107,5 @@ class InvalidAgentGeneratorParameterValueError(AgentGeneratorParameterUpdateErro
                 f"'{agent_generator_str}'. The value provided '{parameter_value}' for "
                 f"the parameter '{parameter_name}' is invalid. {error_message}"
             ),
+            detail=detail,
         )

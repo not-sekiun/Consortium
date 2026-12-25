@@ -10,6 +10,8 @@ Exception hierarchy:
             - [`InvalidListenerParameterValueError`][consortium.server.exceptions.service_exceptions.listeners_service_exceptions.InvalidListenerParameterValueError]
 """
 
+from typing import Any
+
 from consortium.server.exceptions.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
@@ -97,6 +99,7 @@ class InvalidListenerParameterValueError(ListenerParameterUpdateError):
         parameter_name: str,
         parameter_value: str,
         error_message: str,
+        detail: dict[str, Any] | None = None,
     ):
         super().__init__(
             message=(
@@ -104,4 +107,5 @@ class InvalidListenerParameterValueError(ListenerParameterUpdateError):
                 f"'{listener_str}'. The value provided '{parameter_value}' for the "
                 f"parameter '{parameter_name}' is invalid. {error_message}"
             ),
+            detail=detail,
         )

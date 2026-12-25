@@ -61,7 +61,7 @@ _SECRET_VARIABLE = re.compile(
 _FORBIDDEN_COMMANDS = (
     (
         re.compile(
-            r"\b(?:rm|rmdir|rd|ri|del|erase|remove-item)\b[^;&|\n]*\s[\"']?"
+            r"(?<![-\w])(?:rm|rmdir|rd|ri|del|erase|remove-item)\b[^;&|\n]*\s[\"']?"
             r"(?:/|~|\$\{?HOME\}?|\$env:(?:USERPROFILE|HOME|SystemDrive)|[a-z]:)"
             r"[\\/]*\*?[\"']?(?=\s|$|[;&|)}])",
             re.IGNORECASE,
@@ -89,6 +89,8 @@ def classify_command(args: Mapping[str, Any]) -> Classification:
     command = args.get("command")
     if not isinstance(command, str):
         return Classification(Risk.FORBIDDEN, "'command' must be a string.")
+    if "\0" in command:
+        return Classification(Risk.FORBIDDEN, "'command' has a NUL character.")
     background = args.get("background", False)
     # Use exact type check so `"true"` and `1` cannot bypass rules matching `eq: true`
     # before Pydantic validates the argument.
@@ -322,7 +324,7 @@ class ShellJobManager:
             with log_path.open("ab") as output_handle:
                 process = await asyncio.create_subprocess_exec(
                     *shell,
-                    _UTF8_OUTPUT + command if os.name == "nt" else command,
+                    _shell_text(command),
                     stdin=subprocess.DEVNULL,
                     stdout=output_handle,
                     stderr=subprocess.STDOUT,
@@ -715,7 +717,7 @@ def build_shell_tools(
         with tempfile.TemporaryFile() as output:
             process = await asyncio.create_subprocess_exec(
                 *shell,
-                _UTF8_OUTPUT + command if os.name == "nt" else command,
+                _shell_text(command),
                 stdin=subprocess.DEVNULL,
                 stdout=output,
                 stderr=subprocess.STDOUT,
@@ -811,6 +813,17 @@ def build_shell_tools(
 
 # Windows PowerShell writes in the console's old code page otherwise.
 _UTF8_OUTPUT = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+# PowerShell exits with 1 for a program that failed with any other code.
+_EXIT_CODE = (
+    "if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } else { exit 1 } }"
+)
+
+
+def _shell_text(command: str) -> str:
+    if os.name != "nt":
+        return command
+    # On a line of its own, which a comment at the end of the command cannot hide.
+    return f"{_UTF8_OUTPUT}{command}\n{_EXIT_CODE}"
 
 
 def _utc_now_iso() -> str:

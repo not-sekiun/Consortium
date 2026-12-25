@@ -117,14 +117,19 @@ messages, and the most recent messages are kept word for word. A tool call is ne
 parted from its result. The UI says when this happens, since details in the summarized
 part can be lost.
 
+If a turn fails or you cancel it, the harness keeps the tool calls it already made and
+their results, so that the agent does not repeat them. A turn that made none is forgotten.
+
 | Field | Description |
 |-------|-------------|
 | `summarize_at_tokens` | Summarize once the conversation reaches about this many tokens (estimated from its length; at least 1000). `null` keeps every message. Defaults to 24000. |
 | `keep_tokens` | How much of the most recent conversation is kept word for word, in tokens. Must be less than `summarize_at_tokens`. Defaults to 6000. |
 
-Set the limit below the model's context window. Ollama's default window is small, so for
-a longer conversation raise `num_ctx` in `llm.options` as well. `/clear` starts a new
-conversation at any time.
+Set the limit below the model's context window, with room for the descriptions of the
+tools, which take several thousand tokens. Ollama's default window is small, so the
+shipped config sets `num_ctx` in `llm.options` to 32768. Raise it with the limit for a
+longer conversation, or lower both if the model does not fit in memory. `/clear` starts a
+new conversation at any time.
 
 ## `logging` section (optional)
 

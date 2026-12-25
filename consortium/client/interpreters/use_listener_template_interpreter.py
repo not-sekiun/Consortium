@@ -22,6 +22,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.repl_interface.parser import ParsedCommand
+from consortium.client.utils.printer_utils import escape_control_characters
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -40,7 +41,7 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
                 "<b>Consortium (<ansiblue>Listeners</ansiblue>: "
                 "<ansiblue>{name} ({listener_template_id})</ansiblue>)\n> </b>",
             ).format(
-                name=listener_template.name,
+                name=escape_control_characters(listener_template.name),
                 listener_template_id=listener_template.listener_template_id,
             ),
             commands=(

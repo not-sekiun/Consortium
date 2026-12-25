@@ -294,6 +294,10 @@ class WebsocketsEventsAPI:
                     else None
                 ),
                 open_timeout=10,
+                # The server is trusted, and an event can hold a whole file.
+                max_size=None,
+                # REST requests do not use the system's proxy either.
+                proxy=None,
             )
         except (InvalidHandshake, ConnectionClosed) as exc:
             # A rejected handshake is called out separately from a connection that could

@@ -11,6 +11,7 @@ from consortium.harness.permissions.tagging import risk
 from consortium.harness.servers import Servers
 from consortium.harness.tools._consortium_helpers import (
     EventLogLimit,
+    EventLogOffset,
     LifecycleAction,
     ServerArgument,
     build_patch_payload,
@@ -49,7 +50,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
     )
     @tool
     async def get_agent_template(server: ServerArgument, agent_template_id: str) -> str:
-        """Return full details, options, and capabilities for one agent template."""
+        """Return full details and configurable options for one agent template."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             template = await rest_api.get_agent_template_by_agent_template_id(
@@ -88,10 +89,10 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
     async def get_generator(
         server: ServerArgument,
         agent_generator_id: str,
-        limit: EventLogLimit | None = None,
-        offset: int | None = None,
+        limit: EventLogLimit = None,
+        offset: EventLogOffset = None,
     ) -> str:
-        """Return full details, build steps, parameters, and event log for one generator."""
+        """Return details, build steps, parameters, and recent event log for one generator."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             generator = await rest_api.get_agent_generator_by_agent_generator_id(
