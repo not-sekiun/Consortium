@@ -2911,6 +2911,37 @@ async def test_session_close_is_bounded_with_slow_ws_close_and_slow_logout() -> 
             assert "error" in res
 
 
+@pytest.mark.parametrize("name", ["get_task", "wait_for_task"])
+async def test_a_very_long_event_log_entry_is_cut(name: str) -> None:
+    fake = _EventsConsortiumServer()
+    fake.task_responses = [
+        _sample_task(
+            status={"state": "SUCCEEDED", "error": None},
+            event_log={
+                "current_progress": None,
+                "total_count": 1,
+                "entries": [
+                    {
+                        "sequence": 1,
+                        "event_type": "SUCCESS",
+                        "message": "x" * 1_000_000,
+                        "datetime_reported": _NOW,
+                        "data": {},
+                    }
+                ],
+            },
+        )
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            text = await by_name[name].ainvoke({"server": "lab", "task_id": _TASK_ID})
+    assert len(text) < 50_000
+    # What is needed to ask for the rest is not cut.
+    assert _TASK_ID in text
+    assert "`limit`" in text
+
+
 async def test_wait_for_task_401_on_ticket_and_mid_wait_recovers_on_next_call() -> None:
     fake = _EventsConsortiumServer()
     unauth = (

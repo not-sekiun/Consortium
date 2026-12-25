@@ -2,10 +2,11 @@
 
 import asyncio
 import os
+import re
 import threading
 import time
 import zipfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePath
 from stat import S_ISREG
@@ -425,8 +426,14 @@ class Workspace:
         return any(os.path.samestat(found, other.stat()) for other in others)
 
 
-def build_file_tools(workspace: Workspace) -> list[BaseTool]:
-    """Return the tools that list, search, read and change files in the workspace."""
+def build_file_tools(
+    workspace: Workspace, classify_read: Callable[[str], Classification]
+) -> list[BaseTool]:
+    """Return the tools that list, search, read and change files in the workspace.
+
+    `classify_read` gives the risk of `read_file` on a path, the operator's rules
+    included, so that a search returns nothing that `read_file` would not.
+    """
 
     @risk(workspace.classify_walk)
     @tool
@@ -456,8 +463,9 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
         """Find the lines that contain a text, as `path:line: content`.
 
         The text is matched literally, ignoring case; it is not a regular expression.
-        The pattern limits which files are searched, as in list_files. Files that may
-        hold secrets, binary files and very large files are skipped.
+        The pattern limits which files are searched, as in list_files. Files that
+        read_file refuses or needs approval for, such as ones that may hold secrets,
+        are skipped, and so are binary and very large files.
         """
         if not text:
             raise ToolException("The text to search for is empty.")
@@ -466,7 +474,7 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
         def work() -> str:
             found: list[str] = []
             for name, target in workspace.walk(directory=directory, pattern=pattern):
-                if not target.is_file() or _may_hold_secrets(target):
+                if not target.is_file() or classify_read(name).risk is not Risk.SAFE:
                     continue
                 try:
                     content = _read_text(target)
@@ -528,7 +536,7 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
         if target.exists() and not target.is_file():
             raise ToolException(f"'{path}' is not a file.")
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content.encode("utf-8"))
+        target.write_bytes(_encode(content))
         return f"Wrote {len(content)} characters to {path}."
 
     @risk(workspace.classify_write)
@@ -541,19 +549,27 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
         """
         target = workspace.resolve(path)
         content = _read_text(target)
-        # The model sees and writes `\n`, whatever the file uses.
-        if "\r\n" in content:
-            old_text = old_text.replace("\r\n", "\n").replace("\n", "\r\n")
-            new_text = new_text.replace("\r\n", "\n").replace("\n", "\r\n")
-        first = content.find(old_text) if old_text else -1
-        # Not `count()`, which misses occurrences that overlap.
-        if first == -1 or content.find(old_text, first + 1) != -1:
+        # The model sees and writes `\n`, whatever the file uses, which can be both.
+        lines = old_text.replace("\r\n", "\n").split("\n")
+        pattern = re.compile(r"(?:\r\n|(?<!\r)\n)".join(map(re.escape, lines)))
+        found = pattern.search(content) if old_text else None
+        # Not `findall()`, which misses occurrences that overlap.
+        if found is None or pattern.search(content, found.start() + 1):
             raise ToolException(
                 f"old_text must occur exactly once in '{path}', but it "
-                f"{'does not occur' if first == -1 else 'occurs more than once'}. "
+                f"{'does not occur' if found is None else 'occurs more than once'}. "
                 "Nothing was changed."
             )
-        target.write_bytes(content.replace(old_text, new_text).encode("utf-8"))
+        new_text = new_text.replace("\r\n", "\n")
+        # The ending of the first line that is changed, or of the one before the last.
+        newline = content.find("\n", found.start())
+        if newline == -1:
+            newline = content.rfind("\n")
+        if newline > 0 and content[newline - 1] == "\r":
+            new_text = new_text.replace("\n", "\r\n")
+        target.write_bytes(
+            _encode(content[: found.start()] + new_text + content[found.end() :])
+        )
         return f"Edited {path}."
 
     return [list_files, search_files, read_file, write_file, edit_file]
@@ -562,6 +578,16 @@ def build_file_tools(workspace: Workspace) -> list[BaseTool]:
 def _may_hold_secrets(path: Path) -> bool:
     name = path.name.lower()
     return any(fnmatchcase(name, pattern) for pattern in _SECRET_FILES)
+
+
+def _encode(content: str) -> bytes:
+    try:
+        return content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise ToolException(
+            "The text has a character that UTF-8 cannot encode, such as half of an "
+            "emoji. Nothing was changed."
+        ) from exc
 
 
 def _lines(content: str) -> list[str]:
