@@ -7,9 +7,9 @@ from consortium.api.rest import RestAPI
 from consortium.client.client_config import get_client_release
 from consortium.client.utils.formatter_utils import format_role_str_with_color
 from consortium.client.utils.printer_utils import console
+from consortium.terminal.support import supports_unicode
 
-# ASCII variant
-_LOGO_BANNER = Text.from_ansi(
+_ASCII_LOGO_BANNER = Text.from_ansi(
     """
 \x1b[2;90m    CONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUM    \x1b[0m
 \x1b[2;90m    CONSORTIUMCONSORTIU\x1b[0m                      \x1b[2;90mONSORTIUMCONSORTIUM    \x1b[0m
@@ -67,7 +67,6 @@ _AD_ASTRA_BANNER = (
     "[bold white]      x              -x-       o          <o>        ,        ' `\n"
     "[bold white] <o>      .--+x   .          [bold red]        [bold white]+ .        `     --.    x  [bold cyan]   [Ad astra!]\n"
 )
-_BANNER_ART = [_AD_ASTRA_BANNER, _LOGO_BANNER]
 
 
 async def display_banner(
@@ -110,7 +109,12 @@ async def display_banner(
         connection_status_banner.append(")", style="bold white")
 
     client_release = get_client_release()
-    random_banner_art = random.choice(_BANNER_ART)
+    random_banner_art = random.choice(
+        (
+            _AD_ASTRA_BANNER,
+            _LOGO_BANNER if supports_unicode() else _ASCII_LOGO_BANNER,
+        )
+    )
     author_banner = (
         "[bold white]    Author             : Sekiun (https://github.com/not-sekiun)"
     )

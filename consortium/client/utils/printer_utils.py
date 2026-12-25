@@ -13,6 +13,7 @@ from rich.pretty import Pretty
 from rich.segment import Segment
 from rich.text import Text
 
+from consortium.terminal.support import supports_unicode
 from consortium.terminal.text import escape_message, escape_text
 
 
@@ -64,7 +65,7 @@ def print_error(
 
         while exc is not None and depth < exc_cause_depth:
             line = Text(f"    {'   ' * depth}")
-            line.append("╰─", style="red")
+            line.append("╰─" if supports_unicode() else "`-", style="red")
             line.append(" ")
             line.append(type(exc).__name__, style="red")
             if str(exc):
@@ -89,7 +90,7 @@ def print_error_detail(detail: object) -> None:
     console.print(
         Columns(
             [
-                Text("╰─", style="bold cyan"),
+                Text("╰─" if supports_unicode() else "`-", style="bold cyan"),
                 Panel(
                     Pretty(detail),
                     title="Error Detail",

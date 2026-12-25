@@ -9,6 +9,7 @@ from consortium.client.utils.formatter_utils import (
 )
 from consortium.client.utils.printer_utils import console
 from consortium.client.utils.ui_utils import add_table_row
+from consortium.terminal.support import supports_unicode
 
 
 def display_all_agent_generators(
@@ -22,8 +23,7 @@ def display_all_agent_generators(
     table.add_column("Status")
 
     progress_bar_length = 10
-    empty_chr = "░"
-    full_chr = "█"
+    empty_chr, full_chr = ("░", "█") if supports_unicode() else (".", "#")
 
     for agent_generator in all_agent_generators:
         total_build_steps = len(agent_generator.agent_generator_build_steps)
