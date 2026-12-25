@@ -26,3 +26,13 @@ def test_control_characters_are_replaced(unicode):
     shown = _format("a\x01\x1b]0;title\x07\x02b\x9bc", terminal=terminal)
     assert fragment_list_to_text(shown) == "a??]0;title??b?c"
     assert "ZeroWidthEscape" not in str(shown)
+
+
+def test_long_words_in_a_table_are_wrapped_instead_of_cut():
+    digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    shown = fragment_list_to_text(
+        _format(f"| a | b |\n|---|---|\n| {digest} | {digest} |", columns=40)
+    )
+    column = "".join(line.split()[0] for line in shown.splitlines()[2:] if line.split())
+    assert digest in column
+    assert "\u2026" not in shown

@@ -30,7 +30,30 @@ ServerArgument = Annotated[
     str, Field(description="The name of a connected server, as list_servers gives it.")
 ]
 
-EventLogLimit = Annotated[int, Field(ge=1, le=1000)]
+EventLogLimit = Annotated[
+    int | None,
+    Field(
+        ge=1,
+        le=1000,
+        description=(
+            "How many event log entries to return, 10 if left out. `total_count` of the "
+            "event log says how many there are."
+        ),
+    ),
+]
+EventLogOffset = Annotated[
+    int | None,
+    Field(
+        description=(
+            "Position of the first event log entry to return, 0 for the oldest. A "
+            "negative one counts from the end. The most recent entries if left out."
+        )
+    ),
+]
+
+# About 12,000 tokens: room for the details of an agent with many capabilities, but not
+# for a log entry of several megabytes.
+_MAX_RESULT_CHARS = 48_000
 
 type LifecycleAction = Literal["start", "stop", "cancel"]
 
@@ -100,18 +123,34 @@ def classify_lifecycle_call(id_field: str, subject: str) -> Classifier:
     return classify
 
 
+def format_result(result: Any) -> str:
+    text = json.dumps(result, default=str)
+    if len(text) <= _MAX_RESULT_CHARS:
+        return text
+    return (
+        f"{text[:_MAX_RESULT_CHARS]}\n[{len(text) - _MAX_RESULT_CHARS} more characters "
+        "are cut. For an event log, ask for fewer entries at a time with `limit` and "
+        "`offset`.]"
+    )
+
+
 def format_operation_error(exc: RestAPIOperationError) -> str:
-    return json.dumps(
+    message = exc.message
+    if exc.status_code == 401 and exc.code == "UNAUTHORIZED_ERROR":
+        # The session has dropped the login, and its next request makes a new one.
+        message = (
+            "The login to the server is no longer valid. Make the call again: it logs "
+            "in by itself."
+        )
+    return format_result(
         {
             "error": {
                 "status_code": exc.status_code,
                 "code": exc.code,
-                "message": exc.message,
+                "message": message,
                 "detail": exc.detail,
             }
-        },
-        indent=2,
-        default=str,
+        }
     )
 
 
@@ -134,11 +173,11 @@ async def run_api(
     # Transport errors name the host and username, never the password.
     except (ConsortiumAPIError, HarnessError) as exc:
         return error_json(message=str(exc))
-    return json.dumps(result, indent=2, default=str)
+    return format_result(result)
 
 
 def error_json(message: str) -> str:
-    return json.dumps({"error": {"message": message}}, indent=2)
+    return format_result({"error": {"message": message}})
 
 
 # Keep only explicitly supplied (`not None`) fields for a PATCH body.
