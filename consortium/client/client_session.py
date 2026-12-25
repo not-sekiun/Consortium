@@ -5,7 +5,7 @@ from loguru import logger
 from pydantic import SecretStr
 
 from consortium.api.events import WebsocketsEventsAPI
-from consortium.api.exceptions import RestAPINotLoggedInError
+from consortium.api.exceptions import RestAPINotLoggedInError, RestAPIOperationError
 from consortium.api.rest import RestAPI
 from consortium.client.exceptions.client_session_exceptions import (
     ClientSessionAlreadyConnectedError,
@@ -86,6 +86,10 @@ class ClientSession:
     def _completion_data_error(self, label: str, exc: Exception) -> None:
         message = f"Failed to refresh {label} completion data."
         self._logger.warning("{}: {}", message, exc)
+        # Completions open while typing, so what the user may not list only offers no
+        # completions. Commands still report it.
+        if isinstance(exc, RestAPIOperationError) and exc.status_code == 403:
+            return
         print_error(message, exc=exc)
 
     async def _teardown(self) -> None:

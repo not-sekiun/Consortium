@@ -59,6 +59,7 @@ from consortium.client.utils.printer_utils import (
     print_error_detail,
     print_info,
     print_success,
+    print_warning,
 )
 
 _client_sessions_service = client_singletons.client_sessions_service
@@ -239,6 +240,18 @@ class _BaseInterpreter(ABC):
                 errors = exc.exceptions if isinstance(exc, ExceptionGroup) else (exc,)
                 for error in errors:
                     print_error("Failed to clean up interpreter.", exc=error)
+
+
+# For the lists shown on entering an interpreter: one that the user may not see is left
+# out, and the interpreter is entered all the same.
+@contextlib.contextmanager
+def skip_list_without_permission(listed: str) -> Generator[None]:
+    try:
+        yield
+    except RestAPIOperationError as exc:
+        if exc.status_code != 403:
+            raise
+        print_warning(f"You do not have permission to list {listed}.")
 
 
 # Every connected interpreter registers repository resource commands here so no
