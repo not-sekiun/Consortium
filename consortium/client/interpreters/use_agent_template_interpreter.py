@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from prompt_toolkit import HTML
 
 from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.terminal_text import escape_text
 from consortium.client.commands.core_commands import GeneratorsCommand
 from consortium.client.commands.use_agent_template_interpreter_commands import (
     USE_AGENT_TEMPLATE_INTERPRETER_COMMANDS,
@@ -22,7 +23,6 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.repl_interface.parser import ParsedCommand
-from consortium.client.utils.printer_utils import escape_control_characters
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -41,7 +41,7 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
                 "<b>Consortium (<ansigreen>Generators</ansigreen>: "
                 "<ansigreen>'{name}' ({agent_template_id})</ansigreen>)\n> </b>",
             ).format(
-                name=escape_control_characters(agent_template.name),
+                name=escape_text(agent_template.name),
                 agent_template_id=agent_template.agent_template_id,
             ),
             commands=(
