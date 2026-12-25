@@ -43,6 +43,25 @@ paths_service.default_server_data_directory = lambda: data_directory
 """
 
 
+def test_a_name_that_the_output_cannot_encode_is_spelled_out(tmp_path):
+    data_dir = tmp_path / "data"
+    (data_dir / "assets").mkdir(parents=True)
+    (data_dir / "assets" / "\u4f60\u597d.txt").touch()
+    write_server_config(data_dir / "server_config.yaml", tmp_path / "consortium.db")
+    result = _run_python(
+        code=_REDIRECT_DATA_DIRECTORY.format(directory=str(data_dir))
+        + """
+import sys
+from consortium.cli.main import main
+
+sys.stdout.reconfigure(encoding="ascii")
+main(argv=["repo", "list", "assets"])
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert r"\u4f60\u597d.txt" in result.stdout
+
+
 def test_bare_command_prints_help(capsys):
     assert run(argv=[]) == output.EXIT_OK
     captured = capsys.readouterr()
