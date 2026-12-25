@@ -64,7 +64,7 @@ def status_text(status: str) -> Text:
 
 # One message on a line of its own, for output that is not laid out.
 def print_line(text: str) -> None:
-    print(escape_message(text))
+    print(escape_message(text))  # noqa: T201 - escaped here for every caller
 
 
 def supports_layout() -> bool:

@@ -77,7 +77,8 @@ Both accept `--untracked <path>` in place of an ID.
 file it would have downloaded as. It refuses to replace an existing file unless you pass
 `--overwrite`. Only the last part of a name is used, and a name with no usable last part
 falls back to the resource ID, so a name containing path separators or `..` cannot write
-outside `<directory>`.
+outside `<directory>`. Characters that cannot be in a file name are left out, and ones that
+do not show are spelled out: one that reverses the text after it becomes `u202e`.
 
 `repo open` exports the entry to a new temporary directory and opens that copy in the
 platform's default application (`os.startfile` on Windows, `open` on macOS, `xdg-open` on

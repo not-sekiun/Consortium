@@ -86,8 +86,15 @@ select = [
     "C4", # flake8-comprehensions
     "UP", # pyupgrade
     "COM", # flake8-commas (replaces add-trailing-comma)
+    "T201", # print, which shows text without escaping it
 ]
 ignore = ["E501", "COM812"]
+
+[tool.ruff.lint.per-file-ignores]
+"consortium/extensions/**" = ["T201"]
+"scripts/**" = ["T201"]
+"tests/**" = ["T201"]
+"tools/**" = ["T201"]
 
 [tool.ruff.lint.isort]
 combine-as-imports = true

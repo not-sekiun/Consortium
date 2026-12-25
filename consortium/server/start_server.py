@@ -56,7 +56,7 @@ def _config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
 
 # To the terminal, since logging may not be set up yet.
 def _print_start_failure(reason: str) -> None:
-    print(escape_message(f"Failed to start server. {reason}"))
+    print(escape_message(f"Failed to start server. {reason}"))  # noqa: T201 - escaped
 
 
 def _load_server_config(arguments: argparse.Namespace) -> ServerConfigFileModel:
