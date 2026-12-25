@@ -125,3 +125,24 @@ def test_an_invalid_capability_reference_cannot_be_created(arguments):
 def test_an_invalid_declaration_fails_at_class_definition(declaration, error):
     with pytest.raises(error):
         _define_handler(**declaration)
+
+
+def test_a_subclass_keeps_the_capabilities_and_references_it_does_not_redeclare():
+    reference = CapabilityReference(handler_label="tests.other", include="ls")
+    base = _define_handler(
+        agent_type="a",
+        extension_dependencies={"tests.other>=1.0"},
+        capabilities={_Ping, reference},
+    )
+
+    inheriting = type("_Sub", (base,), {"__module__": __name__, "label": "tests.sub"})
+    redeclaring = type(
+        "_Sub",
+        (base,),
+        {"__module__": __name__, "label": "tests.sub", "capabilities": {_AnotherPing}},
+    )
+
+    assert inheriting.capabilities == {"ping": _Ping}
+    assert inheriting.capability_references == {reference}
+    assert redeclaring.capabilities == {"ping": _AnotherPing}
+    assert redeclaring.capability_references == frozenset()
