@@ -16,7 +16,11 @@ from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_list_as_multi_line_bulleted_string,
 )
-from consortium.client.utils.printer_utils import print_success, print_warning
+from consortium.client.utils.printer_utils import (
+    escape_control_characters,
+    print_success,
+    print_warning,
+)
 from consortium.client.utils.ui_utils import confirm_yes_no
 
 
@@ -59,7 +63,9 @@ class ListenerDeleteCommand(BaseConnectedCommand):
                 textwrap.indent(
                     format_list_as_multi_line_bulleted_string(
                         [
-                            f"'{agent.name}' ({agent.agent_id})"
+                            escape_control_characters(
+                                f"'{agent.name}' ({agent.agent_id})"
+                            )
                             for agent in listener.connected_agents
                         ],
                     ),
