@@ -50,6 +50,25 @@ def test_a_terminal_without_unicode_gets_ascii_tables_and_panels(terminal, monke
         assert shown in output
 
 
+async def test_an_error_during_a_spinner_is_drawn_as_at_any_other_time(
+    terminal, monkeypatch
+):
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+    def fail_to_connect() -> None:
+        printer_utils.print_error("Failed to connect.", exc=OSError("refused"))
+
+    @with_spinner(text="Working...")
+    async def connect() -> None:
+        fail_to_connect()
+
+    fail_to_connect()
+    cause = terminal.export_text().splitlines()[-1].strip()
+    await connect()
+
+    assert cause in terminal.export_text()
+
+
 async def test_with_spinner_defaults_to_no_timeout():
     @with_spinner(text="Working...")
     async def work() -> str:
