@@ -152,6 +152,13 @@ _SOURCES: tuple[_Source, ...] = (
         ),
         Autocomplete.USER_ACCOUNT_ID,
     ),
+    _Source(
+        "roles",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_roles(), lambda role: role.role_id
+        ),
+        Autocomplete.ROLE_ID,
+    ),
 )
 
 _SENTINEL_TO_SOURCE: dict[Autocomplete, _Source] = {

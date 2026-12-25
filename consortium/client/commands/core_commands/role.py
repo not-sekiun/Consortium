@@ -9,6 +9,7 @@ from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
 )
+from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.formatter_utils import (
@@ -43,10 +44,10 @@ class RoleCommand(BaseConnectedCommand):
     )
     autocompletes = {
         "list": None,
-        "info": None,
+        "info": Autocomplete.ROLE_ID,
         "create": None,
-        "update": None,
-        "delete": None,
+        "update": Autocomplete.ROLE_ID,
+        "delete": Autocomplete.ROLE_ID,
     }
 
     def configure_parser(self, parser: ArgumentParser) -> None:
@@ -177,6 +178,9 @@ class RoleCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         roles = await context.client_session.rest_api.get_all_roles()
+        # No event says that a role was created or deleted, so the role IDs to complete
+        # are fetched again after each listing and each change made here.
+        context.client_session.completion_store.invalidate(Autocomplete.ROLE_ID)
 
         table = Table(title="Roles", highlight=True)
         add_id_column(table=table)
@@ -232,6 +236,7 @@ class RoleCommand(BaseConnectedCommand):
             description=parsed_args.description,
             permissions=parsed_args.permissions,
         )
+        context.client_session.completion_store.invalidate(Autocomplete.ROLE_ID)
         print_success(
             f"Created role '{role.name}' ({role.role_id}) with "
             f"{len(role.permissions)} permission(s)"
@@ -281,6 +286,7 @@ class RoleCommand(BaseConnectedCommand):
         if role_id is None:
             return ContinueSignal()
         await rest_api.delete_role_by_role_id(role_id=role_id)
+        context.client_session.completion_store.invalidate(Autocomplete.ROLE_ID)
         print_success(f"Deleted role '{parsed_args.role}'")
 
         return ContinueSignal()

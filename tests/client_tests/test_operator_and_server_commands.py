@@ -18,6 +18,7 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.formatter_utils import (
     format_datetime_as_human_readable_str,
 )
+from tests.client_tests.completions import completions_for
 from tests.client_tests.conftest import connect_session, typed_input
 from tests.client_tests.wire_payloads import wire_payload
 
@@ -517,6 +518,34 @@ async def test_roles_are_listed_and_shown_by_name(session, fake_server, terminal
     # An unknown role name lists the known ones instead of asking the server.
     assert "ROOT" in shown
     assert fake_server.calls("GET", f"/roles/{auditor['role_id']}") == 1
+
+
+async def test_role_ids_are_completed_and_follow_changes(session, fake_server):
+    admin, auditor, guest = _role("ADMIN"), _role("AUDITOR"), _role("GUEST")
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
+
+    def serve(*roles):
+        fake_server.respond("GET", "/roles/all", body=list(roles))
+        return {role["role_id"] for role in roles}
+
+    shown = serve(admin)
+    for sub_command in ("info", "update", "delete"):
+        assert await completions_for(interpreter, f"role {sub_command} ") == shown
+
+    fake_server.respond("POST", "/roles", 201, auditor)
+    shown = serve(admin, auditor)
+    await _type(session, "role create AUDITOR")
+    assert await completions_for(interpreter, "role info ") == shown
+
+    fake_server.respond("DELETE", f"/roles/{auditor['role_id']}", 204)
+    await _type(session, f"role delete {auditor['role_id']}")
+    shown = serve(admin)
+    assert await completions_for(interpreter, "role info ") == shown
+
+    # Created by somebody else, which only a listing notices.
+    shown = serve(admin, guest)
+    await _type(session, "role list")
+    assert await completions_for(interpreter, "role info ") == shown
 
 
 async def test_role_changes_reach_the_server(session, fake_server, terminal):
