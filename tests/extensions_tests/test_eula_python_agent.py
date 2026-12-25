@@ -275,6 +275,17 @@ async def test_cat_and_shell_report_failure_on_broad_os_errors(tmp_path):
     assert shell_task.status.state == TaskState.FAILED
 
 
+async def test_cat_reads_utf8_content_across_platforms(tmp_path):
+    utf8_text = "café — 日本語 — 🚀"
+    utf8_file = tmp_path / "unicode.txt"
+    utf8_file.write_text(utf8_text, encoding="utf-8")
+
+    task = await _run_capability(CatCapability, cat_capability, path=str(utf8_file))
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert any(utf8_text in entry.message for entry in task.event_logger.get_events())
+
+
 async def test_shell_runs_compound_cd_command_without_intercepting_it(tmp_path):
     sub = tmp_path / "sub"
     sub.mkdir()
