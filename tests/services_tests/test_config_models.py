@@ -9,6 +9,9 @@ from consortium.server.models.server_models import (
     ServerConfigModel,
     SSLConfigModel,
 )
+from tests.tls_helpers import PROVIDER_TLS_CA, TLS_CERTIFICATE, TLS_KEY
+
+_GRPC_TLS = {"keyfile": TLS_KEY, "certfile": TLS_CERTIFICATE}
 
 
 @pytest.fixture
@@ -113,14 +116,48 @@ def test_log_config_path_accepts_existing_file(tmp_path):
 
 
 @pytest.mark.parametrize("local_host", ["127.0.0.1", "127.0.0.2", "::1", "localhost"])
-def test_grpc_can_listen_on_a_loopback_address(local_host):
+def test_grpc_can_listen_on_a_loopback_address_without_authentication(local_host):
     assert GrpcConfigModel(local_host=local_host).local_host == local_host
 
 
 @pytest.mark.parametrize(
     "local_host", ["0.0.0.0", "::", "10.0.0.5", "build.example.com", ""]
 )
-def test_grpc_cannot_listen_on_any_other_address(local_host):
+@pytest.mark.parametrize("ssl", [{}, _GRPC_TLS])
+def test_grpc_cannot_listen_on_any_other_address_without_authentication(
+    local_host, ssl
+):
+    with pytest.raises(ValidationError, match="loopback"):
+        GrpcConfigModel(local_host=local_host, ssl=ssl)
+
+
+@pytest.mark.parametrize(
+    ("ssl", "auth"),
+    [
+        (_GRPC_TLS, {"mode": "token", "token": "secret"}),
+        ({**_GRPC_TLS, "client_ca_file": PROVIDER_TLS_CA}, {"mode": "mtls"}),
+    ],
+    ids=["token", "mtls"],
+)
+def test_grpc_can_listen_on_any_address_with_authentication(ssl, auth):
+    config = GrpcConfigModel(local_host="0.0.0.0", ssl=ssl, auth=auth)
+    assert config.local_host == "0.0.0.0"
+
+
+@pytest.mark.parametrize(
+    ("ssl", "auth", "missing"),
+    [
+        ({"keyfile": TLS_KEY}, {}, "ssl.certfile"),
+        ({"certfile": TLS_CERTIFICATE}, {}, "ssl.keyfile"),
+        ({}, {"mode": "token", "token": "secret"}, "ssl.keyfile"),
+        ({"client_ca_file": PROVIDER_TLS_CA}, {"mode": "mtls"}, "ssl.keyfile"),
+        (_GRPC_TLS, {"mode": "token"}, "auth.token"),
+        (_GRPC_TLS, {"mode": "token", "token": ""}, "auth.token"),
+        (_GRPC_TLS, {"mode": "mtls"}, "ssl.client_ca_file"),
+    ],
+)
+def test_grpc_does_not_accept_incomplete_authentication(ssl, auth, missing):
     with pytest.raises(ValidationError) as exc_info:
-        GrpcConfigModel(local_host=local_host)
-    assert exc_info.value.errors()[0]["loc"] == ("local_host",)
+        GrpcConfigModel(ssl=ssl, auth=auth)
+    (error,) = exc_info.value.errors()
+    assert missing in f"{'.'.join(error['loc'])} {error['msg']}"

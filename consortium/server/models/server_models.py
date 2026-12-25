@@ -1,9 +1,16 @@
 import ipaddress
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, get_args
+from typing import Any, Literal, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 from consortium.api.models.user_account_models import USERNAME_PATTERN
 from consortium.server.models.config_path_types import ProjectFilePath
@@ -48,6 +55,23 @@ class DatabaseConfigModel(BaseModel):
     in_memory_admin: InMemoryAdminConfigModel = InMemoryAdminConfigModel()
 
 
+class GrpcSSLConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    keyfile: ProjectFilePath | None = None
+    certfile: ProjectFilePath | None = None
+    # Signs the certificates of remote providers. Only used by the auth mode "mtls".
+    client_ca_file: ProjectFilePath | None = None
+
+
+class GrpcAuthConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    mode: Literal["none", "token", "mtls"] = "none"
+    # Only used by the mode "token".
+    token: SecretStr | None = Field(default=None, min_length=1)
+
+
 # For remote providers, which build agents outside the server.
 class GrpcConfigModel(BaseModel):
     model_config = _CONFIG_SECTION
@@ -58,18 +82,32 @@ class GrpcConfigModel(BaseModel):
     # Also how long a payload upload may pause.
     heartbeat_timeout_seconds: float = Field(default=30, gt=0)
     max_payload_bytes: int = Field(default=512 * 1024 * 1024, gt=0)
+    ssl: GrpcSSLConfigModel = GrpcSSLConfigModel()
+    auth: GrpcAuthConfigModel = GrpcAuthConfigModel()
 
-    # Nothing authenticates a remote provider, so only this machine may reach the port.
-    @field_validator("local_host")
-    @classmethod
-    def _validate_loopback(cls, value: str) -> str:
-        if not is_loopback_address(value):
+    @model_validator(mode="after")
+    def _validate_ssl_and_auth(self) -> Self:
+        if (self.ssl.keyfile is None) != (self.ssl.certfile is None):
             raise ValueError(
-                "gRPC has no authentication yet, so it can only listen on a loopback "
-                "address, such as 127.0.0.1. Use a tunnel, such as SSH, to reach it from "
-                "another machine."
+                "`ssl.keyfile` and `ssl.certfile` have to be set together."
             )
-        return value
+        # Without authentication, only this machine may reach the port.
+        if self.auth.mode == "none" and not is_loopback_address(self.local_host):
+            raise ValueError(
+                "With the auth mode `none`, `local_host` has to be a loopback address, "
+                "such as 127.0.0.1. Set `auth.mode` to `token` or `mtls` to listen on "
+                "any other address."
+            )
+        if self.auth.mode != "none" and self.ssl.keyfile is None:
+            raise ValueError(
+                f"The auth mode `{self.auth.mode}` needs `ssl.keyfile` and "
+                "`ssl.certfile`."
+            )
+        if self.auth.mode == "token" and self.auth.token is None:
+            raise ValueError("The auth mode `token` needs `auth.token`.")
+        if self.auth.mode == "mtls" and self.ssl.client_ca_file is None:
+            raise ValueError("The auth mode `mtls` needs `ssl.client_ca_file`.")
+        return self
 
 
 class ServerConfigModel(BaseModel):

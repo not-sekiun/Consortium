@@ -53,10 +53,15 @@ flags that accept it.
 | `--ssl-certfile <path>`  | `server.ssl.certfile`          | TLS certificate file, or `none`.                                                               |
 | `--session-lifetime-hours <hours>` | `server.sessions.lifetime_hours` | End a session this many hours after its login.                                     |
 | `--grpc`, `--no-grpc`    | `server.grpc.enabled`          | Let [remote providers](server-configuration.md#remote-providers) connect.                      |
-| `--grpc-host <address>`  | `server.grpc.local_host`       | Loopback address that remote providers connect to.                                             |
+| `--grpc-host <address>`  | `server.grpc.local_host`       | Address that remote providers connect to.                                                      |
 | `--grpc-port <port>`     | `server.grpc.local_port`       | Port that remote providers connect to.                                                         |
 | `--grpc-heartbeat-timeout-seconds <seconds>` | `server.grpc.heartbeat_timeout_seconds` | Disconnect a remote provider that sends nothing for this long. |
 | `--grpc-max-payload-bytes <bytes>` | `server.grpc.max_payload_bytes` | Largest payload that a remote provider can upload.                                  |
+| `--grpc-ssl-keyfile <path>` | `server.grpc.ssl.keyfile`   | TLS private key file for remote providers, or `none`.                                          |
+| `--grpc-ssl-certfile <path>` | `server.grpc.ssl.certfile` | TLS certificate file for remote providers, or `none`.                                          |
+| `--grpc-ssl-client-ca-file <path>` | `server.grpc.ssl.client_ca_file` | Certificate of the authority that signs the certificates of remote providers, or `none`. |
+| `--grpc-auth-mode <mode>` | `server.grpc.auth.mode`       | How [remote providers authenticate](server-configuration.md#authenticating-providers): `none`, `token` or `mtls`. |
+| `--grpc-auth-token <token>` | `server.grpc.auth.token`    | Token that remote providers send with the auth mode `token`, or `none`. Visible in shell history and process listings. |
 | `-db`, `--database [URL]`| `server.database.url`          | SQLAlchemy async database URL; overrides `CONSORTIUM_DATABASE_URL`. With no URL, uses an in-memory database. |
 | `--admin-username <username>`   | `server.database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.           |
 | `--admin-password [<password>]` | `server.database.in_memory_admin.password` | Password of that account. With no value, reads the first line of standard input, or prompts twice in a terminal. |

@@ -143,7 +143,7 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         "--grpc-host",
         dest="server.grpc.local_host",
         metavar="HOST",
-        help="Loopback address that remote providers connect to.",
+        help="Address that remote providers connect to.",
     )
     grpc.add_argument(
         "--grpc-port",
@@ -165,6 +165,50 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         type=int,
         metavar="BYTES",
         help="Largest payload that a remote provider can upload.",
+    )
+
+    grpc_ssl = add_config_section(parser=parser, section="server.grpc.ssl")
+    grpc_ssl.add_argument(
+        "--grpc-ssl-keyfile",
+        dest="server.grpc.ssl.keyfile",
+        type=or_none(path_option),
+        metavar="PATH",
+        help="TLS private key file for remote providers, or `none`.",
+    )
+    grpc_ssl.add_argument(
+        "--grpc-ssl-certfile",
+        dest="server.grpc.ssl.certfile",
+        type=or_none(path_option),
+        metavar="PATH",
+        help="TLS certificate file for remote providers, or `none`.",
+    )
+    grpc_ssl.add_argument(
+        "--grpc-ssl-client-ca-file",
+        dest="server.grpc.ssl.client_ca_file",
+        type=or_none(path_option),
+        metavar="PATH",
+        help=(
+            "Certificate of the authority that signs the certificates of remote "
+            "providers, or `none`. Used by the auth mode `mtls`."
+        ),
+    )
+
+    grpc_auth = add_config_section(parser=parser, section="server.grpc.auth")
+    grpc_auth.add_argument(
+        "--grpc-auth-mode",
+        dest="server.grpc.auth.mode",
+        choices=("none", "token", "mtls"),
+        help="How remote providers authenticate.",
+    )
+    grpc_auth.add_argument(
+        "--grpc-auth-token",
+        dest="server.grpc.auth.token",
+        type=or_none(str),
+        metavar="TOKEN",
+        help=(
+            "Token that remote providers send with the auth mode `token`, or `none`. A "
+            "value given here is visible in shell history and process listings."
+        ),
     )
 
     database = add_config_section(parser=parser, section="server.database")

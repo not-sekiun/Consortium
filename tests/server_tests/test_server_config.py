@@ -58,6 +58,8 @@ def test_missing_ok_uses_defaults(path):
                 "local_port": 50051,
                 "heartbeat_timeout_seconds": 30,
                 "max_payload_bytes": 536870912,
+                "ssl": {"keyfile": None, "certfile": None, "client_ca_file": None},
+                "auth": {"mode": "none", "token": None},
             },
             "database": {
                 "url": None,
@@ -182,6 +184,8 @@ def test_invalid_files_are_typed_errors(content, error, missing_ok, path):
         # A valid document whose values have the wrong type.
         "server: {database: {url: [postgresql://u:hunter2@h/db]}}",
         "server: {database: {in_memory_admin: {password: [hunter2]}}, local_port: x}",
+        "server: {grpc: {auth: {token: [hunter2]}}}",
+        "server: {grpc: {auth: {mode: token, token: hunter2}}}",
     ],
 )
 def test_errors_do_not_reveal_credentials(content, path):
