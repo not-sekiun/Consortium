@@ -19,6 +19,8 @@ from consortium.api.exceptions import (
     WebsocketsAPIConnectionError,
     WebsocketsAPIConnectionLostError,
 )
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.event_models import EventMessageModel
 from consortium.client.client_session import ClientSession
 from consortium.client.commands.resource_management_commands import (
     RESOURCE_MANAGEMENT_COMMANDS,
@@ -56,6 +58,7 @@ from consortium.client.utils.printer_utils import (
     print_error,
     print_error_detail,
     print_info,
+    print_success,
 )
 
 _client_sessions_service = client_singletons.client_sessions_service
@@ -297,8 +300,29 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             return await self.client_session.completion_store.get(sentinel)
         return await super().resolve_autocomplete(sentinel)
 
+    async def _agent_registered_event_handler(self, event: EventMessageModel) -> None:
+        # The event's data is the registered agent.
+        agent = AgentModel.model_validate(event.data)
+        print_success(f"New agent '{agent.name}' ({agent.agent_id}) checked in")
+
+    async def _run_completed_event_handler(self, event: EventMessageModel) -> None:
+        print_success(event.message)
+
+    async def _run_failed_event_handler(self, event: EventMessageModel) -> None:
+        print_error(event.message)
+
+    # Only what happens by itself: every other listener and generator event follows a
+    # request, whose sender already sees the result.
     def get_event_handlers(self) -> dict[str, EventHandler]:
-        return {}
+        return {
+            "AGENT_REGISTERED": self._agent_registered_event_handler,
+            "LISTENER_COMPLETED": self._run_completed_event_handler,
+            "LISTENER_RUNTIME_ERRORED": self._run_failed_event_handler,
+            "LISTENER_FATAL": self._run_failed_event_handler,
+            "AGENT_GENERATOR_COMPLETED": self._run_completed_event_handler,
+            "AGENT_GENERATOR_RUNTIME_ERRORED": self._run_failed_event_handler,
+            "AGENT_GENERATOR_FATAL": self._run_failed_event_handler,
+        }
 
     async def _enter(self) -> None:
         event_handlers = self.get_event_handlers()

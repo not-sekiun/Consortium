@@ -90,6 +90,10 @@ cancel <generator_id>                              # forcefully cancel a running
 delete <generator_id>                              # delete a non-running generator
 ```
 
+When a generator completes or fails by itself, the client announces it at any connected
+prompt. Every connected operator sees this for every generator, whoever started it. Run
+`info <generator_id>` for the details.
+
 Stop a generator before updating or deleting it. Parameter values use the same typing
 rules as template options: annotate an individual value (for example `30:int`) or use
 `-t/--value-type` for every value. Run `update --help-full` for detailed examples.
