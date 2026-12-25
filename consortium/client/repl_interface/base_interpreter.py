@@ -272,13 +272,14 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     def _get_bottom_toolbar(self) -> HTML:
         # format() escapes values, so names containing markup cannot break the HTML.
         return HTML(
-            "<b><ansigreen> CONNECTED </ansigreen></b><b> Current client session: "
-            "{session} | Server: {host}:{port} | Logged in as: {username}</b>",
+            "<b><ansigreen> CONNECTED </ansigreen></b><b> {username}@{host}:{port} | "
+            "'{name}': {client_session_id}</b>",
         ).format(
-            session=self.client_session,
+            username=self.client_session.username,
             host=self.client_session.remote_host,
             port=self.client_session.remote_port,
-            username=self.client_session.username,
+            name=self.client_session.name,
+            client_session_id=self.client_session.client_session_id,
         )
 
     def _build_command_context(
