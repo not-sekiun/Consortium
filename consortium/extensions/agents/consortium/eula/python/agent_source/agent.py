@@ -120,23 +120,12 @@ def shell_capability(context):
             directory_to_change_to = os.path.expandvars(directory_to_change_to)
         try:
             os.chdir(directory_to_change_to)
-        except FileNotFoundError:
+        except OSError as exc:
             context.connection.post_task_message_to_listener(
                 task_id=context.task_id,
                 success=False,
                 message=(
-                    f"Failed to change to directory '{directory_to_change_to}'. "
-                    "Directory does not exist."
-                ),
-            )
-            return
-        except NotADirectoryError:
-            context.connection.post_task_message_to_listener(
-                task_id=context.task_id,
-                success=False,
-                message=(
-                    f"Failed to change to directory '{directory_to_change_to}'. Path "
-                    "is not a directory."
+                    f"Failed to change to directory '{directory_to_change_to}'. {exc}"
                 ),
             )
             return
@@ -156,11 +145,19 @@ def shell_capability(context):
             shell = "C:\\Windows\\System32\\cmd.exe"
 
     if blind:
-        subprocess.Popen(
-            command,
-            shell=True,
-            executable=shell,
-        )
+        try:
+            subprocess.Popen(
+                command,
+                shell=True,
+                executable=shell,
+            )
+        except OSError as exc:
+            context.connection.post_task_message_to_listener(
+                task_id=context.task_id,
+                success=False,
+                message=f"Failed to execute command '{command}'. {exc}",
+            )
+            return
         output = f"Executed command '{command}' blind."
     else:
         try:
@@ -180,6 +177,13 @@ def shell_capability(context):
                     f"Failed to execute command '{command}'. Command timed out "
                     f"after {timeout} second(s)."
                 ),
+            )
+            return
+        except OSError as exc:
+            context.connection.post_task_message_to_listener(
+                task_id=context.task_id,
+                success=False,
+                message=f"Failed to execute command '{command}'. {exc}",
             )
             return
 
@@ -474,7 +478,7 @@ def cd_capability(context):
 
     try:
         os.chdir(path)
-    except (FileNotFoundError, NotADirectoryError, PermissionError) as exc:
+    except OSError as exc:
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
             success=False,
@@ -491,17 +495,20 @@ def cd_capability(context):
 
 def pwd_capability(context):
     try:
-        context.connection.post_task_message_to_listener(
-            task_id=context.task_id,
-            success=True,
-            message=os.getcwd(),
-        )
-    except FileNotFoundError as exc:
+        cwd = os.getcwd()
+    except OSError as exc:
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
             success=False,
             message=f"Failed to get current working directory. {exc}",
         )
+        return
+
+    context.connection.post_task_message_to_listener(
+        task_id=context.task_id,
+        success=True,
+        message=cwd,
+    )
 
 
 def ls_capability(context):
@@ -515,21 +522,31 @@ def ls_capability(context):
         entries = []
         with os.scandir(path) as dir_entry_iter:
             for entry in dir_entry_iter:
-                st = entry.stat(follow_symlinks=False)
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                try:
+                    mod_time = datetime.fromtimestamp(
+                        st.st_mtime,
+                        tz=timezone.utc,  # noqa: UP017 (the agent supports Python 3.6+)
+                    ).isoformat()
+                except OSError, OverflowError, ValueError:
+                    mod_time = datetime.fromtimestamp(
+                        0,
+                        tz=timezone.utc,  # noqa: UP017 (the agent supports Python 3.6+)
+                    ).isoformat()
                 entries.append(
                     {
                         "name": entry.name,
                         "is_dir": entry.is_dir(follow_symlinks=False),
                         "is_symlink": entry.is_symlink(),
                         "size": st.st_size,
-                        "mod_time": datetime.fromtimestamp(
-                            st.st_mtime,
-                            tz=timezone.utc,  # noqa: UP017 (the agent supports Python 3.6+)
-                        ).isoformat(),
+                        "mod_time": mod_time,
                         "mode": stat.filemode(st.st_mode),
                     }
                 )
-    except (FileNotFoundError, PermissionError, NotADirectoryError) as exc:
+    except OSError as exc:
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
             success=False,
@@ -551,12 +568,7 @@ def cat_capability(context):
     try:
         with open(path) as file:
             content = file.read()
-    except (
-        FileNotFoundError,
-        PermissionError,
-        UnicodeDecodeError,
-        IsADirectoryError,
-    ) as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
             success=False,
@@ -614,13 +626,7 @@ def mv_capability(context):
 
     try:
         shutil.move(source, destination)
-    except (
-        FileNotFoundError,
-        NotADirectoryError,
-        IsADirectoryError,
-        PermissionError,
-        shutil.Error,
-    ) as exc:
+    except (OSError, shutil.Error) as exc:
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
             success=False,
@@ -925,7 +931,7 @@ class Connection:
                 else:
                     raise ValueError(f"Unexpected content type: {content_type}")
 
-            logging.debug(f"GET {task_message_json}", task_message_json)  # DEBUG
+            logging.debug("GET %s", task_message_json)  # DEBUG
             if "command" in task_message_json and "arguments" in task_message_json:
                 return TaskLaunchMessage(
                     task_message_json["task_id"],
@@ -1118,9 +1124,21 @@ class Agent:
                         self._sleep()
 
                 while True:
-                    task_launch_message = (
-                        self.connection.get_task_launch_message_from_listener()
-                    )
+                    try:
+                        task_launch_message = (
+                            self.connection.get_task_launch_message_from_listener()
+                        )
+                    except urllib.error.HTTPError as exc:
+                        if exc.code == 401:
+                            break
+                        logging.error(exc, exc_info=exc)  # DEBUG
+                        self._sleep()
+                        continue
+                    except urllib.error.URLError as exc:
+                        logging.error(exc, exc_info=exc)  # DEBUG
+                        self._sleep()
+                        continue
+
                     disconnect = False
                     command = task_launch_message.command
                     capability_context = CapabilityContext(
@@ -1128,22 +1146,26 @@ class Agent:
                         connection=self.connection,
                     )
 
-                    if command in self.capability_dispatch:
-                        self.capability_dispatch[command](capability_context)
-                    elif command == "disconnect":
-                        disconnect = disconnect_capability(capability_context)
-                        if disconnect:
-                            break
-                    else:
-                        try:
+                    try:
+                        if command in self.capability_dispatch:
+                            self.capability_dispatch[command](capability_context)
+                        elif command == "disconnect":
+                            disconnect = disconnect_capability(capability_context)
+                        else:
                             self.module_loader.run_module(
                                 module_name=command,
                                 context=capability_context,
                             )
-                        except urllib.error.URLError:
-                            raise
-                        except Exception as exc:
-                            logging.error(exc, exc_info=exc)  # DEBUG
+                    except urllib.error.HTTPError as exc:
+                        if exc.code == 401:
+                            break
+                        logging.error(exc, exc_info=exc)  # DEBUG
+                    except urllib.error.URLError as exc:
+                        logging.error(exc, exc_info=exc)  # DEBUG
+                        pass
+                    except Exception as exc:
+                        logging.error(exc, exc_info=exc)  # DEBUG
+                        try:
                             self.connection.post_task_message_to_listener(
                                 task_id=capability_context.task_id,
                                 success=False,
@@ -1156,6 +1178,13 @@ class Agent:
                                     "message": str(exc),
                                 },
                             )
+                        except urllib.error.HTTPError as post_exc:
+                            if post_exc.code == 401:
+                                break
+                            logging.error(post_exc, exc_info=post_exc)  # DEBUG
+                        except urllib.error.URLError as post_exc:
+                            logging.error(post_exc, exc_info=post_exc)  # DEBUG
+                            pass
                     if disconnect:
                         break
                     self._sleep()
