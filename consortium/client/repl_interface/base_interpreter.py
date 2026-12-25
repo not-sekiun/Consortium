@@ -1,7 +1,9 @@
 import asyncio
+import contextlib
+import signal
 from abc import ABC, abstractmethod
 from argparse import Namespace
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 
 from prompt_toolkit import HTML
 
@@ -57,6 +59,25 @@ from consortium.client.utils.printer_utils import (
 )
 
 _client_sessions_service = client_singletons.client_sessions_service
+
+
+# Makes Ctrl+C end only the command that runs in `scope`, a timeout without a limit.
+# `asyncio.run` would cancel the main task instead, which ends the client.
+@contextlib.contextmanager
+def _ctrl_c_ends(scope: asyncio.Timeout) -> Generator[None]:
+    loop = asyncio.get_running_loop()
+
+    def end_command(signal_number: int, frame: object) -> None:
+        if not scope.expired():
+            scope.reschedule(loop.time())
+        # Wakes the loop, which may be waiting for something else.
+        loop.call_soon_threadsafe(lambda: None)
+
+    previous_handler = signal.signal(signal.SIGINT, end_command)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
 
 
 class _BaseInterpreter(ABC):
@@ -157,12 +178,19 @@ class _BaseInterpreter(ABC):
         except UnclosedQuotesError as exc:
             print_error("Failed to expand an alias.", exc=exc)
             return ContinueSignal()
-        # Such as a missing directory or a full disk, which end only the command.
+        # Such as a missing directory or a full disk, which end only the command. A
+        # `TimeoutError` is an `OSError` too.
+        scope = asyncio.timeout(None)
         try:
-            interpreter_signal = await self.command_registry.dispatch(
-                parsed_command, self._build_command_context
-            )
+            async with scope:
+                with _ctrl_c_ends(scope):
+                    interpreter_signal = await self.command_registry.dispatch(
+                        parsed_command, self._build_command_context
+                    )
         except OSError as exc:
+            if scope.expired():
+                print_info(f"Command '{parsed_command.command}' interrupted.")
+                return ContinueSignal()
             print_error(f"Command '{parsed_command.command}' failed.", exc=exc)
             return ContinueSignal()
         if not isinstance(interpreter_signal, InterpreterSignal):
