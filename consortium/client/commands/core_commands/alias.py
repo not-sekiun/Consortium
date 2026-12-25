@@ -3,6 +3,9 @@ import argparse
 from rich.table import Table
 
 import consortium.client.client_config as client_config
+from consortium.client.exceptions.client_interpreter_exceptions import (
+    UnclosedQuotesError,
+)
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.context_models import AnyContext
@@ -14,6 +17,7 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
+from consortium.client.repl_interface.lexer import tokenize
 from consortium.client.utils.formatter_utils import format_argparse_epilog
 from consortium.client.utils.printer_utils import (
     console,
@@ -107,6 +111,12 @@ class AliasCommand(BaseCommand[AnyContext]):
         alias = parsed_args.alias[0]
         command = parsed_args.command[0]
         is_global = parsed_args.is_global
+
+        try:
+            tokenize(command)
+        except UnclosedQuotesError as exc:
+            print_error(f"Failed to set alias '{alias}'.", exc=exc)
+            return ContinueSignal()
 
         if alias in aliases:
             if not await confirm_yes_no(

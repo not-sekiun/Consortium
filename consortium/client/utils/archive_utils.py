@@ -1,6 +1,7 @@
 import asyncio
 import os
 import pathlib
+import re
 import shutil
 import stat
 import tempfile
@@ -14,7 +15,11 @@ class UnsafeArchiveError(ValueError):
 def sanitize_default_resource_filename(resource_name: str, resource_id: str) -> str:
     if "\x00" in resource_name:
         return resource_id
-    candidate = pathlib.PureWindowsPath(resource_name).name
+    # Windows allows none of these in a file name, and writes a name with `:` to a
+    # hidden stream of another file.
+    candidate = re.sub(
+        r'[<>:"|?*\x01-\x1f]', "_", re.split(r"[\\/]", resource_name)[-1]
+    )
     if candidate in ("", ".", ".."):
         return resource_id
     return candidate
