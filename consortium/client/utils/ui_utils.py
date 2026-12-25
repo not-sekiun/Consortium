@@ -14,8 +14,8 @@ from rich.style import StyleType
 from rich.table import Table
 from rich.text import Text
 
-from consortium.api.models.terminal_text import escape_text
 from consortium.client.utils.printer_utils import console
+from consortium.terminal.text import escape_text
 
 
 def _to_literal_table_cell(value: Any, *, highlight: bool) -> Text:

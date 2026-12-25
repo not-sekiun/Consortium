@@ -160,7 +160,6 @@ nav = [
             "reference/api/rest-api-reference.md",
             "reference/api/events-api-reference.md",
             "reference/api/exceptions-reference.md",
-            "reference/api/terminal-text-reference.md",
             { "Models" = [
                 "reference/api/models/enums-reference.md",
                 "reference/api/models/server-and-auth-models-reference.md",

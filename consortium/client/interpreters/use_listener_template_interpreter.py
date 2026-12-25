@@ -4,7 +4,6 @@ from typing import TYPE_CHECKING
 from prompt_toolkit import HTML
 
 from consortium.api.models.listener_template_models import ListenerTemplateModel
-from consortium.api.models.terminal_text import escape_text
 from consortium.client.commands.core_commands import ListenersCommand
 from consortium.client.commands.use_listener_template_interpreter_commands import (
     USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS,
@@ -23,6 +22,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.repl_interface.parser import ParsedCommand
+from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession

@@ -14,7 +14,6 @@ from rich.cells import cell_len, set_cell_size, split_text
 from rich.console import Console
 from rich.text import Text
 
-from consortium.api.models.terminal_text import escape_text
 from consortium.cli.output import CLIUsageError, print_error, stdout_console
 from consortium.cli.ui.theme import (
     CHECKED,
@@ -28,6 +27,7 @@ from consortium.cli.ui.theme import (
     question,
     shortcuts,
 )
+from consortium.terminal.text import escape_text
 
 
 def is_interactive_tty() -> bool:

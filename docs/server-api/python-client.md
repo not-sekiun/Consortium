@@ -31,7 +31,6 @@ the block:
 ```python
 import asyncio
 
-from consortium.api.models.terminal_text import escape_text
 from consortium.api.rest import RestAPI
 
 
@@ -47,15 +46,16 @@ async def main() -> None:
 
         agents = await rest_api.get_all_agents()
         for agent in agents:
-            print(agent.agent_id, escape_text(agent.name), agent.status)
+            print(agent.agent_id, agent.name, agent.status)
 
 
 if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-The name of an agent can hold any character, so the example escapes it: see
-[Show text safely](server-api-overview.md#show-text-safely).
+The client does not escape the text it returns, such as the name of an agent. Handle it as
+your program needs before you show it: see
+[Text is returned unescaped](server-api-overview.md#text-is-returned-unescaped).
 
 Most `RestAPI` methods return the matching wire model (for example `ReleaseModel`,
 `list[AgentModel]`, `ListenerModel`, `TaskModel`, `UserAccountModel`, `RoleModel`,
@@ -148,12 +148,11 @@ import asyncio
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.models.enums import EventType
 from consortium.api.models.event_models import EventMessageModel
-from consortium.api.models.terminal_text import escape_message
 from consortium.api.rest import RestAPI
 
 
 async def on_agent_registered(event: EventMessageModel) -> None:
-    print(escape_message(f"[{event.event_type}] {event.message} -> {event.data}"))
+    print(f"[{event.event_type}] {event.message} -> {event.data}")
 
 
 async def main() -> None:
@@ -192,12 +191,11 @@ import asyncio
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.models.enums import EventType
 from consortium.api.models.event_models import EventMessageModel
-from consortium.api.models.terminal_text import escape_message
 from consortium.api.rest import RestAPI
 
 
 async def on_agent_registered(event: EventMessageModel) -> None:
-    print(escape_message(f"[{event.event_type}] {event.message} -> {event.data}"))
+    print(f"[{event.event_type}] {event.message} -> {event.data}")
 
 
 async def main() -> None:

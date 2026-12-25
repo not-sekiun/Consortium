@@ -11,7 +11,6 @@ from loguru import logger
 
 import consortium.server.server_extension_dependency_syncer as server_extension_dependency_syncer
 import consortium.server.server_reloader as server_reloader
-from consortium.api.models.terminal_text import escape_message
 from consortium.server.database.engine import is_in_memory_sqlite_url
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     ServerConfigLoadError,
@@ -32,6 +31,7 @@ from consortium.server.services.paths_service import (
     SERVER_CONFIG_FILE_NAME,
     default_server_data_directory,
 )
+from consortium.terminal.text import escape_message
 
 _logger = logger.bind(logger_name="Server", logger_type=LoggerType.SERVER_LOGGER)
 

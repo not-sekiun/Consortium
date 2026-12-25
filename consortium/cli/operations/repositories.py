@@ -11,7 +11,6 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from consortium.api.models.terminal_text import escape_text
 from consortium.cli.context import CLIContext
 from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
@@ -35,6 +34,7 @@ from consortium.server.utils.filesystem_utils import (
     rmtree_clearing_readonly,
     unlink_clearing_readonly,
 )
+from consortium.terminal.text import escape_text
 
 PROTECTED_NAMES = {".gitkeep"}
 type Resource = RepositoryFile | RepositoryDirectory

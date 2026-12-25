@@ -7,7 +7,7 @@ import stat
 import tempfile
 import zipfile
 
-from consortium.api.models.terminal_text import escape_text
+from consortium.terminal.text import escape_text
 
 
 class UnsafeArchiveError(ValueError):

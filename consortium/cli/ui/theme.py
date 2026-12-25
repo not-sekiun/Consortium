@@ -3,8 +3,8 @@ import os
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.styles import Style
 
-from consortium.api.models.terminal_text import escape_message
 from consortium.cli.output import STATUS_COLORS
+from consortium.terminal.text import escape_message
 
 POINTER = ">"
 CHECKED = "[x]"

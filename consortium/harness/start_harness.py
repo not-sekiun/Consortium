@@ -7,13 +7,13 @@ from typing import Any
 
 from loguru import logger
 
-from consortium.api.models.terminal_text import escape_message, escape_text
 from consortium.harness.config import CONSORTIUM_ROOT, LoggingConfig, load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import HarnessError
 from consortium.harness.permissions.policy import Mode, Permissions
 from consortium.harness.permissions.review import reject_all
 from consortium.harness.servers import Servers
+from consortium.terminal.text import escape_message, escape_text
 
 HARNESS_CONFIG_YAML_FILE = CONSORTIUM_ROOT / "data" / "harness" / "harness_config.yaml"
 

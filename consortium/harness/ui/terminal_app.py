@@ -73,8 +73,8 @@ from prompt_toolkit.renderer import print_formatted_text as render_formatted_tex
 from prompt_toolkit.styles import BaseStyle
 from prompt_toolkit.utils import is_dumb_terminal
 
-from consortium.api.models.terminal_text import escape_text
 from consortium.harness.ui.terminal import Symbols
+from consortium.terminal.text import escape_text
 
 DEFAULT_APPROVAL_GUARD_SECONDS = 0.2
 _MAX_INPUT_DRAIN_READS = 32

@@ -27,7 +27,6 @@ from prompt_toolkit.styles import Style, merge_styles
 from pydantic import SecretStr
 
 from consortium.api.exceptions import ConsortiumAPIError, RestAPIOperationError
-from consortium.api.models.terminal_text import escape_message
 from consortium.harness.config import ServerConfig, load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import (
@@ -66,6 +65,7 @@ from consortium.harness.ui.working import (
     WorkingIndicator,
     spinner_frame,
 )
+from consortium.terminal.text import escape_message
 
 _BYPASS_WARNING = (
     "--dangerously-skip-permissions: every tool call runs without asking, forbidden "
