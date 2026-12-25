@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -31,6 +32,7 @@ def _engine(
     mode: Mode = Mode.ALLOW_ALL,
     timeout_seconds: int = 60,
     max_tool_calls: int = 50,
+    rules: Sequence[dict[str, Any]] = (),
 ) -> Engine:
     """An engine on a real config file, with its workspace in `folder`/ws."""
     config = folder / "harness.yaml"
@@ -39,6 +41,7 @@ def _engine(
         "permissions:\n"
         f"  audit_log: '{folder / 'ws' / 'logs'}'\n"
         f"  max_tool_calls_per_turn: {max_tool_calls}\n"
+        f"  rules: {json.dumps(list(rules))}\n"
         "workspace:\n"
         f"  root: '{folder / 'ws'}'\n"
         f"  command_timeout_seconds: {timeout_seconds}\n",
@@ -426,6 +429,38 @@ def test_searching_skips_files_that_may_hold_secrets(tmp_path, workspace):
     (workspace / ".env").write_text("needle (here", encoding="utf-8")
     result = _call(tmp_path, "search_files", text="needle (here")
     assert result.text == "a.txt:2: A Needle (here"
+
+
+def test_searching_follows_the_operators_rules_for_reading(tmp_path, workspace):
+    for name in ("a.txt", "secrets/plan.txt", "drafts/b.txt", ".env"):
+        (workspace / name).parent.mkdir(exist_ok=True)
+        (workspace / name).write_text("needle", encoding="utf-8")
+    rules = [
+        {
+            "tool": "read_file",
+            "when": {"path": {"glob": glob}},
+            "risk": level,
+        }
+        for glob, level in (
+            ("secrets/**", "forbidden"),
+            ("drafts/**", "risky"),
+            (".env", "safe"),
+        )
+    ]
+    engine = _engine(
+        tmp_path,
+        tool_calls(
+            ("search_files", {"text": "needle"}),
+            ("search_files", {"text": "needle", "directory": "secrets"}),
+        ),
+        "Done.",
+        rules=rules,
+    )
+    asyncio.run(engine.arun("Go.", reviewer=_approve))
+
+    everywhere, in_secrets = _results(engine)
+    assert everywhere.text.splitlines() == [".env:1: needle", "a.txt:1: needle"]
+    assert "plan.txt" not in in_secrets.text
 
 
 def test_long_results_are_cut(tmp_path, workspace):
