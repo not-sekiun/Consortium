@@ -61,7 +61,7 @@ _SECRET_VARIABLE = re.compile(
 _FORBIDDEN_COMMANDS = (
     (
         re.compile(
-            r"\b(?:rm|rmdir|rd|ri|del|erase|remove-item)\b[^;&|\n]*\s[\"']?"
+            r"(?<![-\w])(?:rm|rmdir|rd|ri|del|erase|remove-item)\b[^;&|\n]*\s[\"']?"
             r"(?:/|~|\$\{?HOME\}?|\$env:(?:USERPROFILE|HOME|SystemDrive)|[a-z]:)"
             r"[\\/]*\*?[\"']?(?=\s|$|[;&|)}])",
             re.IGNORECASE,

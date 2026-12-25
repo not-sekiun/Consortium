@@ -112,6 +112,42 @@ def test_secrets_are_redacted_and_long_text_cut_short(tmp_path):
     }
 
 
+@pytest.mark.parametrize(
+    ("text", "logged"),
+    [
+        (
+            'curl -H "Authorization: Bearer abc" https://x; ls',
+            'curl -H "Authorization: [redacted]" https://x; ls',
+        ),
+        ("rm build\n# bearer x\nls", "rm build\n# bearer [redacted]\nls"),
+        ('Accept: a\nCookie: s="abc"; t=1', "Accept: a\nCookie: [redacted]"),
+        ('@{Authorization="Bearer abc"}', '@{Authorization="Bearer [redacted]"}'),
+    ],
+)
+def test_only_the_secret_in_a_text_is_redacted(tmp_path, text, logged):
+    audit = AuditLog(tmp_path)
+    audit.review(
+        call_id=None,
+        tool="run_shell",
+        args={"command": text},
+        classification=_RISKY,
+        answer="approve",
+    )
+    assert _lines(tmp_path)[0]["args"] == {"command": logged}
+
+
+def test_text_that_utf_8_cannot_encode_is_logged(tmp_path):
+    audit = AuditLog(tmp_path)
+    assert audit.review(
+        call_id=None,
+        tool="run_shell",
+        args={"command": "echo \ud83d"},
+        classification=_RISKY,
+        answer="approve",
+    )
+    assert _lines(tmp_path)[0]["args"] == {"command": "echo \ud83d"}
+
+
 def test_without_a_folder_nothing_is_written(tmp_path):
     audit = AuditLog(None)
     audit.review(call_id=None, tool="t", args={}, classification=_RISKY, answer="x")

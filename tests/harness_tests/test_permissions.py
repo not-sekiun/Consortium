@@ -565,6 +565,8 @@ def test_no_rule_lets_through_a_call_its_tool_forbids():
         "git status `rm x`",
         "git status $(rm x)",
         "git status (rm x)",
+        "git status $pid.ForEach{calc}",
+        "git status $[x]",
         "git status\nrm -rf build",
     ],
 )
