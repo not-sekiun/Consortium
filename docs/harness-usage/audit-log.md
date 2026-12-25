@@ -15,8 +15,9 @@ reason. There are two kinds of line:
   A rejected call has no `call` line, since it never runs.
 
 The log replaces arguments named like secrets (`password`, `token`, `api_key` and so
-on) and recognized sensitive headers and bearer tokens with `[redacted]`. It checks
-nested arguments too. Text longer than 2,000 characters is truncated. Keep secrets
+on) and the values of recognized sensitive headers and bearer tokens with `[redacted]`.
+It checks nested arguments too. Other secrets inside a command, such as a password given
+as an option, are logged. Text longer than 2,000 characters is truncated. Keep secrets
 out of free text such as rejection messages, which are logged without redaction.
 
 If the log folder is unwritable, the model fails to load. If the harness cannot

@@ -66,10 +66,10 @@ type PositiveInt = Annotated[int, Field(ge=1)]
 class Workspace:
     """The folder the file tools work in, and how risky a call on a path in it is.
 
-    A path that leads out of the folder, through `..`, an absolute path or a link, is
-    forbidden, and so are the harness's own files given as `protected`. A link inside
-    the folder is refused too, with the path it leads to, so that the reviewer and the
-    permission rules always see the real path.
+    A path that leads out of the folder is forbidden, and so are the harness's own files
+    given as `protected`. Inside the folder, only a file's plain path from the root is
+    accepted, not an absolute one or one through a link. Any other is refused with the
+    path to use, so that the reviewer and the permission rules always see that one.
     """
 
     def __init__(self, root: Path, protected: Sequence[Path]) -> None:
@@ -398,10 +398,12 @@ class Workspace:
                 )
             if entry == self.root:
                 break
-        if path != Path(os.path.normpath(self.root / given)):
+        relative = path.relative_to(self.root)
+        if Path(os.path.normpath(given)) != relative:
             return Classification(
                 Risk.FORBIDDEN,
-                f"'{given}' goes through a link. Use the path it leads to: '{path}'.",
+                f"'{given}' is an absolute path, leaves the workspace and comes back, or "
+                f"goes through a link. Use '{relative.as_posix()}' instead.",
             )
         return path
 
