@@ -1,5 +1,8 @@
 import asyncio
+import os
 import re
+import subprocess
+import sys
 
 import pytest
 from pydantic import BaseModel, ValidationError, model_validator
@@ -576,3 +579,31 @@ async def test_an_agent_with_a_control_character_in_its_name_can_be_used(
     )
     async with running(interpreter):
         pass
+
+
+# In a process of its own, since the time zone of a running one cannot be changed on
+# Windows.
+@pytest.mark.parametrize(
+    ("time_zone", "expected"),
+    [
+        ("ABC-8", "26 Dec 2026, 04:14 AM +08"),
+        ("ABC-5:30", "26 Dec 2026, 01:44 AM +0530"),
+        ("ABC5", "25 Dec 2026, 03:14 PM -05"),
+    ],
+)
+def test_a_datetime_is_shown_in_the_time_zone_of_the_user(time_zone, expected):
+    code = (
+        "from consortium.client.utils import formatter_utils\n"
+        "print(formatter_utils.format_datetime_as_human_readable_str("
+        "'2026-12-25T20:14:00+00:00'))"
+    )
+
+    shown = subprocess.run(
+        [sys.executable, "-c", code],
+        env=os.environ | {"TZ": time_zone},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+    assert shown.strip() == expected

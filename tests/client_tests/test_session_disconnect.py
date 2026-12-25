@@ -21,6 +21,9 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
+from consortium.client.utils.formatter_utils import (
+    format_datetime_as_human_readable_str,
+)
 from tests.client_tests.conftest import build_client, connect_session, typed_input
 
 pytestmark = pytest.mark.anyio
@@ -262,7 +265,11 @@ def _info_context(session, *flags: str) -> tuple:
     ("released", "expected"),
     [
         (None, "v0.1.0a1 (Test) (release date unknown)"),
-        ("2026-11-25T00:00:00+00:00", "v0.1.0a1 (Test) released 2026-11-25 00:00:00"),
+        (
+            "2026-11-25T00:00:00+00:00",
+            "v0.1.0a1 (Test) released "
+            + format_datetime_as_human_readable_str("2026-11-25T00:00:00+00:00"),
+        ),
     ],
 )
 async def test_session_info_shows_the_server_release_and_hides_the_password(

@@ -15,6 +15,9 @@ from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
 from consortium.client.interpreters.home_interpreter import HomeInterpreter
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.utils.formatter_utils import (
+    format_datetime_as_human_readable_str,
+)
 from tests.client_tests.conftest import connect_session, typed_input
 from tests.client_tests.wire_payloads import wire_payload
 
@@ -158,7 +161,7 @@ async def test_server_config_and_release_are_shown(session, fake_server, termina
     shown = _shown(terminal)
     for value in ("1337", "10.0.0.1", _ADVERSARIAL, "[/]/key.pem", "1.0.0"):
         assert value in shown
-    assert "2026-11-25 00:00:00" in shown
+    assert format_datetime_as_human_readable_str(datetime_str=_TIMESTAMP) in shown
 
 
 async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
