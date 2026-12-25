@@ -238,6 +238,15 @@ def download_capability(context):
             return False
 
     def send_directory(directory_path):
+        def has_files(path):
+            def _raise_error(exc):
+                raise exc
+
+            for _, _, walk_files in os.walk(path, onerror=_raise_error):
+                if walk_files:
+                    return True
+            return False
+
         dir_name = os.path.basename(os.path.abspath(directory_path)) or directory_path
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
@@ -245,30 +254,36 @@ def download_capability(context):
             data={"type": "directory", "path": dir_name},
         )
         for root, dirs, files in os.walk(directory_path):
-            for directory in dirs:
-                dir_path = os.path.join(root, directory)
-                if ignore_empty_dirs:
-                    try:
-                        if not os.listdir(dir_path):
-                            continue
-                    except OSError as exc:
-                        context.connection.post_task_message_to_listener(
-                            task_id=context.task_id,
-                            success=False,
-                            message=f"Failed to inspect directory '{dir_path}': {exc}",
-                        )
-                        return False
-                context.connection.post_task_message_to_listener(
-                    task_id=context.task_id,
-                    success=True,
-                    data={
-                        "type": "directory",
-                        # Exclude the base dir within the relative path
-                        "path": os.path.relpath(dir_path, directory_path).replace(
-                            os.sep, "/"
-                        ),
-                    },
-                )
+            if recursive:
+                kept_dirs = []
+                for directory in dirs:
+                    dir_path = os.path.join(root, directory)
+                    if ignore_empty_dirs:
+                        try:
+                            if not has_files(dir_path):
+                                continue
+                        except OSError as exc:
+                            context.connection.post_task_message_to_listener(
+                                task_id=context.task_id,
+                                success=False,
+                                message=(
+                                    f"Failed to inspect directory '{dir_path}': {exc}"
+                                ),
+                            )
+                            return False
+                    kept_dirs.append(directory)
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=True,
+                        data={
+                            "type": "directory",
+                            # Exclude the base dir within the relative path
+                            "path": os.path.relpath(dir_path, directory_path).replace(
+                                os.sep, "/"
+                            ),
+                        },
+                    )
+                dirs[:] = kept_dirs
             for file in files:
                 file_path = os.path.join(root, file)
                 relative_path = os.path.relpath(file_path, directory_path)
