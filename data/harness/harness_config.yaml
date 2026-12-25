@@ -47,7 +47,7 @@ permissions:
   # of which must match, with one of: eq, in, prefix, regex (searched for) or glob
   # (paths, `**` included). Nothing here can let through a call its tool forbids, and
   # a rule that makes calls safe never matches a value that chains shell commands
-  # (; & | < > ` ( or a newline). A misspelt tool or argument stops the harness.
+  # (; & | < > ` ( { $ or a newline). A misspelt tool or argument stops the harness.
   rules: []
   # Example rules:
   # rules:

@@ -107,12 +107,35 @@ def test_file_calls_are_classified_by_their_path(
     assert policy.classify(tool, args).risk is expected
 
 
-def test_an_absolute_path_is_judged_by_where_it_leads(tmp_path, workspace):
-    policy = tool_policy(_engine(tmp_path).tools)
-    inside = {"path": str(workspace / "a.txt")}
-    outside = {"path": str(tmp_path / "a.txt")}
-    assert policy.classify("read_file", inside).risk is Risk.SAFE
-    assert policy.classify("read_file", outside).risk is Risk.FORBIDDEN
+def test_a_path_rule_cannot_be_avoided_by_writing_the_path_another_way(
+    tmp_path, workspace
+):
+    (workspace / "secrets").mkdir()
+    (workspace / "secrets" / "plan.txt").write_text("needle", encoding="utf-8")
+    engine = _engine(tmp_path, "Unused.")
+    rule = PermissionRule.model_validate(
+        {
+            "tool": "read_file",
+            "when": {"path": {"glob": "secrets/**"}},
+            "risk": "forbidden",
+        }
+    )
+    policy = tool_policy(engine.tools, compile_rules([rule], engine.tools))
+    paths = [
+        "secrets/plan.txt",
+        "a/../secrets/plan.txt",
+        str(workspace / "secrets" / "plan.txt"),
+        f"../{workspace.name}/secrets/plan.txt",
+    ]
+    if os.name == "nt":
+        # Relative to the current folder of the workspace's drive.
+        paths.append(f"{workspace.drive}secrets/plan.txt")
+    for path in paths:
+        assert policy.classify("read_file", {"path": path}).risk is Risk.FORBIDDEN
+    # The model hears which path to use.
+    refusal = policy.classify("read_file", {"path": str(workspace / "a.txt")})
+    assert refusal.risk is Risk.FORBIDDEN
+    assert "'a.txt'" in refusal.reason
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows file names")
@@ -129,6 +152,7 @@ def test_windows_names_with_a_special_meaning_are_forbidden(tmp_path, workspace,
         ("git status", Risk.RISKY),
         ("rm -rf ./build", Risk.RISKY),
         ("rm -rf ~/project/build", Risk.RISKY),
+        ("docker run --rm alpine ls /", Risk.RISKY),
         ("Remove-Item -Recurse C:\\temp\\x", Risk.RISKY),
         ("rm -rf /", Risk.FORBIDDEN),
         ("sudo rm -rf --no-preserve-root /", Risk.FORBIDDEN),
@@ -206,7 +230,7 @@ def test_a_link_cannot_carry_a_permission_rule_to_another_folder(tmp_path, works
     linked = policy.classify("write_file", {"path": "notes/link/a.py", "content": ""})
     assert direct.risk is Risk.SAFE
     assert linked.risk is Risk.FORBIDDEN
-    assert str(workspace / "src" / "a.py") in linked.reason
+    assert "'src/a.py'" in linked.reason
     # An argument the tool does not have cannot make the rule match.
     shell = policy.classify("run_shell", {"command": "ls", "path": "notes/a"})
     assert shell.risk is Risk.RISKY

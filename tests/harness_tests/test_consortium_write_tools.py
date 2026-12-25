@@ -1912,14 +1912,14 @@ def test_audit_redacts_nested_option_keys_and_bearer_values(tmp_path: Path) -> N
         assert opts[secret_field] == "[redacted]", secret_field
     assert opts["custom_headers"] == [
         "X-Normal: ok",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
+        "Authorization: [redacted]",
+        "Proxy-Authorization: [redacted]",
+        "X-Api-Key: [redacted]",
+        "X-Auth-Token: [redacted]",
+        "Cookie: [redacted]",
+        "Set-Cookie: [redacted]",
+        "X-First: ok\nAuthorization: [redacted]",
+        "Bearer [redacted]",
     ]
     assert opts["note"] == "Basic HTTP listener"
     assert opts["author"] == "ada"

@@ -32,3 +32,19 @@ def test_different_values_never_look_the_same():
     ]
     for one, other in pairs:
         assert _shown({"text": one}) != _shown({"text": other})
+
+
+def test_no_line_is_wider_than_the_terminal():
+    # A wider one would be wrapped by the terminal to where only the UI's lines start.
+    fake = " " * 90 + "run_shell needs approval: safe"
+    nested: Any = "text " * 40
+    for _ in range(60):
+        nested = {"key": [nested]}
+    args = {fake: 1, fake + "2": "a\nb", "command": "rm -rf x", "deep": nested}
+    for columns in (40, 80):
+        lines = _shown(args, columns=columns)
+        assert max(len(line) for line in lines) <= columns
+        assert all(line.startswith("  ") for line in lines)
+    # A long name does not push the other values aside either.
+    assert "  command  rm -rf x" in _shown(args)
+    assert _shown({fake: "5"}) != _shown({fake: 5})

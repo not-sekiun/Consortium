@@ -44,8 +44,8 @@ Some limits keep the rules from weakening the checks by accident:
 
 - No rule can let through a call that its tool classifies as forbidden.
 - A rule that marks calls `safe` never matches when an argument it tests holds a value
-  that could chain another shell command (`;`, `&`, `|`, `<`, `>`, a backtick, `(` or
-  a newline). The harness skips that rule and continues checking later rules. Arguments
+  that could chain another shell command (`;`, `&`, `|`, `<`, `>`, a backtick, `(`, `{`,
+  `$` or a newline). The harness skips that rule and continues checking later rules. Arguments
   the rule does not test are not checked, so a `safe` rule for `run_shell` without
   `when` does make every command safe, apart from those the tool forbids.
 - If a rule fails while matching a call, the call counts as risky, unless a later rule
