@@ -239,6 +239,31 @@ async def test_delete_needs_admin_or_operator(
         )
 
 
+async def test_update_reports_the_detail_of_an_options_validating_function(
+    admin_client, services, generator, monkeypatch
+):
+    def _reject(value):
+        raise OptionValueValidationError("Taken.", detail={"allowed": ["free"]})
+
+    generator_id = generator["agent_generator_id"]
+    template = (
+        services.agent_generators_service.get_agent_generator_by_agent_generator_id(
+            generator_id
+        ).creating_agent_template
+    )
+    monkeypatch.setattr(template.options["name"], "validating_function", _reject)
+
+    response = validate_response(
+        test_response=await admin_client.patch(
+            f"/api/agent-generators/{generator_id}",
+            json={"parameters": {"name": "other"}},
+        ),
+        expected_error_code="INVALID_AGENT_GENERATOR_PARAMETER_VALUE_ERROR",
+        expected_status_code=422,
+    )
+    assert response.json()["error"]["detail"] == {"allowed": ["free"]}
+
+
 async def test_update_reports_why_the_template_rejects_the_parameters(
     admin_client, services, generator, monkeypatch
 ):
