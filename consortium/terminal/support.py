@@ -33,7 +33,10 @@ _MODERN_TERMINAL_PROGRAMS = frozenset(
 # Judged from the terminal as well as the encoding, which does not say whether the font can
 # draw the symbols.
 def supports_unicode() -> bool:
-    if (sys.stdout.encoding or "").lower() not in ("utf-8", "utf8"):
+    # While Rich shows a spinner or a progress bar, a stand-in without an encoding replaces
+    # the stream.
+    stdout = getattr(sys.stdout, "rich_proxied_file", sys.stdout)
+    if (stdout.encoding or "").lower() not in ("utf-8", "utf8"):
         return False
     term = os.environ.get("TERM", "").lower()
     if term in ("dumb", "unknown", "vt100", "vt220", "linux"):
