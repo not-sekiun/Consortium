@@ -283,12 +283,13 @@ async def test_a_label_can_be_registered_again_once_it_is_free(
     assert (await provider.register()).accepted
 
 
-async def test_unregistering_a_template_of_another_provider_ends_the_connection(
+async def test_unregistering_a_template_of_another_provider_does_nothing(
     provider, connect_provider, templates
 ):
     other = await connect_provider()
     await other.send(unregister_template=pb2.UnregisterTemplate(label=LABEL))
-    assert await other.stream.code() == grpc.StatusCode.NOT_FOUND
+    # Still connected: it is answered.
+    assert not (await other.register()).accepted
     assert len(templates.get_all_agent_templates()) == 1
 
 
@@ -446,14 +447,18 @@ async def test_a_start_that_is_cancelled_cancels_the_build(
     assert generator.status.state is State.INITIALIZED
 
 
-async def test_an_integer_too_large_to_send_fails_the_start(
-    connect_provider, generators, templates
+@pytest.mark.parametrize(
+    ("value_type", "value"),
+    [(pb2.VALUE_TYPE_INTEGER, 2**63), (pb2.VALUE_TYPE_FLOAT, 10**400)],
+)
+async def test_a_number_too_large_to_send_fails_the_start(
+    connect_provider, generators, templates, value_type, value
 ):
     provider = await connect_provider()
-    number = _option("number", True, pb2.VALUE_TYPE_INTEGER)
+    number = _option("number", True, value_type)
     assert (await provider.register(options=[number])).accepted
-    generator = _create(generators, templates, number=2**63)
-    with pytest.raises(AgentGeneratorStartError):
+    generator = _create(generators, templates, number=value)
+    with pytest.raises(AgentGeneratorStartError, match="cannot be sent"):
         await _start(generators, generator)
 
 
@@ -627,6 +632,10 @@ async def test_content_that_is_not_right_is_refused(
     await _assert_refused(
         provider.upload(start, b"content", sha256_hex="0" * 64),
         grpc.StatusCode.DATA_LOSS,
+    )
+    await _assert_refused(
+        provider.upload(start, b"content", payload_data={"a": float("nan")}),
+        grpc.StatusCode.INVALID_ARGUMENT,
     )
     megabyte = b"a" * 1024 * 1024
     await _assert_refused(

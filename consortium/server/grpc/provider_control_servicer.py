@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -137,12 +138,12 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                             )
                         )
                     case "unregister_template":
-                        try:
+                        # One it does not have is gone, as it asked: its registration
+                        # was refused, or it unregisters the template again.
+                        with contextlib.suppress(RemoteAgentTemplateNotFoundError):
                             self._remote_providers_service.remove_remote_agent_template(
                                 session=session, label=event.unregister_template.label
                             )
-                        except RemoteAgentTemplateNotFoundError as exc:
-                            await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
                     case "register_listener_template":
                         await write(
                             pb2.ServerCommand(
