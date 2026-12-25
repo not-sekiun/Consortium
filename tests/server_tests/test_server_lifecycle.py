@@ -13,6 +13,7 @@ from loguru import logger
 
 from consortium.api.models.enums import EventType, State
 from consortium.framework.event_hooks import BaseEventHook
+from consortium.framework.framework_exceptions import PluginStartError
 from consortium.framework.plugins import BasePlugin
 from consortium.framework.signal_exceptions.listeners_signal_exceptions import (
     ListenerStopError,
@@ -786,17 +787,16 @@ async def test_shutdown_waits_for_a_starting_listener_and_generator_then_stops_t
 
 
 @pytest.mark.anyio
-async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
+async def test_shutdown_cancels_a_start_that_hangs(server, monkeypatch):
     server, services = server
     # The wait has no public setting; shortened so the test does not take seconds.
     monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.05)
-    release = asyncio.Event()
 
     class _HangingPlugin(_ParkedPlugin):
         label = "tests.server.hanging_plugin"
 
         async def on_started(self):
-            await release.wait()
+            await asyncio.Event().wait()
 
     plugin = _HangingPlugin()
     starts = []
@@ -809,15 +809,11 @@ async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
         await asyncio.sleep(0)
         assert plugin.status.state == State.STARTED
 
-    try:
-        async with asyncio.timeout(5):
-            await run_server(server, services, while_serving)
-    finally:
-        release.set()
-        for start in starts:
-            await start
-        await plugin.wait_until_started()
-        await plugin.stop()
+    async with asyncio.timeout(5):
+        await run_server(server, services, while_serving)
+        with pytest.raises(PluginStartError):
+            await starts[0]
+    assert plugin.status.state is State.INITIALIZED
 
 
 @pytest.mark.anyio

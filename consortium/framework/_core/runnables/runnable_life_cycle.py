@@ -71,8 +71,8 @@ _PHASE_TO_OPERATION_MAP = {
 }
 
 
-# How long an operator waits for a runnable to stop.
-_STOP_TIMEOUT_SECONDS = 30.0
+# How long an operator waits for a runnable to start, to stop or to end once cancelled.
+_TRANSITION_TIMEOUT_SECONDS = 30.0
 
 
 async def _wait_for_task(task: asyncio.Task) -> None:
@@ -137,6 +137,8 @@ class RunnableLifeCycle(abc.ABC):
         # and rolled back. wait_until_started() blocks on this so a failed start cannot
         # leave a waiter spinning on the ambiguous INITIALIZED state.
         self._start_concluded = asyncio.Event()
+        # Around the on_started() of the start under way, for _cancel_pending_start().
+        self._start_timeout: asyncio.Timeout | None = None
         # Set by the server on a runnable that it unloads, which refuses every start.
         self._is_unloaded = False
         # Internal framework observers called when a run ends on its own: COMPLETED,
@@ -194,7 +196,7 @@ class RunnableLifeCycle(abc.ABC):
             self.status._transition_to_started()
 
             try:
-                await _run_hook(self.on_started())
+                await self._run_start_hook()
             except sig_excs.RunnableStartError as exc:
                 self.status._transition_to_initialized()
                 self._start_concluded.set()
@@ -233,7 +235,56 @@ class RunnableLifeCycle(abc.ABC):
             self._runtime_loop_task = asyncio.create_task(self._runtime_loop())
             self._runtime_loop_task.add_done_callback(self._clear_runtime_loop_task)
         finally:
+            self._start_timeout = None
             self._lifecycle_lock.release()
+
+    async def _run_start_hook(self) -> None:
+        try:
+            # Without a limit of its own: _cancel_pending_start() ends it.
+            async with asyncio.timeout(None) as self._start_timeout:
+                await _run_hook(self.on_started())
+        except TimeoutError:
+            if not self._start_timeout.expired():
+                raise
+            raise sig_excs.RunnableStartError(
+                "It was cancelled because it did not finish starting in time."
+            ) from None
+
+    async def _start_within_time_limit(self, blocking: bool) -> None:
+        """Framework hook: `start()` as an operator asks for it, refused if it takes too long.
+
+        One whose on_started() does not return is INITIALIZED again afterwards.
+        """
+        try:
+            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
+                await self.start()
+                if blocking:
+                    await self.wait_until_started()
+        except TimeoutError:
+            error_message = (
+                f"It did not start within {_TRANSITION_TIMEOUT_SECONDS:g} seconds."
+            )
+            if self._is_in_use():
+                # The start never began: it waited for the last run to end.
+                error_message += " Its last run is still going: cancel it first."
+            raise self._runnable_life_cycle_exceptions.start(
+                runnable_str=str(self),
+                error_message=error_message,
+                detail={},
+            ) from None
+
+    async def _cancel_pending_start(self) -> None:
+        """Framework hook: ends a start whose on_started() does not return.
+
+        The caller of `start()` gets a start error and the runnable is INITIALIZED again.
+        This waits until it is, so the caller bounds the wait.
+        """
+        if self.status.state is not State.STARTED:
+            return
+        # None once on_started() is done: the start is about to conclude by itself.
+        if self._start_timeout is not None and not self._start_timeout.expired():
+            self._start_timeout.reschedule(asyncio.get_running_loop().time())
+        await self._start_concluded.wait()
 
     async def _acquire_lifecycle_lock_once_previous_run_ends(self) -> None:
         # A stopped run's on_running() may still be draining after stop() returns. A new
@@ -335,7 +386,7 @@ class RunnableLifeCycle(abc.ABC):
         run does not end (which only `blocking` waits for) STOPPED. Both can be cancelled.
         """
         try:
-            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
+            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
                 await self.stop()
                 if blocking:
                     await self.wait_until_stopped()
@@ -343,8 +394,8 @@ class RunnableLifeCycle(abc.ABC):
             raise self._runnable_life_cycle_exceptions.stop(
                 runnable_str=str(self),
                 error_message=(
-                    f"It did not stop within {_STOP_TIMEOUT_SECONDS:g} seconds. Cancel it "
-                    f"to end it without waiting."
+                    f"It did not stop within {_TRANSITION_TIMEOUT_SECONDS:g} seconds. "
+                    f"Cancel it to end it without waiting."
                 ),
                 detail={},
             ) from None
@@ -426,6 +477,26 @@ class RunnableLifeCycle(abc.ABC):
                     phase=RunnableLifeCyclePhase.CANCEL,
                 )
                 raise fatal_error from exc
+
+    async def _cancel_within_time_limit(self, blocking: bool) -> None:
+        """Framework hook: `cancel()` as an operator asks for it, given up on after a while.
+
+        One whose run ignores the cancellation settles on CANCELLED if it ends later.
+        """
+        try:
+            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
+                await self.cancel()
+                if blocking:
+                    await self.wait_until_stopped()
+        except TimeoutError:
+            raise self._runnable_life_cycle_exceptions.stop(
+                runnable_str=str(self),
+                error_message=(
+                    f"It was cancelled, but did not end within "
+                    f"{_TRANSITION_TIMEOUT_SECONDS:g} seconds."
+                ),
+                detail={},
+            ) from None
 
     def _settle_abandoned_cancel(self, task: asyncio.Task) -> None:
         # The run a cancel() stopped waiting for has ended. Unless it settled on its own

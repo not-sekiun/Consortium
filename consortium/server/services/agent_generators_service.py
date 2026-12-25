@@ -535,7 +535,8 @@ class AgentGeneratorsService:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorAlreadyRunningError: If the agent generator is already in a
                 running state.
-            AgentGeneratorStartError: If the agent generator fails to start.
+            AgentGeneratorStartError: If the agent generator fails to start, or does not
+                start within 30 seconds.
             AgentGeneratorFatalError: If an unhandled exception escapes the agent
                 generator's `on_started` hook, leaving it in a fatal state.
         """
@@ -543,9 +544,7 @@ class AgentGeneratorsService:
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator.start()
-        if blocking:
-            await agent_generator.wait_until_started()
+        await agent_generator._start_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -619,6 +618,8 @@ class AgentGeneratorsService:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorNotRunningError: If the agent generator is not currently
                 running.
+            AgentGeneratorStopError: If the agent generator does not end within 30
+                seconds of being cancelled.
             AgentGeneratorFatalError: If an unhandled exception escapes the agent
                 generator's `on_cancelled` hook, leaving it in a fatal state.
         """
@@ -626,9 +627,7 @@ class AgentGeneratorsService:
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator.cancel()
-        if blocking:
-            await agent_generator.wait_until_stopped()
+        await agent_generator._cancel_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
