@@ -192,6 +192,17 @@ async def test_task_agent_with_unknown_capability_returns_422(admin_client, mock
     )
 
 
+async def test_task_agent_refuses_a_list_of_arguments(admin_client, mock_agent):
+    agent_id = mock_agent["agent_id"]
+    validate_response(
+        test_response=await admin_client.post(
+            f"/api/agents/{agent_id}/tasks",
+            json={"command": "mock_cmd", "arguments": []},
+        ),
+        expected_status_code=422,
+    )
+
+
 async def test_update_agent_name_and_description(admin_client, mock_agent):
     agent_id = mock_agent["agent_id"]
     for update in ({"name": "updated-name"}, {"description": "updated description"}):
