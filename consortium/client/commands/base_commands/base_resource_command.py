@@ -56,7 +56,6 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     group = "Resource Management Commands"
     resource_plural: str
     resource_article: str
-    resource_id_column: str
     resource_list_extra_column: str
     info_verbose_help: str | None = None
     info_verbose_epilog_line: str | None = None
@@ -277,7 +276,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         resources = await self._get_all_resources(rest_api)
 
         table = Table(title=self.resource_plural.capitalize(), highlight=True)
-        add_id_column(table=table, name=self.resource_id_column)
+        add_id_column(table=table)
         table.add_column("Name")
         table.add_column(self.resource_list_extra_column)
         table.add_column("Type")

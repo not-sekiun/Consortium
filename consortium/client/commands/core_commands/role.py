@@ -179,7 +179,7 @@ class RoleCommand(BaseConnectedCommand):
         roles = await context.client_session.rest_api.get_all_roles()
 
         table = Table(title="Roles", highlight=True)
-        add_id_column(table=table, name="Role ID")
+        add_id_column(table=table)
         table.add_column("Name")
         table.add_column("Permissions")
         table.add_column("Description")

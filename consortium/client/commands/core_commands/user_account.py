@@ -277,7 +277,7 @@ class UserAccountCommand(BaseConnectedCommand):
         accounts = await context.client_session.rest_api.get_all_user_accounts()
 
         table = Table(title="User Accounts", highlight=True)
-        add_id_column(table=table, name="User Account ID")
+        add_id_column(table=table)
         table.add_column("Username")
         table.add_column("Role")
         for account in accounts:

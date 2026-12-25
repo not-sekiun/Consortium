@@ -27,8 +27,8 @@ def shorten_id(resource_id: object) -> str:
 
 
 # Never wrapped or cut off: the other columns make room for the ID.
-def add_id_column(table: Table, name: str) -> None:
-    table.add_column(name, no_wrap=True)
+def add_id_column(table: Table) -> None:
+    table.add_column("ID", no_wrap=True)
 
 
 def create_id_cell(resource_id: object, full_id: bool) -> Text:

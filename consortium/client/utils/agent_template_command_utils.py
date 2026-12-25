@@ -17,7 +17,7 @@ def display_all_agent_templates(
     full_id: bool,
 ) -> None:
     table = Table(title="Agent Templates", highlight=True)
-    add_id_column(table=table, name="Agent Template ID")
+    add_id_column(table=table)
     table.add_column("Name")
     table.add_column("Agent Type")
     for agent_template in all_agent_templates:

@@ -57,7 +57,6 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
     )
     resource_plural = "assets"
     resource_article = "an"
-    resource_id_column = "Resource ID"
     resource_list_extra_column = "Uploaded By"
     autocompletes = {
         "list": None,

@@ -82,7 +82,7 @@ def describe_client_session(
 # other client session util.
 def display_all_client_sessions(full_id: bool) -> None:
     table = Table(title="Client Sessions", highlight=True)
-    add_id_column(table=table, name="Client Session ID")
+    add_id_column(table=table)
     table.add_column("Name")
     table.add_column("Username")
     table.add_column("Remote Host")

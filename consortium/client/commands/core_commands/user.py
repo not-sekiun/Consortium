@@ -145,7 +145,7 @@ class UserCommand(BaseConnectedCommand):
         users = await context.client_session.rest_api.get_all_users_info()
 
         table = Table(title="Users", highlight=True)
-        add_id_column(table=table, name="User ID")
+        add_id_column(table=table)
         table.add_column("Username")
         table.add_column("Display Name")
         table.add_column("Role")

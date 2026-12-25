@@ -15,7 +15,7 @@ from consortium.client.utils.ui_utils import (
 
 def display_all_listeners(all_listeners: list[ListenerModel], full_id: bool) -> None:
     table = Table(title="Listeners", highlight=True)
-    add_id_column(table=table, name="Listener ID")
+    add_id_column(table=table)
     table.add_column("Name")
     table.add_column("Listener Type")
     table.add_column("Endpoint")

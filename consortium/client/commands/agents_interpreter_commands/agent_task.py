@@ -321,7 +321,7 @@ class TaskCommand(BaseConnectedCommand):
             title=Text(f"Tasks For '{agent_name}' ({agent_id})"),
             highlight=True,
         )
-        add_id_column(table=table, name="Task ID")
+        add_id_column(table=table)
         table.add_column("Command")
         table.add_column("Required Arguments")
         table.add_column("Status")

@@ -55,7 +55,7 @@ async def rename_agent(
 
 def display_all_agents(all_agents: list[AgentModel], full_id: bool) -> None:
     table = Table(title="Agents", highlight=True)
-    add_id_column(table=table, name="Agent ID")
+    add_id_column(table=table)
     table.add_column("Name")
     table.add_column("Agent Type")
     table.add_column("Endpoint")
