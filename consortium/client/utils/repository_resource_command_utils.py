@@ -23,6 +23,8 @@ from rich.progress import (
     TransferSpeedColumn,
 )
 
+from consortium.terminal.support import supports_unicode
+
 
 # Streams a downloaded repository resource (an asset, artifact or payload) to
 # `output_file_path`, reporting progress against `total_size_bytes`.
@@ -76,7 +78,7 @@ async def download_resource_stream_to_file(
 # byte of an upload has been sent.
 def _create_transfer_progress() -> Progress:
     return Progress(
-        SpinnerColumn(),
+        SpinnerColumn("dots" if supports_unicode() else "line"),
         TextColumn("[progress.description]{task.description}"),
         BarColumn(),
         TaskProgressColumn(),

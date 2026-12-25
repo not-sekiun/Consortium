@@ -1,6 +1,7 @@
 import asyncio
 import io
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -423,3 +424,45 @@ run(argv=["client", "-c", {str(config_path)!r}, "--log-file", {str(log_file)!r}]
     output = log_file.read_text(encoding="utf-8")
     assert rf"{forged}\x1b[2J\x9b2J\u202e" in output
     assert not any(line.startswith("2026-12-24T00:00") for line in output.splitlines())
+
+
+def test_the_client_can_print_to_an_output_that_only_takes_ascii(tmp_path):
+    # In a process of its own, for a real stdout with that encoding.
+    config_path = tmp_path / "client.yaml"
+    write_client_config(path=config_path)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+import random
+from consortium.cli.main import main
+from consortium.client import start_client
+from consortium.client.utils.banner_command_utils import display_banner
+from consortium.client.utils.formatter_utils import format_list_as_multi_line_bulleted_string
+
+class Client:
+    def __init__(self, config, config_path): pass
+    async def run(self):
+        await display_banner()
+        start_client.print_info(format_list_as_multi_line_bulleted_string(["item"]))
+        start_client.print_info("agent \U0001f600")
+        raise RuntimeError("outer") from ValueError("inner")
+
+random.choice = lambda banners: banners[-1]
+start_client.Client = Client
+main(argv=["client", "-c", {str(config_path)!r}])
+""",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "PYTHONIOENCODING": "ascii"},
+        capture_output=True,
+        timeout=60,
+    )
+    output = result.stdout.decode("ascii")
+    assert "CONSORTIUM" in output
+    assert "* item" in output
+    assert "`- ValueError: inner" in output
+    # Only the name is spelled out: the client has ASCII symbols of its own.
+    assert "agent \\U0001f600" in output
+    assert output.replace("\\U0001f600", "").count("\\u") == 0

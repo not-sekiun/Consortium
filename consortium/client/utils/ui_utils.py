@@ -15,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.client.utils.printer_utils import console
+from consortium.terminal.support import supports_unicode
 from consortium.terminal.text import escape_text
 
 
@@ -61,15 +62,16 @@ def with_spinner(
     def decorator(func):
         @wraps(func)
         async def wrapper(*args, **kwargs):
+            spinner_name = "dots" if supports_unicode() else "line"
             if timeout is None:
-                spinner = Spinner("dots", text=text)
+                spinner = Spinner(spinner_name, text=text)
                 with Live(
                     spinner, refresh_per_second=10, transient=True, console=console
                 ):
                     return await func(*args, **kwargs)
 
             initial_remaining = max(0, math.ceil(timeout))
-            spinner = Spinner("dots", text=f"{text} ({initial_remaining}s)")
+            spinner = Spinner(spinner_name, text=f"{text} ({initial_remaining}s)")
 
             async def countdown(live: Live) -> None:
                 for remaining in range(initial_remaining, 0, -1):

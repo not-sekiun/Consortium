@@ -11,6 +11,11 @@ from consortium.api.models.agent_capability_models import (
     MitreAttackTechniqueModel,
     OpSecLevelModel,
 )
+from consortium.terminal.support import supports_unicode
+
+
+def _bullet() -> str:
+    return "•" if supports_unicode() else "*"
 
 
 def _format_validation_error_location(location: Sequence[str | int]) -> str:
@@ -147,9 +152,9 @@ def format_dict_as_multi_line_key_value_string(
     formatted_strings = []
     for key, value in input_dict.items():
         if display_value_as_repr:
-            formatted_strings.append(f"• {key:<{max_key_length}} : {value!r}")
+            formatted_strings.append(f"{_bullet()} {key:<{max_key_length}} : {value!r}")
         else:
-            formatted_strings.append(f"• {key:<{max_key_length}} : {value}")
+            formatted_strings.append(f"{_bullet()} {key:<{max_key_length}} : {value}")
     return "\n".join(formatted_strings)
 
 
@@ -166,7 +171,7 @@ def format_list_as_multi_line_bulleted_string(input_list: list) -> str:
 
     formatted_strings = []
     for item in input_list:
-        formatted_strings.append(f"• {item}")
+        formatted_strings.append(f"{_bullet()} {item}")
     return "\n".join(formatted_strings)
 
 
