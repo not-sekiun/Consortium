@@ -515,7 +515,7 @@ class ExtensionsService:
                 down cleanly, or is still starting when `timeout` runs out, and an
                 event hook even if it does not tear down cleanly, or is still handling
                 an event when `timeout` runs out. Either is cancelled first: a plugin's
-                run, a hook's running handler (waited for up to `timeout` more, so a
+                start or run, a hook's running handler (waited for up to `timeout` more, so a
                 forced unload can take twice `timeout`). Templates and agent handlers
                 ignore it.
             timeout: The seconds to wait for a plugin to finish starting, if it is
@@ -610,11 +610,19 @@ class ExtensionsService:
             raise ExtensionStillStartingError(
                 extension_str=str(loaded), timeout=timeout
             )
-        self._logger.warning(
-            "{} was still starting after {} seconds and is unloaded regardless.",
-            loaded,
-            timeout,
-        )
+        if await self._cancel_pending_start(runnable=loaded, timeout=timeout):
+            self._logger.warning(
+                "{} was still starting after {} seconds and its start was cancelled.",
+                loaded,
+                timeout,
+            )
+        else:
+            self._logger.warning(
+                "{} was still starting {} seconds after its start was cancelled and is "
+                "unloaded regardless.",
+                loaded,
+                timeout,
+            )
 
     @log_and_propagate_error_on_service_method
     async def reload_extension(
@@ -1013,11 +1021,19 @@ class ExtensionsService:
 
     async def _stop_runnable(self, runnable: RunnableLifeCycle, timeout: float) -> None:
         if await self._wait_for_pending_start(runnable=runnable, timeout=timeout):
-            self._logger.warning(
-                "  - {} was still starting after {} seconds and is not stopped.",
-                runnable,
-                timeout,
-            )
+            if await self._cancel_pending_start(runnable=runnable, timeout=timeout):
+                self._logger.warning(
+                    "  - {} was still starting after {} seconds and its start was "
+                    "cancelled.",
+                    runnable,
+                    timeout,
+                )
+            else:
+                self._logger.error(
+                    "  - {} was still starting {} seconds after its start was cancelled.",
+                    runnable,
+                    timeout,
+                )
         # One stopped just before shutdown can still be finishing its run.
         if (
             runnable.status.state != State.RUNNING
@@ -1080,9 +1096,8 @@ class ExtensionsService:
     ) -> bool:
         # A runnable that is still starting (its `on_started` is running, or its run
         # loop has not reached RUNNING yet) cannot be stopped. Wait for the start to
-        # finish, so that it is stopped like any running runnable, but not forever: a
-        # runnable whose start hangs is left as it is. Returns whether it is still
-        # starting when the wait gives up.
+        # finish, so that it is stopped like any running runnable, but not forever.
+        # Returns whether it is still starting when the wait gives up.
         if runnable.status.state is not State.STARTED:
             return False
         try:
@@ -1091,6 +1106,17 @@ class ExtensionsService:
         except TimeoutError:
             return True
         return False
+
+    # Returns whether the start ended.
+    async def _cancel_pending_start(
+        self, runnable: RunnableLifeCycle, timeout: float | None
+    ) -> bool:
+        try:
+            async with asyncio.timeout(timeout):
+                await runnable._cancel_pending_start()
+        except TimeoutError:
+            return False
+        return True
 
     @log_and_propagate_error_on_service_method
     def get_extension_by_label(self, label: str) -> Any:

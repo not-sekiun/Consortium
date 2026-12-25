@@ -601,7 +601,7 @@ class RestAPI:
             RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if the listener
                 is already running.
             RestAPIOperationError: 409 `LISTENER_START_ERROR` if the listener refuses to
-                start.
+                start, or does not start within 30 seconds.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's startup
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -656,6 +656,8 @@ class RestAPI:
                 not exist.
             RestAPIOperationError: 409 `LISTENER_NOT_RUNNING_ERROR` if the listener is
                 not running.
+            RestAPIOperationError: 409 `LISTENER_STOP_ERROR` if the listener does not
+                end within 30 seconds of being cancelled.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's cancel
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -868,7 +870,7 @@ class RestAPI:
             RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if the
                 agent generator is already running.
             RestAPIOperationError: 409 `AGENT_GENERATOR_START_ERROR` if the agent
-                generator refuses to start.
+                generator refuses to start, or does not start within 30 seconds.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's
                 startup hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -920,6 +922,8 @@ class RestAPI:
                 generator does not exist.
             RestAPIOperationError: 409 `AGENT_GENERATOR_NOT_RUNNING_ERROR` if the agent
                 generator is not running.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_STOP_ERROR` if the agent
+                generator does not end within 30 seconds of being cancelled.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's cancel
                 hook fails unexpectedly, leaving it in the FATAL state.
         """

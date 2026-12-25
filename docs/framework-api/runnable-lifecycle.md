@@ -39,6 +39,10 @@ After a run ends in `COMPLETED`, `STOPPED`, `CANCELLED`, `ERRORED` or `FATAL`,
 If that hook succeeds, the framework schedules a task that enters `RUNNING` and
 awaits `on_running()`. Keep the event loop responsive while this task runs.
 
+A start that an operator asks for is cancelled, and reported as an error, after 30
+seconds. The runnable then returns to `INITIALIZED`. Shutting the server down or forcing
+an unload cancels a start that hangs too.
+
 If `on_running()` returns while the state is still `RUNNING`, the framework enters
 `COMPLETED` and calls `on_completed()`. Returning as part of a stop skips this hook.
 
@@ -48,7 +52,7 @@ If `on_running()` returns while the state is still `RUNNING`, the framework ente
 |---|---|
 | Normal stop | `stop()` enters `STOPPING` and awaits `on_stopped()`. On success it sets `stop_event` and enters `STOPPED`. The running task may still be finishing. |
 | Refused stop | If `on_stopped()` signals a refusal, or its caller cancels the stop while the hook is pending, the state returns to `RUNNING` and `stop_event` stays unset. A stop that an operator asks for is cancelled, and reported as an error, after 30 seconds. |
-| Cancel the run | `cancel()` cancels the running task. When cancellation succeeds, the framework enters `CANCELLED` and calls `on_cancelled()`. A stopped run whose task is still finishing can be cancelled too: it stays `STOPPED` and no hook is called. |
+| Cancel the run | `cancel()` cancels the running task. When cancellation succeeds, the framework enters `CANCELLED` and calls `on_cancelled()`. A stopped run whose task is still finishing can be cancelled too: it stays `STOPPED` and no hook is called. An operator's cancel waits up to 30 seconds for the run to end, then reports an error. The run enters `CANCELLED` if it ends later. |
 
 !!! warning "Avoid a deadlock"
     Never wait inside `on_stopped()` for `stop_event` or for work that needs it.

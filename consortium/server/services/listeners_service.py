@@ -7,7 +7,7 @@ from typing import Any
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
-from consortium.framework._core.runnables import LIVE_STATES, RunnableLifeCycle
+from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework._core.runnables.runnable_status import RunnableStatusError
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
@@ -231,7 +231,8 @@ class ListenersService:
     def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
         """Removes a registered listener from the service.
 
-        The listener must not be running, starting or stopping. Emits a `LISTENER_REMOVED` event.
+        The listener must not be running, starting or stopping, and its last run must have
+        ended. Emits a `LISTENER_REMOVED` event.
 
         Args:
             listener_id: The ID of the listener to remove.
@@ -239,10 +240,10 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerAlreadyRunningError: If the listener is running, starting or
-                stopping.
+                stopping, or its last run goes on after it was stopped.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
-        if listener.status.state in LIVE_STATES:
+        if listener._is_in_use():
             raise ListenerAlreadyRunningError(
                 runnable_str=str(listener),
             )
@@ -289,7 +290,8 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerAlreadyRunningError: If a parameter update is attempted while the
-                listener is starting, running or stopping.
+                listener is starting, running or stopping, or its last run goes on after
+                it was stopped.
             InvalidListenerParameterNameError: If a key in `parameters` is not a valid
                 parameter for the creating listener template.
             InvalidListenerParameterValueError: If a value in `parameters` fails
@@ -314,7 +316,7 @@ class ListenersService:
 
             # Cannot update running listeners because the parameters change wont be
             # reflected in the listener.
-            if listener.status.state in LIVE_STATES:
+            if listener._is_in_use():
                 raise ListenerAlreadyRunningError(
                     runnable_str=str(listener),
                 )
@@ -457,15 +459,14 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerAlreadyRunningError: If the listener is already in a running state.
-            ListenerStartError: If the listener fails to start due to a lifecycle error.
+            ListenerStartError: If the listener fails to start due to a lifecycle error,
+                or does not start within 30 seconds.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_started` hook, leaving the listener in a fatal state.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
-        await listener.start()
-        if blocking:
-            await listener.wait_until_started()
+        await listener._start_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -539,14 +540,14 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerNotRunningError: If the listener is not currently running.
+            ListenerStopError: If the listener does not end within 30 seconds of being
+                cancelled.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_cancelled` hook, leaving the listener in a fatal state.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
-        await listener.cancel()
-        if blocking:
-            await listener.wait_until_stopped()
+        await listener._cancel_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
