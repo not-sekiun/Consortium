@@ -484,6 +484,10 @@ class UserAccountsService:
         # The slow hash verification runs outside the account lock so logins do not
         # queue behind one another.
         try:
+            # No account can have another username, and the database refuses text that
+            # UTF-8 cannot encode with an error of its own.
+            if not re.fullmatch(USERNAME_PATTERN, username):
+                raise UserAccountUsernameNotFoundError(username=username)
             user_account = await self.get_user_account_by_username(username=username)
         except UserAccountUsernameNotFoundError:
             # Spend the same time as a real verify so unknown usernames are not

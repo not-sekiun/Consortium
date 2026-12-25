@@ -23,14 +23,15 @@ from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 _UNSET = object()
 
 # Every control character except tab and newline. A terminal acts on them, for example
-# clearing the screen.
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+# clearing the screen. Also halves of surrogate pairs, which a log file cannot hold: the
+# whole entry would be missing from it.
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
 
 
 # What is logged can come from anyone, such as the username of a failed login. Lines after
 # the first are indented, so that text with newlines in it cannot pass for other entries.
 def _escape_control_characters(text: str) -> str:
-    escaped = _CONTROL_CHARACTERS.sub(lambda match: f"\\x{ord(match[0]):02x}", text)
+    escaped = _CONTROL_CHARACTERS.sub(lambda match: ascii(match[0])[1:-1], text)
     return escaped.replace("\n", "\n    ")
 
 

@@ -1,3 +1,4 @@
+import json
 from enum import StrEnum
 
 import httpx2
@@ -382,3 +383,51 @@ async def test_an_asset_larger_than_the_body_limit_can_be_uploaded(admin_client)
     asset = response.json()
     assert asset["size"] == len(content)
     await admin_client.delete(f"/api/assets/{asset['resource_id']}")
+
+
+_ID = "00000000-0000-4000-8000-000000000014"
+_HALF_OF_A_PAIR = "\ud800"
+
+
+# Once stored, no response that contains such text could be sent, so one name would break
+# a list for every user.
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PATCH", "/api/users/me", {"display_name": _HALF_OF_A_PAIR}),
+        ("PATCH", f"/api/agents/{_ID}", {"name": _HALF_OF_A_PAIR}),
+        (
+            "POST",
+            f"/api/agents/{_ID}/tasks",
+            {"command": "x", "arguments": {"a": [{_HALF_OF_A_PAIR: 1}]}},
+        ),
+        (
+            "POST",
+            f"/api/agent-templates/{_ID}",
+            {"options": {"name": _HALF_OF_A_PAIR}},
+        ),
+        ("PATCH", f"/api/agent-generators/{_ID}", {"description": _HALF_OF_A_PAIR}),
+        (
+            "POST",
+            f"/api/listener-templates/{_ID}",
+            {"options": {}, "name": _HALF_OF_A_PAIR},
+        ),
+        ("PATCH", f"/api/listeners/{_ID}", {"parameters": {"a": _HALF_OF_A_PAIR}}),
+        ("PATCH", f"/api/assets/{_ID}", {"name": _HALF_OF_A_PAIR}),
+        ("PATCH", f"/api/roles/{_ID}", {"description": _HALF_OF_A_PAIR}),
+    ],
+)
+async def test_text_that_utf_8_cannot_encode_returns_422(
+    admin_client, method, path, body
+):
+    response = await admin_client.request(
+        method,
+        path,
+        content=json.dumps(body),
+        headers={"Content-Type": "application/json"},
+    )
+    validate_response(
+        test_response=response,
+        expected_error_code="UNPROCESSABLE_ENTITY_ERROR",
+        expected_status_code=422,
+    )
