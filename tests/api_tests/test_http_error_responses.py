@@ -142,6 +142,7 @@ async def test_method_not_allowed_error_response(app, admin_client):
         ("POST", "/api/agent-generators/not-a-uuid/start", None),
         ("POST", "/api/agent-generators/not-a-uuid/stop", None),
         ("POST", "/api/agent-generators/not-a-uuid/cancel", None),
+        ("GET", "/api/remote-providers/not-a-uuid", None),
         ("GET", "/api/listeners/not-a-uuid", None),
         ("DELETE", "/api/listeners/not-a-uuid", None),
         ("POST", "/api/listeners/not-a-uuid/start", None),

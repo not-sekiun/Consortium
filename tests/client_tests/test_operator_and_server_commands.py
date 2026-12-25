@@ -6,6 +6,10 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.remote_provider_models import (
+    RemoteProviderModel,
+    RemoteProviderSummaryModel,
+)
 from consortium.api.models.server_models import ServerConfigResponseModel
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
@@ -16,7 +20,7 @@ from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
-# The server, user, user_account and role commands, typed at the home prompt against
+# The server, remote_provider, user, user_account and role commands, typed at the home prompt against
 # the in-memory server. Checks are on what the server received, what the user was shown,
 # and which credentials the session logs in with afterwards.
 
@@ -114,6 +118,7 @@ async def test_sub_commands_complete_and_ids_come_from_the_server(session, fake_
         }
 
     assert await completions("server ") == {"config", "release"}
+    assert await completions("remote_provider ") == {"list", "info"}
     assert await completions("user ") == {"list", "info", "rename", "logout"}
     assert await completions("user_account ") == {
         "list",
@@ -154,6 +159,80 @@ async def test_server_config_and_release_are_shown(session, fake_server, termina
     for value in ("1337", "10.0.0.1", _ADVERSARIAL, "[/]/key.pem", "1.0.0"):
         assert value in shown
     assert "2026-11-25 00:00:00" in shown
+
+
+async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
+    session, fake_server, terminal
+):
+    session_id = "44444444-4444-4444-8444-444444444444"
+    fake_server.respond(
+        "GET",
+        "/remote-providers/all",
+        body=[
+            wire_payload(
+                RemoteProviderSummaryModel,
+                session_id=session_id,
+                provider_name=_ADVERSARIAL,
+                datetime_last_seen=_TIMESTAMP,
+            ),
+            wire_payload(RemoteProviderSummaryModel, provider_name="idle"),
+        ],
+    )
+    fake_server.respond(
+        "GET",
+        f"/remote-providers/{session_id}",
+        body=wire_payload(
+            RemoteProviderModel,
+            session_id=session_id,
+            provider_name="build-box",
+            remote_address="ipv4:127.0.0.1:53124",
+            registered_templates=[
+                {"agent_template_id": _USER_ID, "label": label, "name": label}
+                for label in ("lab.one", "lab.two")
+            ],
+        ),
+    )
+
+    await _type(session, "remote_provider list", f"remote_provider info {session_id}")
+
+    shown = _shown(terminal)
+    for value in (
+        _ADVERSARIAL,
+        "idle",
+        "build-box",
+        "ipv4:127.0.0.1:53124",
+        "lab.one",
+        "lab.two",
+    ):
+        assert value in shown
+
+
+async def test_listing_remote_providers_refreshes_the_session_ids_to_complete(
+    session, fake_server
+):
+    def connect(session_id):
+        fake_server.respond(
+            "GET",
+            "/remote-providers/all",
+            body=[wire_payload(RemoteProviderSummaryModel, session_id=session_id)],
+        )
+
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
+
+    async def completions():
+        return {
+            completion.text
+            async for completion in interpreter.completer.get_completions_async(
+                Document("remote_provider info "), CompleteEvent()
+            )
+        }
+
+    connect(_USER_ID)
+    assert await completions() == {_USER_ID}
+
+    connect(_OTHER_ACCOUNT_ID)
+    await _type(session, "remote_provider list")
+    assert await completions() == {_OTHER_ACCOUNT_ID}
 
 
 async def test_user_commands_reach_the_server_and_show_users_literally(

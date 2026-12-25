@@ -1,8 +1,16 @@
 # Maps the server's internal records to the wire models its routes return. Every field
 # that crosses the wire is named here explicitly, so what a response exposes is a
 # decision made in one place rather than inherited from an internal type.
+from consortium.api.models.agent_template_models import (
+    LiveAgentTemplateReferenceModel,
+)
+from consortium.api.models.remote_provider_models import (
+    RemoteProviderModel,
+    RemoteProviderSummaryModel,
+)
 from consortium.api.models.role_models import RoleModel, RoleReferenceModel
 from consortium.api.models.user_account_models import UserAccountModel
+from consortium.server.objects.remote_provider_objects import RemoteProviderSession
 from consortium.server.objects.role_objects import Role, RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 
@@ -27,4 +35,36 @@ def user_account_to_model(user_account: UserAccount) -> UserAccountModel:
         user_account_id=user_account.user_account_id,
         username=user_account.username,
         role=role_reference_to_model(role=user_account.role),
+    )
+
+
+def remote_provider_session_to_summary_model(
+    session: RemoteProviderSession,
+) -> RemoteProviderSummaryModel:
+    return RemoteProviderSummaryModel(
+        session_id=session.session_id,
+        provider_name=session.provider_name,
+        remote_address=session.remote_address,
+        datetime_last_seen=session.datetime_last_seen,
+    )
+
+
+def remote_provider_session_to_model(
+    session: RemoteProviderSession,
+) -> RemoteProviderModel:
+    return RemoteProviderModel(
+        session_id=session.session_id,
+        provider_name=session.provider_name,
+        protocol_version=session.protocol_version,
+        remote_address=session.remote_address,
+        datetime_connected=session.datetime_connected,
+        datetime_last_seen=session.datetime_last_seen,
+        registered_templates=[
+            LiveAgentTemplateReferenceModel(
+                agent_template_id=agent_template.agent_template_id,
+                label=agent_template.label,
+                name=agent_template.name,
+            )
+            for agent_template in session.agent_templates.values()
+        ],
     )

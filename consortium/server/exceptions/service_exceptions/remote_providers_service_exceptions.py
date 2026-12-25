@@ -9,6 +9,20 @@ class RemoteProvidersServiceError(BaseServiceError):
     code = "REMOTE_PROVIDERS_SERVICE_ERROR"
 
 
+class RemoteProviderNotFoundError(RemoteProvidersServiceError):
+    """Raised when no connected remote provider has the session ID."""
+
+    code = "REMOTE_PROVIDER_NOT_FOUND_ERROR"
+
+    def __init__(self, session_id: str):
+        super().__init__(
+            message=(
+                f"Failed to find the requested remote provider. No connected remote "
+                f"provider was found with the provided session ID '{session_id}'."
+            )
+        )
+
+
 class InvalidRemoteAgentTemplateError(RemoteProvidersServiceError):
     """Raised when a remote provider registers an agent template that is not valid."""
 

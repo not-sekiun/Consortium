@@ -13,6 +13,9 @@ from consortium.client.commands.core_commands.help import HelpCommand
 from consortium.client.commands.core_commands.home import HomeCommand
 from consortium.client.commands.core_commands.listeners import ListenersCommand
 from consortium.client.commands.core_commands.rc import RcCommand
+from consortium.client.commands.core_commands.remote_provider import (
+    RemoteProviderCommand,
+)
 from consortium.client.commands.core_commands.role import RoleCommand
 from consortium.client.commands.core_commands.server import ServerCommand
 from consortium.client.commands.core_commands.user import UserCommand
@@ -37,6 +40,7 @@ CONNECTED_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
     HomeCommand,
     ConnectedSessionCommand,
     ServerCommand,
+    RemoteProviderCommand,
     UserCommand,
     UserAccountCommand,
     RoleCommand,
