@@ -11,7 +11,7 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 RunnableStatusError = RunnableRuntimeError | RunnableFatalError
 
 
-# The states in which a runnable is in use: it cannot be reset, changed or removed.
+# The states in which a runnable is starting, running or stopping.
 LIVE_STATES = frozenset({State.STARTED, State.RUNNING, State.STOPPING})
 
 

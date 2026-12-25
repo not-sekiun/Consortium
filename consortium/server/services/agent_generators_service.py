@@ -7,7 +7,7 @@ from typing import Any
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
-from consortium.framework._core.runnables import LIVE_STATES, RunnableLifeCycle
+from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework._core.runnables.runnable_status import RunnableStatusError
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
 from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
@@ -298,12 +298,12 @@ class AgentGeneratorsService:
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorAlreadyRunningError: If the agent generator is running,
-                starting or stopping.
+                starting or stopping, or its last run goes on after it was stopped.
         """
         agent_generator = self.get_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
-        if agent_generator.status.state in LIVE_STATES:
+        if agent_generator._is_in_use():
             raise AgentGeneratorAlreadyRunningError(
                 runnable_str=str(agent_generator),
             )
@@ -354,7 +354,8 @@ class AgentGeneratorsService:
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorAlreadyRunningError: If a parameter update is attempted while
-                the agent generator is starting, running or stopping.
+                the agent generator is starting, running or stopping, or its last run
+                goes on after it was stopped.
             InvalidAgentGeneratorParameterNameError: If a key in `parameters` is not a
                 valid parameter for the creating agent template.
             InvalidAgentGeneratorParameterValueError: If a value in `parameters` fails
@@ -384,7 +385,7 @@ class AgentGeneratorsService:
 
             # Cannot update running agent generators because the parameters change wont be
             # reflected in the agent generator.
-            if agent_generator.status.state in LIVE_STATES:
+            if agent_generator._is_in_use():
                 raise AgentGeneratorAlreadyRunningError(
                     runnable_str=str(agent_generator),
                 )
@@ -421,6 +422,7 @@ class AgentGeneratorsService:
                         parameter_name=parameter_name,
                         parameter_value=str(parameter_value),
                         error_message=str(exc),
+                        detail=exc.detail,
                     ) from None
 
             if resolved_parameters == agent_generator.parameters:
@@ -534,7 +536,8 @@ class AgentGeneratorsService:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorAlreadyRunningError: If the agent generator is already in a
                 running state.
-            AgentGeneratorStartError: If the agent generator fails to start.
+            AgentGeneratorStartError: If the agent generator fails to start, or does not
+                start within 30 seconds.
             AgentGeneratorFatalError: If an unhandled exception escapes the agent
                 generator's `on_started` hook, leaving it in a fatal state.
         """
@@ -542,9 +545,7 @@ class AgentGeneratorsService:
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator.start()
-        if blocking:
-            await agent_generator.wait_until_started()
+        await agent_generator._start_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -618,6 +619,8 @@ class AgentGeneratorsService:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorNotRunningError: If the agent generator is not currently
                 running.
+            AgentGeneratorStopError: If the agent generator does not end within 30
+                seconds of being cancelled.
             AgentGeneratorFatalError: If an unhandled exception escapes the agent
                 generator's `on_cancelled` hook, leaving it in a fatal state.
         """
@@ -625,9 +628,7 @@ class AgentGeneratorsService:
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator.cancel()
-        if blocking:
-            await agent_generator.wait_until_stopped()
+        await agent_generator._cancel_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(

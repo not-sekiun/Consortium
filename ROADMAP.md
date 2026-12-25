@@ -39,6 +39,37 @@ Have the API clients hold only what they need: a fixed server address and the cu
 4. **Harness**
    * Pass the configured credentials to `login()`, including when it logs in again after a `401`.
 
+### One Way to Show Text That Others Wrote
+
+**Touches:** `consortium/api` (the shared function); `consortium/client` (the console, messages, prompts, log and default file names); `consortium/cli` (its output, menus and default file names); `consortium/harness` (the UI, replies, one-shot output and log); `consortium/server` (`LoggingService`).
+
+#### Current State & Limitations
+
+Names, descriptions, output and errors can come from an agent or another operator, and hold characters that a terminal acts on instead of showing. The client, the server log and the harness each escape them with code of their own, and the CLI does not. So each new place that shows text can forget it, and these do:
+
+* **CLI:** `consortium repo list` and `consortium repo show` print names, descriptions and paths unchanged. A name set over the REST API can clear the screen or set the clipboard of the admin who runs them.
+* **Server log:** The message is escaped but the traceback is not, so an exception that quotes what an agent sent can add false log lines.
+* **Client messages:** A name with a new line in it can add a false `[+] ...` message. The client's own log is not escaped either.
+* **Harness:** The reply of a one-shot prompt is printed unchanged, and error lines let some control characters through.
+* **File names:** A character that reverses the direction of text can make an `.exe` look like a `.pdf`, in lists and in the name of a downloaded or opened file.
+
+#### Goal
+
+Store and send text as it is, and make it safe in one way where it is shown. Refusing characters on input is not enough: the names and output of agents have to be accepted, and exceptions and files do not pass through the API models.
+
+#### What It Will Take
+
+1. **One Shared Function**
+   * Put it in `consortium/api`, the only package that all four programs may import. It spells out control characters except tab and new line, line and paragraph separators, direction overrides and isolates, and lone surrogates, for example as `\x1b` or `\u202e`. Other languages and emoji stay as they are.
+   * A second function for messages and log entries also indents the lines after the first, so that none can pass for an entry of its own.
+2. **One Output Point per Program**
+   * Call it where each program prints or logs, not where a value is used, and in the functions that choose default file names.
+   * The server log has to build its tracebacks itself, because Loguru's can no longer be escaped once they are text. They lose their colours.
+3. **Remove the Separate Versions**
+   * Delete the expressions and functions of the client, the server log and the harness replies. Keep the stricter rule of the harness approval prompt, and `task info --raw`, which prints a task's messages unchanged on purpose.
+4. **Keep New Code From Forgetting It**
+   * Turn on Ruff's `T201`, which refuses `print`, with exceptions for the few places that need it. It does not catch a new `Console` or `sys.stdout.write`.
+
 ---
 
 ## Client
@@ -194,6 +225,34 @@ Let a build step declare that the build can go on without it.
    * Add an `exit_on_fail` boolean to `BaseAgentGeneratorBuildStep`, `True` by default. When it is `False`, the generator records the failure and runs the next step.
 2. **Reporting**
    * Show in the event log and the final status which steps failed, so that a build that completed without one is not mistaken for a clean build. Today it would report "All build steps completed successfully".
+
+### Time Limits an Extension Can Set for Its Own Start, Stop and Cancel
+
+**Touches:** `consortium/framework` (`RunnableLifeCycle`, `BaseListener`, `BasePlugin`, `BaseAgentGenerator`, `BaseAgentGeneratorBuildStep`); `consortium/server` (the listeners, agent generators, plugins and extensions services); the runnable lifecycle docs.
+
+#### Current State & Limitations
+
+A start, stop or cancel that an operator asks for has 30 seconds. The limit is a constant that only the services apply, through `_start_within_time_limit()`, `_stop_within_time_limit()` and `_cancel_within_time_limit()`:
+
+* **No choice for the extension:** A listener that needs two minutes to start cannot say so.
+* **No limit for other callers:** A plain `start()`, `stop()` or `cancel()`, such as a plugin that starts a listener or restarts itself, can wait forever.
+* **Autostart has a limit of its own:** The start of a plugin that starts when it is loaded is limited by the `timeout` of the load, which is applied separately.
+
+#### Goal
+
+One limit for each operation, applied for every caller, that the framework sets and an extension can change.
+
+#### What It Will Take
+
+1. **Class Attributes**
+   * Add `start_timeout`, `stop_timeout` and `cancel_timeout` to `RunnableLifeCycle`, 30 seconds by default and `None` for no limit. They are attributes, as `autostart` is, and not parameters: the server makes the call, so a parameter would not let the extension choose.
+   * Apply them in `start()`, `stop()` and `cancel()`, and remove the three `_within_time_limit()` methods. A build step has no limit of its own, because its generator's limit covers it.
+2. **Autostart**
+   * Use the plugin's `start_timeout` instead of the `timeout` of the load. Plugins start one after another, so one that hangs with a limit of `None` keeps the server from starting.
+3. **Limits That Stay With the Server**
+   * Keep the limits of a shutdown and an unload, so that no extension can keep the server from stopping.
+4. **Documentation**
+   * Say what `None` costs: `cancel()` waits for a start or stop under way, so an operator cannot end a run whose `on_stopped()` hangs.
 
 ### Extension Label Length Limit
 

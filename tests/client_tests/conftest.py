@@ -157,7 +157,7 @@ def _rebind_client_console(target: Console, replacement: Console) -> None:
 @pytest.fixture(autouse=True, scope="package")
 def plain_client_console():
     original = printer_utils.console
-    plain = Console(
+    plain = printer_utils.ClientConsole(
         emoji=False,
         force_terminal=False,
         color_system=None,
@@ -180,7 +180,7 @@ def plain_client_console():
 # `.export_text(styles=True)` what the terminal received.
 @pytest.fixture
 def terminal():
-    recording = Console(
+    recording = printer_utils.ClientConsole(
         file=io.StringIO(),
         record=True,
         width=200,

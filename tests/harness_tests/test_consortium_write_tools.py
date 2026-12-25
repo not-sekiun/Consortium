@@ -1912,14 +1912,14 @@ def test_audit_redacts_nested_option_keys_and_bearer_values(tmp_path: Path) -> N
         assert opts[secret_field] == "[redacted]", secret_field
     assert opts["custom_headers"] == [
         "X-Normal: ok",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
+        "Authorization: [redacted]",
+        "Proxy-Authorization: [redacted]",
+        "X-Api-Key: [redacted]",
+        "X-Auth-Token: [redacted]",
+        "Cookie: [redacted]",
+        "Set-Cookie: [redacted]",
+        "X-First: ok\nAuthorization: [redacted]",
+        "Bearer [redacted]",
     ]
     assert opts["note"] == "Basic HTTP listener"
     assert opts["author"] == "ada"
@@ -2909,6 +2909,37 @@ async def test_session_close_is_bounded_with_slow_ws_close_and_slow_logout() -> 
             # Waiter woke up promptly when the session closed.
             res = json.loads(await asyncio.wait_for(wait_coro, timeout=1.5))
             assert "error" in res
+
+
+@pytest.mark.parametrize("name", ["get_task", "wait_for_task"])
+async def test_a_very_long_event_log_entry_is_cut(name: str) -> None:
+    fake = _EventsConsortiumServer()
+    fake.task_responses = [
+        _sample_task(
+            status={"state": "SUCCEEDED", "error": None},
+            event_log={
+                "current_progress": None,
+                "total_count": 1,
+                "entries": [
+                    {
+                        "sequence": 1,
+                        "event_type": "SUCCESS",
+                        "message": "x" * 1_000_000,
+                        "datetime_reported": _NOW,
+                        "data": {},
+                    }
+                ],
+            },
+        )
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            text = await by_name[name].ainvoke({"server": "lab", "task_id": _TASK_ID})
+    assert len(text) < 50_000
+    # What is needed to ask for the rest is not cut.
+    assert _TASK_ID in text
+    assert "`limit`" in text
 
 
 async def test_wait_for_task_401_on_ticket_and_mid_wait_recovers_on_next_call() -> None:

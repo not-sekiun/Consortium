@@ -18,35 +18,15 @@ from consortium.server.server_reloader import (
 @pytest.mark.parametrize(
     "entry_point", ["consortium.py", r"C:\Project With Spaces\consortium\__main__.py"]
 )
-@pytest.mark.parametrize("reload_flags", [["-r"], ["--reload"], ["-r", "--reload"]])
-def test_restarted_server_keeps_every_argument_but_the_reload_flags(
-    entry_point, reload_flags
-):
+def test_restarted_server_gets_every_argument(entry_point):
     executable = r"C:\Program Files\Python 3.14\python.exe"
     consortium_root = pathlib.Path(r"C:\Project With Spaces")
+    arguments = ["server", "-rs", "config with spaces.yaml", "--log-level", "WARNING"]
     assert _build_server_subprocess_arguments(
         executable=executable,
         consortium_root=consortium_root,
-        argv=[
-            entry_point,
-            "server",
-            "-s",
-            "config with spaces.yaml",
-            *reload_flags,
-            "--log-level",
-            "WARNING",
-            "-d",
-        ],
-    ) == [
-        executable,
-        str(consortium_root / "consortium.py"),
-        "server",
-        "-s",
-        "config with spaces.yaml",
-        "--log-level",
-        "WARNING",
-        "-d",
-    ]
+        argv=[entry_point, *arguments],
+    ) == [executable, str(consortium_root / "consortium.py"), *arguments]
 
 
 def test_the_whole_extensions_directory_is_watched(tmp_path):
@@ -61,6 +41,8 @@ def test_the_whole_extensions_directory_is_watched(tmp_path):
 # process, as a server that installed an extension's packages runs on Windows.
 _SERVER = """
 import asyncio, pathlib, signal, subprocess, sys
+from consortium.server.server_reloader import is_started_by_reloader
+assert is_started_by_reloader()
 log = pathlib.Path(sys.argv[1])
 def say(text):
     with log.open("a") as file:
@@ -87,7 +69,10 @@ asyncio.run(main())
 
 
 @pytest.mark.parametrize("wrapped", [[], ["wrapped"]], ids=["direct", "wrapped"])
-def test_the_server_shuts_down_before_it_is_started_again(tmp_path, wrapped):
+def test_the_server_shuts_down_before_it_is_started_again(
+    tmp_path, wrapped, monkeypatch
+):
+    monkeypatch.setenv("PYTHONPATH", str(pathlib.Path(__file__).parents[2]))
     server, log = tmp_path / "server.py", tmp_path / "log"
     server.write_text(_SERVER, encoding="utf-8")
 
@@ -101,6 +86,7 @@ def test_the_server_shuts_down_before_it_is_started_again(tmp_path, wrapped):
         server_subprocess_arguments=[sys.executable, str(server), str(log), *wrapped]
     )
     try:
+        manager.start_server()
         wait_for(["started"])
         manager.restart_server()
         wait_for(["started", "shut down", "started"])

@@ -521,42 +521,39 @@ class TaskCommand(BaseConnectedCommand):
                 "performance issues."
             )
 
-        try:
-            # Initial fetch
-            display, status = await self._fetch_and_build_display(
-                rest_api=rest_api,
-                task_id=task_id,
-                limit=limit,
-                offset=offset,
-            )
+        # Initial fetch
+        display, status = await self._fetch_and_build_display(
+            rest_api=rest_api,
+            task_id=task_id,
+            limit=limit,
+            offset=offset,
+        )
 
-            if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
-                print_info("Task is already completed. Displaying final status:\n")
-                console.print(display)
-            else:
-                print_info(f"Watching task: {task_id}")
-                print_info(f"Polling interval: {interval} seconds")
-                print_info("Press CTRL-C at any time to stop watching\n")
+        if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
+            print_info("Task is already completed. Displaying final status:\n")
+            console.print(display)
+        else:
+            print_info(f"Watching task: {task_id}")
+            print_info(f"Polling interval: {interval} seconds")
+            print_info("Press CTRL-C at any time to stop watching\n")
 
-                with Live(
-                    display, console=console, refresh_per_second=1 / interval
-                ) as live:
-                    while True:
-                        if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
-                            print_info("Task completed. Stopping watch.")
-                            break
+            with Live(
+                display, console=console, refresh_per_second=1 / interval
+            ) as live:
+                while True:
+                    if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
+                        print_info("Task completed. Stopping watch.")
+                        break
 
-                        await asyncio.sleep(interval)
+                    await asyncio.sleep(interval)
 
-                        display, status = await self._fetch_and_build_display(
-                            rest_api=rest_api,
-                            task_id=task_id,
-                            limit=limit,
-                            offset=offset,
-                        )
-                        live.update(display)
-        except KeyboardInterrupt, asyncio.CancelledError:
-            print_info("Watch stopped by user.")
+                    display, status = await self._fetch_and_build_display(
+                        rest_api=rest_api,
+                        task_id=task_id,
+                        limit=limit,
+                        offset=offset,
+                    )
+                    live.update(display)
 
         return ContinueSignal()
 

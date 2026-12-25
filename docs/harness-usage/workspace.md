@@ -13,7 +13,7 @@ enables file tools and a shell. Without it the agent has neither.
 | Tool | Description | Risk |
 |------|-------------|------|
 | `list_files` | List files and folders that match a pattern. | safe |
-| `search_files` | Find the lines that contain a text. Skips files that may hold secrets. | safe |
+| `search_files` | Find the lines that contain a text. Skips every file that `read_file` would not read as a safe call, your [rules](permissions.md#permission-rules) included. | safe |
 | `read_file` | Read a text file, in parts if it is long. | safe, or risky for files that may hold secrets (`.env`, `*.pem`, `id_rsa` and so on) |
 | `write_file` | Create or replace a text file. | risky |
 | `edit_file` | Replace one piece of text that occurs exactly once. | risky |
@@ -23,7 +23,8 @@ enables file tools and a shell. Without it the agent has neither.
 The file tools treat these paths as forbidden:
 
 - anything outside `root`, including through `..`, an absolute path or a link
-- a path that goes through a link inside `root`: the agent is told the real path instead
+- a file inside `root` by any path other than its plain one from `root`, such as an
+  absolute path or one through a link: the agent is told which path to use
 - the harness's own config file and audit log folder
 - for writing, anything in a `.git` folder and any file with more than one hard link
 - on Windows, names with a special meaning, such as `NUL` or `file.txt:stream`, and

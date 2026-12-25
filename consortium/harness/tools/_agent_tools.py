@@ -2,7 +2,6 @@
 
 import asyncio
 import contextlib
-import json
 import math
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated, Any, Literal
@@ -29,11 +28,13 @@ from consortium.harness.permissions.tagging import risk
 from consortium.harness.servers import Servers
 from consortium.harness.tools._consortium_helpers import (
     EventLogLimit,
+    EventLogOffset,
     ServerArgument,
     build_patch_payload,
     classify_id_call,
     error_json,
     format_operation_error,
+    format_result,
     is_valid_uuid,
     run_api,
     server_phrase,
@@ -359,10 +360,10 @@ def build_agent_tools(
     async def get_task(
         server: ServerArgument,
         task_id: str,
-        limit: EventLogLimit | None = None,
-        offset: int | None = None,
+        limit: EventLogLimit = None,
+        offset: EventLogOffset = None,
     ) -> str:
-        """Return full details and event log entries for one task."""
+        """Return full details and the most recent event log entries for one task."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             task = await rest_api.get_agent_task_by_task_id(
@@ -449,8 +450,8 @@ def build_agent_tools(
                 ),
             ),
         ] = _DEFAULT_WAIT_SECONDS,
-        limit: EventLogLimit | None = None,
-        offset: int | None = None,
+        limit: EventLogLimit = None,
+        offset: EventLogOffset = None,
     ) -> str:
         """Wait for a task to finish or until timeout_seconds elapses.
 
@@ -484,10 +485,9 @@ def build_agent_tools(
                 return await _get()
 
         def _format_task(task: TaskModel, *, timed_out: bool) -> str:
-            return json.dumps(
-                {**task.model_dump(mode="json"), "timed_out": timed_out},
-                indent=2,
-                default=str,
+            # First, as a long result is cut at the end.
+            return format_result(
+                {"timed_out": timed_out, **task.model_dump(mode="json")}
             )
 
         loop = asyncio.get_running_loop()

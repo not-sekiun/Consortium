@@ -57,16 +57,14 @@ class PluginsService:
             ExtensionsServiceShuttingDownError: If the server is shutting down.
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginAlreadyRunningError: If the plugin is already running.
-            PluginStartError: If the plugin fails to start, or is being unloaded.
+            PluginStartError: If the plugin fails to start, does not start within 30
+                seconds, or is being unloaded.
             PluginFatalError: If an unhandled exception escapes the plugin's `on_started`
                 hook, leaving the plugin in a fatal state.
         """
         self._extension_registry.ensure_open()
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin.start()
-
-        if blocking:
-            await plugin.wait_until_started()
+        await plugin._start_within_time_limit(blocking=blocking)
 
         self._logger.debug("Started plugin: {!r}", plugin)
 
@@ -168,14 +166,13 @@ class PluginsService:
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginNotRunningError: If the plugin is not running.
+            PluginStopError: If the plugin does not end within 30 seconds of being
+                cancelled.
             PluginFatalError: If an unhandled exception escapes the plugin's
                 `on_cancelled` hook, leaving the plugin in a fatal state.
         """
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin.cancel()
-
-        if blocking:
-            await plugin.wait_until_stopped()
+        await plugin._cancel_within_time_limit(blocking=blocking)
 
         self._logger.debug("Cancelled plugin: {!r}", plugin)
 

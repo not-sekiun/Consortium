@@ -283,15 +283,25 @@ class Server:
         # A runnable that is still starting (its `on_started` is running, or its run
         # loop has not reached RUNNING yet) cannot be stopped. Wait for the start to
         # finish, so that it is stopped like any running runnable, but not forever: a
-        # runnable whose start hangs is left as it is.
+        # start that hangs is cancelled.
         if runnable.status.state is not State.STARTED:
             return
         try:
             async with asyncio.timeout(_PENDING_START_TIMEOUT_SECONDS):
                 await runnable.wait_until_started()
+            return
         except TimeoutError:
             self._logger.warning(
-                "- {} was still starting after {} seconds and is not stopped.",
+                "- {} was still starting after {} seconds. Cancelling its start.",
+                runnable,
+                _PENDING_START_TIMEOUT_SECONDS,
+            )
+        try:
+            async with asyncio.timeout(_PENDING_START_TIMEOUT_SECONDS):
+                await runnable._cancel_pending_start()
+        except TimeoutError:
+            self._logger.error(
+                "- {} was still starting {} seconds after its start was cancelled.",
                 runnable,
                 _PENDING_START_TIMEOUT_SECONDS,
             )
@@ -465,7 +475,8 @@ class Server:
             raise
         finally:
             announcement.cancel()
-            await asyncio.wait({announcement})
+            # A handler of the start event can ignore its cancellation.
+            await asyncio.wait({announcement}, timeout=_STOP_TIMEOUT_SECONDS)
 
     async def start_server(self) -> None:
         if not await self._is_port_available():

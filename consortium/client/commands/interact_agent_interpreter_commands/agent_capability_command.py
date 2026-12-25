@@ -415,7 +415,7 @@ def construct_agent_capability_command(
                     and getattr(option, "value_type", None) == "bool"
                     and not option.required
                 ):
-                    default = bool(option.default_value)
+                    default = option.default_value
                     store_action = "store_false" if default else "store_true"
 
                     parser.add_argument(
@@ -423,7 +423,7 @@ def construct_agent_capability_command(
                         help=_escape_percent_signs(text=option.description)
                         + _construct_help_default_str(value=default),
                         action=store_action,
-                        default=default,
+                        default=_UNSET if default is None else default,
                     )
                     self._flag_toggle_option_names.add(original_name)
                     continue
@@ -454,10 +454,10 @@ def construct_agent_capability_command(
                 # Always parse as str and use _UNSET so unpassed defaults bypass -t.
                 parser.add_argument(
                     *option_flags,
-                    help=_escape_percent_signs(text=option.description) + help_default,
+                    help=_escape_percent_signs(text=option.description + help_default),
                     nargs=nargs,
                     type=str,
-                    required=option.required,
+                    required=option.required and option.default_value is None,
                     default=_UNSET,
                     metavar=original_name.upper(),
                 )
@@ -522,16 +522,17 @@ def construct_agent_capability_command(
                 option_value = getattr(parsed_args, normalized_name, _UNSET)
 
                 # Check if the option is a toggleable flag
-                if original_name in self._flag_toggle_option_names:
+                if (
+                    original_name in self._flag_toggle_option_names
+                    and option_value is not _UNSET
+                ):
                     arguments[original_name] = bool(option_value)
                     continue
 
-                # Unpassed flag: keep single-value default directly without -t override.
+                # Unpassed flag: keep the default directly without -t override. The server
+                # needs every required option, also one that has a default.
                 if option_value is _UNSET:
-                    if (
-                        _is_single_value_option(option)
-                        and option.default_value is not None
-                    ):
+                    if option.default_value is not None:
                         arguments[original_name] = deepcopy(option.default_value)
                     continue
 
@@ -543,11 +544,17 @@ def construct_agent_capability_command(
 
                 # Handle empty list case
                 if isinstance(option_value, list) and len(option_value) == 0:
-                    # For positional multi-value arguments, an empty list is valid
+                    # For positional multi-value arguments, no values are valid
                     # (it means no values were provided, which is allowed for nargs="*")
                     if original_name in self._positional_option_names:
-                        # Pass empty list for positional multi-value options
-                        arguments[original_name] = []
+                        if option.option_type == OptionType.LIST_VALUE_OPTION:
+                            arguments[original_name] = []
+                        elif option.option_type == OptionType.DICTIONARY_VALUE_OPTION:
+                            arguments[original_name] = {}
+                        else:
+                            arguments[original_name] = dict.fromkeys(
+                                option.available_values, False
+                            )
                         continue
                     else:
                         # For flagged arguments with empty list, use default if available
