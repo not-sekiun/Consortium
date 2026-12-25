@@ -204,8 +204,9 @@ async def build_artifact_in_container(
             # Shielded, as a cancellation that lands here would end the removal too.
             await asyncio.shield(removal)
         except asyncio.CancelledError:
-            await asyncio.wait([removal])
+            # First, as another cancellation would end the wait.
             output_path.unlink(missing_ok=True)
+            await asyncio.wait([removal])
             raise
 
     return output_path
