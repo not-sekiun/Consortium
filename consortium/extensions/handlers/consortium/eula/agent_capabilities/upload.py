@@ -161,21 +161,22 @@ class UploadCapability(BaseAgentCapability):
             },
         )
 
-        async def send_file(file_path: pathlib.Path, relative_path: str = None):
-            display_path = relative_path if relative_path else file_path.name
-            file_size = file_path.stat().st_size
-
-            # Announce the specific file
-            await self.send_to_agent(
-                data={
-                    "type": "file",
-                    "path": display_path,
-                    "size": file_size,
-                },
-            )
+        async def send_file(
+            file_path: pathlib.Path, relative_path: str | None = None
+        ) -> bool:
+            display_path = relative_path if relative_path else target_name
 
             try:
+                file_size = file_path.stat().st_size
                 with open(file_path, mode="rb") as file:
+                    # Announce the specific file only once it is opened and readable
+                    await self.send_to_agent(
+                        data={
+                            "type": "file",
+                            "path": display_path,
+                            "size": file_size,
+                        },
+                    )
                     uploaded_bytes = 0
                     while True:
                         chunk = file.read(chunk_size)
@@ -193,8 +194,10 @@ class UploadCapability(BaseAgentCapability):
 
                         self.event_logger.update_progress(
                             message=f"Uploading {display_path}: {uploaded_bytes}/{file_size} bytes",
-                            percent_complete=round(uploaded_bytes / file_size * 100, 2)
-                            if file_size
+                            percent_complete=min(
+                                100.0, round(uploaded_bytes / file_size * 100, 2)
+                            )
+                            if file_size > 0
                             else 0,
                         )
                 # Signal file completion
@@ -206,8 +209,16 @@ class UploadCapability(BaseAgentCapability):
                 )
                 return False
 
-        async def send_directory(directory_path: pathlib.Path):
-            base_parent = directory_path.parent
+        async def send_directory(directory_path: pathlib.Path) -> bool:
+            if not directory_path.is_dir():
+                self.event_logger.error(
+                    message=(
+                        f"Failed to upload asset '{target_name}': "
+                        f"directory does not exist on disk."
+                    )
+                )
+                return False
+
             for root, dirs, files in os.walk(directory_path):
                 root_path = pathlib.Path(root)
                 for directory in dirs:
@@ -216,13 +227,15 @@ class UploadCapability(BaseAgentCapability):
                     await self.send_to_agent(
                         data={
                             "type": "directory",
-                            "path": str(dir_path.relative_to(base_parent)),
+                            "path": dir_path.relative_to(directory_path).as_posix(),
                         },
                     )
                 for file in files:
                     file_path = root_path / file
-                    relative_path = str(file_path.relative_to(base_parent))
-                    if not await send_file(file_path, relative_path):
+                    relative_path = file_path.relative_to(directory_path).as_posix()
+                    if not await send_file(
+                        file_path=file_path, relative_path=relative_path
+                    ):
                         return False
 
                 if not recursive:
@@ -231,18 +244,21 @@ class UploadCapability(BaseAgentCapability):
 
         # Process File / Directory
         if is_dir:
-            success = await send_directory(asset.path)
+            success = await send_directory(directory_path=asset.path)
         else:
-            success = await send_file(asset.path)
+            success = await send_file(file_path=asset.path, relative_path=target_name)
 
         # Finalize
         if success:
             await self.send_to_agent(data={"type": "end_of_transfer"})
             # Wait for summary from agent
-            await self.recv_from_agent()
+            upload_response = await self.recv_from_agent()
+            if not upload_response.success:
+                return Failure(task_output_message=upload_response)
             self.event_logger.success(
                 message=f"Uploaded {'directory' if is_dir else 'file'} '{target_name}'"
             )
             return Success(message="Upload complete")
         else:
+            await self.send_to_agent(data={"type": "abort"})
             return Failure(message="Upload failed during transfer")
