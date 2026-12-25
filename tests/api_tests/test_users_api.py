@@ -82,18 +82,20 @@ async def test_websocket_handshake_updates_last_active(
 
 
 async def test_update_own_display_name(client):
+    # Returned as it was sent: whoever shows it escapes it.
+    display_name = "Updated \x1b[2J\u202e\nName"
     current_user = (await client.get("/api/users/me")).json()
     original_display_name = current_user["display_name"]
 
     updated = validate_response(
         test_response=await client.patch(
             "/api/users/me",
-            json={"display_name": "Updated Display Name"},
+            json={"display_name": display_name},
         ),
         expected_model=UserModel,
         expected_status_code=200,
     )
-    assert updated.json()["display_name"] == "Updated Display Name"
+    assert updated.json()["display_name"] == display_name
 
     validate_response(
         test_response=await client.patch(

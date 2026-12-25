@@ -53,6 +53,10 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
+The client does not escape the text it returns, such as the name of an agent. Handle it as
+your program needs before you show it: see
+[Text is returned unescaped](server-api-overview.md#text-is-returned-unescaped).
+
 Most `RestAPI` methods return the matching wire model (for example `ReleaseModel`,
 `list[AgentModel]`, `ListenerModel`, `TaskModel`, `UserAccountModel`, `RoleModel`,
 `AssetModel`, `ArtifactModel`, `PayloadModel`). There are two exceptions:

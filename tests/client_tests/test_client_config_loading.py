@@ -1,6 +1,8 @@
 import asyncio
 import io
 import json
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -388,3 +390,36 @@ def test_load_aliases_wraps_content_errors(
     assert str(path) in str(caught.value)
     assert isinstance(caught.value.__cause__, cause_type)
     assert capsys.readouterr().out == ""
+
+
+def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(tmp_path):
+    # In a process of its own, since starting the client replaces the log sinks.
+    config_path, log_file = tmp_path / "client.yaml", tmp_path / "client.log"
+    write_client_config(path=config_path)
+    forged = "2026-12-24T00:00:00.000+0000 INFO     Deleted"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+from loguru import logger
+from consortium.cli.main import run
+from consortium.client import start_client
+
+class Client:
+    def __init__(self, config, config_path): pass
+    async def run(self):
+        logger.error("Callback failed: {{}}", {f"x\n{forged}\x1b[2J\x9b2J\u202e"!r})
+
+start_client.Client = Client
+run(argv=["client", "-c", {str(config_path)!r}, "--log-file", {str(log_file)!r}])
+""",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    output = log_file.read_text(encoding="utf-8")
+    assert rf"{forged}\x1b[2J\x9b2J\u202e" in output
+    assert not any(line.startswith("2026-12-24T00:00") for line in output.splitlines())

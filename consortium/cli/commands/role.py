@@ -24,9 +24,9 @@ from consortium.cli.output import (
     emit_json,
     print_error,
     print_fields,
+    print_line,
     print_listing,
     print_note,
-    stdout_console,
 )
 
 SERVER_CONFIG_HELP = (
@@ -293,16 +293,13 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
         )
     elif command == "create":
         prefix = "Dry run: would create" if dry_run else "Created"
-        stdout_console.print(
-            Text(
-                f"{prefix} role {result.name} with "
-                f"{len(result.permissions)} permission(s)."
-            )
+        print_line(
+            f"{prefix} role {result.name} with {len(result.permissions)} permission(s)."
         )
     elif command == "update":
         verb = "Dry run: would update" if dry_run else "Updated"
         fields = ", ".join(result.changed_fields) or "nothing (already up to date)"
-        stdout_console.print(Text(f"{verb} role {result.role.name}: {fields}."))
+        print_line(f"{verb} role {result.role.name}: {fields}.")
     else:
         prefix = "Dry run: would delete" if dry_run else "Deleted"
-        stdout_console.print(Text(f"{prefix} role {result.name}."))
+        print_line(f"{prefix} role {result.name}.")

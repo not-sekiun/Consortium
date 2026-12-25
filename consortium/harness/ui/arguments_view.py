@@ -26,11 +26,12 @@ def format_arguments(
     The values inside an object or a list are indented under its name. Text that could
     be taken for another kind of value, such as `"5"`, is quoted.
 
-    Nothing is left out, however long, and no two values look the same. A line with
-    characters that do not print is quoted, with those escaped; text that ends with a
-    newline ends with an empty line. Long names and lines are wrapped inside their own
-    column, and values nested too deeply to indent are shown as JSON, so an argument
-    cannot pass for something the UI wrote.
+    Nothing is left out, however long, and no two values look the same, except where a
+    letter looks like another one or like a space. A line with characters that do not
+    print is quoted, with those escaped; text that ends with a newline ends with an empty
+    line. Long names and lines are wrapped inside their own column, and values nested too
+    deeply to indent are shown as JSON, so an argument cannot pass for something the UI
+    wrote.
     """
     if not args:
         return [("class:hint", f"{_INDENT}No arguments.")]

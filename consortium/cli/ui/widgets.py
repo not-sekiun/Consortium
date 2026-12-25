@@ -27,6 +27,7 @@ from consortium.cli.ui.theme import (
     question,
     shortcuts,
 )
+from consortium.terminal.text import escape_text
 
 
 def is_interactive_tty() -> bool:
@@ -106,8 +107,13 @@ def _marker(current: bool, checked: bool | None) -> FormattedText:
     return result
 
 
+# Before it is laid out, so that its column fits what is shown.
+def _one_line(label: str) -> str:
+    return escape_text(label).replace("\n", " ").expandtabs()
+
+
 def _fit(label: str, width: int) -> str:
-    label = " ".join(label.splitlines()).expandtabs()
+    label = _one_line(label)
     length = cell_len(label)
     if length <= width:
         return label
@@ -405,14 +411,16 @@ def _browser_view(
 
     # Reserve the status column first. Drop secondary metadata before the name.
     status_width = max((len(item.status) for item in filtered), default=0)
-    detail_width = max((cell_len(item.detail) for item in filtered), default=0)
+    detail_width = max(
+        (cell_len(_one_line(item.detail)) for item in filtered), default=0
+    )
     available = min(width, 100) - 6
     if status_width:
         available -= status_width + 2
     if available < detail_width + 18:
         detail_width = 0
     name_width = min(
-        max((cell_len(item.label) for item in filtered), default=0),
+        max((cell_len(_one_line(item.label)) for item in filtered), default=0),
         available - (detail_width + 2 if detail_width else 0),
     )
     for item in page:
@@ -423,7 +431,9 @@ def _browser_view(
         if detail_width or status_width:
             result.append(("", " " * (name_width - cell_len(name) + 2)))
         if detail_width:
-            result.append(("class:muted", set_cell_size(item.detail, detail_width)))
+            result.append(
+                ("class:muted", set_cell_size(_one_line(item.detail), detail_width))
+            )
         if status_width:
             if detail_width:
                 result.append(("", "  "))

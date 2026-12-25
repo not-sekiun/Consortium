@@ -4,6 +4,7 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.styles import Style
 
 from consortium.cli.output import STATUS_COLORS
+from consortium.terminal.text import escape_message
 
 POINTER = ">"
 CHECKED = "[x]"
@@ -52,7 +53,10 @@ def question(message: str, *, danger: bool = False) -> FormattedText:
     return FormattedText(
         [
             ("class:danger" if danger else "class:accent", "! " if danger else "? "),
-            ("class:danger" if danger else "class:question", message + " "),
+            (
+                "class:danger" if danger else "class:question",
+                escape_message(message) + " ",
+            ),
         ]
     )
 

@@ -34,10 +34,10 @@ from consortium.client.utils.formatter_utils import (
 )
 from consortium.client.utils.printer_utils import (
     console,
-    escape_control_characters,
     print_info,
     print_warning,
 )
+from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -62,9 +62,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             prompt=HTML(
                 "<b>Consortium (<ansired>Agents</ansired>: "
                 "<ansired>'{name}' ({agent_id})</ansired>)\n> </b>",
-            ).format(
-                name=escape_control_characters(agent.name), agent_id=agent.agent_id
-            ),
+            ).format(name=escape_text(agent.name), agent_id=agent.agent_id),
             commands=(
                 *(
                     command
