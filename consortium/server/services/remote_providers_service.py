@@ -11,6 +11,7 @@ from consortium.server.exceptions.service_exceptions.remote_providers_service_ex
     InvalidRemoteAgentTemplateError,
     RemoteAgentTemplateNotFoundError,
     RemoteBuildNotFoundError,
+    RemoteProviderNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.payload_objects import Payload
@@ -27,6 +28,7 @@ from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
+from consortium.server.utils.uuid_utils import normalize_uuid
 
 
 # Knows nothing of gRPC, which is an optional dependency: the gRPC server calls it.
@@ -42,7 +44,7 @@ class RemoteProvidersService:
         self._agent_handlers_service = agent_handlers_service
         self._agent_templates_service = agent_templates_service
         self._payloads_service = payloads_service
-        self._sessions: dict[uuid.UUID, RemoteProviderSession] = {}
+        self._sessions: dict[str, RemoteProviderSession] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -59,8 +61,18 @@ class RemoteProvidersService:
         return list(self._sessions.values())
 
     @log_and_propagate_error_on_service_method
+    def get_remote_provider_session_by_session_id(
+        self, session_id: str | uuid.UUID
+    ) -> RemoteProviderSession:
+        session_id = normalize_uuid(value=session_id)
+        try:
+            return self._sessions[session_id]
+        except KeyError:
+            raise RemoteProviderNotFoundError(session_id=session_id) from None
+
+    @log_and_propagate_error_on_service_method
     def add_remote_provider_session(self, session: RemoteProviderSession) -> None:
-        self._sessions[session.session_id] = session
+        self._sessions[str(session.session_id)] = session
         self._logger.info(
             "Remote provider {} connected from {}", session, session.remote_address
         )
@@ -68,7 +80,7 @@ class RemoteProvidersService:
     # Its generators stay. They can start again once a provider registers their template.
     @log_and_propagate_error_on_service_method
     def remove_remote_provider_session(self, session: RemoteProviderSession) -> None:
-        del self._sessions[session.session_id]
+        del self._sessions[str(session.session_id)]
         for agent_template in session.agent_templates.values():
             self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
                 agent_template_id=agent_template.agent_template_id

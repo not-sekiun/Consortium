@@ -34,7 +34,7 @@ Do not use `"worker"` in code, proto definitions, routes, or docs. Use these can
    - `StopBuild(build_id)` → cooperative/refusable stop (`StopBuildAck(accepted, error_message)` maps to `generator.stop()` / `AgentGeneratorStopError`).
    - `CancelBuild(build_id)` → immediate non-refusable abort (maps to `generator.cancel()`).
 7. **Authless-first gRPC rollout:** Stage 2a runs with `server.grpc.auth.mode = "none"` while defining and validating placeholder `ssl` and `auth` config fields in `GrpcConfigModel`. Stage 2b wires TLS/mTLS and bearer-token interceptor enforcement.
-8. **Operator visibility:** Add read-only `GET /api/remote-providers` gated by `UserPermissions.READ_ALL_REMOTE_PROVIDERS`.
+8. **Operator visibility:** Add read-only `GET /api/remote-providers/all` and `GET /api/remote-providers/{session_id}`, gated by `UserPermissions.READ_ALL_REMOTE_PROVIDERS` and `UserPermissions.READ_REMOTE_PROVIDER_BY_SESSION_ID`.
 9. **Deferred (out of scope):** The shared `consortium_core` handler and `supported_capabilities`, Multi-entry `manifest.json` bundles (Option A packaging), Remote Listeners (Phase 2), and Remote Declarative `AgentHandler`s over gRPC.
 
 ---
@@ -206,7 +206,8 @@ What Stage 1 did differently from section 3:
   - Adds templates to `AgentTemplatesService` and removes them when their session ends. Closes the session's open builds as failed when it disconnects.
   - Validates `agent_type` via `AgentHandlersService.get_agent_handler_by_agent_type(agent_type)` and validates every entry in `supported_capabilities` (if non-empty) exists on that handler.
   - Exposes:
-    - `get_all_remote_provider_sessions() -> list[RemoteProviderSession]` (feeds `GET /api/remote-providers`).
+    - `get_all_remote_provider_sessions() -> list[RemoteProviderSession]` (feeds `GET /api/remote-providers/all`).
+    - `get_remote_provider_session_by_session_id(session_id) -> RemoteProviderSession` (feeds `GET /api/remote-providers/{session_id}`).
     - Per-session build & upload authorization: verifies `(session_id, build_id, reserved_payload_id)` ownership before committing any step update, event log, or payload upload.
 - **`AgentTemplatesService`:** holds the remote templates and returns them from its existing getters. Add:
   - `add_remote_agent_template(agent_template)`: refuses a label that an extension or another remote template has.
@@ -238,7 +239,8 @@ What Stage 1 did differently from section 3:
 ### 4.5 Operator REST Endpoint
 
 - Add `consortium/server/api/remote_providers_api.py` + `consortium/api/models/remote_provider_models.py`:
-  - `GET /api/remote-providers` (requires `UserPermissions.READ_ALL_REMOTE_PROVIDERS`): returns `list[RemoteProviderModel]` containing `session_id`, `provider_name`, `protocol_version`, `remote_address`, `datetime_connected`, `datetime_last_seen`, `registered_templates`.
+  - `GET /api/remote-providers/all` (requires `UserPermissions.READ_ALL_REMOTE_PROVIDERS`): returns `list[RemoteProviderSummaryModel]` containing `session_id`, `provider_name`, `remote_address`, `datetime_last_seen`.
+  - `GET /api/remote-providers/{session_id}` (requires `UserPermissions.READ_REMOTE_PROVIDER_BY_SESSION_ID`): returns `RemoteProviderModel` containing `session_id`, `provider_name`, `protocol_version`, `remote_address`, `datetime_connected`, `datetime_last_seen`, `registered_templates`.
 
 ### 4.6 Stage 2 Acceptance Criteria
 
@@ -250,7 +252,7 @@ What Stage 1 did differently from section 3:
   - [ ] `StartBuildAck` refusal, timeout and cancelled start verified: `start()` fails with the provider's message, and the generator can be started again.
   - [ ] After a provider restart, an existing generator builds again without being recreated, and fails to start if its parameters no longer fit the template.
   - [ ] Mid-build disconnect transitions generator to `ERRORED`, cleans up the spool; unowned `UploadPayload` rejected with `PERMISSION_DENIED`; oversized upload rejected with `RESOURCE_EXHAUSTED`.
-  - [ ] `GET /api/remote-providers` reflects live connected providers and removes them on disconnect.
+  - [ ] `GET /api/remote-providers/all` reflects live connected providers and removes them on disconnect.
 - **Stage 2b (Auth Hardening):**
   - [ ] The server does not start with `auth.mode = "token"` without TLS.
   - [ ] `auth.mode = "token"` rejects missing/invalid bearer tokens with `UNAUTHENTICATED`.
@@ -259,9 +261,7 @@ What Stage 1 did differently from section 3:
 
 ### 4.7 Progress and changes to this spec
 
-Built, with tests: the `grpc` extra, the `.proto` file and its generated code, the `server.grpc` settings and their command line flags, starting and stopping gRPC with the server, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, templates, builds, payload uploads and disconnects. Remote templates and generators work through `AgentTemplatesService` and `AgentGeneratorsService`, as local ones do.
-
-Not built: `GET /api/remote-providers`.
+Built, with tests: the `grpc` extra, the `.proto` file and its generated code, the `server.grpc` settings and their command line flags, starting and stopping gRPC with the server, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, templates, builds, payload uploads and disconnects. Remote templates and generators work through `AgentTemplatesService` and `AgentGeneratorsService`, as local ones do. `GET /api/remote-providers/all` lists the connected providers and `GET /api/remote-providers/{session_id}` returns one in full. The client shows them with `remote_provider list` and `remote_provider info`.
 
 How remote generators differ from section 4.3, or add to it:
 
