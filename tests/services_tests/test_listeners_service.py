@@ -9,6 +9,7 @@ from consortium.api.models.listener_models import ListenerModel
 from consortium.framework._core.runnables import runnable_life_cycle
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
+    ListenerStartError,
     ListenerStopError,
 )
 from consortium.framework.listeners import (
@@ -120,6 +121,19 @@ class _StuckInHookListener(BaseListener):
 class _StuckInRunListener(BaseListener):
     async def on_running(self) -> None:
         await asyncio.Event().wait()
+
+
+class _IgnoringItsCancellationListener(BaseListener):
+    async def on_running(self) -> None:
+        while not self.environment.go_on.is_set():
+            try:
+                await self.environment.go_on.wait()
+            except asyncio.CancelledError:
+                pass
+
+
+class _IgnoringItsCancellationTemplate(_ListenerTemplate):
+    listener = _IgnoringItsCancellationListener
 
 
 class _StuckInHookTemplate(_ListenerTemplate):
@@ -352,7 +366,7 @@ async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(
     template, state, monkeypatch
 ):
     # The limit has no public setting; shortened so the test does not take seconds.
-    monkeypatch.setattr(runnable_life_cycle, "_STOP_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
     service, _ = _make_service(_make_template(template))
     listener = service.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=uuid.uuid4(), parameters={}
@@ -369,3 +383,42 @@ async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(
         # Would wait for a run that still goes on.
         await service.start_listener_by_listener_id(listener_id, blocking=True)
         await service.cancel_listener_by_listener_id(listener_id, blocking=True)
+
+
+async def test_a_listener_that_does_not_start_in_time_can_be_started_again(monkeypatch):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
+    service, _ = _make_service(_make_template(_SlowHooksTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(), parameters={}
+    )
+    listener.environment.go_on = asyncio.Event()
+
+    async with asyncio.timeout(5):
+        with pytest.raises(ListenerStartError):
+            await service.start_listener_by_listener_id(listener.listener_id)
+        assert listener.status.state is State.INITIALIZED
+
+        listener.environment.go_on.set()
+        await service.start_listener_by_listener_id(listener.listener_id, blocking=True)
+        await service.stop_listener_by_listener_id(listener.listener_id, blocking=True)
+
+
+async def test_a_cancel_does_not_wait_forever_for_a_run_that_ignores_it(monkeypatch):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
+    service, _ = _make_service(_make_template(_IgnoringItsCancellationTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(), parameters={}
+    )
+    listener.environment.go_on = asyncio.Event()
+
+    async with asyncio.timeout(5):
+        await service.start_listener_by_listener_id(listener.listener_id, blocking=True)
+        with pytest.raises(ListenerStopError):
+            await service.cancel_listener_by_listener_id(listener.listener_id)
+
+        # It settles once the run ends.
+        listener.environment.go_on.set()
+        await listener.wait_until_stopped()
+        assert listener.status.state is State.CANCELLED
