@@ -34,6 +34,22 @@ from tests.client_tests.wire_payloads import wire_model, wire_payload
 pytestmark = pytest.mark.anyio
 
 
+def test_a_terminal_without_unicode_gets_ascii_tables_and_panels(terminal, monkeypatch):
+    monkeypatch.setenv("TERM", "dumb")
+    table = Table(title="Agents", highlight=True)
+    table.add_column("Name", max_width=8)
+    add_table_row(table, "averylongname")
+
+    printer_utils.console.print(table)
+    printer_utils.console.print(Panel("body", title="Panel"))
+    printer_utils.print_error_detail({"key": "value"})
+
+    output = terminal.export_text()
+    assert output.isascii()
+    for shown in ("averylo~", "body", "'key': 'value'"):
+        assert shown in output
+
+
 async def test_with_spinner_defaults_to_no_timeout():
     @with_spinner(text="Working...")
     async def work() -> str:
