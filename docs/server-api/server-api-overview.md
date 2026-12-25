@@ -36,6 +36,18 @@ programs in any language with gRPC support to register agent templates and liste
 templates, build agent payloads, and run listeners outside the server process. It is
 disabled by default.
 
+## Text is returned unescaped
+
+The REST and Events WebSocket APIs return text exactly as it was stored. Names,
+descriptions, task output and error messages can come from an agent or another operator,
+and can hold characters that act on whatever shows them: a terminal can be made to clear
+the screen or change the clipboard, a new line in a name can look like a message of your
+own program, and a web page can run markup.
+
+The server does not remove or escape any of this, so that you get what was really sent. How
+to handle it, and which characters to allow, is up to your program: it can be as strict as
+you need. The server does refuse text that UTF-8 cannot encode.
+
 ## Python Client (`consortium.api`)
 
 If you are writing automation, tooling, or custom clients in Python, the

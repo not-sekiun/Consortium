@@ -29,6 +29,12 @@ def test_sanitize_default_resource_filename():
     assert sanitize_default_resource_filename("evil\x00.txt", "res123") == "res123"
     # Windows allows none of these, and Linux file names often have them.
     assert sanitize_default_resource_filename("a:b?c\n.png", "res123") == "a_b_c_.png"
+    # Shown as `annualexe.pdf` where the text after the character is reversed.
+    assert (
+        sanitize_default_resource_filename("annual\u202efdp.exe", "res123")
+        == "annual_u202efdp.exe"
+    )
+    assert sanitize_default_resource_filename("a\x9b2J", "res123") == "a_x9b2J"
 
 
 def test_resolve_download_output_path(tmp_path):

@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import io
+import re
 import signal
 import threading
 import time
@@ -17,6 +18,7 @@ from consortium.api.models.server_models import ReleaseModel
 from consortium.harness import start_harness
 from consortium.harness.exceptions import (
     BackendUnavailableError,
+    HarnessError,
 )
 from consortium.harness.permissions.policy import (
     Classification,
@@ -336,14 +338,19 @@ async def test_cancelling_the_ui_waits_for_the_running_command_before_logout(tmp
 
 
 # An admin can give a role any name.
-async def test_the_banner_shows_a_role_with_a_space_in_its_name(tmp_path):
+@pytest.mark.parametrize(
+    ("role", "label"),
+    [("Blue Team", "Blue Team"), ("a\u202eb\x9b", r"a\u202eb\x9b")],
+    ids=["space", "hostile"],
+)
+async def test_the_banner_shows_a_role_of_any_name(tmp_path, role, label):
     async def details(session: ServerSession) -> ServerDetails:
         return ServerDetails(
             release=ReleaseModel(
                 version="1.0.0", codename="Test", datetime_released=None
             ),
             username="admin",
-            role="Blue Team",
+            role=role,
             running_listeners=0,
             agents=0,
         )
@@ -364,7 +371,25 @@ async def test_the_banner_shows_a_role_with_a_space_in_its_name(tmp_path):
             pipe_input.send_text("/exit\r")
             await asyncio.wait_for(running, 10)
 
-    assert "Blue Team" in shown.getvalue()
+    assert label in shown.getvalue()
+    assert not re.search("[\u202e\x9b]", shown.getvalue())
+
+
+# An error can quote what a server or an agent sent.
+async def test_an_error_cannot_control_the_terminal_or_forge_a_line(
+    tmp_path, run_lines
+):
+    async def refused(arguments: str) -> bool:
+        raise HarnessError("refused\x1b[2J\x9b2J\u202e\nConnected to prod.")
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
+    ui.register_command("/refused", "Fail.", refused)
+    shown = await run_lines(ui, "/refused")
+
+    assert r"refused\x1b[2J\x9b2J\u202e" in shown
+    assert not re.search("[\x1b\x9b\u202e]", shown)
+    assert "Connected to prod." in shown
+    assert "Connected to prod." not in shown.splitlines()
 
 
 async def test_unexpected_errors_name_only_their_type(tmp_path, run_lines):

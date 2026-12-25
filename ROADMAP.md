@@ -39,37 +39,6 @@ Have the API clients hold only what they need: a fixed server address and the cu
 4. **Harness**
    * Pass the configured credentials to `login()`, including when it logs in again after a `401`.
 
-### One Way to Show Text That Others Wrote
-
-**Touches:** `consortium/api` (the shared function); `consortium/client` (the console, messages, prompts, log and default file names); `consortium/cli` (its output, menus and default file names); `consortium/harness` (the UI, replies, one-shot output and log); `consortium/server` (`LoggingService`).
-
-#### Current State & Limitations
-
-Names, descriptions, output and errors can come from an agent or another operator, and hold characters that a terminal acts on instead of showing. The client, the server log and the harness each escape them with code of their own, and the CLI does not. So each new place that shows text can forget it, and these do:
-
-* **CLI:** `consortium repo list` and `consortium repo show` print names, descriptions and paths unchanged. A name set over the REST API can clear the screen or set the clipboard of the admin who runs them.
-* **Server log:** The message is escaped but the traceback is not, so an exception that quotes what an agent sent can add false log lines.
-* **Client messages:** A name with a new line in it can add a false `[+] ...` message. The client's own log is not escaped either.
-* **Harness:** The reply of a one-shot prompt is printed unchanged, and error lines let some control characters through.
-* **File names:** A character that reverses the direction of text can make an `.exe` look like a `.pdf`, in lists and in the name of a downloaded or opened file.
-
-#### Goal
-
-Store and send text as it is, and make it safe in one way where it is shown. Refusing characters on input is not enough: the names and output of agents have to be accepted, and exceptions and files do not pass through the API models.
-
-#### What It Will Take
-
-1. **One Shared Function**
-   * Put it in `consortium/api`, the only package that all four programs may import. It spells out control characters except tab and new line, line and paragraph separators, direction overrides and isolates, and lone surrogates, for example as `\x1b` or `\u202e`. Other languages and emoji stay as they are.
-   * A second function for messages and log entries also indents the lines after the first, so that none can pass for an entry of its own.
-2. **One Output Point per Program**
-   * Call it where each program prints or logs, not where a value is used, and in the functions that choose default file names.
-   * The server log has to build its tracebacks itself, because Loguru's can no longer be escaped once they are text. They lose their colours.
-3. **Remove the Separate Versions**
-   * Delete the expressions and functions of the client, the server log and the harness replies. Keep the stricter rule of the harness approval prompt, and `task info --raw`, which prints a task's messages unchanged on purpose.
-4. **Keep New Code From Forgetting It**
-   * Turn on Ruff's `T201`, which refuses `print`, with exceptions for the few places that need it. It does not catch a new `Console` or `sys.stdout.write`.
-
 ---
 
 ## Client

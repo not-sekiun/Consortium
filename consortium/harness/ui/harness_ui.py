@@ -65,6 +65,7 @@ from consortium.harness.ui.working import (
     WorkingIndicator,
     spinner_frame,
 )
+from consortium.terminal.text import escape_message
 
 _BYPASS_WARNING = (
     "--dangerously-skip-permissions: every tool call runs without asking, forbidden "
@@ -605,13 +606,17 @@ class HarnessUI:
             return True
         states = await asyncio.gather(*(self._server_state(name) for name in configs))
         width = max(len(name) for name in configs)
-        for (name, config), state in zip(configs.items(), states, strict=True):
+        for (name, config), (style, state) in zip(configs.items(), states, strict=True):
             scheme = "https://" if config.use_tls else ""
             address = (
                 f"{scheme}{config.username}@{config.remote_host}:{config.remote_port}"
             )
             self._print(
-                [("class:command", name.ljust(width + 2)), ("", f"{address}  "), state]
+                [
+                    ("class:command", name.ljust(width + 2)),
+                    ("", f"{address}  "),
+                    (style, escape_message(state)),
+                ]
             )
         return True
 
@@ -733,7 +738,7 @@ class HarnessUI:
         return spinner_frame(self._symbols.spinner, self._clock())
 
     def _error(self, message: str) -> None:
-        self._print([("class:error", message)])
+        self._print([("class:error", escape_message(message))])
 
     def _print(self, fragments: StyleAndTextTuples) -> None:
         self._terminal_app.emit(fragments)

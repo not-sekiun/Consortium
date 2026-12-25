@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 import pytest
 from pydantic import BaseModel, ValidationError, model_validator
@@ -474,8 +475,9 @@ async def test_task_completed_events_render_task_output_literally(
     assert is_styled(terminal.export_text(styles=True), "SUCCESS")
 
 
-# Clears the screen, sets the clipboard, and does the same with one 8-bit character.
-_HOSTILE = "\x1b[2J\x1b]52;c;YQ==\x07\x9b2J"
+# Clears the screen, sets the clipboard, does the same with one 8-bit character, reverses
+# the text after it, and cannot be encoded.
+_HOSTILE = "\x1b[2J\x1b]52;c;YQ==\x07\x9b2J\u202e\ud800"
 
 
 # The host name, the user and the errors are what an agent says they are.
@@ -494,7 +496,7 @@ def test_text_cannot_control_the_terminal(terminal, show):
     output = terminal.export_text(styles=True)
     assert "\x1b[2J" not in output
     assert "\x1b]" not in output
-    assert "\x9b" not in output
+    assert not re.search("[\x9b\u202e\ud800]", output)
     assert "x1b" in output
 
 
@@ -505,8 +507,28 @@ def test_a_table_shows_control_characters_as_text(terminal):
     terminal.print(table)
     output = terminal.export_text(clear=False)
     # Whole, so the column is as wide as what is shown.
-    assert r"\x1b[2J\x1b]52;c;YQ==\x07\x9b2J" in output
+    assert r"\x1b[2J\x1b]52;c;YQ==\x07\x9b2J\u202e\ud800" in output
     assert "\x1b[2J" not in terminal.export_text(styles=True)
+
+
+@pytest.mark.parametrize(
+    "show",
+    [
+        printer_utils.print_success,
+        printer_utils.print_info,
+        printer_utils.print_warning,
+        printer_utils.print_error,
+        lambda text: printer_utils.print_error(ValueError(text)),
+        lambda text: printer_utils.print_error("x", exc=ValueError(text)),
+    ],
+    ids=["success", "info", "warning", "error", "exception", "cause"],
+)
+def test_no_line_of_a_message_can_pass_for_another_message(terminal, show):
+    forged = "[+] Deleted listener: 'prod'"
+    show(f"New agent 'a\n{forged}\n'")
+    lines = terminal.export_text().splitlines()
+    assert any(forged in line for line in lines)
+    assert not any(line.startswith(forged) for line in lines)
 
 
 async def test_an_agent_with_a_control_character_in_its_name_can_be_used(

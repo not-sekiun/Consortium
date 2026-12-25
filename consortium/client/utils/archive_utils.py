@@ -7,6 +7,8 @@ import stat
 import tempfile
 import zipfile
 
+from consortium.terminal.text import escape_text
+
 
 class UnsafeArchiveError(ValueError):
     pass
@@ -16,10 +18,10 @@ def sanitize_default_resource_filename(resource_name: str, resource_id: str) -> 
     if "\x00" in resource_name:
         return resource_id
     # Windows allows none of these in a file name, and writes a name with `:` to a
-    # hidden stream of another file.
-    candidate = re.sub(
-        r'[<>:"|?*\x01-\x1f]', "_", re.split(r"[\\/]", resource_name)[-1]
-    )
+    # hidden stream of another file. Escaped, since a character that reverses text can make
+    # an .exe look like a .pdf.
+    leaf = re.split(r"[\\/]", resource_name)[-1]
+    candidate = re.sub(r'[<>:"|?*\\\t\n]', "_", escape_text(leaf))
     if candidate in ("", ".", ".."):
         return resource_id
     return candidate

@@ -13,8 +13,14 @@ from consortium.harness.exceptions import HarnessError
 from consortium.harness.permissions.policy import Mode, Permissions
 from consortium.harness.permissions.review import reject_all
 from consortium.harness.servers import Servers
+from consortium.terminal.text import escape_message, escape_text
 
 HARNESS_CONFIG_YAML_FILE = CONSORTIUM_ROOT / "data" / "harness" / "harness_config.yaml"
+
+
+# What goes wrong before or without the UI.
+def _print_problem(text: str) -> None:
+    print(escape_message(text), file=sys.stderr)  # noqa: T201 - escaped
 
 
 def main(arguments: argparse.Namespace) -> int:
@@ -55,6 +61,10 @@ def main(arguments: argparse.Namespace) -> int:
 # To a file only: the terminal belongs to the UI, or to the reply with --prompt.
 def _configure_logging(config: LoggingConfig) -> None:
     logger.remove()
+    # What is logged can come from an agent or another operator, such as an agent's name.
+    logger.configure(
+        patcher=lambda record: record.update(message=escape_message(record["message"]))
+    )
     if config.log_file is None:
         return
     # The requests to the Consortium servers, which are not logged by default.
@@ -75,10 +85,9 @@ def _run_interactive(
     # prompt_toolkit fails with a traceback when either end is not a terminal (piped,
     # redirected, or in CI), each platform in its own way.
     if not _has_terminal():
-        print(
-            "error: the interactive harness needs a terminal. Use --prompt to send "
-            "one prompt without it.",
-            file=sys.stderr,
+        _print_problem(
+            text="error: the interactive harness needs a terminal. Use --prompt to send "
+            "one prompt without it."
         )
         return 2
 
@@ -121,9 +130,9 @@ def _run_once(
             )
         )
     except HarnessError as exc:
-        print(f"error: {exc}", file=sys.stderr)
+        _print_problem(text=f"error: {exc}")
         return 2
-    print(response)
+    print(escape_text(response.replace("\r\n", "\n")))  # noqa: T201 - escaped
     return 0
 
 
@@ -152,4 +161,4 @@ async def _run_once_async(
                 await engine.close()
         finally:
             for problem in await servers.close():
-                print(f"warning: {problem}", file=sys.stderr)
+                _print_problem(text=f"warning: {problem}")

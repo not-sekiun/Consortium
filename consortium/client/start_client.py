@@ -14,6 +14,7 @@ from consortium.client.client_config import (
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.utils.logging_utils import log_formatter
 from consortium.client.utils.printer_utils import console, print_error, print_info
+from consortium.terminal.text import escape_message
 
 
 async def _start_client(arguments: argparse.Namespace) -> None:
@@ -25,11 +26,15 @@ async def _start_client(arguments: argparse.Namespace) -> None:
         config = load_client_config(path=config_path, overrides=overrides)
         get_client_release()
     except ConfigLoadError as exc:
-        print(f"Failed to start client. {exc}")
+        print_error(f"Failed to start client. {exc}")
         return
     logging_config = config.logging
 
     logger.remove()  # Remove all default loggers
+    # What is logged can come from an agent or another operator, such as an agent's name.
+    logger.configure(
+        patcher=lambda record: record.update(message=escape_message(record["message"]))
+    )
 
     # Set display colors per log level
     logger.level("TRACE", color="<bold><cyan>")

@@ -226,6 +226,24 @@ def test_api_package_boundary():
     )
 
 
+def test_terminal_boundary():
+    """consortium.terminal may only import stdlib and consortium.terminal.*."""
+    terminal_dir = CONSORTIUM_ROOT / "terminal"
+    violations: list[str] = []
+
+    for edge in _collect_imports(terminal_dir):
+        _, target, _ = edge
+        if _is_module_or_submodule(target, "consortium.terminal"):
+            continue
+        if target.split(".")[0] in sys.stdlib_module_names:
+            continue
+        violations.append(_format_edge(edge))
+
+    assert not violations, "Disallowed imports in consortium.terminal:\n" + "\n".join(
+        violations
+    )
+
+
 def test_framework_boundary():
     """consortium.framework may import consortium.framework.*, consortium.api.models.*, and allowlisted server edges."""
     framework_dir = CONSORTIUM_ROOT / "framework"
@@ -263,7 +281,7 @@ def test_framework_boundary():
 
 
 def test_server_boundary():
-    """consortium.server may import consortium.server.*, consortium.framework.*, and consortium.api.models.* only."""
+    """consortium.server may import consortium.server.*, consortium.framework.*, consortium.api.models.*, and consortium.terminal.text only."""
     server_dir = CONSORTIUM_ROOT / "server"
     violations: list[str] = []
 
@@ -275,6 +293,7 @@ def test_server_boundary():
             _is_module_or_submodule(target, "consortium.server")
             or _is_module_or_submodule(target, "consortium.framework")
             or _is_module_or_submodule(target, "consortium.api.models")
+            or target == "consortium.terminal.text"
         ):
             continue
         violations.append(_format_edge(edge))
@@ -285,7 +304,7 @@ def test_server_boundary():
 
 
 def test_client_boundary():
-    """consortium.client may import consortium.client.* and consortium.api.* only (never consortium.server)."""
+    """consortium.client may import consortium.client.*, consortium.api.*, and consortium.terminal.* only (never consortium.server)."""
     client_dir = CONSORTIUM_ROOT / "client"
     violations: list[str] = []
 
@@ -293,9 +312,11 @@ def test_client_boundary():
         _, target, _ = edge
         if not target.startswith("consortium."):
             continue
-        if _is_module_or_submodule(
-            target, "consortium.client"
-        ) or _is_module_or_submodule(target, "consortium.api"):
+        if (
+            _is_module_or_submodule(target, "consortium.client")
+            or _is_module_or_submodule(target, "consortium.api")
+            or _is_module_or_submodule(target, "consortium.terminal")
+        ):
             continue
         violations.append(_format_edge(edge))
 
@@ -305,7 +326,7 @@ def test_client_boundary():
 
 
 def test_harness_boundary():
-    """consortium.harness may import consortium.harness.* and consortium.api.* only."""
+    """consortium.harness may import consortium.harness.*, consortium.api.*, and consortium.terminal.* only."""
     harness_dir = CONSORTIUM_ROOT / "harness"
     violations: list[str] = []
 
@@ -313,9 +334,11 @@ def test_harness_boundary():
         _, target, _ = edge
         if not target.startswith("consortium."):
             continue
-        if _is_module_or_submodule(
-            target, "consortium.harness"
-        ) or _is_module_or_submodule(target, "consortium.api"):
+        if (
+            _is_module_or_submodule(target, "consortium.harness")
+            or _is_module_or_submodule(target, "consortium.api")
+            or _is_module_or_submodule(target, "consortium.terminal")
+        ):
             continue
         violations.append(_format_edge(edge))
 

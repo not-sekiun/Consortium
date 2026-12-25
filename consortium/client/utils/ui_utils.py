@@ -14,12 +14,13 @@ from rich.style import StyleType
 from rich.table import Table
 from rich.text import Text
 
-from consortium.client.utils.printer_utils import console, escape_control_characters
+from consortium.client.utils.printer_utils import console
+from consortium.terminal.text import escape_text
 
 
 def _to_literal_table_cell(value: Any, *, highlight: bool) -> Text:
     # Before the table is laid out, so that its columns fit what is shown.
-    text = Text(escape_control_characters(str(value)))
+    text = Text(escape_text(str(value)))
     if highlight:
         console.highlighter.highlight(text)
     return text
