@@ -663,8 +663,27 @@ def cp_capability(context):
     try:
         if os.path.isdir(source):
             if recursive:
-                if os.path.exists(destination):
-                    shutil.rmtree(destination)
+                src_real = os.path.realpath(source)
+                dst_real = os.path.realpath(destination)
+                try:
+                    common = os.path.commonpath([src_real, dst_real])
+                except ValueError:
+                    common = None
+                if common == src_real or common == dst_real:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message=(
+                            f"Failed to copy '{source}' to '{destination}'. "
+                            "Source and destination directories overlap."
+                        ),
+                    )
+                    return
+                if os.path.lexists(destination):
+                    if os.path.isdir(destination) and not os.path.islink(destination):
+                        shutil.rmtree(destination)
+                    else:
+                        os.remove(destination)
                 shutil.copytree(source, destination)
             else:
                 context.connection.post_task_message_to_listener(
@@ -679,7 +698,7 @@ def cp_capability(context):
                 return
         else:
             shutil.copy2(source, destination)
-    except (FileNotFoundError, PermissionError) as exc:
+    except (OSError, shutil.Error) as exc:
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
             success=False,
