@@ -228,12 +228,13 @@ Other core commands available across interpreters:
 | `exec <command>` | Execute a command in the system shell                        |
 | `exit`           | Exit the current interpreter or the client                   |
 
-Connected interpreters also expose server, user, account, and role management commands
+Connected interpreters also expose server, remote provider, user, account, and role management commands
 (subject to your role's permissions):
 
 | Command        | Description                                                                        |
 |----------------|------------------------------------------------------------------------------------|
 | `server`       | Inspect server runtime configuration (`server config`) and release info (`server release`) |
+| `remote_provider` | Inspect (`list`, `info`) connected [remote providers](../server-usage/server-configuration.md#remote-providers) |
 | `user`         | Inspect (`list`, `info`), `rename`, or force `logout` currently logged-in users    |
 | `user_account` | Manage user accounts (`list`, `info`, `create`, `update`, `delete`, `logout`)      |
 | `role`         | Manage roles and their permissions (`list`, `info`, `create`, `update`, `delete`)  |

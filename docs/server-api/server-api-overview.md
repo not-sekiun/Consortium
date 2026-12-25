@@ -4,27 +4,37 @@ The server exposes its functionality to clients through two complementary interf
 request/response REST API and a push-based Events WebSocket API. Together they let you
 drive the framework and react to what happens inside it.
 
+A third interface, the Remote Providers gRPC API, allows external programs to register
+remote agent generators and remote listeners with the server.
+
 ## REST API
 
-The [REST API](rest-api/introduction.md) is the primary way to interact with the server.
+The [REST API](rest-api/rest-api-overview.md) is the primary way to interact with the server.
 It is a thin request/response layer over the framework's services, covering operations
 such as authenticating, managing listeners and agents, building payloads, and working
 with assets and artifacts. It is automatically documented via OpenAPI (Swagger UI and
 ReDoc), and most endpoints require a Bearer token obtained from `/api/login`.
 
-See the [REST API introduction](rest-api/introduction.md) for the base URL, interactive
+See the [REST API overview](rest-api/rest-api-overview.md) for the base URL, interactive
 documentation, and authentication.
 
 ## Events WebSocket API
 
-The [Events WebSocket API](events-websockets-api/introduction.md) provides real-time,
+The [Events WebSocket API](events-websockets-api/events-websocket-api-overview.md) provides real-time,
 server-push notifications. Instead of polling the REST API, you open a WebSocket to
 `/api/ws/events`, subscribe to the events you care about, and receive their payloads as
 JSON the moment they fire. This suits both clients reacting to server activity and
 standalone scripts for automation.
 
-See the [Events WebSocket API introduction](events-websockets-api/introduction.md) to
+See the [Events WebSocket API overview](events-websockets-api/events-websocket-api-overview.md) to
 get started with subscriptions and action commands.
+
+## Remote Providers gRPC API
+
+The [Remote Providers gRPC API](remote-providers-api/remote-providers-grpc-api-overview.md) allows external
+programs in any language with gRPC support to register agent templates and listener
+templates, build agent payloads, and run listeners outside the server process. It is
+disabled by default.
 
 ## Python Client (`consortium.api`)
 

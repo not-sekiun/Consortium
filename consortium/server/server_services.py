@@ -62,6 +62,7 @@ from consortium.server.services.paths_service import PathsService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.services.remote_providers_service import RemoteProvidersService
 from consortium.server.services.repository_service import RepositoryService
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
@@ -195,6 +196,8 @@ class ServerServices:
     assets_repository_service: RepositoryService
     artifacts_repository_service: RepositoryService
     plugins_service: PluginsService
+    # Only here, not in `ExtensionServices`: the gRPC server is what calls it.
+    remote_providers_service: RemoteProvidersService
     # Only here, not in `ExtensionServices`: an extension must not load or unload others.
     extensions_service: ExtensionsService
     # The kinds `extensions_service` was built with, for its calls that take the kind of
@@ -388,6 +391,14 @@ def build_server_services(
         repository_service=payloads_repository_service,
         agent_templates_service=agent_templates_service,
     )
+    remote_providers_service = RemoteProvidersService(
+        release_service=release_service,
+        agent_handlers_service=agent_handlers_service,
+        agent_templates_service=agent_templates_service,
+        listener_templates_service=listener_templates_service,
+        payloads_service=payloads_service,
+        get_extension_services=get_extension_services,
+    )
     agents_service = AgentsService(
         events_service=events_service,
         tasks_service=tasks_service,
@@ -453,6 +464,7 @@ def build_server_services(
         assets_repository_service=assets_repository_service,
         artifacts_repository_service=artifacts_repository_service,
         plugins_service=plugins_service,
+        remote_providers_service=remote_providers_service,
         extensions_service=extensions_service,
         plugin_kind=plugin_kind,
         event_hook_kind=event_hook_kind,

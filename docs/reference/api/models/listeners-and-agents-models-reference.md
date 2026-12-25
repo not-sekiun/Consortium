@@ -16,6 +16,10 @@
     options:
         inherited_members: false
 
+::: consortium.api.models.remote_provider_models
+    options:
+        inherited_members: false
+
 ::: consortium.api.models.agent_capability_models
     options:
         inherited_members: false

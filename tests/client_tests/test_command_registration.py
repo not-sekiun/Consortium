@@ -359,6 +359,7 @@ def test_disconnected_interpreter_registers_disconnected_core_commands():
         "generators",
         "listeners",
         "server",
+        "remote_provider",
         "user",
         "user_account",
     }.isdisjoint(disconnected.commands)

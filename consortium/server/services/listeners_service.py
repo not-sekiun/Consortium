@@ -328,7 +328,10 @@ class ListenersService:
             # reference sharing.
             resolved_parameters = dict(parameters)
             for parameter_name, parameter_value in listener.parameters.items():
-                if parameter_name not in resolved_parameters:
+                if (
+                    parameter_name not in resolved_parameters
+                    and parameter_name in listener.creating_listener_template.options
+                ):
                     resolved_parameters[parameter_name] = copy.deepcopy(parameter_value)
 
             # Perform validation of the resolved parameters if they are being updated.
@@ -384,7 +387,9 @@ class ListenersService:
                     self._logger.info(
                         "- Updated parameter '{}' from {!r} to {!r}",
                         parameter_name,
-                        old_parameters[parameter_name],
+                        # Not there if the template got the option after the listener
+                        # was created, which a remote one can.
+                        old_parameters.get(parameter_name),
                         listener.parameters[parameter_name],
                     )
                 self._logger.debug("- {!r}", listener)
