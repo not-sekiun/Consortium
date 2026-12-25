@@ -1,5 +1,8 @@
 import asyncio
 import json
+import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any, get_args
 from unittest.mock import ANY, AsyncMock, patch
@@ -332,6 +335,31 @@ def test_cli_harness_reports_errors_without_traceback(
     assert "Traceback" not in stderr
 
 
+# The reply can repeat what an agent sent, and an error can quote it.
+@pytest.mark.parametrize("fails", [False, True])
+def test_cli_harness_output_cannot_control_the_terminal(capsys, fails) -> None:
+    hostile = "a\r\nb\x1b]52;c;YQ==\x07\x1b[2J\x9b2J\u202e"
+    with (
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+        patch(
+            "consortium.harness.start_harness.load_config",
+            return_value=harness_config(),
+        ),
+    ):
+        engine_cls.return_value.arun = AsyncMock(
+            return_value=hostile, side_effect=AgentRunError(hostile) if fails else None
+        )
+        engine_cls.return_value.close = AsyncMock()
+        run(argv=["harness", "-c", "config.yaml", "-p", "Hi"])
+    captured = capsys.readouterr()
+    shown = captured.err if fails else captured.out
+
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", shown)
+    assert r"b\x1b]52;c;YQ==\x07\x1b[2J\x9b2J\u202e" in shown
+    # The lines of a reply stay as they are. Those of an error cannot pass for others.
+    assert any(line.startswith("b") for line in shown.splitlines()) is not fails
+
+
 def test_cli_harness_still_closes_servers_when_engine_close_fails() -> None:
     with (
         patch("consortium.harness.start_harness.Engine") as engine_cls,
@@ -416,6 +444,44 @@ def test_the_harness_logs_only_to_its_file(tmp_path: Path, harness_logger) -> No
     options = harness_logger.add.call_args.kwargs
     assert (options["sink"], options["level"]) == (log_file, "DEBUG")
     assert options["diagnose"] is False
+
+
+def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(
+    tmp_path: Path,
+) -> None:
+    # In a process of its own, since starting the harness replaces the log sinks.
+    config, log_file = tmp_path / "harness.yaml", tmp_path / "harness.log"
+    config.write_text("llm: {provider: ollama, model: m}\n", encoding="utf-8")
+    forged = "2026-12-24 00:00:00.000 | INFO     | Deleted"
+    argv = ["harness", "-c", str(config), "--log-file", str(log_file), "-p", "Go"]
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+from loguru import logger
+from consortium.cli.main import run
+from consortium.harness import start_harness
+
+class Engine:
+    def __init__(self, **options): pass
+    async def arun(self, prompt, reviewer):
+        logger.error("Callback failed: {{}}", {f"x\n{forged}\x1b[2J\x9b2J\u202e"!r})
+        return "Done"
+    async def close(self): pass
+
+start_harness.Engine = Engine
+run(argv={argv!r})
+""",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    output = log_file.read_text(encoding="utf-8")
+    assert rf"{forged}\x1b[2J\x9b2J\u202e" in output
+    assert not any(line.startswith("2026-12-24 00:00") for line in output.splitlines())
 
 
 def test_cli_harness_refuses_an_unknown_permission_mode(capsys) -> None:

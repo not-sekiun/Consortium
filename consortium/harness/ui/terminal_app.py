@@ -73,6 +73,7 @@ from prompt_toolkit.renderer import print_formatted_text as render_formatted_tex
 from prompt_toolkit.styles import BaseStyle
 from prompt_toolkit.utils import is_dumb_terminal
 
+from consortium.api.models.terminal_text import escape_text
 from consortium.harness.ui.terminal import Symbols
 
 DEFAULT_APPROVAL_GUARD_SECONDS = 0.2
@@ -511,7 +512,7 @@ class TerminalApp:
     async def _read_dumb_line(self, prompt_text: str) -> str:
         assert self._dumb_output is not None
         assert self._dumb_reader is not None
-        self._dumb_output.write(prompt_text)
+        self._dumb_output.write(escape_text(prompt_text))
         self._dumb_output.flush()
         return await self._dumb_reader.readline()
 
@@ -559,7 +560,7 @@ class TerminalApp:
     def _build_layout(self) -> tuple[Layout, Window, Window]:
         banner_window = ConditionalContainer(
             Window(
-                FormattedTextControl(self._banner_text),
+                FormattedTextControl(lambda: _escape(self._banner_text())),
                 dont_extend_height=True,
                 wrap_lines=True,
             ),
@@ -567,7 +568,7 @@ class TerminalApp:
         )
         working_window = ConditionalContainer(
             Window(
-                FormattedTextControl(self._get_working_line),
+                FormattedTextControl(lambda: _escape(self._get_working_line())),
                 dont_extend_height=True,
             ),
             filter=Condition(self._show_working) & ~is_done,
@@ -602,7 +603,7 @@ class TerminalApp:
                 PasswordProcessor(),
                 filter=Condition(self._is_ask_password),
             ),
-            BeforeInput(lambda: [("", self._ask_message)]),
+            BeforeInput(lambda: _escape([("", self._ask_message)])),
         ]
         ask_window = Window(
             BufferControl(
@@ -618,7 +619,7 @@ class TerminalApp:
         )
         status_window = ConditionalContainer(
             Window(
-                FormattedTextControl(self._status_bar),
+                FormattedTextControl(lambda: _escape(self._status_bar())),
                 style="class:bottom-toolbar",
                 dont_extend_height=True,
             ),
@@ -969,7 +970,7 @@ class TerminalApp:
             output = get_app_session().output
         render_formatted_text(
             output,
-            FormattedText([*fragments, ("", "\n")]),
+            FormattedText([*_escape(fragments), ("", "\n")]),
             self._style,
             color_depth=self._colour_depth,
         )
@@ -1080,6 +1081,11 @@ class TerminalApp:
             yield
         finally:
             signal.signal(signal.SIGINT, previous)
+
+
+# Applied wherever the UI draws text, so that no caller has to escape it.
+def _escape(fragments: StyleAndTextTuples) -> StyleAndTextTuples:
+    return [(style, escape_text(text)) for style, text, *_ in fragments]
 
 
 def _exception_location(exc: BaseException) -> str:
