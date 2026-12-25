@@ -47,6 +47,10 @@ from consortium.server.server_middleware import (
     check_request_body_size,
 )
 from consortium.server.server_services import ServerServices
+from consortium.server.services.extensions.kinds.extension_kind import (
+    ExtensionHookInterruptedError,
+    run_extension_hook,
+)
 from consortium.server.utils.background_task_utils import wait_for_background_tasks
 from consortium.server.utils.environment_utils import get_container_networking_warnings
 from consortium.server.utils.http_utils import use_route_name_as_operation_id
@@ -159,12 +163,14 @@ class Server:
 
         # Signal to event hooks that the server is stopping first.
         try:
-            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
-                await self._services.events_service.trigger_event(
+            await run_extension_hook(
+                hook=self._services.events_service.trigger_event(
                     event_type=EventType.STOP_SERVER,
                     message="Stopping server",
-                )
-        except TimeoutError:
+                ),
+                timeout=_STOP_TIMEOUT_SECONDS,
+            )
+        except ExtensionHookInterruptedError:
             self._logger.warning(
                 "The server stop event was still being handled after {} seconds. "
                 "Shutdown goes on without waiting for it.",
@@ -245,32 +251,41 @@ class Server:
         ):
             self._logger.info("- {} is not running, skipped stop procedure.", runnable)
             return
+
+        async def stop_and_wait() -> None:
+            if runnable.status.state == State.RUNNING:
+                await stop()
+            await runnable.wait_until_stopped()
+
+        async def cancel_and_wait() -> None:
+            if runnable.status.state == State.RUNNING:
+                # Its stop timed out in, or was refused by, `on_stopped`.
+                await cancel()
+                self._logger.warning("- Cancelled: {}.", runnable)
+            elif await runnable._cancel_run_still_draining():
+                # Its stop was committed, or went FATAL, but its run went on.
+                self._logger.warning(
+                    "- Cancelled the run of {}, which went on after it was stopped.",
+                    runnable,
+                )
+
         try:
-            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
-                if runnable.status.state == State.RUNNING:
-                    await stop()
-                await runnable.wait_until_stopped()
+            await run_extension_hook(
+                hook=stop_and_wait(), timeout=_STOP_TIMEOUT_SECONDS
+            )
             self._logger.success("- Stopped: {}.", runnable)
             return
-        except TimeoutError:
+        except ExtensionHookInterruptedError:
             self._logger.warning(
                 "- {} did not stop within {} seconds.", runnable, _STOP_TIMEOUT_SECONDS
             )
         except Exception as exc:
             self._logger.error("- Failed to stop {} due to error: {}", runnable, exc)
         try:
-            async with asyncio.timeout(_STOP_TIMEOUT_SECONDS):
-                if runnable.status.state == State.RUNNING:
-                    # Its stop timed out in, or was refused by, `on_stopped`.
-                    await cancel()
-                    self._logger.warning("- Cancelled: {}.", runnable)
-                elif await runnable._cancel_run_still_draining():
-                    # Its stop was committed, or went FATAL, but its run went on.
-                    self._logger.warning(
-                        "- Cancelled the run of {}, which went on after it was stopped.",
-                        runnable,
-                    )
-        except TimeoutError:
+            await run_extension_hook(
+                hook=cancel_and_wait(), timeout=_STOP_TIMEOUT_SECONDS
+            )
+        except ExtensionHookInterruptedError:
             self._logger.error(
                 "- {} was still running {} seconds after it was cancelled.",
                 runnable,

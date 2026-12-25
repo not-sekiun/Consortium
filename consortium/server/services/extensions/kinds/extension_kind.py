@@ -30,10 +30,10 @@ class ExtensionHookInterruptedError(Exception):
         self.detail: dict[str, JsonValue] = {}
 
 
-# Runs `on_setup` or `on_teardown` in a task of its own, so that it cannot hold up the
-# server: one that takes longer than `timeout` is cancelled, and left behind if it does not
-# end then. It also tells a `CancelledError` of the hook's own (it awaited a task that it
-# had cancelled) from a cancellation of the server.
+# Runs a hook, or what calls hooks (a stop, or an event), in a task of its own, so that it
+# cannot hold up the server: one that takes longer than `timeout` is cancelled, and left
+# behind if it does not end then. It also tells a `CancelledError` of the hook's own (it
+# awaited a task that it had cancelled) from a cancellation of the server.
 async def run_extension_hook(hook: Coroutine[Any, Any, None], timeout: float) -> None:
     task = asyncio.create_task(hook)
     try:
