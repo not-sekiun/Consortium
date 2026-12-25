@@ -52,8 +52,8 @@ async def rename_agent(
 def display_all_agents(all_agents: list[AgentModel]) -> None:
     table = Table(title="Agents", highlight=True)
     table.add_column("Agent ID")
-    table.add_column("Agent Type")
     table.add_column("Name")
+    table.add_column("Agent Type")
     table.add_column("Endpoint")
     table.add_column("Last Checked In")
     table.add_column("Status")
@@ -61,8 +61,8 @@ def display_all_agents(all_agents: list[AgentModel]) -> None:
         add_table_row(
             table,
             str(agent.agent_id),
-            agent.agent_type,
             str(agent.name),
+            agent.agent_type,
             str(agent.endpoint),
             format_datetime_as_human_readable_str(
                 agent.datetime_last_checked_in, include_elapsed_time=True
