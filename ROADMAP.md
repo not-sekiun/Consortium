@@ -195,6 +195,34 @@ Let a build step declare that the build can go on without it.
 2. **Reporting**
    * Show in the event log and the final status which steps failed, so that a build that completed without one is not mistaken for a clean build. Today it would report "All build steps completed successfully".
 
+### Time Limits an Extension Can Set for Its Own Start, Stop and Cancel
+
+**Touches:** `consortium/framework` (`RunnableLifeCycle`, `BaseListener`, `BasePlugin`, `BaseAgentGenerator`, `BaseAgentGeneratorBuildStep`); `consortium/server` (the listeners, agent generators, plugins and extensions services); the runnable lifecycle docs.
+
+#### Current State & Limitations
+
+A start, stop or cancel that an operator asks for has 30 seconds. The limit is a constant that only the services apply, through `_start_within_time_limit()`, `_stop_within_time_limit()` and `_cancel_within_time_limit()`:
+
+* **No choice for the extension:** A listener that needs two minutes to start cannot say so.
+* **No limit for other callers:** A plain `start()`, `stop()` or `cancel()`, such as a plugin that starts a listener or restarts itself, can wait forever.
+* **Autostart is different:** A plugin that starts when it is loaded has 5 seconds, and one that takes longer fails with a bare `TimeoutError` that gives no reason, instead of a `PluginStartError`.
+
+#### Goal
+
+One limit for each operation, applied for every caller, that the framework sets and an extension can change.
+
+#### What It Will Take
+
+1. **Class Attributes**
+   * Add `start_timeout`, `stop_timeout` and `cancel_timeout` to `RunnableLifeCycle`, 30 seconds by default and `None` for no limit. They are attributes, as `autostart` is, and not parameters: the server makes the call, so a parameter would not let the extension choose.
+   * Apply them in `start()`, `stop()` and `cancel()`, and remove the three `_within_time_limit()` methods. A build step has no limit of its own, because its generator's limit covers it.
+2. **Autostart**
+   * Use the plugin's `start_timeout` instead of the 5 seconds. Plugins start one after another, so one that hangs then delays the server's startup for longer, and without end if its limit is `None`.
+3. **Limits That Stay With the Server**
+   * Keep the limits of a shutdown and an unload, so that no extension can keep the server from stopping.
+4. **Documentation**
+   * Say what `None` costs: `cancel()` waits for a start or stop under way, so an operator cannot end a run whose `on_stopped()` hangs.
+
 ### Extension Label Length Limit
 
 **Status:** deferred, not decided. Discussed on 18 December 2026 and deferred again on 24 December 2026.
