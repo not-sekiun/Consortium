@@ -1,64 +1,48 @@
 # Event Logger Hook
 
-Appends framework events to a newline-delimited JSON file for offline analysis.
+Appends framework events to a newline-delimited JSON (JSONL) file for offline inspection
+and analysis.
 
-- Label: `event_logger_hook`
-- Enabled by default: no
+| Property           | Value |
+|--------------------|-------|
+| Label              | `event_logger_hook` |
+| Extension path     | `event_hooks/event_logger_hook` |
+| Enabled by default | No |
 
-## What it does
+## Behavior
 
-On `on_setup` the hook loads `config.json` from its root directory and validates it with
-Pydantic. A missing, malformed or invalid config raises out of setup, so the hook fails
-to load rather than loading inert (see [Failure behaviour](#failure-behaviour) below).
-It then narrows its subscriptions to `event_types` (the class declares every member of
-`EventType`, so a config subset is applied by unsubscribing from the rest), resolves the
-output path, creates the parent directories, and starts a single background writer task.
+During `on_setup`, the hook loads `config.json` from its root directory and validates it
+with Pydantic. A missing, malformed, or schema-invalid config fails setup so the hook does
+not load silently misconfigured (see [Failure behavior](#failure-behavior)). It then narrows
+its subscriptions to `event_types` (the class statically declares every `EventType`, so a
+configured subset unsubscribes from the rest), creates parent directories for the output
+path, and starts a background writer task.
 
-On `on_triggered` the event is serialised with `event.to_json()`, stamped with a UTC
-timestamp, and put on an in-memory queue. Nothing touches the disk on this path, so
-event dispatch is never blocked on a write. One record is one line:
+During `on_triggered`, each event is serialized with `event.to_json()`, stamped with a UTC
+timestamp, and placed on an in-memory queue. Event dispatch never performs blocking disk
+I/O directly. Each record is written as one JSON line:
 
 ```json
 {"event_type": "AGENT_REGISTERED", "message": "Agent registered", "data": {}, "timestamp": "2026-08-20T09:15:04.512383+00:00"}
 ```
 
-| Field | Source |
-| ----- | ------ |
+| Field        | Source |
+|--------------|--------|
 | `event_type` | `Event.event_type` as a string |
-| `message` | `Event.message` |
-| `data` | `Event.data`, verbatim |
-| `timestamp` | Stamped when the event is enqueued, not when it is written |
+| `message`    | `Event.message` |
+| `data`       | `Event.data`, verbatim |
+| `timestamp`  | UTC ISO 8601 timestamp recorded when the event is enqueued |
 
-The writer task takes one record off the queue, drains everything already queued behind
-it, and appends the whole batch in one write on a worker thread. A burst of events
-therefore costs one append rather than one per event, and because a single task owns the
-writing, lines are never interleaved.
+The writer task takes a record from the queue, drains any records already queued behind it,
+and appends the batch in a single write on a worker thread. Because one task owns all file
+writes, JSON lines are never interleaved.
 
-On `on_teardown` a stop sentinel is pushed onto the queue and the writer is awaited, so
-everything queued ahead of the sentinel is flushed before the hook unloads.
-
-## Failure behaviour
-
-Configuration problems are fatal at load time; runtime problems are not. Nothing here
-raises out of `on_triggered`:
-
-| Situation | Behaviour |
-| --------- | --------- |
-| `config.json` missing | `on_setup` raises `FileNotFoundError`. The registry wraps it as `EventHookSetupError`, rolls back the declared subscriptions, and the hook does not load. |
-| `config.json` malformed, invalid, or carrying an unknown key | `on_setup` raises `ValueError` with the validation error. Same outcome as above. |
-| Output directory cannot be created | The `OSError` propagates out of `on_setup` and the hook does not load. |
-| A write fails at runtime | Logged as an error naming the output file, that batch is dropped, and the writer keeps draining the queue. |
-| The queue is full (only possible with `queue_max_size` set) | `on_triggered` waits for space, applying backpressure to event dispatch. |
-| The server is killed rather than shut down | `on_teardown` never runs and queued-but-unwritten records are lost. |
-
-Unknown config keys are rejected deliberately: a typo in a hand-edited config is a
-startup failure rather than a silently ignored setting. If you would rather a bad config
-degrade instead, catch it in `on_setup` and log a failure there, as the webhook sender
-hook does.
+During `on_teardown`, a stop sentinel is enqueued and the writer task is awaited so all
+queued records are flushed before the hook unloads.
 
 ## Configuration
 
-`config.json` is committed, since it holds no credentials. Edit it in this directory:
+`config.json` is committed in the extension directory because it holds no credentials:
 
 ```json
 {
@@ -68,53 +52,54 @@ hook does.
 }
 ```
 
-- `output_file` (required): where records are appended. A relative path is resolved
-  against this directory, so the default works regardless of the server's working
-  directory. Missing parent directories are created; an existing file is appended to.
-- `event_types` (default `null`): `null` records every event type. Supply a list of
-  `consortium.framework.event_hooks.EventType` names (`AGENT_TASK_COMPLETED`,
-  `LISTENER_STARTED`, `PAYLOAD_CREATED`, and so on) to narrow it.
-- `queue_max_size` (default `null`): `null` leaves the queue unbounded, trading a memory
-  ceiling for never blocking dispatch. Set an integer to cap it, accepting that
-  `on_triggered` then waits when the writer falls behind.
+| Field            | Default  | Description |
+|------------------|----------|-------------|
+| `output_file`    | Required | Destination JSONL path. Relative paths resolve against the hook's root directory. Missing parent directories are created automatically, and existing files are appended to. |
+| `event_types`    | `null`   | `null` records all event types. Provide a list of `EventType` names (such as `AGENT_TASK_COMPLETED`, `LISTENER_STARTED`, `PAYLOAD_CREATED`) to filter recorded events. |
+| `queue_max_size` | `null`   | `null` leaves the in-memory queue unbounded. Set a positive integer to bound memory usage; `on_triggered` then waits when the writer falls behind. |
 
-Config is read once during setup, so restart the server or reload the hook after
-editing.
+Configuration is loaded once during setup. Restart the server or reload the hook after
+editing `config.json`.
 
-## Usage
+## Enabling and usage
 
-The hook ships disabled, since it appends to disk for every event it receives. Turn it
-on in `manifest.json`:
+The hook ships disabled because it writes every received event to disk. Enable it and
+restart the server:
 
-```json
-{
-    "entry_point": "event_logger_hook:EventLoggerHook",
-    "enabled": true,
-    "type": "event-hook"
-}
+```shell
+uv run consortium.py extension enable event_hooks/event_logger_hook
 ```
 
-Restart the server and watch the file fill up:
+Tail the output file while the server runs:
 
 ```powershell
-Get-Content events.jsonl -Wait -Tail 10
+Get-Content consortium/extensions/event_hooks/event_logger_hook/events.jsonl -Wait -Tail 10
 ```
 
-Starting the server is the easiest event to trigger. Each line is standalone JSON, so
-`jq`, `pandas.read_json(..., lines=True)` and similar tools read the file directly.
+Each line is standalone JSON and can be queried directly with `jq`, Python, or
+`pandas.read_json(..., lines=True)`.
+
+## Failure behavior
+
+Configuration errors are fatal at load time; runtime write errors are logged without
+interrupting event dispatch:
+
+| Situation | Behavior |
+|-----------|----------|
+| `config.json` missing | `on_setup` raises `FileNotFoundError`, wrapped as `EventHookSetupError`; subscriptions are rolled back and the hook does not load. |
+| `config.json` malformed, invalid, or contains unknown keys | `on_setup` raises `ValueError` with validation details; the hook does not load. |
+| Output directory cannot be created | `OSError` propagates from `on_setup` and the hook does not load. |
+| Runtime write failure | Logged as an error naming the output file; the failed batch is dropped and the writer continues draining the queue. |
+| Queue full (when `queue_max_size` is set) | `on_triggered` waits for capacity, applying backpressure to event dispatch. |
+| Process killed without clean shutdown | `on_teardown` does not run and buffered records not yet written are lost. |
 
 ## Notes
 
-- Events are dispatched concurrently, so `on_triggered` can be re-entered before an
-  earlier call returns. Line order is the order the puts complete, which under concurrent
-  dispatch need not match `timestamp` order exactly. Sort by `timestamp` when order
-  matters.
-- The output file grows without bound and is not rotated or gitignored. Rotate or clean
-  it externally, and keep it out of commits.
-- Records contain event `data` verbatim, which for agent and listener events includes
-  operational detail about your infrastructure. Treat the file as sensitive.
-- The hook has no external dependencies, so it ships without a `pyproject.toml`.
-- Narrowing is applied with `unsubscribe_from_event_type()`. The `event_types` class
-  attribute is only the static declaration; `subscribed_event_types` is the read-only
-  view of what the hook currently receives, and `subscribe_to_event_type()` /
-  `unsubscribe_from_event_type()` are the only ways to change it.
+- Events are dispatched concurrently, so `on_triggered` can be re-entered before an earlier
+  call returns. Line order reflects queue insertion completion rather than strict timestamp
+  order; sort by `timestamp` when exact ordering matters.
+- The output file is not rotated or gitignored. Manage rotation externally and keep log
+  files out of version control.
+- Event `data` is stored verbatim and may contain operational details about listeners,
+  agents, and tasks. Treat the output file as sensitive.
+- The hook uses core dependencies only and has no `pyproject.toml`.

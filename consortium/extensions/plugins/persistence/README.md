@@ -1,22 +1,25 @@
 # Persistence Plugin
 
-Saves the listeners and agent generators that exist when the server shuts down, and
-recreates them on the next startup. Listeners that were running are started again.
+Saves listeners and agent generators during a clean server shutdown and recreates them on
+the next startup. Listeners that were running at shutdown are started again automatically.
 
-- Label: `consortium.plugins.persistence_plugin`
-- Autostart: yes
-- Enabled by default: yes
+| Property           | Value |
+|--------------------|-------|
+| Label              | `consortium.plugins.persistence_plugin` |
+| Extension path     | `plugins/persistence` |
+| Enabled by default | Yes |
+| Autostart          | Yes |
 
-## What it does
+## Behavior
 
-The plugin subscribes to the server's `STOP_SERVER` and `START_SERVER` events in
-`on_setup()` and unsubscribes in `on_teardown()`. It acts on those events only while it
-is running.
+The plugin subscribes to `STOP_SERVER` and `START_SERVER` in `on_setup()` and unsubscribes
+in `on_teardown()`. It handles those events only while in the `RUNNING` state.
 
-On `STOP_SERVER`, which the server emits before it stops anything, the plugin writes
-every listener, and whether it is running, and every agent generator to
-`persistence.json` in the plugin's root directory. Each section groups its entries by
-the label of the template that created them:
+### Saving state on shutdown
+
+On `STOP_SERVER` (emitted before the server stops active listeners and generators), the
+plugin writes all existing listeners (including whether each was running) and all agent
+generators to `persistence.json` in the plugin's root directory, grouped by template label:
 
 ```json
 {
@@ -42,54 +45,54 @@ the label of the template that created them:
 }
 ```
 
-On `START_SERVER` it reads that file back and recreates each entry from the matching
-template with the saved name, description and parameters: listeners first, then agent
-generators. Listeners saved with `"previously_running": true` are also started; the rest
-are only created. Agent generators are only created.
+### Restoring state on startup
 
-A missing or empty file, or a missing section, means nothing to restore. Nothing the
-plugin does on `START_SERVER` can stop the server from starting. Each of these is logged
-and skipped:
+On `START_SERVER`, the plugin reads `persistence.json` and recreates each saved entry from
+its matching template using the saved `name`, `description`, and `parameters`:
 
-- a template that no longer exists (renamed or removed profile)
-- an entry that is not an object with all the fields above, `previously_running` being
-  `true` or `false`
-- a listener or agent generator that fails to be created
+1. **Listeners** are restored first. Entries with `"previously_running": true` are created
+   and started; entries with `"previously_running": false` are created only. If a listener
+   is created but fails to start, it remains created so an operator can start it manually.
+2. **Agent generators** are created only (never automatically started).
 
-A listener that is created but fails to start stays created, so you can start it by hand.
+### Safety and error handling
 
-If the templates of one kind cannot be looked up, none of that kind is restored, the
-other kind still is, and the next save writes that section back as it was.
+Restore failures never block server startup:
 
-The file is only ever replaced after a restore has finished at this server start. If
-the file cannot be read (invalid JSON, an unknown section, or a section that does not
-map labels to lists, for example), nothing is restored and the file is left alone, so
-you can fix it. The same goes for a startup that fails before `START_SERVER` or is cut
-short during the restore. A failed save is logged and leaves the previous file in place.
-The file is replaced in one step, so a crash mid-write never leaves it half-written.
+- A missing or empty `persistence.json` (or missing section) is treated as nothing to
+  restore.
+- Individual entries referencing a missing template, missing required fields (including a
+  non-boolean `previously_running`), or failing creation are logged and skipped.
+- If templates of one kind cannot be queried, that section is skipped during restore and
+  preserved verbatim on the next save.
+- `persistence.json` is overwritten only after a restore pass finishes cleanly during the
+  current server run. If the file is invalid JSON or has an unexpected top-level structure,
+  or if startup fails before restore completes, the existing file is left untouched so it
+  can be repaired manually.
+- Writes use atomic replacement so a crash mid-write cannot leave a truncated file.
 
-The plugin autostarts and stays `RUNNING` until it is stopped, waiting for those events.
-While it is stopped it neither restores nor saves, so stopping it before a shutdown
-leaves the file as it was. To turn persistence off for good, disable the plugin in
-`manifest.json`.
+## Enabling and usage
 
-## Usage
+The plugin is enabled by default and autostarts with the server. Stopping the plugin before
+shutdown skips saving so the existing snapshot is preserved.
 
-Enabled by default via `manifest.json`. Nothing else is required: create and start
-listeners and create agent generators as usual, and they will come back after a restart.
+To disable persistence across restarts:
 
-To reset persistence, stop the server and either delete `persistence.json` or write `{}`
-into it.
+```shell
+uv run consortium.py extension disable plugins/persistence
+```
+
+To clear saved state, stop the server and either delete `persistence.json` in
+`consortium/extensions/plugins/persistence/` or replace its contents with `{}`.
 
 ## Notes
 
-- The snapshot is taken only during a clean shutdown. If the process is killed, the
-  file keeps whatever was written at the previous clean shutdown.
-- Everything is restored only when the server starts. If the plugin is loaded or
-  reloaded while the server runs, it neither restores nor saves until the next restart.
-  If it is unloaded, the next shutdown saves nothing. Either way the file keeps what was
-  saved before.
-- Entries are matched by template label, so relabelling a template orphans its saved
-  entries, and the next save drops them.
-- Parameters are stored verbatim in plaintext JSON. Anything sensitive passed as a
-  listener or agent generator parameter ends up in this file.
+- Snapshots are captured only on clean shutdown. If the process is killed abruptly,
+  `persistence.json` retains the previous clean shutdown snapshot.
+- Restoration occurs only during `START_SERVER`. Loading or reloading the plugin while the
+  server is already running neither restores nor overwrites the snapshot until the next
+  restart.
+- Entries are matched by template `label`. Relabeling a template orphans its saved entries,
+  and the next save drops them.
+- Listener and generator parameters are saved verbatim in plaintext JSON. Any sensitive
+  values configured as parameters are written to `persistence.json`.
