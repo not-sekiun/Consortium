@@ -9,6 +9,7 @@ guide](../../server-api/python-client.md).
 | [REST API](rest-api-reference.md) | `RestAPI`: one method per REST route, each stating the permission it requires and the errors specific to it |
 | [Events WebSocket API](events-api-reference.md) | `WebsocketsEventsAPI` connects to the server and manages event subscriptions |
 | [Exceptions](exceptions-reference.md) | Every error the two clients raise, rooted at `ConsortiumAPIError` |
+| [Terminal text](terminal-text-reference.md) | `escape_text` and `escape_message`, which make text from the server safe to print or log |
 | [Models and enums](#models-and-enums) | Pydantic models for requests, responses and events, and the enums they use |
 
 Both clients support `connect()` and `disconnect()`. To use `async with` for both,
