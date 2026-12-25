@@ -179,9 +179,10 @@ stops.
 
 ## Remote providers
 
-A remote provider is a program of its own that builds agents for the server, in any language
-that has gRPC. It connects to the server and registers agent templates, which operators then
-use like those of an extension. Their generators only start while the provider is connected.
+A remote provider is a program of its own that builds agents and runs listeners for the
+server, in any language that has gRPC. It connects to the server and registers agent
+templates and listener templates, which operators then use like those of an extension. Their
+generators and listeners only start while the provider is connected.
 
 Install gRPC, which is optional, then enable `server.grpc` in the configuration file or start
 the server with `--grpc`:
@@ -195,9 +196,9 @@ The server does not start if gRPC is enabled but not installed, or if its port i
 
 To see which providers are connected, use `remote_provider list` in the client or
 `GET /api/remote-providers/all` in the REST API. For everything about one of them, including
-the agent templates it has registered, use `remote_provider info <session_id>` or
-`GET /api/remote-providers/{session_id}`. A provider gets a new session ID each time it
-connects.
+the agent templates and listener templates it has registered, use
+`remote_provider info <session_id>` or `GET /api/remote-providers/{session_id}`. A provider
+gets a new session ID each time it connects.
 
 !!! warning
     Providers are not authenticated and the connection is not encrypted. Any program on the

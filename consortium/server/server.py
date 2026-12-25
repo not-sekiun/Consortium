@@ -211,8 +211,8 @@ class Server:
                 ),
             )
 
-        # Only now, because stopping a remote build needs its provider. Without a grace
-        # period: the connections of providers do not end by themselves.
+        # Only now, because stopping a remote listener or build needs its provider.
+        # Without a grace period: the connections of providers do not end by themselves.
         if self._grpc_server is not None:
             await self._grpc_server.stop(grace=None)
 

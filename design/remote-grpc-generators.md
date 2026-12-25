@@ -240,7 +240,7 @@ What Stage 1 did differently from section 3:
 
 - Add `consortium/server/api/remote_providers_api.py` + `consortium/api/models/remote_provider_models.py`:
   - `GET /api/remote-providers/all` (requires `UserPermissions.READ_ALL_REMOTE_PROVIDERS`): returns `list[RemoteProviderSummaryModel]` containing `session_id`, `provider_name`, `remote_address`, `datetime_last_seen`.
-  - `GET /api/remote-providers/{session_id}` (requires `UserPermissions.READ_REMOTE_PROVIDER_BY_SESSION_ID`): returns `RemoteProviderModel` containing `session_id`, `provider_name`, `protocol_version`, `remote_address`, `datetime_connected`, `datetime_last_seen`, `registered_templates`.
+  - `GET /api/remote-providers/{session_id}` (requires `UserPermissions.READ_REMOTE_PROVIDER_BY_SESSION_ID`): returns `RemoteProviderModel` containing `session_id`, `provider_name`, `protocol_version`, `remote_address`, `datetime_connected`, `datetime_last_seen`, `registered_agent_templates`, `registered_listener_templates`.
 
 ### 4.6 Stage 2 Acceptance Criteria
 
@@ -261,7 +261,7 @@ What Stage 1 did differently from section 3:
 
 ### 4.7 Progress and changes to this spec
 
-Built, with tests: the `grpc` extra, the `.proto` file and its generated code, the `server.grpc` settings and their command line flags, starting and stopping gRPC with the server, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, templates, builds, payload uploads and disconnects. Remote templates and generators work through `AgentTemplatesService` and `AgentGeneratorsService`, as local ones do. `GET /api/remote-providers/all` lists the connected providers and `GET /api/remote-providers/{session_id}` returns one in full. The client shows them with `remote_provider list` and `remote_provider info`.
+Built, with tests: the `grpc` extra, the `.proto` file and its generated code, the `server.grpc` settings and their command line flags, starting and stopping gRPC with the server, `RemoteProvidersService`, and a gRPC server that handles hello, heartbeats, agent and listener templates, builds, payload uploads, remote listeners (`ListenerBridge`), and disconnects. Remote templates, generators and listeners work through `AgentTemplatesService`, `AgentGeneratorsService`, `ListenerTemplatesService` and `ListenersService`, as local ones do. `GET /api/remote-providers/all` lists the connected providers and `GET /api/remote-providers/{session_id}` returns one in full (with both `registered_agent_templates` and `registered_listener_templates`). The client shows them with `remote_provider list` and `remote_provider info`.
 
 How remote generators differ from section 4.3, or add to it:
 
