@@ -49,6 +49,26 @@ class RemoteAgentTemplateNotFoundError(RemoteProvidersServiceError):
         )
 
 
+class InvalidRemoteListenerTemplateError(RemoteProvidersServiceError):
+    """Raised when a remote provider registers a listener template that is not valid."""
+
+    code = "INVALID_REMOTE_LISTENER_TEMPLATE_ERROR"
+
+    def __init__(self, label: str, reason: str):
+        super().__init__(
+            message=f"Failed to register the listener template '{label}'. {reason}"
+        )
+
+
+class RemoteListenerRunNotFoundError(RemoteProvidersServiceError):
+    """Raised when no remote provider runs a listener with the run ID."""
+
+    code = "REMOTE_LISTENER_RUN_NOT_FOUND_ERROR"
+
+    def __init__(self, run_id: str):
+        super().__init__(message=f"No listener is running with the run ID '{run_id}'.")
+
+
 class RemoteBuildNotFoundError(RemoteProvidersServiceError):
     """Raised when a remote provider has no running build with the given IDs."""
 

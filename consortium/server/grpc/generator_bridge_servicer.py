@@ -1,4 +1,3 @@
-import asyncio
 import hashlib
 import tempfile
 
@@ -22,6 +21,7 @@ from consortium.server.grpc.generated import (
     generator_provider_pb2 as pb2,
     generator_provider_pb2_grpc as pb2_grpc,
 )
+from consortium.server.grpc.reading import read_message
 from consortium.server.remote.remote_build import RemoteBuild
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 from consortium.server.utils.error_utils import is_domain_error
@@ -40,7 +40,9 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
 
     # `abort` raises, which ends the call.
     async def UploadPayload(self, request_iterator, context: grpc.aio.ServicerContext):
-        request = await self._read_request(context=context)
+        request = await read_message(
+            context=context, timeout_seconds=self._read_timeout_seconds
+        )
         if request is grpc.aio.EOF or request.WhichOneof("part") != "header":
             await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
@@ -58,9 +60,11 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
         with tempfile.SpooledTemporaryFile(max_size=SPOOL_TO_DISK_ABOVE) as content:
             checksum = hashlib.sha256()
             size = 0
-            while (request := await self._read_request(context=context)) is not (
-                grpc.aio.EOF
-            ):
+            while (
+                request := await read_message(
+                    context=context, timeout_seconds=self._read_timeout_seconds
+                )
+            ) is not grpc.aio.EOF:
                 if request.WhichOneof("part") != "chunk":
                     await context.abort(
                         grpc.StatusCode.INVALID_ARGUMENT,
@@ -131,13 +135,3 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
             )
         except RemoteBuildNotFoundError as exc:
             await context.abort(grpc.StatusCode.PERMISSION_DENIED, exc.message)
-
-    async def _read_request(self, context: grpc.aio.ServicerContext):
-        try:
-            async with asyncio.timeout(self._read_timeout_seconds):
-                return await context.read()
-        except TimeoutError:
-            await context.abort(
-                grpc.StatusCode.DEADLINE_EXCEEDED,
-                f"Nothing was received for {self._read_timeout_seconds:g} seconds.",
-            )

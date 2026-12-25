@@ -74,8 +74,7 @@ async def get_all_remote_providers(
     },
     summary="Get Remote Provider By Session ID",
     description=(
-        "Return the specified connected remote provider and its registered agent "
-        "templates."
+        "Return the specified connected remote provider and its registered templates."
     ),
 )
 async def get_remote_provider_by_session_id(

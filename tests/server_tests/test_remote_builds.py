@@ -29,7 +29,12 @@ from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from tests.server_helpers import run_server
-from tests.server_tests.conftest import AGENT_TYPE, HANDLER_LABEL, unused_port
+from tests.server_tests.conftest import (
+    AGENT_TYPE,
+    HANDLER_LABEL,
+    Provider,
+    unused_port,
+)
 from tests.services_tests.conftest import (
     RecordingEventsService,
     flush_background_tasks,
@@ -93,22 +98,10 @@ def _registration(**fields) -> pb2.RegisterTemplate:
     )
 
 
-# A provider at the other end of a real connection.
-class _Provider:
+class _Provider(Provider):
     def __init__(self, channel: grpc.aio.Channel):
-        self.stream = pb2_grpc.ProviderControlStub(channel).Connect()
+        super().__init__(channel=channel)
         self.bridge = pb2_grpc.GeneratorBridgeStub(channel)
-        self.session_id = ""
-
-    async def send(self, **event) -> None:
-        await self.stream.write(pb2.ProviderEvent(**event))
-
-    async def receive(self, kind: str):
-        async with asyncio.timeout(5):
-            command = await self.stream.read()
-        assert command is not grpc.aio.EOF
-        assert command.WhichOneof("payload") == kind
-        return getattr(command, kind)
 
     async def register(self, **fields) -> pb2.RegistrationResult:
         await self.send(register_template=_registration(**fields))
@@ -131,10 +124,6 @@ class _Provider:
             )
         )
 
-    async def disconnect(self) -> None:
-        await self.stream.done_writing()
-        assert await self.stream.code() == grpc.StatusCode.OK
-
 
 @pytest.fixture
 async def connect_provider(start_server, open_channel):
@@ -142,10 +131,7 @@ async def connect_provider(start_server, open_channel):
 
     async def connect_one() -> _Provider:
         provider = _Provider(channel=await open_channel(port))
-        await provider.send(
-            hello=pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
-        )
-        provider.session_id = (await provider.receive("welcome")).session_id
+        await provider.say_hello()
         return provider
 
     return connect_one
@@ -164,16 +150,16 @@ def events():
 
 
 @pytest.fixture
-def generators(remote_provider_services, events):
+def generators(server_services, events):
     return AgentGeneratorsService(
-        agent_templates_service=remote_provider_services.templates,
+        agent_templates_service=server_services.agent_templates_service,
         events_service=events,
     )
 
 
 @pytest.fixture
-def templates(remote_provider_services):
-    return remote_provider_services.templates
+def templates(server_services):
+    return server_services.agent_templates_service
 
 
 def _create(generators, templates, **parameters):
@@ -563,8 +549,8 @@ async def test_a_cancelled_build_is_cancelled_at_the_provider(
 
 
 @pytest.fixture
-def payloads(remote_provider_services):
-    return remote_provider_services.payloads
+def payloads(server_services):
+    return server_services.payloads_service
 
 
 async def _assert_refused(upload, code: grpc.StatusCode) -> None:
@@ -802,10 +788,7 @@ async def test_shutdown_stops_a_build_while_its_provider_is_still_connected(
             / "mock_handler_1"
         )
         provider = _Provider(channel=await open_channel(port))
-        await provider.send(
-            hello=pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
-        )
-        await provider.receive("welcome")
+        await provider.say_hello()
         assert (await provider.register(agent_type="mock_alpha")).accepted
         generator = _create(generators, services.agent_templates_service)
         build_id = await _start_build(generators, generator, provider)

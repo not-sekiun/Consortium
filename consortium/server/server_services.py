@@ -395,7 +395,9 @@ def build_server_services(
         release_service=release_service,
         agent_handlers_service=agent_handlers_service,
         agent_templates_service=agent_templates_service,
+        listener_templates_service=listener_templates_service,
         payloads_service=payloads_service,
+        get_extension_services=get_extension_services,
     )
     agents_service = AgentsService(
         events_service=events_service,

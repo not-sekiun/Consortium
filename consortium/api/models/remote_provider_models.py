@@ -5,6 +5,9 @@ from pydantic import UUID4, BaseModel, Field
 from consortium.api.models.agent_template_models import (
     LiveAgentTemplateReferenceModel,
 )
+from consortium.api.models.listener_template_models import (
+    ListenerTemplateReferenceModel,
+)
 
 
 class RemoteProviderSummaryModel(BaseModel):
@@ -32,4 +35,5 @@ class RemoteProviderModel(BaseModel):
     remote_address: str
     datetime_connected: datetime = Field(examples=["string"])
     datetime_last_seen: datetime = Field(examples=["string"])
-    registered_templates: list[LiveAgentTemplateReferenceModel]
+    registered_agent_templates: list[LiveAgentTemplateReferenceModel]
+    registered_listener_templates: list[ListenerTemplateReferenceModel]

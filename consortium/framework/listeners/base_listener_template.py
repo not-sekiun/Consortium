@@ -57,6 +57,57 @@ type Options = (
 )
 
 
+# Checks the parameters against the options and fills in the defaults of those left out.
+# Shared with the listener templates of remote providers.
+def resolve_listener_parameters(
+    listener_template_str: str,
+    options: dict[str, Options],
+    parameters: dict[str, Primitive | PrimitiveCollection] | None,
+) -> dict[str, Primitive | PrimitiveCollection]:
+    # Copied: the defaults are filled in below, and the caller may use its own again.
+    parameters = copy.deepcopy(parameters) if parameters is not None else {}
+
+    # Check for missing required options before filling in defaults, so that
+    # a required option with default_value=None is caught rather than silently
+    # accepted.
+    for option_name, option in options.items():
+        if option.required and option_name not in parameters:
+            raise MissingRequiredListenerTemplateOptionError(
+                listener_template_str=listener_template_str,
+                option_name=option_name,
+            )
+
+    # Fill in default option values for options that were not provided in the
+    # parameters dictionary. For options that do not have a default value
+    # they fill in as `None`
+    for option_name, option in options.items():
+        if option_name not in parameters:
+            parameters[option_name] = copy.deepcopy(option.default_value)
+
+    # Validate entire constructed parameter set before creating the listener.
+    for option_name, value in parameters.items():
+        if option_name not in options:
+            raise ListenerTemplateOptionNotFoundError(
+                listener_template_str=listener_template_str,
+                option_name=option_name,
+            )
+        try:
+            option = options[option_name]
+            # Allow `None` for non-required options
+            if value is None and not option.required:
+                continue
+            option.validate_value(value)
+        except OptionValueValidationFrameworkError as exc:
+            raise ListenerTemplateOptionValueValidationError(
+                option_name=option_name,
+                option_value=value,
+                listener_template_str=listener_template_str,
+                error_message=str(exc),
+            ) from None
+
+    return parameters
+
+
 class _ListenerTemplateMetadataModel(ExtensionMetadataModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
@@ -211,46 +262,11 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             ListenerTemplateValidatingFunctionError: If the template validating function
                 rejects the resolved options.
         """
-        # Copied: the defaults are filled in below, and the caller may use its own again.
-        parameters = copy.deepcopy(parameters) if parameters is not None else {}
-
-        # Check for missing required options before filling in defaults, so that
-        # a required option with default_value=None is caught rather than silently
-        # accepted.
-        for option_name, option in self.options.items():
-            if option.required and option_name not in parameters:
-                raise MissingRequiredListenerTemplateOptionError(
-                    listener_template_str=str(self),
-                    option_name=option_name,
-                )
-
-        # Fill in default option values for options that were not provided in the
-        # parameters dictionary. For options that do not have a default value
-        # they fill in as `None`
-        for option_name, option in self.options.items():
-            if option_name not in parameters:
-                parameters[option_name] = copy.deepcopy(option.default_value)
-
-        # Validate entire constructed parameter set before creating the listener.
-        for option_name, value in parameters.items():
-            if option_name not in self.options:
-                raise ListenerTemplateOptionNotFoundError(
-                    listener_template_str=str(self),
-                    option_name=option_name,
-                )
-            try:
-                option = self.options[option_name]
-                # Allow `None` for non-required options
-                if value is None and not option.required:
-                    continue
-                option.validate_value(value)
-            except OptionValueValidationFrameworkError as exc:
-                raise ListenerTemplateOptionValueValidationError(
-                    option_name=option_name,
-                    option_value=value,
-                    listener_template_str=str(self),
-                    error_message=str(exc),
-                ) from None
+        parameters = resolve_listener_parameters(
+            listener_template_str=str(self),
+            options=self.options,
+            parameters=parameters,
+        )
 
         # Run validation function on the entire set of parameters if one was provided.
         if self.validating_function:

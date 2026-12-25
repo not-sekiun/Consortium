@@ -186,9 +186,12 @@ async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
             session_id=session_id,
             provider_name="build-box",
             remote_address="ipv4:127.0.0.1:53124",
-            registered_templates=[
+            registered_agent_templates=[
                 {"agent_template_id": _USER_ID, "label": label, "name": label}
                 for label in ("lab.one", "lab.two")
+            ],
+            registered_listener_templates=[
+                {"listener_template_id": _USER_ID, "label": "lab.dns", "name": "DNS"}
             ],
         ),
     )
@@ -203,6 +206,7 @@ async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
         "ipv4:127.0.0.1:53124",
         "lab.one",
         "lab.two",
+        "lab.dns",
     ):
         assert value in shown
 

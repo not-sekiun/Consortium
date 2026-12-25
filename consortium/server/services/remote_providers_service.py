@@ -1,5 +1,6 @@
 import uuid
-from typing import Any, BinaryIO
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from loguru import logger
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
@@ -9,8 +10,10 @@ from consortium.api.models.enums import State
 from consortium.framework._core.extensions import is_valid_extension_label
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
     InvalidRemoteAgentTemplateError,
+    InvalidRemoteListenerTemplateError,
     RemoteAgentTemplateNotFoundError,
     RemoteBuildNotFoundError,
+    RemoteListenerRunNotFoundError,
     RemoteProviderNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
@@ -21,14 +24,25 @@ from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplateRegistration,
 )
 from consortium.server.remote.remote_build import RemoteBuild
+from consortium.server.remote.remote_listener_run import RemoteListenerRun
+from consortium.server.remote.remote_listener_template import (
+    RemoteListenerTemplate,
+    RemoteListenerTemplateRegistration,
+)
 from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.agent_templates_service import AgentTemplatesService
+from consortium.server.services.listener_templates_service import (
+    ListenerTemplatesService,
+)
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.release_service import ReleaseService
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 from consortium.server.utils.uuid_utils import normalize_uuid
+
+if TYPE_CHECKING:
+    from consortium.server.server_services import ExtensionServices
 
 
 # Knows nothing of gRPC, which is an optional dependency: the gRPC server calls it.
@@ -38,12 +52,17 @@ class RemoteProvidersService:
         release_service: ReleaseService,
         agent_handlers_service: AgentHandlersService,
         agent_templates_service: AgentTemplatesService,
+        listener_templates_service: ListenerTemplatesService,
         payloads_service: PayloadsService,
+        get_extension_services: Callable[[str], ExtensionServices],
     ):
         self._release_service = release_service
         self._agent_handlers_service = agent_handlers_service
         self._agent_templates_service = agent_templates_service
+        self._listener_templates_service = listener_templates_service
         self._payloads_service = payloads_service
+        # A remote listener has the services of a listener of an extension.
+        self._get_extension_services = get_extension_services
         self._sessions: dict[str, RemoteProviderSession] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -77,7 +96,8 @@ class RemoteProvidersService:
             "Remote provider {} connected from {}", session, session.remote_address
         )
 
-    # Its generators stay. They can start again once a provider registers their template.
+    # Its generators and listeners stay. They can start again once a provider registers
+    # their template.
     @log_and_propagate_error_on_service_method
     def remove_remote_provider_session(self, session: RemoteProviderSession) -> None:
         del self._sessions[str(session.session_id)]
@@ -90,6 +110,15 @@ class RemoteProvidersService:
                 state=State.ERRORED,
                 error_message="The remote provider disconnected.",
             )
+        for listener_template in session.listener_templates.values():
+            self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
+                listener_template_id=listener_template.listener_template_id
+            )
+        for run in session.listener_runs.values():
+            run.finish(
+                state=State.ERRORED,
+                error_message="The remote provider disconnected.",
+            )
         self._logger.info("Remote provider {} disconnected", session)
 
     @log_and_propagate_error_on_service_method
@@ -98,7 +127,14 @@ class RemoteProvidersService:
         session: RemoteProviderSession,
         registration: RemoteAgentTemplateRegistration,
     ) -> RemoteAgentTemplate:
-        self._validate_registration(registration=registration)
+        self._validate_registration(
+            registration=registration,
+            error_type=InvalidRemoteAgentTemplateError,
+            names={
+                "option": [option.name for option in registration.options],
+                "build step": [name for name, _ in registration.build_steps],
+            },
+        )
         # Raises if no handler of this type is loaded.
         self._agent_handlers_service.get_agent_handler_by_agent_type(
             agent_type=registration.agent_type
@@ -132,6 +168,68 @@ class RemoteProvidersService:
         self._logger.info(
             "Remote provider {} unregistered agent template {}", session, agent_template
         )
+
+    @log_and_propagate_error_on_service_method
+    def add_remote_listener_template(
+        self,
+        session: RemoteProviderSession,
+        registration: RemoteListenerTemplateRegistration,
+    ) -> RemoteListenerTemplate:
+        self._validate_registration(
+            registration=registration,
+            error_type=InvalidRemoteListenerTemplateError,
+            names={"option": [option.name for option in registration.options]},
+        )
+        if not registration.listener_type:
+            raise InvalidRemoteListenerTemplateError(
+                label=registration.label, reason="It has no listener type."
+            )
+        listener_template = RemoteListenerTemplate(
+            session=session,
+            services=self._get_extension_services(registration.label),
+            registration=registration,
+        )
+        self._listener_templates_service.add_remote_listener_template(
+            listener_template=listener_template
+        )
+        session.listener_templates[listener_template.label] = listener_template
+        self._logger.info(
+            "Remote provider {} registered listener template {}",
+            session,
+            listener_template,
+        )
+        return listener_template
+
+    # Listeners that are running go on. One that the provider does not have is gone, as it
+    # asked: its registration was refused, or it unregisters the template again.
+    @log_and_propagate_error_on_service_method
+    def remove_remote_listener_template(
+        self, session: RemoteProviderSession, label: str
+    ) -> None:
+        listener_template = session.listener_templates.pop(label, None)
+        if listener_template is None:
+            return
+        self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
+            listener_template_id=listener_template.listener_template_id
+        )
+        self._logger.info(
+            "Remote provider {} unregistered listener template {}",
+            session,
+            listener_template,
+        )
+
+    # Only the provider that runs a listener knows the ID of the run.
+    @log_and_propagate_error_on_service_method
+    def get_remote_listener_run(self, run_id: str) -> RemoteListenerRun:
+        for session in self._sessions.values():
+            run = session.listener_runs.get(run_id)
+            if (
+                run is not None
+                and not run.finished.done()
+                and run.listener.status.state in (State.RUNNING, State.STOPPING)
+            ):
+                return run
+        raise RemoteListenerRunNotFoundError(run_id=run_id)
 
     # Only the provider that runs a build knows all three IDs.
     @log_and_propagate_error_on_service_method
@@ -187,13 +285,19 @@ class RemoteProvidersService:
         return payload
 
     # What the metadata of an extension class is checked for when it is defined or loaded.
+    # `names` has the names that must differ from each other, by what they are of.
     def _validate_registration(
-        self, registration: RemoteAgentTemplateRegistration
+        self,
+        registration: (
+            RemoteAgentTemplateRegistration | RemoteListenerTemplateRegistration
+        ),
+        error_type: type[
+            InvalidRemoteAgentTemplateError | InvalidRemoteListenerTemplateError
+        ],
+        names: dict[str, list[str]],
     ) -> None:
-        def refuse(reason: str) -> InvalidRemoteAgentTemplateError:
-            return InvalidRemoteAgentTemplateError(
-                label=registration.label, reason=reason
-            )
+        def refuse(reason: str) -> Exception:
+            return error_type(label=registration.label, reason=reason)
 
         if not is_valid_extension_label(registration.label):
             raise refuse(
@@ -222,11 +326,8 @@ class RemoteProvidersService:
                 f"It requires a framework version of '{required_version}', and this "
                 f"server has {current_version}."
             )
-        for kind, names in (
-            ("option", [option.name for option in registration.options]),
-            ("build step", [name for name, _ in registration.build_steps]),
-        ):
-            if "" in names:
+        for kind, names_of_kind in names.items():
+            if "" in names_of_kind:
                 raise refuse(f"It has a {kind} without a name.")
-            if len(set(names)) != len(names):
+            if len(set(names_of_kind)) != len(names_of_kind):
                 raise refuse(f"It has more than one {kind} with the same name.")

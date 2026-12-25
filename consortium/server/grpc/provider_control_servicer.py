@@ -1,9 +1,11 @@
 import asyncio
 from collections.abc import Awaitable, Callable
+from typing import Any
 
 import grpc
 
 from consortium.api.models.enums import EventLogEntryType, State
+from consortium.framework.agents.base_agent_template import Options
 from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
 )
@@ -21,14 +23,19 @@ from consortium.server.grpc.option_conversion import (
     option_from_message,
     option_value_to_message,
 )
+from consortium.server.grpc.reading import read_message
 from consortium.server.objects.remote_provider_objects import (
-    BuildCommand,
     RemoteProviderSession,
+    RunCommand,
 )
 from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplateRegistration,
 )
 from consortium.server.remote.remote_build import RemoteBuild
+from consortium.server.remote.remote_listener_run import RemoteListenerRun
+from consortium.server.remote.remote_listener_template import (
+    RemoteListenerTemplateRegistration,
+)
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 
 _PROTOCOL_MAJOR_VERSION = "1"
@@ -62,7 +69,9 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
 
     # `abort` raises, which ends the call.
     async def Connect(self, request_iterator, context: grpc.aio.ServicerContext):
-        event = await self._read_event(context=context)
+        event = await read_message(
+            context=context, timeout_seconds=self._heartbeat_timeout_seconds
+        )
         if event is grpc.aio.EOF:
             return
         if event.WhichOneof("payload") != "hello":
@@ -84,7 +93,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
             remote_address=context.peer(),
         )
         # gRPC allows one write at a time, and this task answers registrations while the
-        # other one sends the commands of builds.
+        # other one sends the commands of builds and listeners.
         write_lock = asyncio.Lock()
 
         async def write(command: pb2.ServerCommand) -> None:
@@ -103,11 +112,13 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                 )
             )
             sender = asyncio.create_task(
-                self._send_build_commands(session=session, write=write)
+                self._send_commands(session=session, write=write)
             )
-            while (event := await self._read_event(context=context)) is not (
-                grpc.aio.EOF
-            ):
+            while (
+                event := await read_message(
+                    context=context, timeout_seconds=self._heartbeat_timeout_seconds
+                )
+            ) is not grpc.aio.EOF:
                 session.record_contact()
                 match event.WhichOneof("payload"):
                     case "heartbeat":
@@ -132,12 +143,39 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                             )
                         except RemoteAgentTemplateNotFoundError as exc:
                             await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
+                    case "register_listener_template":
+                        await write(
+                            pb2.ServerCommand(
+                                registration_result=self._register_listener_template(
+                                    session=session,
+                                    message=event.register_listener_template,
+                                )
+                            )
+                        )
+                    case "unregister_listener_template":
+                        self._remote_providers_service.remove_remote_listener_template(
+                            session=session,
+                            label=event.unregister_listener_template.label,
+                        )
                     # Empty, or from a newer minor version of the protocol.
                     case None:
                         await context.abort(
                             grpc.StatusCode.UNIMPLEMENTED,
                             "The server does not know this event.",
                         )
+                    case (
+                        "start_listener_ack"
+                        | "stop_listener_ack"
+                        | "listener_log_entry"
+                        | "listener_finished"
+                    ) as kind:
+                        message = getattr(event, kind)
+                        run = session.listener_runs.get(message.run_id)
+                        # The provider may not know yet that a run is over.
+                        if run is not None:
+                            self._apply_listener_event(
+                                run=run, kind=kind, message=message
+                            )
                     case kind:
                         message = getattr(event, kind)
                         build = session.builds.get(message.build_id)
@@ -186,6 +224,32 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
             )
         return pb2.RegistrationResult(request_id=message.request_id, accepted=True)
 
+    def _register_listener_template(
+        self, session: RemoteProviderSession, message: pb2.RegisterListenerTemplate
+    ) -> pb2.RegistrationResult:
+        try:
+            self._remote_providers_service.add_remote_listener_template(
+                session=session,
+                registration=RemoteListenerTemplateRegistration(
+                    label=message.label,
+                    name=message.name,
+                    description=message.description,
+                    version=message.version,
+                    compatible_framework_version=message.compatible_framework_version,
+                    authors=list(message.authors),
+                    listener_type=message.listener_type,
+                    options=[
+                        option_from_message(spec=spec) for spec in message.options
+                    ],
+                ),
+            )
+        # A ValueError is a message that is not a valid option.
+        except (BaseServiceError, BaseFrameworkError, ValueError) as exc:
+            return pb2.RegistrationResult(
+                request_id=message.request_id, accepted=False, error_message=str(exc)
+            )
+        return pb2.RegistrationResult(request_id=message.request_id, accepted=True)
+
     def _apply_build_event(self, build: RemoteBuild, kind: str, message) -> None:
         match kind:
             case "start_build_ack":
@@ -220,57 +284,119 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                         error_message=message.error_message or _NO_REASON,
                     )
 
+    def _apply_listener_event(self, run: RemoteListenerRun, kind: str, message) -> None:
+        match kind:
+            case "start_listener_ack":
+                run.answer_start(
+                    refusal=self._refusal(message=message), endpoint=message.endpoint
+                )
+            case "stop_listener_ack":
+                run.answer_stop(refusal=self._refusal(message=message))
+            case "listener_log_entry":
+                run.listener.event_logger.log_event(
+                    event_type=_LOG_ENTRY_TYPES.get(
+                        message.type, EventLogEntryType.INFO
+                    ),
+                    message=message.message,
+                )
+            case "listener_finished":
+                if message.success:
+                    run.finish(state=State.COMPLETED)
+                else:
+                    run.finish(
+                        state=State.ERRORED,
+                        error_message=message.error_message or _NO_REASON,
+                    )
+
     @staticmethod
-    def _refusal(message: pb2.StartBuildAck | pb2.StopBuildAck) -> str | None:
+    def _refusal(
+        message: (
+            pb2.StartBuildAck
+            | pb2.StopBuildAck
+            | pb2.StartListenerAck
+            | pb2.StopListenerAck
+        ),
+    ) -> str | None:
         return None if message.accepted else message.error_message or _NO_REASON
 
-    async def _send_build_commands(
+    async def _send_commands(
         self,
         session: RemoteProviderSession,
         write: Callable[[pb2.ServerCommand], Awaitable[None]],
     ) -> None:
         while True:
-            command, build = await session.outgoing_commands.get()
-            build_id = str(build.build_id)
-            match command:
-                case BuildCommand.START:
-                    try:
-                        parameters = {
-                            name: option_value_to_message(
-                                option=build.agent_template.options[name], value=value
-                            )
-                            for name, value in build.parameters.items()
-                            if value is not None
-                        }
-                    except ValueError as exc:
-                        build.answer_start(
-                            refusal=f"A parameter cannot be sent: {exc}."
-                        )
-                        continue
-                    message = pb2.ServerCommand(
-                        start_build=pb2.StartBuild(
-                            build_id=build_id,
-                            template_label=build.agent_template.label,
-                            payload_id=str(build.payload_id),
-                            parameters=parameters,
-                        )
-                    )
-                case BuildCommand.STOP:
-                    message = pb2.ServerCommand(
-                        stop_build=pb2.StopBuild(build_id=build_id)
-                    )
-                case BuildCommand.CANCEL:
-                    message = pb2.ServerCommand(
-                        cancel_build=pb2.CancelBuild(build_id=build_id)
-                    )
+            command, run = await session.outgoing_commands.get()
+            if command is RunCommand.START and run.finished.done():
+                continue
+            try:
+                message = (
+                    self._build_command_to_message(command=command, build=run)
+                    if isinstance(run, RemoteBuild)
+                    else self._listener_command_to_message(command=command, run=run)
+                )
+            # Only a start has parameters. An OverflowError is an integer that is too
+            # large for a float option.
+            except (ValueError, OverflowError) as exc:
+                run.finish(
+                    state=State.ERRORED,
+                    error_message=f"A parameter cannot be sent: {exc}.",
+                )
+                continue
             await write(message)
 
-    async def _read_event(self, context: grpc.aio.ServicerContext):
-        try:
-            async with asyncio.timeout(self._heartbeat_timeout_seconds):
-                return await context.read()
-        except TimeoutError:
-            await context.abort(
-                grpc.StatusCode.DEADLINE_EXCEEDED,
-                f"Nothing was received for {self._heartbeat_timeout_seconds:g} seconds.",
-            )
+    def _build_command_to_message(
+        self, command: RunCommand, build: RemoteBuild
+    ) -> pb2.ServerCommand:
+        build_id = str(build.build_id)
+        match command:
+            case RunCommand.START:
+                return pb2.ServerCommand(
+                    start_build=pb2.StartBuild(
+                        build_id=build_id,
+                        template_label=build.agent_template.label,
+                        payload_id=str(build.payload_id),
+                        parameters=self._parameters_to_messages(
+                            options=build.agent_template.options,
+                            parameters=build.parameters,
+                        ),
+                    )
+                )
+            case RunCommand.STOP:
+                return pb2.ServerCommand(stop_build=pb2.StopBuild(build_id=build_id))
+            case RunCommand.CANCEL:
+                return pb2.ServerCommand(
+                    cancel_build=pb2.CancelBuild(build_id=build_id)
+                )
+
+    def _listener_command_to_message(
+        self, command: RunCommand, run: RemoteListenerRun
+    ) -> pb2.ServerCommand:
+        run_id = str(run.run_id)
+        match command:
+            case RunCommand.START:
+                return pb2.ServerCommand(
+                    start_listener=pb2.StartListener(
+                        run_id=run_id,
+                        template_label=run.listener_template.label,
+                        parameters=self._parameters_to_messages(
+                            options=run.listener_template.options,
+                            parameters=run.parameters,
+                        ),
+                    )
+                )
+            case RunCommand.STOP:
+                return pb2.ServerCommand(stop_listener=pb2.StopListener(run_id=run_id))
+            case RunCommand.CANCEL:
+                return pb2.ServerCommand(
+                    cancel_listener=pb2.CancelListener(run_id=run_id)
+                )
+
+    @staticmethod
+    def _parameters_to_messages(
+        options: dict[str, Options], parameters: dict[str, Any]
+    ) -> dict[str, pb2.OptionValue]:
+        return {
+            name: option_value_to_message(option=options[name], value=value)
+            for name, value in parameters.items()
+            if value is not None
+        }

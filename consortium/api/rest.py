@@ -948,7 +948,7 @@ class RestAPI:
     async def get_remote_provider_by_session_id(
         self, session_id: str
     ) -> RemoteProviderModel:
-        """Return the specified remote provider with its registered agent templates.
+        """Return the specified remote provider with its registered templates.
 
         Requires the `READ_REMOTE_PROVIDER_BY_SESSION_ID` permission.
 
