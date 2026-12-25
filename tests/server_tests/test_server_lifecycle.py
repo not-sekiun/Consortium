@@ -35,7 +35,7 @@ from consortium.server.models.server_models import (
 from consortium.server.objects.role_objects import RoleReference
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
-from consortium.server.services.extensions.kinds import extension_kind
+from consortium.server.utils import background_task_utils
 from consortium.server.utils.background_task_utils import (
     run_async_background_task,
     wait_for_background_tasks,
@@ -655,7 +655,7 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
     # The limits have no public setting; shortened so the test does not take seconds.
     monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.1)
-    monkeypatch.setattr(extension_kind, "_CANCEL_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(background_task_utils, "_CANCEL_TIMEOUT_SECONDS", 0.1)
     server, services = server
     entered, release = [], asyncio.Event()
 

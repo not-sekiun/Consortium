@@ -50,12 +50,14 @@ from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.kinds.extension_kind import (
-    ExtensionHookInterruptedError,
     ExtensionKind,
-    run_extension_hook,
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.utils.background_task_utils import (
+    TaskInterruptedError,
+    run_with_time_limit,
+)
 from consortium.server.utils.error_utils import (
     is_domain_error,
     log_and_propagate_error_on_service_method,
@@ -1076,10 +1078,10 @@ class ExtensionsService:
         # cancelled, so it is never torn down while it still runs: shutdown kills the
         # work before reclaiming what it uses, as a forced unload does.
         try:
-            await run_extension_hook(hook=stop_and_wait(), timeout=timeout)
+            await run_with_time_limit(coroutine=stop_and_wait(), timeout=timeout)
             self._logger.success("  - Stopped: {}.", runnable)
             return
-        except ExtensionHookInterruptedError:
+        except TaskInterruptedError:
             self._logger.warning(
                 "  - {} did not stop within {} seconds.", runnable, timeout
             )
@@ -1090,8 +1092,8 @@ class ExtensionsService:
                 exc,
             )
         try:
-            await run_extension_hook(hook=cancel_and_wait(), timeout=timeout)
-        except ExtensionHookInterruptedError:
+            await run_with_time_limit(coroutine=cancel_and_wait(), timeout=timeout)
+        except TaskInterruptedError:
             self._logger.error(
                 "  - {} was still running {} seconds after it was cancelled.",
                 runnable,
