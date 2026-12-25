@@ -16,8 +16,12 @@ from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
 )
+from consortium.framework.options import SingleValueOption
 from consortium.framework.signal_exceptions import (
     ListenerRuntimeError as SignalListenerRuntimeError,
+)
+from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
+    InvalidListenerParameterValueError,
 )
 from consortium.server.services.listeners_service import ListenersService
 from tests.extension_services_helpers import make_extension_services
@@ -422,3 +426,34 @@ async def test_a_cancel_does_not_wait_forever_for_a_run_that_ignores_it(monkeypa
         listener.environment.go_on.set()
         await listener.wait_until_stopped()
         assert listener.status.state is State.CANCELLED
+
+
+async def test_updating_listener_rejects_none_for_optional_option_with_default():
+    class _OptionalDefaultsTemplate(_CompletingTemplate):
+        label = "tests.optional_defaults_listener"
+        options = {
+            SingleValueOption(
+                "with_default", required=False, default_value=1.0, value_type=float
+            ),
+            SingleValueOption(
+                "without_default", required=False, default_value=None, value_type=str
+            ),
+        }
+
+    service, _ = _make_service(_make_template(_OptionalDefaultsTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(),
+        parameters={"without_default": "initial"},
+    )
+
+    updated = service.update_listener_by_listener_id(
+        listener.listener_id,
+        parameters={"without_default": None},
+    )
+    assert updated.parameters == {"with_default": 1.0, "without_default": None}
+
+    with pytest.raises(InvalidListenerParameterValueError):
+        service.update_listener_by_listener_id(
+            listener.listener_id,
+            parameters={"with_default": None},
+        )

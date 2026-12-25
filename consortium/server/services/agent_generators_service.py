@@ -411,8 +411,13 @@ class AgentGeneratorsService:
                         parameter_name=parameter_name,
                     )
                 option = agent_generator.creating_agent_template.options[parameter_name]
-                # Allow `None` for non-required options, as creation does.
-                if parameter_value is None and not option.required:
+                # Allow `None` only for optional options without a concrete default, as
+                # creation does.
+                if (
+                    parameter_value is None
+                    and not option.required
+                    and option.default_value is None
+                ):
                     continue
                 try:
                     option.validate_value(value=parameter_value)

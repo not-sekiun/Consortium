@@ -37,6 +37,12 @@ from consortium.extensions.handlers.consortium.eula.agent_capabilities.cat impor
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.cp import (
     CpCapability,
 )
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.delay import (
+    DelayCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.download import (
+    DownloadCapability,
+)
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.kill import (
     KillCapability,
 )
@@ -625,6 +631,7 @@ def test_connection_brackets_ipv6_host_and_rejects_multipart_without_json():
         {"results_url_paths": []},
         {"registration_url_paths": []},
         {"registration_url_paths": ["/reg", "/reg"]},
+        {"tasks_url_paths": None},
         {"sleep_time": -1.0},
     ],
 )
@@ -696,3 +703,22 @@ async def test_open_capability_reports_success_and_failure(tmp_path, monkeypatch
 
     assert ok_task.status.state == TaskState.SUCCEEDED, ok_task.status
     assert len(launched) == 1
+
+
+async def test_capability_option_nullability_rejects_none_on_concrete_defaults():
+    harness = AgentHarness()
+    harness.offer(DelayCapability)
+    harness.offer(DownloadCapability)
+    agent = harness.register_agent()
+
+    # delay.duration has a concrete default (1.0), so explicit None must be rejected.
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await agent.submit_task(command="delay", arguments={"duration": None})
+
+    # download.name has default_value=None, so explicit None remains valid.
+    task = await agent.submit_task(
+        command="download",
+        arguments={"source": "notes.txt", "name": None},
+    )
+    assert task.arguments["name"] is None
+    agent.error_pending_tasks(error_message="test cleanup")
