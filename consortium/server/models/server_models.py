@@ -1,9 +1,16 @@
 import ipaddress
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any, get_args
+from typing import Any, Self, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 
 from consortium.api.models.user_account_models import USERNAME_PATTERN
 from consortium.server.models.config_path_types import ProjectFilePath
@@ -117,6 +124,13 @@ class ServerConfigModel(BaseModel):
     @classmethod
     def _freeze_sequences(cls, value: Sequence[str]) -> tuple[str, ...]:
         return tuple(value)
+
+    # Windows lets both listen on it, and gives some of the connections to the wrong one.
+    @model_validator(mode="after")
+    def _validate_ports(self) -> Self:
+        if self.grpc.enabled and self.grpc.local_port == self.local_port:
+            raise ValueError("gRPC needs another port than the REST API.")
+        return self
 
 
 # The whole of server_config.yaml. Only the loader and startup see it: they hand each
