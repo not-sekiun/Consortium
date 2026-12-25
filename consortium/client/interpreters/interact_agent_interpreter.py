@@ -7,6 +7,7 @@ from rich.text import Text
 
 from consortium.api.events import EventHandler
 from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.enums import TaskState
 from consortium.api.models.event_models import EventMessageModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.core_commands.agents import AgentsCommand
@@ -34,6 +35,7 @@ from consortium.client.utils.formatter_utils import (
 )
 from consortium.client.utils.printer_utils import (
     console,
+    print_error,
     print_info,
     print_warning,
 )
@@ -135,7 +137,10 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         task = TaskModel.model_validate(event.data["task"])
 
         if task.event_log.entries:
-            print_info(f"{message}")
+            if task.status.state in (TaskState.FAILED, TaskState.ERRORED):
+                print_error(message)
+            else:
+                print_info(message)
 
             events_summary_text = Text()
             for idx, entry in enumerate(task.event_log.entries):
