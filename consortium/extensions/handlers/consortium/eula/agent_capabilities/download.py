@@ -35,10 +35,14 @@ class DownloadCapability(BaseAgentCapability):
             value_type=str,
         ),
         SingleValueOption(
-            name="destination",
-            description="Local path to save the download. Defaults to current directory.",
+            name="name",
+            description=(
+                "Display name for the downloaded artifact. Defaults to the source "
+                "file or directory name."
+            ),
             required=False,
             value_type=str,
+            minimum_length=1,
         ),
         SingleValueOption(
             name="recursive",
@@ -91,8 +95,8 @@ class DownloadCapability(BaseAgentCapability):
     async def on_launch(
         self, task_launch_message: TaskLaunchMessageModel
     ) -> TaskLaunchMessageModel:
-        # Remove `destination` before sending — it is a server-side concern only
-        task_launch_message.arguments.pop("destination", None)
+        # Remove `name` before sending — it is a server-side concern only
+        task_launch_message.arguments.pop("name", None)
         return task_launch_message
 
     async def on_execute(self) -> Success | Failure | None:
@@ -274,18 +278,21 @@ class DownloadCapability(BaseAgentCapability):
                         if is_dir:
                             current_file = None
                     case "end_of_transfer":
+                        artifact_name = (
+                            self.task_launch_message.arguments["name"] or path_basename
+                        )
                         if is_dir:
                             self.event_logger.artifact(
                                 message=f"Downloaded directory '{full_path}'"
                             )
                             await self.services.agent_file_manager_service.add_artifact_directory(
                                 path=content_path,
-                                name=path_basename,
+                                name=artifact_name,
                             )
                         else:
                             await self.services.agent_file_manager_service.add_artifact_file(
                                 path=content_path,
-                                name=path_basename,
+                                name=artifact_name,
                             )
                         return Success(message="Download complete")
                     case unknown:
