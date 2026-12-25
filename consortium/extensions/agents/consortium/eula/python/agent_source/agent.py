@@ -861,7 +861,12 @@ class Connection:
         self.results_url_paths = results_url_paths
         self.registration_url_paths = registration_url_paths
 
-        self._listener_base_url = f"http://{self.remote_host}:{self.remote_port}"
+        host = (
+            f"[{self.remote_host}]"
+            if ":" in self.remote_host and not self.remote_host.startswith("[")
+            else self.remote_host
+        )
+        self._listener_base_url = f"http://{host}:{self.remote_port}"
         self._agent_id = None
 
     def register_with_listener(self, agent_data):
@@ -871,8 +876,8 @@ class Connection:
             method="POST",
             headers=EXTRA_HEADERS,
         )
-        agent_id_response = urllib.request.urlopen(register_request)
-        agent_id = json.loads(agent_id_response.read().decode())["agent_id"]
+        with urllib.request.urlopen(register_request, timeout=30) as agent_id_response:
+            agent_id = json.loads(agent_id_response.read().decode())["agent_id"]
         self._agent_id = agent_id
         return agent_id
 
@@ -880,12 +885,12 @@ class Connection:
         if self._agent_id is None:
             raise RuntimeError("Agent not registered with listener")
 
-        get_task_message_request = urllib.request.Request(
-            f"{self._listener_base_url}{random.choice(self.tasks_url_paths)}",
-            headers={"Cookie": self._agent_id, **EXTRA_HEADERS},
-        )
         while True:
-            with urllib.request.urlopen(get_task_message_request) as resp:
+            get_task_message_request = urllib.request.Request(
+                f"{self._listener_base_url}{random.choice(self.tasks_url_paths)}",
+                headers={**EXTRA_HEADERS, "Cookie": self._agent_id},
+            )
+            with urllib.request.urlopen(get_task_message_request, timeout=30) as resp:
                 if resp.status != 200:
                     sleep_random(self.sleep_time, self.sleep_time_jitter)
                     continue
@@ -920,6 +925,8 @@ class Connection:
                             payload = part.get_payload(decode=True)
                         else:
                             raise RuntimeError(f"Unexpected part name: {name}")
+                    if task_message_json is None:
+                        raise ValueError("Multipart response missing 'json' part")
                 else:
                     raise ValueError(f"Unexpected content type: {content_type}")
 
@@ -1015,14 +1022,16 @@ class Connection:
                 "Content-Type": "application/json",
             }
 
-        urllib.request.urlopen(
+        with urllib.request.urlopen(
             urllib.request.Request(
                 f"{self._listener_base_url}{random.choice(self.results_url_paths)}",
                 data=data,
                 headers=headers,
                 method="POST",
-            )
-        )
+            ),
+            timeout=30,
+        ):
+            pass
         logging.debug(  # DEBUG
             f"POST {task_output_message_json} {len(payload) if payload else 0} "  # DEBUG
             "payload byte(s)"  # DEBUG
