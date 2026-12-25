@@ -578,20 +578,17 @@ def rm_capability(context):
         path = os.path.expandvars(path)
 
     try:
-        if os.path.isdir(path):
+        is_junction = getattr(os.path, "isjunction", lambda p: False)(path)
+        if is_junction:
+            os.rmdir(path)
+        elif os.path.isdir(path) and not os.path.islink(path):
             if recursive:
                 shutil.rmtree(path)
             else:
                 os.rmdir(path)
         else:
             os.remove(path)
-    except (
-        FileNotFoundError,
-        NotADirectoryError,
-        IsADirectoryError,
-        PermissionError,
-        OSError,
-    ) as exc:
+    except OSError as exc:
         context.connection.post_task_message_to_listener(
             task_id=context.task_id,
             success=False,

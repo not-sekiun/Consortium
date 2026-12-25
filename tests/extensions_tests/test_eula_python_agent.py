@@ -1,13 +1,20 @@
 import asyncio
+import os
+import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
 
 from consortium.extensions.agents.consortium.eula.python.agent_source.agent import (
     cp_capability,
+    rm_capability,
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.cp import (
     CpCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.rm import (
+    RmCapability,
 )
 from consortium.framework.agents.agent_message_models import (
     Payload,
@@ -147,3 +154,38 @@ async def test_cp_same_file_overwrite_reports_failure(tmp_path):
 
     assert task.status.state == TaskState.FAILED
     assert file_path.read_bytes() == b"content"
+
+
+@pytest.mark.parametrize("recursive", [False, True])
+async def test_rm_removes_symlink_to_directory_without_touching_target(
+    tmp_path, recursive
+):
+    target = tmp_path / "target"
+    target.mkdir()
+    target_file = target / "keep.txt"
+    target_file.write_bytes(b"intact")
+    link = tmp_path / "dir_link"
+
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if sys.platform != "win32":
+            raise
+        # Windows requires elevated privilege for symlinks; fall back to an NTFS
+        # directory junction, which exercises the same non-destructive link removal.
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            check=True,
+            capture_output=True,
+        )
+
+    task = await _run_capability(
+        RmCapability,
+        rm_capability,
+        path=str(link),
+        recursive=recursive,
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert not link.exists() and not link.is_symlink()
+    assert target_file.read_bytes() == b"intact"
