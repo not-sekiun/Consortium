@@ -352,11 +352,11 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
                 agent_generator_id="22222222-2222-4222-8222-222222222222",
                 agent_type="TestAgent",
                 name=adversarial,
-                status={"state": "COMPLETED", "error": None},
+                status={"state": "RUNNING", "error": None},
                 agent_generator_build_steps=[
                     {
                         "name": f"step {adversarial}",
-                        "status": {"state": "COMPLETED", "error": None},
+                        "status": {"state": "RUNNING", "error": None},
                     }
                 ],
             )
@@ -425,7 +425,6 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     # Intentionally styled renderables retain Rich ANSI styles instead of raw tags.
     assert "[bold magenta]ORPHANED[/]" not in plain_output
     assert "[dim white]N/A[/]" not in plain_output
-    assert "[bold green]COMPLETED[/]" not in plain_output
     assert "[bold green]RUNNING[/]" not in plain_output
     assert "[bold red]ERRORED[/]" not in plain_output
     assert "[bold red]ERROR[/]" not in plain_output
@@ -433,7 +432,6 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     for styled in (
         "ORPHANED",
         "N/A",
-        "COMPLETED",
         "RUNNING",
         "ERRORED",
         "(EXECUTION)",
@@ -610,17 +608,17 @@ def test_a_datetime_is_shown_in_the_time_zone_of_the_user(time_zone, expected):
 
 
 @pytest.mark.parametrize(
-    ("step_states", "expected"),
+    ("step_states", "progress", "current_step"),
     [
-        ([], "────────── 0/0"),
-        (["INITIALIZED", "INITIALIZED"], "────────── 1/2 step 1"),
-        (["COMPLETED", "FATAL"], "━━━━━───── 2/2 step 2"),
-        (["COMPLETED", "RUNNING", "INITIALIZED"], "━━━─────── 2/3 step 2"),
-        (["COMPLETED", "COMPLETED"], "━━━━━━━━━━ 2/2 step 2"),
+        ([], "────────── 0/0", ""),
+        (["INITIALIZED", "INITIALIZED"], "────────── 0/2", "step 1"),
+        (["COMPLETED", "FATAL"], "━━━━━───── 1/2", "step 2"),
+        (["COMPLETED", "RUNNING", "INITIALIZED"], "━━━─────── 1/3", "step 2"),
+        (["COMPLETED", "COMPLETED"], "━━━━━━━━━━ 2/2", ""),
     ],
 )
 def test_the_generator_list_shows_how_far_a_build_got(
-    terminal, monkeypatch, step_states, expected
+    terminal, monkeypatch, step_states, progress, current_step
 ):
     monkeypatch.setenv("TERM", "xterm-256color")
     steps = [
@@ -633,4 +631,4 @@ def test_the_generator_list_shows_how_far_a_build_got(
     )
 
     cells = [cell.strip() for cell in terminal.export_text().split("│")]
-    assert expected in cells
+    assert cells[cells.index(progress) + 1] == current_step
