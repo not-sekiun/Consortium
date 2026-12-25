@@ -657,7 +657,7 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
     monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(background_task_utils, "_CANCEL_TIMEOUT_SECONDS", 0.1)
     server, services = server
-    entered, release = [], asyncio.Event()
+    entered, ended_runs, release = [], [], asyncio.Event()
 
     def ignores_its_cancellation(name):
         async def run(*args):
@@ -668,6 +668,15 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
 
         return run
 
+    def runs_until_cancelled(name):
+        async def run():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended_runs.append(name)
+
+        return run
+
     async def refuses():
         raise ListenerStopError("Busy.")
 
@@ -675,6 +684,9 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
         listener, generator = await _create_listener_and_generator(services)
         plugin = _ParkedPlugin()
         for runnable in (listener, generator, plugin):
+            monkeypatch.setattr(
+                runnable, "on_running", runs_until_cancelled(type(runnable).__name__)
+            )
             # A refused stop is what gets a runnable cancelled.
             monkeypatch.setattr(runnable, "on_stopped", refuses)
             monkeypatch.setattr(
@@ -697,6 +709,7 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
         assert done
         assert not services.database_service.is_started
         assert len(entered) == 4
+        assert len(ended_runs) == 3
     finally:
         # Lets a shutdown that is blocked end, so that the test fails and does not hang.
         release.set()

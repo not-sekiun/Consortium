@@ -1067,6 +1067,17 @@ class ExtensionsService:
                 self._logger.warning("  - Cancelling {}.", runnable)
                 await runnable.cancel()
                 self._logger.warning("  - Cancelled: {}.", runnable)
+            elif (
+                runnable.status.state == State.STOPPING
+                and runnable._runtime_loop_task is not None
+            ):
+                # Its `on_stopped` ignored its cancellation, so its stop never ends and
+                # holds the lock that `cancel` needs.
+                runnable._runtime_loop_task.cancel()
+                await runnable.wait_until_stopped()
+                self._logger.warning(
+                    "  - Cancelled the run of {}, whose stop did not end.", runnable
+                )
             elif await runnable._cancel_run_still_draining():
                 # Its stop was committed, or went FATAL, but its run goes on.
                 self._logger.warning(
