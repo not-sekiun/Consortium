@@ -1,0 +1,724 @@
+import asyncio
+import http.server
+import json
+import logging
+import os
+import pathlib
+import socket
+import subprocess
+import sys
+import threading
+import urllib.error
+from types import SimpleNamespace
+
+import pytest
+
+from consortium.extensions.agents.consortium.eula.python.agent_source import (
+    agent as eula_agent,
+)
+from consortium.extensions.agents.consortium.eula.python.agent_source.agent import (
+    Agent,
+    Connection,
+    ModuleLoader,
+    TaskLaunchMessage,
+    cat_capability,
+    cp_capability,
+    kill_capability,
+    open_capability,
+    rm_capability,
+    shell_capability,
+)
+from consortium.extensions.agents.consortium.eula.python.agent_template import (
+    AgentTemplate,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.cat import (
+    CatCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.cp import (
+    CpCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.delay import (
+    DelayCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.download import (
+    DownloadCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.kill import (
+    KillCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.open import (
+    OpenCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.rm import (
+    RmCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.shell import (
+    ShellCapability,
+)
+from consortium.framework.agents.agent_message_models import (
+    Payload,
+    TaskOutputMessageModel,
+)
+from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
+    AgentTemplateOptionValueValidationError,
+)
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentCapabilityOptionValueValidationError,
+)
+from consortium.server.objects.task_objects import TaskState
+from tests.extension_services_helpers import make_extension_services
+from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture(scope="session")
+def anyio_backend():
+    return "asyncio"
+
+
+async def _run_capability(capability_cls, agent_fn, **arguments):
+    harness = AgentHarness()
+    harness.offer(capability_cls)
+    agent = harness.register_agent()
+    task = await agent.submit_task(command=capability_cls.name, arguments=arguments)
+    launch = await agent.get_next_task_message_by_task_id(
+        task_id=task.task_id, timeout=5
+    )
+
+    messages = []
+    connection = SimpleNamespace(
+        post_task_message_to_listener=lambda task_id, success, message="", data=None, payload=None: (
+            messages.append((success, message, data or {}, payload))
+        )
+    )
+    agent_fn(
+        SimpleNamespace(
+            task_id=str(task.task_id),
+            command=launch.command,
+            arguments=launch.arguments,
+            data=launch.data,
+            connection=connection,
+        )
+    )
+    for success, message, data, payload in messages:
+        if task.status.state != TaskState.RUNNING:
+            break
+        await agent.dispatch_task_output_message(
+            task_output_message=TaskOutputMessageModel(
+                task_id=task.task_id,
+                success=success,
+                message=message,
+                data=data,
+                payload=None if payload is None else Payload.from_bytes(payload),
+            )
+        )
+    async with asyncio.timeout(5):
+        while task.status.state == TaskState.RUNNING:
+            await asyncio.sleep(0.01)
+    return task
+
+
+async def test_cp_recursive_overwrite_refuses_overlapping_directories_without_data_loss(
+    tmp_path,
+):
+    parent = tmp_path / "parent"
+    child = parent / "child"
+    child.mkdir(parents=True)
+    important = child / "data.txt"
+    important.write_bytes(b"keep me")
+
+    # Same directory
+    task_same = await _run_capability(
+        CpCapability,
+        cp_capability,
+        source=str(child),
+        destination=str(child),
+        recursive=True,
+        overwrite=True,
+    )
+    assert task_same.status.state == TaskState.FAILED
+    assert important.read_bytes() == b"keep me"
+
+    # Destination is an ancestor of source
+    task_ancestor = await _run_capability(
+        CpCapability,
+        cp_capability,
+        source=str(child),
+        destination=str(parent),
+        recursive=True,
+        overwrite=True,
+    )
+    assert task_ancestor.status.state == TaskState.FAILED
+    assert important.read_bytes() == b"keep me"
+
+    # Destination is a descendant of source
+    task_descendant = await _run_capability(
+        CpCapability,
+        cp_capability,
+        source=str(parent),
+        destination=str(child / "sub"),
+        recursive=True,
+        overwrite=True,
+    )
+    assert task_descendant.status.state == TaskState.FAILED
+    assert important.read_bytes() == b"keep me"
+
+
+async def test_cp_recursive_overwrite_replaces_existing_file(tmp_path):
+    src_dir = tmp_path / "src"
+    src_dir.mkdir()
+    (src_dir / "note.txt").write_bytes(b"from dir")
+    dest_file = tmp_path / "dest"
+    dest_file.write_bytes(b"old file")
+
+    task = await _run_capability(
+        CpCapability,
+        cp_capability,
+        source=str(src_dir),
+        destination=str(dest_file),
+        recursive=True,
+        overwrite=True,
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert dest_file.is_dir()
+    assert (dest_file / "note.txt").read_bytes() == b"from dir"
+
+
+async def test_cp_same_file_overwrite_reports_failure(tmp_path):
+    file_path = tmp_path / "same.txt"
+    file_path.write_bytes(b"content")
+
+    task = await _run_capability(
+        CpCapability,
+        cp_capability,
+        source=str(file_path),
+        destination=str(file_path),
+        overwrite=True,
+    )
+
+    assert task.status.state == TaskState.FAILED
+    assert file_path.read_bytes() == b"content"
+
+
+@pytest.mark.parametrize("recursive", [False, True])
+async def test_rm_removes_symlink_to_directory_without_touching_target(
+    tmp_path, recursive
+):
+    target = tmp_path / "target"
+    target.mkdir()
+    target_file = target / "keep.txt"
+    target_file.write_bytes(b"intact")
+    link = tmp_path / "dir_link"
+
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if sys.platform != "win32":
+            raise
+        # Windows requires elevated privilege for symlinks; fall back to an NTFS
+        # directory junction, which exercises the same non-destructive link removal.
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            check=True,
+            capture_output=True,
+        )
+
+    task = await _run_capability(
+        RmCapability,
+        rm_capability,
+        path=str(link),
+        recursive=recursive,
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert not link.exists() and not link.is_symlink()
+    assert target_file.read_bytes() == b"intact"
+
+
+async def test_kill_exits_cleanly_without_site_module_and_completes_task():
+    # Verify kill_capability exits cleanly under `python -S` where site's `exit()`
+    # builtin is absent (matching frozen PyInstaller executables).
+    agent_dir = str(pathlib.Path(eula_agent.__file__).parent)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-S",
+            "-c",
+            (
+                f"import sys; sys.path.insert(0, {agent_dir!r}); "
+                "from types import SimpleNamespace; "
+                "import agent; "
+                "sent = []; "
+                "conn = SimpleNamespace(post_task_message_to_listener=lambda **kw: sent.append(kw)); "
+                "agent.kill_capability(SimpleNamespace(task_id='t1', connection=conn))"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+    # Verify the handler and agent cooperate when kill_capability raises SystemExit.
+    def _run_kill(context):
+        with pytest.raises(SystemExit) as exc_info:
+            kill_capability(context)
+        assert exc_info.value.code == 0
+
+    task = await _run_capability(KillCapability, _run_kill)
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+
+
+async def test_cat_and_shell_report_failure_on_broad_os_errors(tmp_path):
+    regular_file = tmp_path / "file.txt"
+    regular_file.write_text("hello", encoding="utf-8")
+
+    # Traversing through a regular file triggers NotADirectoryError (not in old tuple).
+    cat_task = await _run_capability(
+        CatCapability,
+        cat_capability,
+        path=str(regular_file / "child"),
+    )
+    assert cat_task.status.state == TaskState.FAILED
+
+    # Passing an existing directory as the shell binary triggers PermissionError/OSError.
+    shell_task = await _run_capability(
+        ShellCapability,
+        shell_capability,
+        command="echo hi",
+        shell=str(tmp_path),
+    )
+    assert shell_task.status.state == TaskState.FAILED
+
+
+async def test_cat_reads_utf8_content_across_platforms(tmp_path):
+    utf8_text = "café — 日本語 — 🚀"
+    utf8_file = tmp_path / "unicode.txt"
+    utf8_file.write_text(utf8_text, encoding="utf-8")
+
+    task = await _run_capability(CatCapability, cat_capability, path=str(utf8_file))
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert any(utf8_text in entry.message for entry in task.event_logger.get_events())
+
+
+async def test_shell_runs_compound_cd_command_without_intercepting_it(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    before_cwd = os.getcwd()
+    command = (
+        f'cd "{sub}"; echo ran_compound'
+        if sys.platform == "win32"
+        else f'cd "{sub}" && echo ran_compound'
+    )
+
+    task = await _run_capability(
+        ShellCapability,
+        shell_capability,
+        command=command,
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert os.getcwd() == before_cwd
+    assert any(
+        "ran_compound" in entry.message for entry in task.event_logger.get_events()
+    )
+
+
+@pytest.mark.parametrize("bad_timeout", [0, -5])
+async def test_shell_rejects_non_positive_timeout(bad_timeout):
+    harness = AgentHarness()
+    harness.offer(ShellCapability)
+    agent = harness.register_agent()
+
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await agent.submit_task(
+            command="shell",
+            arguments={"command": "echo hi", "timeout": bad_timeout},
+        )
+
+
+def test_run_agent_recovers_from_capability_exceptions_and_transient_network_errors():
+    class _StopTest(BaseException):
+        pass
+
+    registrations = 0
+    posted = []
+    poll_results = [
+        # Transient network blip should NOT trigger re-registration
+        urllib.error.URLError("temporary glitch"),
+        # Capability raising an unexpected error should post failure and stay registered
+        TaskLaunchMessage(
+            task_id="task-boom",
+            command="boom",
+            arguments={},
+            data={},
+            payload=None,
+        ),
+        # HTTP 401 indicates invalid/expired registration and SHOULD trigger re-registration
+        urllib.error.HTTPError(
+            url="http://127.0.0.1/tasks",
+            code=401,
+            msg="Unauthorized",
+            hdrs=None,
+            fp=None,
+        ),
+        _StopTest(),
+    ]
+
+    class _FakeConnection:
+        sleep_time = 0
+        sleep_time_jitter = 0
+
+        def register_with_listener(self, agent_data):
+            nonlocal registrations
+            registrations += 1
+            return f"agent-{registrations}"
+
+        def get_task_launch_message_from_listener(self):
+            item = poll_results.pop(0)
+            if isinstance(item, BaseException):
+                raise item
+            return item
+
+        def post_task_message_to_listener(
+            self, task_id, success, message="", data=None, payload=None
+        ):
+            posted.append((task_id, success, message, data))
+
+    agent = Agent(connection=_FakeConnection(), module_loader=ModuleLoader())
+    agent.capability_dispatch["boom"] = lambda ctx: (_ for _ in ()).throw(
+        RuntimeError("unexpected crash")
+    )
+
+    with pytest.raises(_StopTest):
+        agent.run_agent()
+
+    # Initial registration + one re-registration after 401 (none for URLError or boom).
+    assert registrations == 2
+    assert len(posted) == 1
+    assert posted[0][0] == "task-boom"
+    assert posted[0][1] is False
+
+
+def test_debug_logging_formats_received_task_and_debug_stripping_compiles():
+    # Verify debug-stripped source (the exact logic used when debug=False) is valid syntax.
+    source_text = pathlib.Path(eula_agent.__file__).read_text(encoding="utf-8")
+    stripped = "\n".join(
+        line
+        for line in source_text.splitlines()
+        if not line.rstrip().endswith("# DEBUG")
+    )
+    compile(stripped, "agent.py", "exec")
+
+    # Verify logging.debug on GET does not raise a formatting TypeError when debug=True.
+    payload_body = json.dumps(
+        {
+            "task_id": "task-1",
+            "command": "pwd",
+            "arguments": {},
+            "data": {"note": "%s 100%"},
+        }
+    ).encode("utf-8")
+
+    register_body = json.dumps({"agent_id": "test-agent-id"}).encode("utf-8")
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(register_body)))
+            self.end_headers()
+            self.wfile.write(register_body)
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload_body)))
+            self.end_headers()
+            self.wfile.write(payload_body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    errors = []
+    formatted = []
+
+    class _CaptureHandler(logging.Handler):
+        def emit(self, record):
+            try:
+                formatted.append(self.format(record))
+            except Exception:
+                self.handleError(record)
+
+        def handleError(self, record):
+            errors.append(record)
+
+    root_logger = logging.getLogger()
+    capture = _CaptureHandler(level=logging.DEBUG)
+    prev_level = root_logger.level
+    root_logger.setLevel(logging.DEBUG)
+    root_logger.addHandler(capture)
+    try:
+        conn = Connection(
+            remote_host="127.0.0.1",
+            remote_port=port,
+            sleep_time=0,
+            sleep_time_jitter=0,
+            tasks_url_paths=["/tasks"],
+            results_url_paths=["/results"],
+            registration_url_paths=["/register"],
+        )
+        conn.register_with_listener(agent_data={})
+        msg = conn.get_task_launch_message_from_listener()
+        assert msg.command == "pwd"
+    finally:
+        root_logger.removeHandler(capture)
+        root_logger.setLevel(prev_level)
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert errors == []
+    assert any("GET" in line and "pwd" in line for line in formatted)
+
+
+def test_connection_rotates_task_paths_and_preserves_agent_cookie(monkeypatch):
+    seen_paths = []
+    seen_cookies = []
+    task_body = json.dumps(
+        {
+            "task_id": "t1",
+            "command": "pwd",
+            "arguments": {},
+            "data": {},
+        }
+    ).encode("utf-8")
+    register_body = json.dumps({"agent_id": "real-agent-id"}).encode("utf-8")
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(register_body)))
+            self.end_headers()
+            self.wfile.write(register_body)
+
+        def do_GET(self):
+            seen_paths.append(self.path)
+            seen_cookies.append(self.headers.get("Cookie"))
+            if len(seen_paths) < 12:
+                self.send_response(204)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(task_body)))
+            self.end_headers()
+            self.wfile.write(task_body)
+
+        def log_message(self, format, *args):
+            pass
+
+    monkeypatch.setattr(
+        eula_agent,
+        "EXTRA_HEADERS",
+        {"User-Agent": "test", "Cookie": "decoy-cookie"},
+    )
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = Connection(
+            remote_host="127.0.0.1",
+            remote_port=port,
+            sleep_time=0,
+            sleep_time_jitter=0,
+            tasks_url_paths=["/t1", "/t2", "/t3", "/t4"],
+            results_url_paths=["/results"],
+            registration_url_paths=["/register"],
+        )
+        conn.register_with_listener(agent_data={})
+        msg = conn.get_task_launch_message_from_listener()
+        assert msg.command == "pwd"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    assert len(set(seen_paths)) > 1
+    assert all(cookie == "real-agent-id" for cookie in seen_cookies)
+
+
+def test_connection_brackets_ipv6_host_and_rejects_multipart_without_json():
+    register_body = json.dumps({"agent_id": "ipv6-agent"}).encode("utf-8")
+    boundary = "test-boundary"
+    multipart_body = (
+        f"--{boundary}\r\n"
+        'Content-Disposition: form-data; name="payload"\r\n'
+        "Content-Type: application/octet-stream\r\n"
+        "\r\n"
+        "rawbytes\r\n"
+        f"--{boundary}--\r\n"
+    ).encode("ascii")
+
+    class _IPv6Server(http.server.ThreadingHTTPServer):
+        address_family = socket.AF_INET6
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            length = int(self.headers.get("Content-Length", "0"))
+            self.rfile.read(length)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(register_body)))
+            self.end_headers()
+            self.wfile.write(register_body)
+
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", f"multipart/mixed; boundary={boundary}")
+            self.send_header("Content-Length", str(len(multipart_body)))
+            self.end_headers()
+            self.wfile.write(multipart_body)
+
+        def log_message(self, format, *args):
+            pass
+
+    server = _IPv6Server(("::1", 0), _Handler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        conn = Connection(
+            remote_host="::1",
+            remote_port=port,
+            sleep_time=0,
+            sleep_time_jitter=0,
+            tasks_url_paths=["/tasks"],
+            results_url_paths=["/results"],
+            registration_url_paths=["/register"],
+        )
+        assert conn.register_with_listener(agent_data={}) == "ipv6-agent"
+        with pytest.raises(ValueError, match="json"):
+            conn.get_task_launch_message_from_listener()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize(
+    "bad_parameters",
+    [
+        {"filename": 123},
+        {"filename": ""},
+        {"filename": ".."},
+        {"filename": "dir/agent"},
+        {"tasks_url_paths": []},
+        {"results_url_paths": []},
+        {"registration_url_paths": []},
+        {"registration_url_paths": ["/reg", "/reg"]},
+        {"tasks_url_paths": None},
+        {"sleep_time": -1.0},
+    ],
+)
+def test_agent_template_rejects_invalid_option_values(bad_parameters):
+    template = AgentTemplate()
+    template._services = make_extension_services()
+
+    with pytest.raises(AgentTemplateOptionValueValidationError):
+        template.create_agent_generator(parameters=bad_parameters)
+
+
+async def test_agent_generator_accepts_nested_url_paths_and_substitutes_in_single_pass():
+    created_payloads = []
+
+    class _PayloadsService:
+        async def create_payload_file(self, **kwargs):
+            created_payloads.append(kwargs)
+
+    template = AgentTemplate()
+    template._services = make_extension_services(payloads_service=_PayloadsService())
+    generator = template.create_agent_generator(
+        parameters={
+            "remote_host": "REMOTE_PORT = 1337",
+            "remote_port": 8443,
+            "tasks_url_paths": ["/api/v1/tasks"],
+            "results_url_paths": ["/api/v1/results"],
+            "registration_url_paths": ["/api/v1/register"],
+            "extra_headers": {"X-Note": "café"},
+            "debug": False,
+        }
+    )
+
+    await generator.start()
+    await generator.wait_until_stopped()
+
+    assert len(created_payloads) == 1
+    content = created_payloads[0]["content"]
+    compile(content, "agent.py", "exec")
+    # Single-pass substitution must not rewrite REMOTE_PORT inside REMOTE_HOST's value.
+    assert "REMOTE_HOST = 'REMOTE_PORT = 1337'" in content
+    assert "REMOTE_PORT = 8443" in content
+    assert "TASKS_URL_PATHS = ['/api/v1/tasks']" in content
+    assert "'X-Note': 'café'" in content
+
+
+async def test_open_capability_reports_success_and_failure(tmp_path, monkeypatch):
+    # Test the real OS failure path on Windows; on POSIX xdg-open/open launches async.
+    if sys.platform == "win32":
+        missing = tmp_path / "does_not_exist.txt"
+        failed_task = await _run_capability(
+            OpenCapability, open_capability, path=str(missing)
+        )
+        assert failed_task.status.state == TaskState.FAILED
+
+    # Intercept the OS GUI launcher so automated tests do not pop open desktop windows.
+    launched = []
+    if sys.platform == "win32":
+        monkeypatch.setattr(os, "startfile", lambda path: launched.append(path))
+    else:
+        monkeypatch.setattr(
+            subprocess,
+            "Popen",
+            lambda cmd, **kwargs: launched.append(cmd),
+        )
+
+    target = tmp_path / "readme.txt"
+    target.write_text("hi", encoding="utf-8")
+    ok_task = await _run_capability(OpenCapability, open_capability, path=str(target))
+
+    assert ok_task.status.state == TaskState.SUCCEEDED, ok_task.status
+    assert len(launched) == 1
+
+
+async def test_capability_option_nullability_rejects_none_on_concrete_defaults():
+    harness = AgentHarness()
+    harness.offer(DelayCapability)
+    harness.offer(DownloadCapability)
+    agent = harness.register_agent()
+
+    # delay.duration has a concrete default (1.0), so explicit None must be rejected.
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await agent.submit_task(command="delay", arguments={"duration": None})
+
+    # download.name has default_value=None, so explicit None remains valid.
+    task = await agent.submit_task(
+        command="download",
+        arguments={"source": "notes.txt", "name": None},
+    )
+    assert task.arguments["name"] is None
+    agent.error_pending_tasks(error_message="test cleanup")

@@ -226,8 +226,12 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
                 )
             try:
                 option = self.options[option_name]
-                # Allow `None` for non-required options
-                if value is None and not option.required:
+                # Allow `None` only for optional options without a concrete default
+                if (
+                    value is None
+                    and not option.required
+                    and option.default_value is None
+                ):
                     continue
                 option.validate_value(value)
             except OptionValueValidationFrameworkError as exc:

@@ -13,10 +13,14 @@ from consortium.framework.options import SingleValueOption
 
 
 # The agent sends the paths, so one can be absolute or climb out with `..`. Returns `None`
-# for a path that is not inside `directory`, which has to be resolved already.
+# for a path that is not strictly inside `directory`, which has to be resolved already.
 def _resolve_inside(directory: pathlib.Path, path: str) -> pathlib.Path | None:
-    resolved = (directory / path).resolve()
-    return resolved if resolved.is_relative_to(directory) else None
+    resolved = (directory / path.replace("\\", "/")).resolve()
+    return (
+        resolved
+        if resolved != directory and resolved.is_relative_to(directory)
+        else None
+    )
 
 
 class DownloadCapability(BaseAgentCapability):
@@ -31,10 +35,14 @@ class DownloadCapability(BaseAgentCapability):
             value_type=str,
         ),
         SingleValueOption(
-            name="destination",
-            description="Local path to save the download. Defaults to current directory.",
+            name="name",
+            description=(
+                "Display name for the downloaded artifact. Defaults to the source "
+                "file or directory name."
+            ),
             required=False,
             value_type=str,
+            minimum_length=1,
         ),
         SingleValueOption(
             name="recursive",
@@ -87,8 +95,8 @@ class DownloadCapability(BaseAgentCapability):
     async def on_launch(
         self, task_launch_message: TaskLaunchMessageModel
     ) -> TaskLaunchMessageModel:
-        # Remove `destination` before sending — it is a server-side concern only
-        task_launch_message.arguments.pop("destination", None)
+        # Remove `name` before sending — it is a server-side concern only
+        task_launch_message.arguments.pop("name", None)
         return task_launch_message
 
     async def on_execute(self) -> Success | Failure | None:
@@ -96,11 +104,17 @@ class DownloadCapability(BaseAgentCapability):
         if not header.success:
             return Failure(task_output_message=header)
 
+        header_type = header.data.get("type")
+        full_path = header.data.get("path")
+        if header_type not in ("file", "directory") or not isinstance(full_path, str):
+            return Failure(
+                message="The agent sent a malformed download header.",
+            )
+
         chunk_size = self.task_launch_message.arguments["chunk_size"]
         with tempfile.TemporaryDirectory() as temp_dir:
             # For a single file the header is also the file announcement.
-            is_dir = header.data["type"] == "directory"
-            full_path = header.data["path"]
+            is_dir = header_type == "directory"
             # Only a name to show: what the agent calls the download must not choose
             # where it is written.
             path_basename = pathlib.Path(full_path).name
@@ -116,7 +130,7 @@ class DownloadCapability(BaseAgentCapability):
                 content_path.touch()
 
             self.event_logger.update_progress(
-                message=f"Starting download of {header.data['type']} '{header.data['path']}'",
+                message=f"Starting download of {header_type} '{full_path}'",
                 percent_complete=0,
             )
 
@@ -127,25 +141,55 @@ class DownloadCapability(BaseAgentCapability):
 
                 match response.data.get("type"):
                     case "file":
+                        if not is_dir:
+                            return Failure(
+                                message=(
+                                    "The agent sent a file entry during a single-file "
+                                    "download."
+                                )
+                            )
+                        raw_path = response.data.get("path")
+                        if not isinstance(raw_path, str):
+                            return Failure(
+                                message="The agent sent a file entry without a valid path."
+                            )
                         current_file = _resolve_inside(
-                            directory=content_path, path=response.data["path"]
+                            directory=content_path, path=raw_path
                         )
                         if current_file is None:
                             return Failure(
                                 message=(
                                     "The agent sent a file path outside the download: "
-                                    f"'{response.data['path']}'"
+                                    f"'{raw_path}'"
                                 )
                             )
-                        current_name = f"{path_basename}/{response.data['path']}"
+                        if current_file.is_dir():
+                            return Failure(
+                                message=(
+                                    "The agent sent a file path that conflicts with an "
+                                    f"existing directory: '{raw_path}'"
+                                )
+                            )
+                        current_name = f"{path_basename}/{raw_path}"
                         current_file_size = response.data.get("size", 0)
                         downloaded_bytes = 0
                         self.event_logger.update_progress(
-                            message=f"Starting download of file '{response.data['path']}'",
+                            message=f"Starting download of file '{raw_path}'",
                             percent_complete=0,
                         )
+                        current_file.parent.mkdir(parents=True, exist_ok=True)
                         current_file.touch()
                     case "chunk":
+                        if current_file is None:
+                            return Failure(
+                                message=(
+                                    "The agent sent a file chunk without an active file."
+                                )
+                            )
+                        if response.payload is None:
+                            return Failure(
+                                message="The agent sent a file chunk without a payload."
+                            )
                         # A few bytes can decompress into gigabytes, so no more is
                         # decompressed than shows that a chunk is too large.
                         decompressor = zlib.decompressobj()
@@ -165,32 +209,65 @@ class DownloadCapability(BaseAgentCapability):
                                 )
                             )
                         downloaded_bytes += len(chunk)
+                        percent_complete = (
+                            min(
+                                100.0,
+                                max(
+                                    0.0,
+                                    round(
+                                        downloaded_bytes / current_file_size * 100, 2
+                                    ),
+                                ),
+                            )
+                            if isinstance(current_file_size, (int, float))
+                            and not isinstance(current_file_size, bool)
+                            and current_file_size > 0
+                            else 0
+                        )
                         self.event_logger.update_progress(
                             message=(
                                 f"Downloading {current_name}: "
                                 f"{downloaded_bytes}/{current_file_size} bytes"
                             ),
-                            percent_complete=round(
-                                downloaded_bytes / current_file_size * 100, 2
-                            )
-                            if current_file_size
-                            else 0,
+                            percent_complete=percent_complete,
                         )
                         with current_file.open("ab") as file:
                             file.write(chunk)
                     case "directory":
+                        if not is_dir:
+                            return Failure(
+                                message=(
+                                    "The agent sent a directory entry during a "
+                                    "single-file download."
+                                )
+                            )
+                        raw_path = response.data.get("path")
+                        if not isinstance(raw_path, str):
+                            return Failure(
+                                message=(
+                                    "The agent sent a directory entry without a valid "
+                                    "path."
+                                )
+                            )
                         directory = _resolve_inside(
-                            directory=content_path, path=response.data["path"]
+                            directory=content_path, path=raw_path
                         )
                         if directory is None:
                             return Failure(
                                 message=(
                                     "The agent sent a directory path outside the "
-                                    f"download: '{response.data['path']}'"
+                                    f"download: '{raw_path}'"
+                                )
+                            )
+                        if directory.exists() and not directory.is_dir():
+                            return Failure(
+                                message=(
+                                    "The agent sent a directory path that conflicts "
+                                    f"with an existing file: '{raw_path}'"
                                 )
                             )
                         self.event_logger.update_progress(
-                            message=f"Created new directory '{response.data['path']}'",
+                            message=f"Created new directory '{raw_path}'",
                             percent_complete=100,
                         )
                         directory.mkdir(parents=True, exist_ok=True)
@@ -198,19 +275,24 @@ class DownloadCapability(BaseAgentCapability):
                         self.event_logger.artifact(
                             message=f"Downloaded file '{current_name}'"
                         )
+                        if is_dir:
+                            current_file = None
                     case "end_of_transfer":
+                        artifact_name = (
+                            self.task_launch_message.arguments["name"] or path_basename
+                        )
                         if is_dir:
                             self.event_logger.artifact(
                                 message=f"Downloaded directory '{full_path}'"
                             )
                             await self.services.agent_file_manager_service.add_artifact_directory(
                                 path=content_path,
-                                name=path_basename,
+                                name=artifact_name,
                             )
                         else:
                             await self.services.agent_file_manager_service.add_artifact_file(
                                 path=content_path,
-                                name=path_basename,
+                                name=artifact_name,
                             )
                         return Success(message="Download complete")
                     case unknown:
