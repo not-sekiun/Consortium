@@ -10,12 +10,17 @@ from consortium.client.models.interpreter_signal_models import (
     InterpreterSignal,
 )
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_role_str_with_color,
 )
 from consortium.client.utils.printer_utils import console, print_error, print_success
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 
 class RoleCommand(BaseConnectedCommand):
@@ -49,10 +54,11 @@ class RoleCommand(BaseConnectedCommand):
             help="Available sub-commands", dest="sub_command", required=True
         )
 
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help="List all roles along with their essential information.",
         )
+        add_full_id_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -173,14 +179,14 @@ class RoleCommand(BaseConnectedCommand):
         roles = await context.client_session.rest_api.get_all_roles()
 
         table = Table(title="Roles", highlight=True)
-        table.add_column("Role ID")
+        add_id_column(table=table, name="Role ID")
         table.add_column("Name")
         table.add_column("Permissions")
         table.add_column("Description")
         for role in roles:
             add_table_row(
                 table,
-                role.role_id,
+                create_id_cell(resource_id=role.role_id, full_id=parsed_args.full_id),
                 cls._colored_role_name(name=role.name),
                 str(len(role.permissions)),
                 role.description,

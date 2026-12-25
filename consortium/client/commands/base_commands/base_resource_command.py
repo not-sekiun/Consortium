@@ -23,6 +23,7 @@ from consortium.client.utils.archive_utils import (
     extract_zip_archive_to_directory,
     resolve_download_output_path,
 )
+from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_datetime_as_human_readable_str,
@@ -39,7 +40,11 @@ from consortium.client.utils.repository_resource_command_utils import (
     download_resource_stream_to_file,
     verify_downloaded_resource_checksum,
 )
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI
@@ -62,7 +67,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         )
 
         # list sub-command
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help=f"List all {self.resource_plural} along with their essential information.",
             formatter_class=RawDescriptionHelpFormatter,
@@ -73,6 +78,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
                 """,
             ),
         )
+        add_full_id_argument(parser=parser_list)
 
         # info sub-command
         info_epilog = f"""
@@ -265,13 +271,13 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         raise AssertionError(f"Unknown {self.name} sub-command '{sub_command}'")
 
     async def _handle_list_sub_command(
-        self, context: ConnectedContext
+        self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
         resources = await self._get_all_resources(rest_api)
 
         table = Table(title=self.resource_plural.capitalize(), highlight=True)
-        table.add_column(self.resource_id_column)
+        add_id_column(table=table, name=self.resource_id_column)
         table.add_column("Name")
         table.add_column(self.resource_list_extra_column)
         table.add_column("Type")
@@ -281,7 +287,9 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
             size = resource.size
             add_table_row(
                 table,
-                str(resource.resource_id),
+                create_id_cell(
+                    resource_id=resource.resource_id, full_id=parsed_args.full_id
+                ),
                 str(resource.name),
                 self._format_list_extra_column(resource),
                 "DIRECTORY" if resource.is_directory else "FILE",
@@ -511,7 +519,9 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         parsed_args = context.parsed_args
         match parsed_args.sub_command:
             case "list":
-                return await self._handle_list_sub_command(context=context)
+                return await self._handle_list_sub_command(
+                    parsed_args=parsed_args, context=context
+                )
             case "info":
                 return await self._handle_info_sub_command(
                     parsed_args=parsed_args, context=context

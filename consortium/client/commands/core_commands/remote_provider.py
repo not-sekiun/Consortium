@@ -9,13 +9,18 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_datetime_as_human_readable_str,
     format_list_as_multi_line_bulleted_string,
 )
 from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 
 class RemoteProviderCommand(BaseConnectedCommand):
@@ -42,7 +47,7 @@ class RemoteProviderCommand(BaseConnectedCommand):
             help="Available sub-commands", dest="sub_command", required=True
         )
 
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help=(
                 "List all connected remote providers along with their essential "
@@ -56,6 +61,7 @@ class RemoteProviderCommand(BaseConnectedCommand):
                 """,
             ),
         )
+        add_full_id_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -78,6 +84,7 @@ class RemoteProviderCommand(BaseConnectedCommand):
 
     @staticmethod
     async def _handle_list_sub_command(
+        parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
         remote_providers = (
@@ -90,15 +97,16 @@ class RemoteProviderCommand(BaseConnectedCommand):
         )
 
         table = Table(title="Remote Providers", highlight=True)
-        # `info` needs the whole ID, which a narrow terminal would otherwise cut off.
-        table.add_column("Provider ID", no_wrap=True)
+        add_id_column(table=table, name="Provider ID")
         table.add_column("Name")
         table.add_column("Remote Address")
         table.add_column("Last Seen")
         for remote_provider in remote_providers:
             add_table_row(
                 table,
-                remote_provider.provider_id,
+                create_id_cell(
+                    resource_id=remote_provider.provider_id, full_id=parsed_args.full_id
+                ),
                 remote_provider.provider_name,
                 remote_provider.remote_address,
                 format_datetime_as_human_readable_str(
@@ -177,7 +185,10 @@ class RemoteProviderCommand(BaseConnectedCommand):
 
         match parsed_args.sub_command:
             case "list":
-                return await self._handle_list_sub_command(context=context)
+                return await self._handle_list_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
             case "info":
                 return await self._handle_info_sub_command(
                     parsed_args=parsed_args,

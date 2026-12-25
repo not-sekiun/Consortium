@@ -31,6 +31,7 @@ from consortium.client.repl_interface.base_command import (
     BaseConnectedCommand,
     BaseDisconnectedCommand,
 )
+from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.client_session_command_utils import (
     describe_client_session,
     disconnect_client_session,
@@ -197,7 +198,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             help="ID of the client session to interact with.",
         )
 
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help="List all client sessions along with their essential information.",
             formatter_class=RawDescriptionHelpFormatter,
@@ -208,6 +209,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
                 """,
             ),
         )
+        add_full_id_argument(parser=parser_list)
 
         parser_describe = subparsers.add_parser(
             "describe",
@@ -392,8 +394,10 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
 
         return SwitchClientSessionSignal(client_session=client_session)
 
-    async def _handle_list_sub_command(self) -> InterpreterSignal:
-        display_all_client_sessions()
+    async def _handle_list_sub_command(
+        self, parsed_args: Namespace
+    ) -> InterpreterSignal:
+        display_all_client_sessions(full_id=parsed_args.full_id)
 
         return ContinueSignal()
 
@@ -454,7 +458,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
                     context=context,
                 )
             case "list":
-                return await self._handle_list_sub_command()
+                return await self._handle_list_sub_command(parsed_args=parsed_args)
             case "describe":
                 return await self._handle_describe_sub_command(
                     parsed_args=parsed_args,

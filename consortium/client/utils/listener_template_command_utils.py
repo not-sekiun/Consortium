@@ -6,20 +6,27 @@ from consortium.client.utils.formatter_utils import (
     format_list_as_multi_line_bulleted_string,
 )
 from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 
 def display_all_listener_templates(
     all_listener_templates: list[ListenerTemplateModel],
+    full_id: bool,
 ) -> None:
     table = Table(title="Listener Templates", highlight=True)
-    table.add_column("Listener Template ID")
+    add_id_column(table=table, name="Listener Template ID")
     table.add_column("Name")
     table.add_column("Listener Type")
     for listener_template in all_listener_templates:
         add_table_row(
             table,
-            listener_template.listener_template_id,
+            create_id_cell(
+                resource_id=listener_template.listener_template_id, full_id=full_id
+            ),
             listener_template.name,
             listener_template.listener_type,
         )

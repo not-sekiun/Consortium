@@ -202,7 +202,7 @@ async def test_an_unexpected_error_still_disconnects_every_session(
     )
 
     # A listing the client fails to display is a bug, not a REST error: it propagates.
-    def broken_display(all_agents):
+    def broken_display(all_agents, full_id):
         raise KeyError("bug")
 
     monkeypatch.setattr(agents_interpreter, "display_all_agents", broken_display)

@@ -27,9 +27,10 @@ class ListenerTemplateCommand[TContext: ConnectedContext = ConnectedContext](
     template_article = "a"
     template_id_arg = "listener_template_id"
 
-    async def _display_all_templates(self, rest_api: RestAPI) -> None:
+    async def _display_all_templates(self, rest_api: RestAPI, full_id: bool) -> None:
         display_all_listener_templates(
             all_listener_templates=await rest_api.get_all_listener_templates(),
+            full_id=full_id,
         )
 
     async def _display_template_info(

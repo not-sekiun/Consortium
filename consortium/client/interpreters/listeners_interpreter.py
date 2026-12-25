@@ -53,7 +53,7 @@ class ListenersInterpreter(BaseConnectedInterpreter):
         all_listener_templates = (
             await self.client_session.rest_api.get_all_listener_templates()
         )
-        display_all_listeners(all_listeners=all_listeners)
+        display_all_listeners(all_listeners=all_listeners, full_id=False)
         display_all_listener_templates(
-            all_listener_templates=all_listener_templates,
+            all_listener_templates=all_listener_templates, full_id=False
         )

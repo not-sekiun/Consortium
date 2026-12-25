@@ -56,5 +56,9 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
         all_agent_templates = (
             await self.client_session.rest_api.get_all_agent_templates()
         )
-        display_all_agent_generators(all_agent_generators=all_agent_generators)
-        display_all_agent_templates(all_agent_templates=all_agent_templates)
+        display_all_agent_generators(
+            all_agent_generators=all_agent_generators, full_id=False
+        )
+        display_all_agent_templates(
+            all_agent_templates=all_agent_templates, full_id=False
+        )
