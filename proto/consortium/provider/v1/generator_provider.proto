@@ -1,5 +1,6 @@
-// How a remote provider registers agent templates with a Consortium server and builds
-// payloads for it. The provider connects to the server, never the other way around.
+// How a remote provider registers agent templates and listener templates with a Consortium
+// server, builds payloads for it, and runs listeners for it. The provider connects to the
+// server, never the other way around.
 //
 // After changing this file run: uv run tools/generate_grpc_code.py
 syntax = "proto3";
@@ -10,8 +11,8 @@ import "google/protobuf/struct.proto";
 
 service ProviderControl {
   // Open for as long as the provider is connected. The first event is ProviderHello, which
-  // the server answers with Welcome. A provider that loses the connection ends its builds:
-  // the server has already given them up.
+  // the server answers with Welcome. A provider that loses the connection ends its builds
+  // and its listeners: the server has already given them up.
   rpc Connect(stream ProviderEvent) returns (stream ServerCommand);
 }
 
@@ -20,6 +21,27 @@ service GeneratorBridge {
   // later one a chunk. Finish the upload before sending BuildFinished. A build has one
   // payload, but an upload that failed can be tried again.
   rpc UploadPayload(stream UploadPayloadRequest) returns (UploadPayloadResponse);
+}
+
+// What a running listener does for the agents that connect to it. Agents never reach the
+// server themselves.
+//
+// The messages of an agent are JSON, in the form that a listener written in Python uses:
+// consortium/framework/agents/agent_message_models.py describes each of them. JSON keeps the
+// integers in task arguments and results, which google.protobuf.Struct would turn into
+// doubles.
+//
+// Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
+// INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
+// agent or the agent no such running task.
+service ListenerBridge {
+  rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
+  // Returns the next message for an agent, and nothing if there is none. Counts as a
+  // check-in of the agent. The server hands a message out once.
+  rpc GetNextTaskMessage(GetNextTaskMessageRequest) returns (stream TaskMessagePart);
+  // The first message is the header, and every later one a chunk of the payload. Counts as a
+  // check-in of the agent.
+  rpc SubmitTaskOutput(stream SubmitTaskOutputRequest) returns (SubmitTaskOutputResponse);
 }
 
 // ---- Provider to server ----
@@ -36,6 +58,12 @@ message ProviderEvent {
     BuildLogEntry build_log_entry = 8;
     BuildProgress build_progress = 9;
     BuildFinished build_finished = 10;
+    RegisterListenerTemplate register_listener_template = 11;
+    UnregisterListenerTemplate unregister_listener_template = 12;
+    StartListenerAck start_listener_ack = 13;
+    StopListenerAck stop_listener_ack = 14;
+    ListenerLogEntry listener_log_entry = 15;
+    ListenerFinished listener_finished = 16;
   }
 }
 
@@ -141,6 +169,63 @@ message BuildFinished {
   string error_message = 3;
 }
 
+message RegisterListenerTemplate {
+  // Repeated in the RegistrationResult.
+  string request_id = 1;
+  // No extension and no other remote listener template can have it. Listeners find their
+  // template by it after a reconnect.
+  string label = 2;
+  string name = 3;
+  string description = 4;
+  string version = 5;
+  // PEP 440 specifier, such as ">=0.1.0a1".
+  string compatible_framework_version = 6;
+  repeated string authors = 7;
+  // Names the protocol that the listeners speak with agents, such as "http_consortium".
+  // Agent templates list the types they are compatible with.
+  string listener_type = 8;
+  repeated OptionSpec options = 9;
+}
+
+// Listeners of the template that are running go on. A label that the provider has no
+// listener template for is ignored.
+message UnregisterListenerTemplate {
+  string label = 1;
+}
+
+// Answers StartListener. Accept once the listener can be reached. Refuse for any reason the
+// server cannot check, such as a port that is taken.
+message StartListenerAck {
+  string run_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the start is refused.
+  string error_message = 3;
+  // Where agents reach the listener, such as "http://0.0.0.0:8080". Shown to operators.
+  string endpoint = 4;
+}
+
+// Answers StopListener. A listener whose stop is refused goes on.
+message StopListenerAck {
+  string run_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the stop is refused.
+  string error_message = 3;
+}
+
+message ListenerLogEntry {
+  string run_id = 1;
+  LogEntryType type = 2;
+  string message = 3;
+}
+
+// Only for a listener that ends without being stopped or cancelled.
+message ListenerFinished {
+  string run_id = 1;
+  bool success = 2;
+  // Shown to the operator when the listener failed.
+  string error_message = 3;
+}
+
 // ---- Server to provider ----
 
 message ServerCommand {
@@ -150,6 +235,9 @@ message ServerCommand {
     StartBuild start_build = 3;
     StopBuild stop_build = 4;
     CancelBuild cancel_build = 5;
+    StartListener start_listener = 6;
+    StopListener stop_listener = 7;
+    CancelListener cancel_listener = 8;
   }
 }
 
@@ -184,6 +272,26 @@ message StopBuild {
 // provider ignores a build that it does not know.
 message CancelBuild {
   string build_id = 1;
+}
+
+// Answer with StartListenerAck. Every start of a listener has a new run_id, which only its
+// provider is told.
+message StartListener {
+  string run_id = 1;
+  string template_label = 2;
+  // By option name. An option without a value is left out.
+  map<string, OptionValue> parameters = 3;
+}
+
+// Asks the provider to end a listener. Answer with StopListenerAck.
+message StopListener {
+  string run_id = 1;
+}
+
+// Ends a listener at once. The server ignores anything it still gets about the run, and a
+// provider ignores a run that it does not know.
+message CancelListener {
+  string run_id = 1;
 }
 
 // ---- Options ----
@@ -308,3 +416,63 @@ message UploadPayloadHeader {
 message UploadPayloadResponse {
   uint64 bytes_received = 1;
 }
+
+// ---- Agents of a listener ----
+
+message RegisterAgentRequest {
+  string run_id = 1;
+  // A RegistrationMessageModel. Fill in the endpoint and remote_ip of an agent that left
+  // them out: only the listener has seen its address.
+  bytes message_json = 2;
+}
+
+message RegisterAgentResponse {
+  string agent_id = 1;
+}
+
+message GetNextTaskMessageRequest {
+  string run_id = 1;
+  string agent_id = 2;
+  // How long to wait for a message. Answers at once if it is 0.
+  double timeout_seconds = 3;
+}
+
+// The first part is the header, and every later one a chunk of the payload.
+message TaskMessagePart {
+  oneof part {
+    TaskMessageHeader header = 1;
+    bytes chunk = 2;
+  }
+}
+
+message TaskMessageHeader {
+  // A TaskLaunchMessageModel or TaskInputMessageModel.
+  bytes message_json = 1;
+  // Set if the message has a payload, which may be empty.
+  AgentPayload payload = 2;
+}
+
+message SubmitTaskOutputRequest {
+  oneof part {
+    SubmitTaskOutputHeader header = 1;
+    // The server refuses a message of more than 4 MiB, so keep chunks smaller.
+    bytes chunk = 2;
+  }
+}
+
+message SubmitTaskOutputHeader {
+  string run_id = 1;
+  string agent_id = 2;
+  // A TaskOutputMessageModel.
+  bytes message_json = 3;
+  // Set if the message has a payload, which may be empty.
+  AgentPayload payload = 4;
+}
+
+// What is known of the binary that comes with a message.
+message AgentPayload {
+  optional string filename = 1;
+  optional string content_type = 2;
+}
+
+message SubmitTaskOutputResponse {}

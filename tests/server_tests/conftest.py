@@ -1,43 +1,69 @@
+import asyncio
+import hashlib
+import io
 import pathlib
 import socket
-from types import SimpleNamespace
 
 import grpc
 import pytest
 
 from consortium.framework.agents import BaseAgentHandler
-from consortium.server.database.engine import create_session_factory
-from consortium.server.database.repository_database import RepositoryDatabase
-from consortium.server.grpc.generated import generator_provider_pb2_grpc as pb2_grpc
+from consortium.framework.agents.agent_message_models import (
+    Payload,
+    TaskLaunchMessageModel,
+)
+from consortium.framework.agents.agent_outcomes import Success
+from consortium.framework.agents.base_agent_capability import BaseAgentCapability
+from consortium.server.grpc.generated import (
+    generator_provider_pb2 as pb2,
+    generator_provider_pb2_grpc as pb2_grpc,
+)
 from consortium.server.grpc.grpc_server import start_grpc_server
-from consortium.server.models.repository_models import (
-    PersistentPayloadDataModel,
-    RepositoryName,
-)
-from consortium.server.models.server_models import GrpcConfigModel
-from consortium.server.services.agent_handlers_service import AgentHandlersService
-from consortium.server.services.agent_templates_service import AgentTemplatesService
-from consortium.server.services.extensions.extension_registry import ExtensionRegistry
-from consortium.server.services.extensions.kinds.agent_handler_kind import (
-    AgentHandlerKind,
-)
-from consortium.server.services.extensions.kinds.agent_template_kind import (
-    AgentTemplateKind,
-)
-from consortium.server.services.payloads_service import PayloadsService
-from consortium.server.services.release_service import ReleaseService
-from consortium.server.services.remote_providers_service import RemoteProvidersService
-from consortium.server.services.repository_service import RepositoryService
-from tests.database_helpers import create_in_memory_test_engine
-from tests.services_tests.conftest import RecordingEventsService
+from consortium.server.models.logging_models import LoggingConfigModel
+from consortium.server.models.server_models import GrpcConfigModel, ServerConfigModel
+from consortium.server.server_services import ServerServices, build_server_services
 
 HANDLER_LABEL = "tests.handlers.remote"
 AGENT_TYPE = "remote_agent"
+
+# More than one chunk, and too large to be kept in memory.
+TASK_PAYLOAD = bytes(range(256)) * 4096
+# A double cannot hold it.
+LARGE_INTEGER = 2**53 + 1
+
+
+# Sends an agent a payload, and reports the output that comes back.
+class _EchoCapability(BaseAgentCapability):
+    name = "echo"
+
+    async def on_launch(
+        self, task_launch_message: TaskLaunchMessageModel
+    ) -> TaskLaunchMessageModel:
+        return TaskLaunchMessageModel(
+            task_id=task_launch_message.task_id,
+            command=self.name,
+            data={"large": LARGE_INTEGER},
+            payload=await Payload.from_file_like(io.BytesIO(TASK_PAYLOAD)),
+        )
+
+    async def on_execute(self) -> Success:
+        output = await self.recv_from_agent()
+        digest = hashlib.sha256(await output.payload.read()).hexdigest()
+        self.event_logger.info(
+            f"{output.message} {output.data} {digest} "
+            f"{output.payload.filename} {output.payload.content_type}"
+        )
+        return Success(message="echoed")
+
+
+class _PingCapability(BaseAgentCapability):
+    name = "ping"
 
 
 class _Handler(BaseAgentHandler):
     label = HANDLER_LABEL
     agent_type = AGENT_TYPE
+    capabilities = {_EchoCapability, _PingCapability}
 
 
 def unused_port() -> int:
@@ -46,67 +72,30 @@ def unused_port() -> int:
         return sock.getsockname()[1]
 
 
-# The remote providers service over the services it uses, with one agent handler loaded.
-async def make_remote_provider_services(
-    engine, payloads_directory: pathlib.Path
-) -> SimpleNamespace:
-    registry = ExtensionRegistry()
-    handler_kind = AgentHandlerKind()
-    handler = _Handler()
-    await registry.reserve(
-        kind=handler_kind,
-        extension=handler,
-        validate_dependencies=lambda extension, loaded: None,
+# The services of a server without extensions, except for one agent handler.
+async def make_server_services(server_data_directory: pathlib.Path) -> ServerServices:
+    services = build_server_services(
+        server_config=ServerConfigModel(disabled_extension_types="all"),
+        logging_config=LoggingConfigModel(),
+        server_data_directory=server_data_directory,
     )
-    await registry.commit(label=HANDLER_LABEL, loaded=handler)
-    templates = AgentTemplatesService(
-        extension_registry=registry,
-        agent_template_kind=AgentTemplateKind(
-            extension_registry=registry, agent_handler_kind=handler_kind
-        ),
+    await services.extensions_service.load_extension(
+        loaded=_Handler(), kind=services.agent_handler_kind
     )
-    payloads = PayloadsService(
-        events_service=RecordingEventsService(),
-        repository_service=RepositoryService(
-            repository_directory_path=payloads_directory,
-            repository_database=RepositoryDatabase(
-                session_factory=create_session_factory(engine=engine)
-            ),
-            repository_name=RepositoryName.PAYLOADS,
-            data_model=PersistentPayloadDataModel,
-        ),
-        agent_templates_service=templates,
-    )
-    return SimpleNamespace(
-        templates=templates,
-        payloads=payloads,
-        providers=RemoteProvidersService(
-            release_service=ReleaseService(
-                release_json_file=pathlib.Path(__file__).parents[2]
-                / "data"
-                / "release.json"
-            ),
-            agent_handlers_service=AgentHandlersService(
-                extension_registry=registry, agent_handler_kind=handler_kind
-            ),
-            agent_templates_service=templates,
-            payloads_service=payloads,
-        ),
-    )
+    return services
 
 
 @pytest.fixture
-async def remote_provider_services(anyio_backend, tmp_path):
-    engine = await create_in_memory_test_engine()
-    yield await make_remote_provider_services(
-        engine=engine, payloads_directory=tmp_path
-    )
-    await engine.dispose()
+async def server_services(anyio_backend, tmp_path):
+    services = await make_server_services(server_data_directory=tmp_path)
+    await services.database_service.start()
+    yield services
+    await services.database_service.stop()
 
 
 @pytest.fixture
-def remote_providers_service(remote_provider_services):
-    return remote_provider_services.providers
+def remote_providers_service(server_services):
+    return server_services.remote_providers_service
 
 
 @pytest.fixture
@@ -146,3 +135,30 @@ def connect(open_channel):
         return pb2_grpc.ProviderControlStub(await open_channel(port)).Connect()
 
     return open_stream
+
+
+# A provider at the other end of a real connection.
+class Provider:
+    def __init__(self, channel: grpc.aio.Channel):
+        self.stream = pb2_grpc.ProviderControlStub(channel).Connect()
+        self.session_id = ""
+
+    async def send(self, **event) -> None:
+        await self.stream.write(pb2.ProviderEvent(**event))
+
+    async def receive(self, kind: str):
+        async with asyncio.timeout(5):
+            command = await self.stream.read()
+        assert command is not grpc.aio.EOF
+        assert command.WhichOneof("payload") == kind
+        return getattr(command, kind)
+
+    async def say_hello(self) -> None:
+        await self.send(
+            hello=pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
+        )
+        self.session_id = (await self.receive("welcome")).session_id
+
+    async def disconnect(self) -> None:
+        await self.stream.done_writing()
+        assert await self.stream.code() == grpc.StatusCode.OK

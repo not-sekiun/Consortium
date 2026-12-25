@@ -4,6 +4,9 @@
 from consortium.api.models.agent_template_models import (
     LiveAgentTemplateReferenceModel,
 )
+from consortium.api.models.listener_template_models import (
+    ListenerTemplateReferenceModel,
+)
 from consortium.api.models.remote_provider_models import (
     RemoteProviderModel,
     RemoteProviderSummaryModel,
@@ -59,12 +62,20 @@ def remote_provider_session_to_model(
         remote_address=session.remote_address,
         datetime_connected=session.datetime_connected,
         datetime_last_seen=session.datetime_last_seen,
-        registered_templates=[
+        registered_agent_templates=[
             LiveAgentTemplateReferenceModel(
                 agent_template_id=agent_template.agent_template_id,
                 label=agent_template.label,
                 name=agent_template.name,
             )
             for agent_template in session.agent_templates.values()
+        ],
+        registered_listener_templates=[
+            ListenerTemplateReferenceModel(
+                listener_template_id=listener_template.listener_template_id,
+                label=listener_template.label,
+                name=listener_template.name,
+            )
+            for listener_template in session.listener_templates.values()
         ],
     )

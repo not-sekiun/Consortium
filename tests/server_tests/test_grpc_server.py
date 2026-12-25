@@ -156,7 +156,7 @@ async def test_stopping_the_server_disconnects_providers(
 
 
 _END_WITH_PROVIDERS_CONNECTED = """
-import asyncio, gc, sys, time
+import asyncio, gc, pathlib, sys, time
 import grpc
 from consortium.server.grpc.generated import (
     generator_provider_pb2 as pb2,
@@ -164,18 +164,15 @@ from consortium.server.grpc.generated import (
 )
 from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.server_models import GrpcConfigModel
-from tests.database_helpers import create_in_memory_test_engine
-from tests.server_tests.conftest import make_remote_provider_services
+from tests.server_tests.conftest import make_server_services
 
 async def main(port):
-    engine = await create_in_memory_test_engine()
-    services = await make_remote_provider_services(engine=engine, payloads_directory=None)
+    services = await make_server_services(server_data_directory=pathlib.Path(sys.argv[2]))
     server = await start_grpc_server(
         grpc_config=GrpcConfigModel(local_port=port),
-        remote_providers_service=services.providers,
+        remote_providers_service=services.remote_providers_service,
     )
     hello = pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
-    await engine.dispose()
     for _ in range(10):
         channel = grpc.aio.insecure_channel(f"127.0.0.1:{port}")
         stream = pb2_grpc.ProviderControlStub(channel).Connect()
@@ -193,9 +190,15 @@ gc.collect()
 
 
 # Needs a process of its own, because it hangs on Windows when this is broken.
-def test_a_process_that_served_grpc_can_exit():
+def test_a_process_that_served_grpc_can_exit(tmp_path):
     subprocess.run(
-        [sys.executable, "-c", _END_WITH_PROVIDERS_CONNECTED, str(unused_port())],
+        [
+            sys.executable,
+            "-c",
+            _END_WITH_PROVIDERS_CONNECTED,
+            str(unused_port()),
+            str(tmp_path),
+        ],
         timeout=20,
         check=True,
         capture_output=True,

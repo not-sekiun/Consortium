@@ -9,6 +9,9 @@ from consortium.server.objects.remote_provider_objects import RemoteProviderSess
 from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplateRegistration,
 )
+from consortium.server.remote.remote_listener_template import (
+    RemoteListenerTemplateRegistration,
+)
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -65,7 +68,8 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     assert provider["provider_name"] == "build-box"
     assert provider["protocol_version"] == "1.0"
     assert provider["remote_address"] == "ipv4:127.0.0.1:53124"
-    assert provider["registered_templates"] == []
+    assert provider["registered_agent_templates"] == []
+    assert provider["registered_listener_templates"] == []
 
     agent_template = services.remote_providers_service.add_remote_agent_template(
         session=session,
@@ -82,10 +86,26 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
             build_steps=[],
         ),
     )
+    listener_template = services.remote_providers_service.add_remote_listener_template(
+        session=session,
+        registration=RemoteListenerTemplateRegistration(
+            label="tests.listeners.remote",
+            name="Remote listener",
+            description="",
+            version="",
+            compatible_framework_version="",
+            authors=[],
+            listener_type="dns",
+            options=[],
+        ),
+    )
     session.record_contact()
 
     updated = await _get_remote_provider(client, session)
-    assert updated["registered_templates"] == [agent_template.to_json_reference()]
+    assert updated["registered_agent_templates"] == [agent_template.to_json_reference()]
+    assert updated["registered_listener_templates"] == [
+        listener_template.to_json_reference()
+    ]
     assert updated["datetime_connected"] == provider["datetime_connected"]
     assert updated["datetime_last_seen"] > provider["datetime_last_seen"]
 

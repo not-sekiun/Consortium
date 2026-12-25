@@ -61,7 +61,7 @@ class RemoteProviderCommand(BaseConnectedCommand):
             "info",
             help=(
                 "Display information for a connected remote provider by its session "
-                "ID, including the agent templates it has registered."
+                "ID, including the templates it has registered."
             ),
             formatter_class=RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
@@ -149,10 +149,23 @@ class RemoteProviderCommand(BaseConnectedCommand):
             format_list_as_multi_line_bulleted_string(
                 [
                     f"{agent_template.label} ({agent_template.agent_template_id})"
-                    for agent_template in remote_provider.registered_templates
+                    for agent_template in remote_provider.registered_agent_templates
                 ]
             )
-            if remote_provider.registered_templates
+            if remote_provider.registered_agent_templates
+            else "None",
+        )
+        add_table_row(
+            table,
+            "Registered Listener Templates",
+            format_list_as_multi_line_bulleted_string(
+                [
+                    f"{listener_template.label} "
+                    f"({listener_template.listener_template_id})"
+                    for listener_template in remote_provider.registered_listener_templates
+                ]
+            )
+            if remote_provider.registered_listener_templates
             else "None",
         )
         console.print(table, "")

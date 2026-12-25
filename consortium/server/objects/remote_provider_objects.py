@@ -3,14 +3,20 @@ import uuid
 from enum import Enum, auto
 from typing import TYPE_CHECKING
 
+from consortium.api.models.enums import State
 from consortium.framework._core.utils import utc_now
 
 if TYPE_CHECKING:
     from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
     from consortium.server.remote.remote_build import RemoteBuild
+    from consortium.server.remote.remote_listener_run import RemoteListenerRun
+    from consortium.server.remote.remote_listener_template import (
+        RemoteListenerTemplate,
+    )
 
 
-class BuildCommand(Enum):
+# What a provider is told to do with a build or with a run of a listener.
+class RunCommand(Enum):
     START = auto()
     STOP = auto()
     CANCEL = auto()
@@ -29,10 +35,14 @@ class RemoteProviderSession:
         self.agent_templates: dict[str, RemoteAgentTemplate] = {}
         # The builds that are not over, by ID.
         self.builds: dict[str, RemoteBuild] = {}
+        # By label.
+        self.listener_templates: dict[str, RemoteListenerTemplate] = {}
+        # The runs of listeners that are not over, by ID.
+        self.listener_runs: dict[str, RemoteListenerRun] = {}
         # Sent by the task that owns the connection.
-        self.outgoing_commands: asyncio.Queue[tuple[BuildCommand, RemoteBuild]] = (
-            asyncio.Queue()
-        )
+        self.outgoing_commands: asyncio.Queue[
+            tuple[RunCommand, RemoteBuild | RemoteListenerRun]
+        ] = asyncio.Queue()
 
     def __str__(self) -> str:
         return f"'{self.provider_name}' ({self.session_id})"
@@ -54,18 +64,38 @@ class RemoteProviderSession:
 
     def start_build(self, build: RemoteBuild) -> None:
         self.builds[str(build.build_id)] = build
-        self.outgoing_commands.put_nowait((BuildCommand.START, build))
+        self.outgoing_commands.put_nowait((RunCommand.START, build))
 
     # Returns why the provider refused, or None if the build has ended.
     async def stop_build(self, build: RemoteBuild) -> str | None:
         if build.finished.done():
             return None
         build.stop_answer = asyncio.get_running_loop().create_future()
-        self.outgoing_commands.put_nowait((BuildCommand.STOP, build))
+        self.outgoing_commands.put_nowait((RunCommand.STOP, build))
         return await build.stop_answer
 
     # Does not wait, so a cancellation cannot interrupt it.
     def close_build(self, build: RemoteBuild) -> None:
         del self.builds[str(build.build_id)]
         if not build.finished.done():
-            self.outgoing_commands.put_nowait((BuildCommand.CANCEL, build))
+            self.outgoing_commands.put_nowait((RunCommand.CANCEL, build))
+
+    def start_listener_run(self, run: RemoteListenerRun) -> None:
+        self.listener_runs[str(run.run_id)] = run
+        self.outgoing_commands.put_nowait((RunCommand.START, run))
+
+    # Returns why the provider refused, or None if the run has ended.
+    async def stop_listener_run(self, run: RemoteListenerRun) -> str | None:
+        if run.finished.done():
+            return None
+        run.stop_answer = asyncio.get_running_loop().create_future()
+        self.outgoing_commands.put_nowait((RunCommand.STOP, run))
+        return await run.stop_answer
+
+    # Does not wait, so a cancellation cannot interrupt it.
+    def close_listener_run(self, run: RemoteListenerRun) -> None:
+        del self.listener_runs[str(run.run_id)]
+        if not run.finished.done():
+            self.outgoing_commands.put_nowait((RunCommand.CANCEL, run))
+            # Ends the calls of the provider that wait for a task message.
+            run.finish(state=State.CANCELLED)

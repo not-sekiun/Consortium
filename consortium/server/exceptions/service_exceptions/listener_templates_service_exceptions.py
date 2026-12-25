@@ -6,6 +6,7 @@ Exception hierarchy:
         - [`ListenerTemplateNotFoundError`][consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions.ListenerTemplateNotFoundError]
             - [`ListenerTemplateIDNotFoundError`][consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions.ListenerTemplateIDNotFoundError]
             - [`ListenerTemplateLabelNotFoundError`][consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions.ListenerTemplateLabelNotFoundError]
+        - [`ListenerTemplateLabelInUseError`][consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions.ListenerTemplateLabelInUseError]
 """
 
 from consortium.server.exceptions.service_exceptions import (
@@ -67,6 +68,23 @@ class ListenerTemplateLabelNotFoundError(ListenerTemplateNotFoundError):
             message=(
                 f"Failed to find the requested listener template. No listener template "
                 f"was found with the provided label '{label}'."
+            ),
+            detail={"label": label},
+        )
+
+
+class ListenerTemplateLabelInUseError(ListenerTemplatesServiceError):
+    """Raised when a remote listener template is added with a label that an extension or
+    another remote listener template already has.
+    """
+
+    code = "LISTENER_TEMPLATE_LABEL_IN_USE_ERROR"
+
+    def __init__(self, label: str):
+        super().__init__(
+            message=(
+                f"Failed to add the remote listener template. The label '{label}' is "
+                f"already in use."
             ),
             detail={"label": label},
         )

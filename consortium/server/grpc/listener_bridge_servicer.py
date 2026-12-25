@@ -1,0 +1,207 @@
+import asyncio
+import json
+
+import grpc
+
+from consortium.framework.agents.agent_message_models import (
+    Payload,
+    RegistrationMessageModel,
+    TaskOutputMessageModel,
+)
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    PayloadTooLargeError,
+)
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentCreationError,
+    AgentTaskNotFoundError,
+)
+from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+    AgentNotFoundError,
+)
+from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
+    RemoteListenerRunNotFoundError,
+)
+from consortium.server.grpc.generated import (
+    generator_provider_pb2 as pb2,
+    generator_provider_pb2_grpc as pb2_grpc,
+)
+from consortium.server.grpc.reading import read_message
+from consortium.server.remote.remote_listener_run import RemoteListenerRun
+from consortium.server.services.remote_providers_service import RemoteProvidersService
+
+_CHUNK_SIZE = 64 * 1024
+
+
+# `abort` raises, which ends the call.
+class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
+    def __init__(
+        self,
+        remote_providers_service: RemoteProvidersService,
+        max_payload_bytes: int,
+        read_timeout_seconds: float,
+    ):
+        self._remote_providers_service = remote_providers_service
+        self._max_payload_bytes = max_payload_bytes
+        self._read_timeout_seconds = read_timeout_seconds
+
+    async def RegisterAgent(
+        self, request: pb2.RegisterAgentRequest, context: grpc.aio.ServicerContext
+    ) -> pb2.RegisterAgentResponse:
+        run = await self._get_run(run_id=request.run_id, context=context)
+        try:
+            agent = run.listener.services.connected_agents_service.register_agent(
+                registration_message=RegistrationMessageModel.from_json(
+                    message_json=request.message_json
+                )
+            )
+        except ValueError as exc:
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT,
+                f"The registration message is not valid: {exc}",
+            )
+        except AgentCreationError as exc:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, exc.message)
+        return pb2.RegisterAgentResponse(agent_id=str(agent.agent_id))
+
+    async def GetNextTaskMessage(
+        self,
+        request: pb2.GetNextTaskMessageRequest,
+        context: grpc.aio.ServicerContext,
+    ):
+        # Not `< 0`, which lets NaN through.
+        if not request.timeout_seconds >= 0:
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT, "The timeout has to be at least 0."
+            )
+        run = await self._get_run(run_id=request.run_id, context=context)
+        getting = asyncio.create_task(
+            run.listener.services.connected_agents_service.get_next_task_message_sequential(
+                agent_id=request.agent_id, timeout=request.timeout_seconds
+            )
+        )
+        # A listener that has ended must not take a message with it.
+        try:
+            await asyncio.wait(
+                [getting, run.finished], return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            if not getting.done():
+                getting.cancel()
+            await asyncio.wait([getting])
+            if not getting.cancelled():
+                getting.exception()
+        if getting.cancelled():
+            await self._get_run(run_id=request.run_id, context=context)
+        try:
+            task_message = getting.result()
+        except AgentNotFoundError as exc:
+            await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
+        if task_message is None:
+            return
+        payload = task_message.payload
+        yield pb2.TaskMessagePart(
+            header=pb2.TaskMessageHeader(
+                message_json=json.dumps(task_message.to_json()).encode(),
+                payload=(
+                    pb2.AgentPayload(
+                        filename=payload.filename, content_type=payload.content_type
+                    )
+                    if payload is not None
+                    else None
+                ),
+            )
+        )
+        if payload is not None:
+            # One that is held in memory comes as a single chunk of any size.
+            async for data in payload:
+                for offset in range(0, len(data), _CHUNK_SIZE):
+                    yield pb2.TaskMessagePart(chunk=data[offset : offset + _CHUNK_SIZE])
+
+    async def SubmitTaskOutput(
+        self, request_iterator, context: grpc.aio.ServicerContext
+    ) -> pb2.SubmitTaskOutputResponse:
+        request = await read_message(
+            context=context, timeout_seconds=self._read_timeout_seconds
+        )
+        if request is grpc.aio.EOF or request.WhichOneof("part") != "header":
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT,
+                "The first message has to be a SubmitTaskOutputHeader.",
+            )
+        header = request.header
+        await self._get_run(run_id=header.run_id, context=context)
+
+        if header.HasField("payload"):
+
+            async def read_chunks():
+                while (
+                    request := await read_message(
+                        context=context, timeout_seconds=self._read_timeout_seconds
+                    )
+                ) is not grpc.aio.EOF:
+                    await self._get_run(run_id=header.run_id, context=context)
+                    if request.WhichOneof("part") != "chunk":
+                        await context.abort(
+                            grpc.StatusCode.INVALID_ARGUMENT,
+                            "Only the chunks of a payload can follow the header, and "
+                            "only if the header announces one.",
+                        )
+                    yield request.chunk
+
+            try:
+                payload = await Payload.from_async_iterable(
+                    read_chunks(),
+                    max_size=self._max_payload_bytes,
+                    filename=(
+                        header.payload.filename
+                        if header.payload.HasField("filename")
+                        else None
+                    ),
+                    content_type=(
+                        header.payload.content_type
+                        if header.payload.HasField("content_type")
+                        else None
+                    ),
+                )
+            except PayloadTooLargeError:
+                await context.abort(
+                    grpc.StatusCode.RESOURCE_EXHAUSTED,
+                    f"A payload can have at most {self._max_payload_bytes} bytes.",
+                )
+        else:
+            extra = await read_message(
+                context=context, timeout_seconds=self._read_timeout_seconds
+            )
+            if extra is not grpc.aio.EOF:
+                await context.abort(
+                    grpc.StatusCode.INVALID_ARGUMENT,
+                    "Only the chunks of a payload can follow the header, and only "
+                    "if the header announces one.",
+                )
+            payload = None
+        # The listener may have ended meanwhile.
+        run = await self._get_run(run_id=header.run_id, context=context)
+        try:
+            await run.listener.services.connected_agents_service.dispatch_task_output_message(
+                agent_id=header.agent_id,
+                task_output_message=TaskOutputMessageModel.from_json(
+                    message_json=header.message_json,
+                    payload=payload,
+                ),
+            )
+        except ValueError as exc:
+            await context.abort(
+                grpc.StatusCode.INVALID_ARGUMENT,
+                f"The task output message is not valid: {exc}",
+            )
+        except (AgentNotFoundError, AgentTaskNotFoundError) as exc:
+            await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
+        return pb2.SubmitTaskOutputResponse()
+
+    async def _get_run(
+        self, run_id: str, context: grpc.aio.ServicerContext
+    ) -> RemoteListenerRun:
+        try:
+            return self._remote_providers_service.get_remote_listener_run(run_id=run_id)
+        except RemoteListenerRunNotFoundError as exc:
+            await context.abort(grpc.StatusCode.PERMISSION_DENIED, exc.message)

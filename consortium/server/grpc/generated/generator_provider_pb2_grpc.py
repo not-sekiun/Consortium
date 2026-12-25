@@ -46,8 +46,8 @@ class ProviderControlServicer:
 
     def Connect(self, request_iterator, context):
         """Open for as long as the provider is connected. The first event is ProviderHello, which
-        the server answers with Welcome. A provider that loses the connection ends its builds:
-        the server has already given them up.
+        the server answers with Welcome. A provider that loses the connection ends its builds
+        and its listeners: the server has already given them up.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -164,6 +164,201 @@ class GeneratorBridge:
             '/consortium.provider.v1.GeneratorBridge/UploadPayload',
             consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.UploadPayloadRequest.SerializeToString,
             consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.UploadPayloadResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+
+class ListenerBridgeStub:
+    """What a running listener does for the agents that connect to it. Agents never reach the
+    server themselves.
+
+    The messages of an agent are JSON, in the form that a listener written in Python uses:
+    consortium/framework/agents/agent_message_models.py describes each of them. JSON keeps the
+    integers in task arguments and results, which google.protobuf.Struct would turn into
+    doubles.
+
+    Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
+    INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
+    agent or the agent no such running task.
+    """
+
+    def __init__(self, channel):
+        """Constructor.
+
+        Args:
+            channel: A grpc.Channel.
+        """
+        self.RegisterAgent = channel.unary_unary(
+                '/consortium.provider.v1.ListenerBridge/RegisterAgent',
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentResponse.FromString,
+                _registered_method=True)
+        self.GetNextTaskMessage = channel.unary_stream(
+                '/consortium.provider.v1.ListenerBridge/GetNextTaskMessage',
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.GetNextTaskMessageRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.TaskMessagePart.FromString,
+                _registered_method=True)
+        self.SubmitTaskOutput = channel.stream_unary(
+                '/consortium.provider.v1.ListenerBridge/SubmitTaskOutput',
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputResponse.FromString,
+                _registered_method=True)
+
+
+class ListenerBridgeServicer:
+    """What a running listener does for the agents that connect to it. Agents never reach the
+    server themselves.
+
+    The messages of an agent are JSON, in the form that a listener written in Python uses:
+    consortium/framework/agents/agent_message_models.py describes each of them. JSON keeps the
+    integers in task arguments and results, which google.protobuf.Struct would turn into
+    doubles.
+
+    Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
+    INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
+    agent or the agent no such running task.
+    """
+
+    def RegisterAgent(self, request, context):
+        """Missing associated documentation comment in .proto file."""
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def GetNextTaskMessage(self, request, context):
+        """Returns the next message for an agent, and nothing if there is none. Counts as a
+        check-in of the agent. The server hands a message out once.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def SubmitTaskOutput(self, request_iterator, context):
+        """The first message is the header, and every later one a chunk of the payload. Counts as a
+        check-in of the agent.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+
+def add_ListenerBridgeServicer_to_server(servicer, server):
+    rpc_method_handlers = {
+            'RegisterAgent': grpc.unary_unary_rpc_method_handler(
+                    servicer.RegisterAgent,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentResponse.SerializeToString,
+            ),
+            'GetNextTaskMessage': grpc.unary_stream_rpc_method_handler(
+                    servicer.GetNextTaskMessage,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.GetNextTaskMessageRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.TaskMessagePart.SerializeToString,
+            ),
+            'SubmitTaskOutput': grpc.stream_unary_rpc_method_handler(
+                    servicer.SubmitTaskOutput,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputResponse.SerializeToString,
+            ),
+    }
+    generic_handler = grpc.method_handlers_generic_handler(
+            'consortium.provider.v1.ListenerBridge', rpc_method_handlers)
+    server.add_generic_rpc_handlers((generic_handler,))
+    server.add_registered_method_handlers('consortium.provider.v1.ListenerBridge', rpc_method_handlers)
+
+
+ # This class is part of an EXPERIMENTAL API.
+class ListenerBridge:
+    """What a running listener does for the agents that connect to it. Agents never reach the
+    server themselves.
+
+    The messages of an agent are JSON, in the form that a listener written in Python uses:
+    consortium/framework/agents/agent_message_models.py describes each of them. JSON keeps the
+    integers in task arguments and results, which google.protobuf.Struct would turn into
+    doubles.
+
+    Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
+    INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
+    agent or the agent no such running task.
+    """
+
+    @staticmethod
+    def RegisterAgent(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/consortium.provider.v1.ListenerBridge/RegisterAgent',
+            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def GetNextTaskMessage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/consortium.provider.v1.ListenerBridge/GetNextTaskMessage',
+            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.GetNextTaskMessageRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.TaskMessagePart.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def SubmitTaskOutput(request_iterator,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.stream_unary(
+            request_iterator,
+            target,
+            '/consortium.provider.v1.ListenerBridge/SubmitTaskOutput',
+            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputResponse.FromString,
             options,
             channel_credentials,
             insecure,

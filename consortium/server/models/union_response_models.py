@@ -376,6 +376,7 @@ ListenerUpdateValidationErrorResponse = _create_union_response_model(
         _invalid_uuid_error,
         _invalid_listener_parameter_name_error,
         _invalid_listener_parameter_value_error,
+        _missing_required_listener_template_option_error,
         _listener_template_validating_function_error,
         _unprocessable_entity_error,
     ),
