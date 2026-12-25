@@ -20,7 +20,7 @@ HARNESS_CONFIG_YAML_FILE = CONSORTIUM_ROOT / "data" / "harness" / "harness_confi
 
 # What goes wrong before or without the UI.
 def _print_problem(text: str) -> None:
-    print(escape_message(text), file=sys.stderr)
+    print(escape_message(text), file=sys.stderr)  # noqa: T201 - escaped
 
 
 def main(arguments: argparse.Namespace) -> int:
@@ -132,7 +132,7 @@ def _run_once(
     except HarnessError as exc:
         _print_problem(text=f"error: {exc}")
         return 2
-    print(escape_text(response.replace("\r\n", "\n")))
+    print(escape_text(response.replace("\r\n", "\n")))  # noqa: T201 - escaped
     return 0
 
 

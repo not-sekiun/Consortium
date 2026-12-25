@@ -374,7 +374,7 @@ class TaskCommand(BaseConnectedCommand):
                 highlight=False,
             )
             for entry in entries:
-                print(entry.message)
+                print(entry.message)  # noqa: T201 - `--raw` asks for it unchanged
             console.print()
         else:
             console.print(task_events_table, "")

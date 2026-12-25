@@ -230,10 +230,12 @@ class HelpCommand(BaseCommand[AnyContext]):
             command = commands.get(parsed_args.command_name)
             if command is None:
                 print_error(f"Invalid command: {parsed_args.command_name}")
+            # argparse colors both, and the console would escape the colors. The text is the
+            # client's own or that of an installed agent.
             elif not verbose:
-                print(command.summary)
+                print(command.summary)  # noqa: T201
             else:
-                print(command.parser.format_help().rstrip())
+                print(command.parser.format_help().rstrip())  # noqa: T201
         else:
             self._print_summarized_help_menu(commands, verbose=verbose)
 
