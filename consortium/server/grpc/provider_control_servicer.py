@@ -242,7 +242,8 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                             for name, value in build.parameters.items()
                             if value is not None
                         }
-                    except ValueError as exc:
+                    # The second for an integer that is too large for a float option.
+                    except (ValueError, OverflowError) as exc:
                         build.answer_start(
                             refusal=f"A parameter cannot be sent: {exc}."
                         )

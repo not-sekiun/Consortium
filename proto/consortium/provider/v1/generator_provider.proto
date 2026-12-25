@@ -286,6 +286,7 @@ message OptionValue {
 message UploadPayloadRequest {
   oneof part {
     UploadPayloadHeader header = 1;
+    // The server refuses a message of more than 4 MiB, so keep chunks smaller.
     bytes chunk = 2;
   }
 }

@@ -49,7 +49,8 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
         header = request.header
         try:
             payload_data = json_format.MessageToDict(header.payload_data)
-        except json_format.Error as exc:
+        # A `ValueError` for a number that JSON does not have, such as NaN.
+        except (json_format.Error, ValueError) as exc:
             await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT, f"The payload data is not JSON: {exc}"
             )

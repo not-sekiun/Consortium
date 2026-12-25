@@ -124,3 +124,11 @@ def test_grpc_cannot_listen_on_any_other_address(local_host):
     with pytest.raises(ValidationError) as exc_info:
         GrpcConfigModel(local_host=local_host)
     assert exc_info.value.errors()[0]["loc"] == ("local_host",)
+
+
+def test_grpc_and_rest_need_different_ports():
+    with pytest.raises(ValidationError):
+        ServerConfigModel(
+            local_port=50051, grpc=GrpcConfigModel(enabled=True, local_port=50051)
+        )
+    ServerConfigModel(local_port=50051, grpc=GrpcConfigModel(local_port=50051))
