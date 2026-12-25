@@ -24,6 +24,7 @@ from consortium.extensions.agents.consortium.eula.python.agent_source.agent impo
     cat_capability,
     cp_capability,
     kill_capability,
+    open_capability,
     rm_capability,
     shell_capability,
 )
@@ -38,6 +39,9 @@ from consortium.extensions.handlers.consortium.eula.agent_capabilities.cp import
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.kill import (
     KillCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.open import (
+    OpenCapability,
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.rm import (
     RmCapability,
@@ -664,3 +668,31 @@ async def test_agent_generator_accepts_nested_url_paths_and_substitutes_in_singl
     assert "REMOTE_PORT = 8443" in content
     assert "TASKS_URL_PATHS = ['/api/v1/tasks']" in content
     assert "'X-Note': 'café'" in content
+
+
+async def test_open_capability_reports_success_and_failure(tmp_path, monkeypatch):
+    # Test the real OS failure path on Windows; on POSIX xdg-open/open launches async.
+    if sys.platform == "win32":
+        missing = tmp_path / "does_not_exist.txt"
+        failed_task = await _run_capability(
+            OpenCapability, open_capability, path=str(missing)
+        )
+        assert failed_task.status.state == TaskState.FAILED
+
+    # Intercept the OS GUI launcher so automated tests do not pop open desktop windows.
+    launched = []
+    if sys.platform == "win32":
+        monkeypatch.setattr(os, "startfile", lambda path: launched.append(path))
+    else:
+        monkeypatch.setattr(
+            subprocess,
+            "Popen",
+            lambda cmd, **kwargs: launched.append(cmd),
+        )
+
+    target = tmp_path / "readme.txt"
+    target.write_text("hi", encoding="utf-8")
+    ok_task = await _run_capability(OpenCapability, open_capability, path=str(target))
+
+    assert ok_task.status.state == TaskState.SUCCEEDED, ok_task.status
+    assert len(launched) == 1
