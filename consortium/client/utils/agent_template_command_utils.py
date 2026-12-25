@@ -13,14 +13,14 @@ def display_all_agent_templates(
 ) -> None:
     table = Table(title="Agent Templates", highlight=True)
     table.add_column("Agent Template ID")
-    table.add_column("Agent Type")
     table.add_column("Name")
+    table.add_column("Agent Type")
     for agent_template in all_agent_templates:
         add_table_row(
             table,
             agent_template.agent_template_id,
-            agent_template.agent_type,
             agent_template.name,
+            agent_template.agent_type,
         )
     console.print(table, "")
 

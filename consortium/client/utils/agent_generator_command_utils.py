@@ -17,8 +17,8 @@ def display_all_agent_generators(
 ) -> None:
     table = Table(title="Agent Generators", highlight=True)
     table.add_column("Agent Generator ID")
-    table.add_column("Agent Type")
     table.add_column("Name")
+    table.add_column("Agent Type")
     table.add_column("Build Progress")
     table.add_column("Status")
 
@@ -33,8 +33,8 @@ def display_all_agent_generators(
             add_table_row(
                 table,
                 agent_generator.agent_generator_id,
-                agent_generator.agent_type,
                 agent_generator.name,
+                agent_generator.agent_type,
                 f"[{progress_bar_length * empty_chr}] 0/0: N/A (N/A)",
                 Text.from_markup(
                     format_agent_generator_state_string_with_color(
@@ -76,8 +76,8 @@ def display_all_agent_generators(
         add_table_row(
             table,
             agent_generator.agent_generator_id,
-            agent_generator.agent_type,
             agent_generator.name,
+            agent_generator.agent_type,
             build_progress_text,
             Text.from_markup(
                 format_agent_generator_state_string_with_color(
