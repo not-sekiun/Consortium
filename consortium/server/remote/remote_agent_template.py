@@ -16,7 +16,7 @@ from consortium.server.exceptions.service_exceptions.agent_templates_service_exc
 from consortium.server.remote.remote_agent_generator import RemoteAgentGenerator
 
 if TYPE_CHECKING:
-    from consortium.server.objects.remote_provider_objects import RemoteProviderSession
+    from consortium.server.objects.remote_provider_objects import RemoteProvider
     from consortium.server.services.agent_templates_service import (
         AgentTemplatesService,
     )
@@ -43,12 +43,12 @@ class RemoteAgentTemplateRegistration:
 class RemoteAgentTemplate:
     def __init__(
         self,
-        session: RemoteProviderSession,
+        remote_provider: RemoteProvider,
         agent_templates_service: AgentTemplatesService,
         payloads_service: PayloadsService,
         registration: RemoteAgentTemplateRegistration,
     ):
-        self.session = session
+        self.remote_provider = remote_provider
         self._agent_templates_service = agent_templates_service
         self._payloads_service = payloads_service
         self.agent_template_id = uuid.uuid4()
@@ -78,7 +78,7 @@ class RemoteAgentTemplate:
             f"name={self.name!r}, "
             f"version={self.version!r}, "
             f"agent_type={self.agent_type!r}, "
-            f"session={self.session!r}"
+            f"remote_provider={self.remote_provider!r}"
             f")"
         )
 
@@ -136,7 +136,7 @@ class RemoteAgentTemplate:
             "options": {
                 name: option.to_json() for name, option in self.options.items()
             },
-            # A provider checks its options together when a build starts.
+            # A provider checks its options together when a generator starts.
             "validating_function": None,
         }
 

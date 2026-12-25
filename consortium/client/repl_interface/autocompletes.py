@@ -20,7 +20,7 @@ class Autocomplete(Enum):
     # Every agent generator ID carrying the parameter names of that specific generator
     AGENT_GENERATOR_ID_WITH_PARAMETERS = auto()
     AGENT_TEMPLATE_ID = auto()
-    REMOTE_PROVIDER_SESSION_ID = auto()
+    REMOTE_PROVIDER_ID = auto()
     ASSET_ID = auto()
     ARTIFACT_ID = auto()
     PAYLOAD_ID = auto()

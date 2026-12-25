@@ -945,20 +945,20 @@ class RestAPI:
             "GET", "/remote-providers/all", _REMOTE_PROVIDER_LIST
         )
 
-    async def get_remote_provider_by_session_id(
-        self, session_id: str
+    async def get_remote_provider_by_provider_id(
+        self, provider_id: str
     ) -> RemoteProviderModel:
         """Return the specified remote provider with its registered templates.
 
-        Requires the `READ_REMOTE_PROVIDER_BY_SESSION_ID` permission.
+        Requires the `READ_REMOTE_PROVIDER_BY_PROVIDER_ID` permission.
 
         Raises:
             RestAPIOperationError: 404 `REMOTE_PROVIDER_NOT_FOUND_ERROR` if no connected
-                provider has the given session ID.
+                provider has the given provider ID.
         """
         return await self._request_model(
             "GET",
-            f"/remote-providers/{_path_segment(session_id, 'session_id')}",
+            f"/remote-providers/{_path_segment(provider_id, 'provider_id')}",
             RemoteProviderModel,
         )
 

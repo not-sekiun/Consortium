@@ -71,7 +71,7 @@ class RemoteAgentGeneratorBuildStep:
 
 # One run of a remote agent generator: what the provider says about it, for the generator
 # to wait for.
-class RemoteBuild:
+class RemoteGeneratorRun:
     def __init__(
         self,
         agent_template: RemoteAgentTemplate,
@@ -80,7 +80,7 @@ class RemoteBuild:
         build_steps: list[RemoteAgentGeneratorBuildStep],
         event_logger: EventLogger,
     ):
-        self.build_id = uuid.uuid4()
+        self.run_id = uuid.uuid4()
         self.agent_template = agent_template
         self.parameters = parameters
         self.payload_id = payload_id
@@ -110,7 +110,7 @@ class RemoteBuild:
             # The answer came after stop() had given up, so the run was not stopped.
             self.finish(
                 state=State.ERRORED,
-                error_message="The remote provider ended the build.",
+                error_message="The remote provider ended the generator.",
             )
 
     def finish(self, state: State, error_message: str = "") -> None:
@@ -119,7 +119,7 @@ class RemoteBuild:
         self.finished.set_result((state, error_message))
         if not self.start_answer.done():
             self.start_answer.set_result(
-                error_message or "The remote provider ended the build at once."
+                error_message or "The remote provider ended the generator at once."
             )
         # There is nothing left to stop.
         if self.stop_answer is not None and not self.stop_answer.done():

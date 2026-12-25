@@ -10,7 +10,7 @@ from consortium.framework.options import (
     SingleValueOption,
     ToggleableChoicesValueOption,
 )
-from consortium.server.grpc.generated import generator_provider_pb2 as pb2
+from consortium.server.grpc.generated import provider_pb2 as pb2
 from consortium.server.grpc.option_conversion import (
     option_from_message,
     option_value_to_message,

@@ -5,7 +5,7 @@ import pytest
 from consortium.api.models.listener_models import ListenerModel
 from consortium.framework.options import SingleValueOption
 from consortium.framework.signal_exceptions import OptionValueValidationError
-from consortium.server.objects.remote_provider_objects import RemoteProviderSession
+from consortium.server.objects.remote_provider_objects import RemoteProvider
 from consortium.server.remote.remote_listener_template import (
     RemoteListenerTemplateRegistration,
 )
@@ -262,16 +262,16 @@ async def test_update_handles_remote_listener_after_template_options_change(
     admin_client, services
 ):
     providers = services.remote_providers_service
-    session = RemoteProviderSession(
+    remote_provider = RemoteProvider(
         provider_name="listener-box",
         protocol_version="1.0",
         remote_address="ipv4:127.0.0.1:53125",
     )
-    providers.add_remote_provider_session(session=session)
+    providers.add_remote_provider(remote_provider=remote_provider)
     listener_id = None
     try:
         v1 = providers.add_remote_listener_template(
-            session=session,
+            remote_provider=remote_provider,
             registration=RemoteListenerTemplateRegistration(
                 label="tests.listeners.schema_change",
                 name="Remote DNS",
@@ -298,10 +298,10 @@ async def test_update_handles_remote_listener_after_template_options_change(
 
         # Template drops `ttl` and adds required `port`, and the listener adopts it.
         providers.remove_remote_listener_template(
-            session=session, label="tests.listeners.schema_change"
+            remote_provider=remote_provider, label="tests.listeners.schema_change"
         )
         v2 = providers.add_remote_listener_template(
-            session=session,
+            remote_provider=remote_provider,
             registration=RemoteListenerTemplateRegistration(
                 label="tests.listeners.schema_change",
                 name="Remote DNS",
@@ -342,5 +342,5 @@ async def test_update_handles_remote_listener_after_template_options_change(
     finally:
         if listener_id is not None:
             await admin_client.delete(f"/api/listeners/{listener_id}")
-        if session in providers.get_all_remote_provider_sessions():
-            providers.remove_remote_provider_session(session=session)
+        if remote_provider in providers.get_all_remote_providers():
+            providers.remove_remote_provider(remote_provider=remote_provider)

@@ -5,7 +5,7 @@ from consortium.api.models.remote_provider_models import (
     RemoteProviderModel,
     RemoteProviderSummaryModel,
 )
-from consortium.server.objects.remote_provider_objects import RemoteProviderSession
+from consortium.server.objects.remote_provider_objects import RemoteProvider
 from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplateRegistration,
 )
@@ -18,17 +18,17 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
-async def session(services, load_mock_agent_profiles):
+async def remote_provider(services, load_mock_agent_profiles):
     providers = services.remote_providers_service
-    session = RemoteProviderSession(
+    remote_provider = RemoteProvider(
         provider_name="build-box",
         protocol_version="1.0",
         remote_address="ipv4:127.0.0.1:53124",
     )
-    providers.add_remote_provider_session(session=session)
-    yield session
-    if session in providers.get_all_remote_provider_sessions():
-        providers.remove_remote_provider_session(session=session)
+    providers.add_remote_provider(remote_provider=remote_provider)
+    yield remote_provider
+    if remote_provider in providers.get_all_remote_providers():
+        providers.remove_remote_provider(remote_provider=remote_provider)
 
 
 async def _get_remote_providers(client) -> list[dict]:
@@ -39,32 +39,38 @@ async def _get_remote_providers(client) -> list[dict]:
     ).json()
 
 
-async def _get_remote_provider(client, session) -> dict:
+async def _get_remote_provider(client, remote_provider) -> dict:
     return validate_response(
-        test_response=await client.get(f"/api/remote-providers/{session.session_id}"),
+        test_response=await client.get(
+            f"/api/remote-providers/{remote_provider.provider_id}"
+        ),
         expected_model=RemoteProviderModel,
         expected_status_code=200,
     ).json()
 
 
-async def test_a_provider_is_listed_until_it_disconnects(client, services, session):
+async def test_a_provider_is_listed_until_it_disconnects(
+    client, services, remote_provider
+):
     """All roles can GET /api/remote-providers/all."""
     (listed,) = await _get_remote_providers(client)
     # The list is a compact view of what the provider's own route returns.
-    provider = await _get_remote_provider(client, session)
+    provider = await _get_remote_provider(client, remote_provider)
     assert listed.items() < provider.items()
-    assert listed["session_id"] == str(session.session_id)
+    assert listed["provider_id"] == str(remote_provider.provider_id)
 
-    services.remote_providers_service.remove_remote_provider_session(session=session)
+    services.remote_providers_service.remove_remote_provider(
+        remote_provider=remote_provider
+    )
     assert await _get_remote_providers(client) == []
 
 
 async def test_a_provider_is_returned_in_full_until_it_disconnects(
-    client, services, session
+    client, services, remote_provider
 ):
-    """All roles can GET /api/remote-providers/{session_id}."""
-    provider = await _get_remote_provider(client, session)
-    assert provider["session_id"] == str(session.session_id)
+    """All roles can GET /api/remote-providers/{provider_id}."""
+    provider = await _get_remote_provider(client, remote_provider)
+    assert provider["provider_id"] == str(remote_provider.provider_id)
     assert provider["provider_name"] == "build-box"
     assert provider["protocol_version"] == "1.0"
     assert provider["remote_address"] == "ipv4:127.0.0.1:53124"
@@ -72,7 +78,7 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     assert provider["registered_listener_templates"] == []
 
     agent_template = services.remote_providers_service.add_remote_agent_template(
-        session=session,
+        remote_provider=remote_provider,
         registration=RemoteAgentTemplateRegistration(
             label="tests.agents.remote",
             name="Remote agent",
@@ -87,7 +93,7 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
         ),
     )
     listener_template = services.remote_providers_service.add_remote_listener_template(
-        session=session,
+        remote_provider=remote_provider,
         registration=RemoteListenerTemplateRegistration(
             label="tests.listeners.remote",
             name="Remote listener",
@@ -99,9 +105,9 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
             options=[],
         ),
     )
-    session.record_contact()
+    remote_provider.record_contact()
 
-    updated = await _get_remote_provider(client, session)
+    updated = await _get_remote_provider(client, remote_provider)
     assert updated["registered_agent_templates"] == [agent_template.to_json_reference()]
     assert updated["registered_listener_templates"] == [
         listener_template.to_json_reference()
@@ -109,9 +115,13 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     assert updated["datetime_connected"] == provider["datetime_connected"]
     assert updated["datetime_last_seen"] > provider["datetime_last_seen"]
 
-    services.remote_providers_service.remove_remote_provider_session(session=session)
+    services.remote_providers_service.remove_remote_provider(
+        remote_provider=remote_provider
+    )
     validate_response(
-        test_response=await client.get(f"/api/remote-providers/{session.session_id}"),
+        test_response=await client.get(
+            f"/api/remote-providers/{remote_provider.provider_id}"
+        ),
         expected_error_code="REMOTE_PROVIDER_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
@@ -121,11 +131,11 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     ("permission", "is_list"),
     [
         (UserPermissions.READ_ALL_REMOTE_PROVIDERS, True),
-        (UserPermissions.READ_REMOTE_PROVIDER_BY_SESSION_ID, False),
+        (UserPermissions.READ_REMOTE_PROVIDER_BY_PROVIDER_ID, False),
     ],
 )
 async def test_reading_remote_providers_needs_the_permission_of_the_route(
-    services, session, spectator_client, role_ids, permission, is_list
+    services, remote_provider, spectator_client, role_ids, permission, is_list
 ):
     # Every default role has the permission, so it is taken away for the request.
     authorization_service = services.authorization_service
@@ -137,7 +147,7 @@ async def test_reading_remote_providers_needs_the_permission_of_the_route(
     )
     try:
         response = await spectator_client.get(
-            f"/api/remote-providers/{'all' if is_list else session.session_id}"
+            f"/api/remote-providers/{'all' if is_list else remote_provider.provider_id}"
         )
     finally:
         await authorization_service.update_role_by_role_id(
@@ -149,4 +159,4 @@ async def test_reading_remote_providers_needs_the_permission_of_the_route(
         expected_error_code="FORBIDDEN_ERROR",
         expected_status_code=403,
     )
-    assert session.provider_name not in response.text
+    assert remote_provider.provider_name not in response.text

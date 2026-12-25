@@ -22,8 +22,8 @@ from consortium.server.exceptions.service_exceptions.remote_providers_service_ex
     RemoteListenerRunNotFoundError,
 )
 from consortium.server.grpc.generated import (
-    generator_provider_pb2 as pb2,
-    generator_provider_pb2_grpc as pb2_grpc,
+    provider_pb2 as pb2,
+    provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.grpc.reading import read_message
 from consortium.server.remote.remote_listener_run import RemoteListenerRun

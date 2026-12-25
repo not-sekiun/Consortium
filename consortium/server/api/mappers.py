@@ -13,7 +13,7 @@ from consortium.api.models.remote_provider_models import (
 )
 from consortium.api.models.role_models import RoleModel, RoleReferenceModel
 from consortium.api.models.user_account_models import UserAccountModel
-from consortium.server.objects.remote_provider_objects import RemoteProviderSession
+from consortium.server.objects.remote_provider_objects import RemoteProvider
 from consortium.server.objects.role_objects import Role, RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 
@@ -41,34 +41,34 @@ def user_account_to_model(user_account: UserAccount) -> UserAccountModel:
     )
 
 
-def remote_provider_session_to_summary_model(
-    session: RemoteProviderSession,
+def remote_provider_to_summary_model(
+    remote_provider: RemoteProvider,
 ) -> RemoteProviderSummaryModel:
     return RemoteProviderSummaryModel(
-        session_id=session.session_id,
-        provider_name=session.provider_name,
-        remote_address=session.remote_address,
-        datetime_last_seen=session.datetime_last_seen,
+        provider_id=remote_provider.provider_id,
+        provider_name=remote_provider.provider_name,
+        remote_address=remote_provider.remote_address,
+        datetime_last_seen=remote_provider.datetime_last_seen,
     )
 
 
-def remote_provider_session_to_model(
-    session: RemoteProviderSession,
+def remote_provider_to_model(
+    remote_provider: RemoteProvider,
 ) -> RemoteProviderModel:
     return RemoteProviderModel(
-        session_id=session.session_id,
-        provider_name=session.provider_name,
-        protocol_version=session.protocol_version,
-        remote_address=session.remote_address,
-        datetime_connected=session.datetime_connected,
-        datetime_last_seen=session.datetime_last_seen,
+        provider_id=remote_provider.provider_id,
+        provider_name=remote_provider.provider_name,
+        protocol_version=remote_provider.protocol_version,
+        remote_address=remote_provider.remote_address,
+        datetime_connected=remote_provider.datetime_connected,
+        datetime_last_seen=remote_provider.datetime_last_seen,
         registered_agent_templates=[
             LiveAgentTemplateReferenceModel(
                 agent_template_id=agent_template.agent_template_id,
                 label=agent_template.label,
                 name=agent_template.name,
             )
-            for agent_template in session.agent_templates.values()
+            for agent_template in remote_provider.agent_templates.values()
         ],
         registered_listener_templates=[
             ListenerTemplateReferenceModel(
@@ -76,6 +76,6 @@ def remote_provider_session_to_model(
                 label=listener_template.label,
                 name=listener_template.name,
             )
-            for listener_template in session.listener_templates.values()
+            for listener_template in remote_provider.listener_templates.values()
         ],
     )

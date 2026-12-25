@@ -4,19 +4,18 @@ After receiving `Welcome`, a provider registers its agent templates, listener te
 both on the `ProviderControl.Connect` stream. Templates are scoped to the active session and
 must be registered again after reconnecting.
 
-The server replies to every `RegisterTemplate` and `RegisterListenerTemplate` event with a
-`RegistrationResult` echoing the caller's `request_id`. If validation fails, `accepted` is
-`false` and `error_message` describes the reason. A rejected registration does not terminate
-the session.
+The server replies to every `RegisterAgentTemplate` event with a `RegisterAgentTemplateAck`,
+and to every `RegisterListenerTemplate` event with a `RegisterListenerTemplateAck`. Both echo
+the `label` exactly as it was sent. If validation fails, `accepted` is `false` and
+`error_message` describes the reason. A rejected registration does not terminate the session.
 
 ## Template fields
 
-`RegisterTemplate` registers an agent template and `RegisterListenerTemplate` registers a
+`RegisterAgentTemplate` registers an agent template and `RegisterListenerTemplate` registers a
 listener template.
 
 | Field                          | Agent | Listener | Description and validation rules |
 |--------------------------------|:-----:|:--------:|----------------------------------|
-| `request_id`                   | Yes   | Yes      | Caller-chosen correlation string echoed in `RegistrationResult`. |
 | `label`                        | Yes   | Yes      | Unique identifier across all templates of the same kind (including extensions). Must contain only ASCII letters, digits, `.`, `_`, and `-`, and must start and end with a letter or digit. |
 | `name`, `description`          | Yes   | Yes      | Display metadata shown to operators. Defaults to `label` when `name` is empty. |
 | `version`                      | Yes   | Yes      | Optional PEP 440 version string (for example, `1.2.0`). |
@@ -33,20 +32,18 @@ rebind to their template by `label` when a provider reconnects.
 
 ## Unregistering templates
 
-Send `UnregisterTemplate` or `UnregisterListenerTemplate` with a template's `label` to
+Send `UnregisterAgentTemplate` or `UnregisterListenerTemplate` with a template's `label` to
 remove it while keeping the session open. Active builds and listeners continue running, but
 an active build cannot upload a payload after its agent template is unregistered.
 
-!!! warning
-    Only send `UnregisterTemplate` for agent template labels that were accepted during the
-    current session. Sending an unknown agent template label terminates the session with
-    `NOT_FOUND`. `UnregisterListenerTemplate` ignores unknown labels.
+The server does not reply to either event, and ignores a label that the provider has not
+registered.
 
 ## Option specifications
 
 Each `OptionSpec` defines a `name`, a `description`, a `required` flag, and one option type
 in its `type` oneof. The server validates operator-supplied parameter values against these
-specifications before sending `StartBuild` or `StartListener`.
+specifications before sending `StartGenerator` or `StartListener`.
 
 | `OptionSpec` type          | Value shape                         | Validation constraints | Wire representation in `OptionValue` |
 |----------------------------|-------------------------------------|------------------------|--------------------------------------|
@@ -83,7 +80,7 @@ pb2.OptionSpec(
 
 ## Reading parameter values
 
-`StartBuild` and `StartListener` deliver validated parameter values in `parameters`, a map
+`StartGenerator` and `StartListener` deliver validated parameter values in `parameters`, a map
 from option name to `OptionValue`:
 
 ```text
@@ -113,5 +110,5 @@ Keep the following rules in mind when decoding `parameters`:
 - Integers outside the signed 64-bit range cannot be serialized into `int64`. If an operator
   supplies one, the server fails the start before sending the command.
 - The server validates each option independently. If a combination of parameter values is
-  invalid, refuse the start in `StartBuildAck` or `StartListenerAck` with `accepted=False`
+  invalid, refuse the start in `StartGeneratorAck` or `StartListenerAck` with `accepted=False`
   and an explanatory `error_message`.

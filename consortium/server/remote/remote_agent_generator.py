@@ -33,9 +33,9 @@ from consortium.framework.signal_exceptions import (
     _runnable_signal_exceptions as sig_excs,
 )
 from consortium.server.models.logging_models import LoggerType
-from consortium.server.remote.remote_build import (
+from consortium.server.remote.remote_generator_run import (
     RemoteAgentGeneratorBuildStep,
-    RemoteBuild,
+    RemoteGeneratorRun,
 )
 
 if TYPE_CHECKING:
@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 _START_ANSWER_TIMEOUT_SECONDS = 10.0
 
 
-# Has the interface of a BaseAgentGenerator, but its provider runs the build.
+# Has the interface of a BaseAgentGenerator, but its provider does the work.
 class RemoteAgentGenerator(RunnableLifeCycle):
     _runnable_life_cycle_exceptions = RunnableLifeCycleExceptions(
         start=AgentGeneratorStartError,
@@ -78,7 +78,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
             system_logger=self.logger,
         )
         # Set by each start, before anything reads it.
-        self._build: RemoteBuild
+        self._run: RemoteGeneratorRun
         super().__init__()
 
     def __str__(self) -> str:
@@ -128,19 +128,19 @@ class RemoteAgentGenerator(RunnableLifeCycle):
 
         self.agent_generator_build_steps = self._create_build_steps()
         self.event_logger.clear_progress()
-        self._build = build = RemoteBuild(
+        self._run = run = RemoteGeneratorRun(
             agent_template=agent_template,
             parameters=self.parameters,
             payload_id=agent_template.reserve_payload_id(),
             build_steps=self.agent_generator_build_steps,
             event_logger=self.event_logger,
         )
-        session = agent_template.session
-        session.start_build(build=build)
+        remote_provider = agent_template.remote_provider
+        remote_provider.start_generator_run(run=run)
         is_accepted = False
         try:
             async with asyncio.timeout(_START_ANSWER_TIMEOUT_SECONDS):
-                refusal = await build.start_answer
+                refusal = await run.start_answer
             if refusal is not None:
                 raise sig_excs.RunnableStartError(message=refusal)
             is_accepted = True
@@ -152,25 +152,25 @@ class RemoteAgentGenerator(RunnableLifeCycle):
                 )
             ) from None
         finally:
-            # on_running(), which closes the build otherwise, will not run.
+            # on_running(), which closes the run otherwise, will not run.
             if not is_accepted:
-                session.close_build(build=build)
+                remote_provider.close_generator_run(run=run)
 
     async def on_running(self) -> None:
-        build = self._build
+        run = self._run
         # What it stays if this is cancelled.
         state, error_message = State.CANCELLED, ""
         try:
             # Unlike awaiting the future, this does not cancel it.
-            await asyncio.wait([build.finished])
-            state, error_message = build.finished.result()
+            await asyncio.wait([run.finished])
+            state, error_message = run.finished.result()
         # Here and not in on_cancelled(), which does not run if the cancel() is itself
         # cancelled.
         finally:
-            for build_step in build.build_steps:
+            for build_step in run.build_steps:
                 if build_step.status.state is State.RUNNING:
                     build_step.update(state=state, error_message=error_message)
-            self.creating_agent_template.session.close_build(build=build)
+            self.creating_agent_template.remote_provider.close_generator_run(run=run)
         if state is State.ERRORED:
             raise sig_excs.RunnableRuntimeError(message=error_message)
 
@@ -182,8 +182,8 @@ class RemoteAgentGenerator(RunnableLifeCycle):
 
     # The service that stops a generator limits how long this may take.
     async def on_stopped(self) -> None:
-        refusal = await self.creating_agent_template.session.stop_build(
-            build=self._build
+        refusal = await self.creating_agent_template.remote_provider.stop_generator_run(
+            run=self._run
         )
         if refusal is not None:
             raise sig_excs.RunnableStopError(message=refusal)

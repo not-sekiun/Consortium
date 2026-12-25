@@ -17,7 +17,7 @@ from consortium.server.exceptions.service_exceptions.listener_templates_service_
 from consortium.server.remote.remote_listener import RemoteListener
 
 if TYPE_CHECKING:
-    from consortium.server.objects.remote_provider_objects import RemoteProviderSession
+    from consortium.server.objects.remote_provider_objects import RemoteProvider
     from consortium.server.server_services import ExtensionServices
 
 
@@ -38,11 +38,11 @@ class RemoteListenerTemplateRegistration:
 class RemoteListenerTemplate:
     def __init__(
         self,
-        session: RemoteProviderSession,
+        remote_provider: RemoteProvider,
         services: ExtensionServices,
         registration: RemoteListenerTemplateRegistration,
     ):
-        self.session = session
+        self.remote_provider = remote_provider
         self._services = services
         self.listener_template_id = uuid.uuid4()
         self.label = registration.label
@@ -69,7 +69,7 @@ class RemoteListenerTemplate:
             f"name={self.name!r}, "
             f"version={self.version!r}, "
             f"listener_type={self.listener_type!r}, "
-            f"session={self.session!r}"
+            f"remote_provider={self.remote_provider!r}"
             f")"
         )
 

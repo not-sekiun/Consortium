@@ -16,8 +16,8 @@ from consortium.framework.framework_exceptions.listeners_framework_exceptions im
     ListenerStopError,
 )
 from consortium.server.grpc.generated import (
-    generator_provider_pb2 as pb2,
-    generator_provider_pb2_grpc as pb2_grpc,
+    provider_pb2 as pb2,
+    provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.remote import remote_listener
 from tests.server_tests.conftest import (
@@ -68,11 +68,10 @@ class _Provider(Provider):
         super().__init__(channel=channel)
         self.bridge = pb2_grpc.ListenerBridgeStub(channel)
 
-    async def register(self, **fields) -> pb2.RegistrationResult:
+    async def register(self, **fields) -> pb2.RegisterListenerTemplateAck:
         await self.send(
             register_listener_template=pb2.RegisterListenerTemplate(
                 **{
-                    "request_id": "1",
                     "label": LABEL,
                     "name": "Remote DNS",
                     "version": "1.2.0",
@@ -84,7 +83,7 @@ class _Provider(Provider):
                 }
             )
         )
-        return await self.receive("registration_result")
+        return await self.receive("register_listener_template_ack")
 
     async def register_agent(self, run_id: str, **fields) -> str:
         message = {"agent_type": AGENT_TYPE, **fields}
@@ -373,6 +372,16 @@ async def test_a_parameter_that_cannot_be_sent_fails_the_start(
         listener_id=listener.listener_id, parameters={"ttl": 5}
     )
     await _start_run(listeners, listener, provider)
+
+
+async def test_a_listener_cannot_upload_a_payload(provider, run_id):
+    header = pb2.UploadPayloadHeader(run_id=run_id)
+    await _assert_refused(
+        pb2_grpc.GeneratorBridgeStub(provider.channel).UploadPayload(
+            iter([pb2.UploadPayloadRequest(header=header)])
+        ),
+        grpc.StatusCode.PERMISSION_DENIED,
+    )
 
 
 async def test_a_cancelled_listener_is_cancelled_at_the_provider(

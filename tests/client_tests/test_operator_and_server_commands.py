@@ -164,14 +164,14 @@ async def test_server_config_and_release_are_shown(session, fake_server, termina
 async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
     session, fake_server, terminal
 ):
-    session_id = "44444444-4444-4444-8444-444444444444"
+    provider_id = "44444444-4444-4444-8444-444444444444"
     fake_server.respond(
         "GET",
         "/remote-providers/all",
         body=[
             wire_payload(
                 RemoteProviderSummaryModel,
-                session_id=session_id,
+                provider_id=provider_id,
                 provider_name=_ADVERSARIAL,
                 datetime_last_seen=_TIMESTAMP,
             ),
@@ -180,10 +180,10 @@ async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
     )
     fake_server.respond(
         "GET",
-        f"/remote-providers/{session_id}",
+        f"/remote-providers/{provider_id}",
         body=wire_payload(
             RemoteProviderModel,
-            session_id=session_id,
+            provider_id=provider_id,
             provider_name="build-box",
             remote_address="ipv4:127.0.0.1:53124",
             registered_agent_templates=[
@@ -196,7 +196,7 @@ async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
         ),
     )
 
-    await _type(session, "remote_provider list", f"remote_provider info {session_id}")
+    await _type(session, "remote_provider list", f"remote_provider info {provider_id}")
 
     shown = _shown(terminal)
     for value in (
@@ -211,14 +211,14 @@ async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
         assert value in shown
 
 
-async def test_listing_remote_providers_refreshes_the_session_ids_to_complete(
+async def test_listing_remote_providers_refreshes_the_provider_ids_to_complete(
     session, fake_server
 ):
-    def connect(session_id):
+    def connect(provider_id):
         fake_server.respond(
             "GET",
             "/remote-providers/all",
-            body=[wire_payload(RemoteProviderSummaryModel, session_id=session_id)],
+            body=[wire_payload(RemoteProviderSummaryModel, provider_id=provider_id)],
         )
 
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
