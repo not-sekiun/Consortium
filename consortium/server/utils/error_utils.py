@@ -33,14 +33,32 @@ def format_validation_error(exc: ValidationError) -> str:
     # 'name')` tuple), so both surfaces read consistently. When an error has no location
     # (for example a model level validator failure) the location is reported as the
     # placeholder `(model)` rather than an empty string.
+    #
+    # An unknown field without a value can be part of a credential: YAML reads
+    # `{token:secret}` and `{token: sec,ret}` as fields named `token:secret` and `ret`.
+    # One whose name is not text can too, as in `{token: sec, 123}`. Only the section that
+    # such a field is in is reported.
     errors = exc.errors()
     if not errors:
         return "No validation errors were reported."
 
     formatted_errors = []
     for error in errors:
-        location = _format_validation_error_location(location=error["loc"]) or "(model)"
-        formatted_errors.append(f"{location}: {error['msg']} (type={error['type']})")
+        location, message = error["loc"], error["msg"]
+        if error["type"] == "invalid_key" or (
+            error["type"] == "extra_forbidden" and error["input"] is None
+        ):
+            location = location[:-1]
+            message += (
+                ". The name is not shown, because it can be part of a credential. Check "
+                "for a missing space after a colon, or a value that needs quotes"
+            )
+        formatted_location = (
+            _format_validation_error_location(location=location) or "(model)"
+        )
+        formatted_errors.append(
+            f"{formatted_location}: {message} (type={error['type']})"
+        )
 
     error_count = len(formatted_errors)
     header = f"{error_count} validation error{'s' if error_count != 1 else ''}:"

@@ -186,6 +186,11 @@ def test_invalid_files_are_typed_errors(content, error, missing_ok, path):
         "server: {database: {in_memory_admin: {password: [hunter2]}}, local_port: x}",
         "server: {grpc: {auth: {token: [hunter2]}}}",
         "server: {grpc: {auth: {mode: token, token: hunter2}}}",
+        # Slips that make the credential, or the end of it, the name of a setting.
+        "server: {grpc: {auth: {token:hunter2}}}",
+        "server: {grpc: {auth: {token hunter2}}}",
+        "server: {grpc: {auth: {token: a,hunter2}}}",
+        "server: {database: {in_memory_admin: {password:hunter2}}}",
     ],
 )
 def test_errors_do_not_reveal_credentials(content, path):
@@ -196,6 +201,15 @@ def test_errors_do_not_reveal_credentials(content, path):
 
     assert "hunter2" not in exc_info.value.message
     assert exc_info.value.__suppress_context__
+
+
+def test_an_error_does_not_reveal_the_digits_at_the_end_of_a_credential(path):
+    path.write_text("server: {grpc: {auth: {token: a, 90210}}}", encoding="utf-8")
+
+    with pytest.raises(ServerConfigLoadError, match="server.grpc.auth: ") as exc_info:
+        load_server_config(path)
+
+    assert "90210" not in exc_info.value.message
 
 
 def test_non_utf8_file_is_a_typed_error(path):
