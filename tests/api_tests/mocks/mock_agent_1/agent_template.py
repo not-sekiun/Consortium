@@ -84,7 +84,7 @@ class AgentTemplate(BaseAgentTemplate):
             name="extra_headers",
             description="Extra HTTP headers included in every agent request.",
             required=False,
-            default_value={},
+            default_value=None,
             value_type=str,
         ),
     }

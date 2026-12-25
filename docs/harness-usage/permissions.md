@@ -40,12 +40,16 @@ How the tests read a value:
   `**/*.pem` also matches `/key.pem`. A rule that marks paths `safe` matches their case
   exactly; any other rule ignores case, so `**/*.pem` catches `KEY.PEM`.
 
+A rule for `read_file` also covers `search_files`, which skips every file that reading
+would be risky or forbidden for. `list_files` still shows the names of such files, and
+`run_shell` can read them.
+
 Some limits keep the rules from weakening the checks by accident:
 
 - No rule can let through a call that its tool classifies as forbidden.
 - A rule that marks calls `safe` never matches when an argument it tests holds a value
-  that could chain another shell command (`;`, `&`, `|`, `<`, `>`, a backtick, `(` or
-  a newline). The harness skips that rule and continues checking later rules. Arguments
+  that could chain another shell command (`;`, `&`, `|`, `<`, `>`, a backtick, `(`, `{`,
+  `$` or a newline). The harness skips that rule and continues checking later rules. Arguments
   the rule does not test are not checked, so a `safe` rule for `run_shell` without
   `when` does make every command safe, apart from those the tool forbids.
 - If a rule fails while matching a call, the call counts as risky, unless a later rule

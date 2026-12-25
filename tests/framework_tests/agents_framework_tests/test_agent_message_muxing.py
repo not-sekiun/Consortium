@@ -18,6 +18,7 @@ from consortium.framework.signal_exceptions.options_signal_exceptions import (
 )
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentCapabilityNotFoundError,
+    AgentCapabilityOptionValueValidationError,
     AgentCapabilityValidatingFunctionError,
     AgentTaskNotFoundError,
     MissingRequiredAgentCapabilityOptionError,
@@ -437,6 +438,26 @@ async def test_a_validating_function_rejection_carries_its_message_and_detail(
     assert capability.name in exc_info.value.message
     assert "resolved arguments are incompatible" in exc_info.value.message
     assert exc_info.value.detail == {"reason": "incompatible"}
+
+
+async def test_a_rejected_option_value_carries_the_detail_of_its_validating_function(
+    harness, agent
+):
+    def refuse(_value):
+        raise OptionValueValidationError(
+            message="Reserved.", detail={"allowed": [8080]}
+        )
+
+    option = SingleValueOption(
+        name="port", required=True, value_type=int, validating_function=refuse
+    )
+    capability = _capability("scan", options={"port": option})
+    harness.offer(capability)
+
+    with pytest.raises(AgentCapabilityOptionValueValidationError) as exc_info:
+        await agent.submit_task(command=capability.name, arguments={"port": 22})
+
+    assert exc_info.value.detail == {"allowed": [8080]}
 
 
 # --- agent teardown ---

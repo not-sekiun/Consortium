@@ -191,6 +191,50 @@ async def test_an_unconvertible_value_sends_no_task(session, fake_server, capsys
     assert "[-]" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("option", "sent"),
+    [
+        (_option("x", required=True, default_value="exe"), {"x": "exe"}),
+        (
+            _option(
+                "x",
+                option_type=OptionType.LIST_VALUE_OPTION,
+                required=True,
+                default_value=["a"],
+            ),
+            {"x": ["a"]},
+        ),
+        (
+            _option("x", option_type=OptionType.LIST_VALUE_OPTION, required=True),
+            {"x": []},
+        ),
+        (
+            _option("x", option_type=OptionType.DICTIONARY_VALUE_OPTION, required=True),
+            {"x": {}},
+        ),
+        (
+            _option(
+                "x",
+                option_type=OptionType.TOGGLEABLE_CHOICES_VALUE_OPTION,
+                required=True,
+                available_values=["a", "b"],
+            ),
+            {"x": {"a": False, "b": False}},
+        ),
+        (_option("x", value_type="bool", default_value=True), {"x": True}),
+        # The server fills in None, which a capability can tell from False.
+        (_option("x", value_type="bool"), {}),
+    ],
+)
+async def test_a_capability_run_without_values_sends_what_the_server_accepts(
+    session, fake_server, option, sent
+):
+    capability = _capability("cap", {"x": option})
+    assert await _type(session, fake_server, [capability], "cap") == [
+        {"command": "cap", "arguments": sent}
+    ]
+
+
 async def test_each_capability_keeps_its_own_positionals_and_toggles(
     session, fake_server
 ):
@@ -330,3 +374,15 @@ async def test_capability_help_displays_opsec_safety_when_declared(
     await _type(session, fake_server, [loud, unspecified], "unspecified --help")
     unspecified_help = capsys.readouterr().out
     assert "OPSEC Safety:" not in unspecified_help
+
+
+# argparse uses percent signs for string formatting, also in the defaults it shows.
+async def test_a_default_value_with_a_percent_sign_is_shown_and_sent(
+    session, fake_server, capsys
+):
+    path = _option("path", default_value="%TEMP%\\out.txt")
+    dump = _capability("dump", {"path": path})
+    assert await _type(session, fake_server, [dump], "dump --help", "dump") == [
+        {"command": "dump", "arguments": {"path": "%TEMP%\\out.txt"}}
+    ]
+    assert "%TEMP%\\out.txt" in capsys.readouterr().out

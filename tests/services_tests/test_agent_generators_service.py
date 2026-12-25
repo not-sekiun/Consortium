@@ -15,11 +15,13 @@ from consortium.framework.agents import (
 from consortium.framework.framework_exceptions.agent_generators_framework_exceptions import (
     AgentGeneratorAlreadyRunningError,
 )
+from consortium.framework.options import SingleValueOption
 from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
 )
 from consortium.server.exceptions.service_exceptions.agent_generators_service_exceptions import (
     AgentGeneratorAlreadyExistsError,
+    InvalidAgentGeneratorParameterValueError,
 )
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from tests.extension_services_helpers import make_extension_services
@@ -403,3 +405,36 @@ async def test_an_agent_generator_that_is_starting_is_not_changed_or_removed():
     await asyncio.wait_for(start, timeout=5)
     await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
     service.remove_agent_generator_by_agent_generator_id(generator_id)
+
+
+async def test_updating_agent_generator_rejects_none_for_optional_option_with_default():
+    class _OptionalDefaultsTemplate(_CompletingAgentTemplate):
+        label = "tests.optional_defaults_agent"
+        options = {
+            SingleValueOption(
+                "with_default", required=False, default_value=1.0, value_type=float
+            ),
+            SingleValueOption(
+                "without_default", required=False, default_value=None, value_type=str
+            ),
+        }
+
+    service, _ = _make_generator_service(
+        _make_agent_template(_OptionalDefaultsTemplate)
+    )
+    generator = service.create_agent_generator_from_agent_template_by_agent_template_id(
+        agent_template_id=uuid.uuid4(),
+        parameters={"without_default": "initial"},
+    )
+
+    updated = service.update_agent_generator_by_agent_generator_id(
+        generator.agent_generator_id,
+        parameters={"without_default": None},
+    )
+    assert updated.parameters == {"with_default": 1.0, "without_default": None}
+
+    with pytest.raises(InvalidAgentGeneratorParameterValueError):
+        service.update_agent_generator_by_agent_generator_id(
+            generator.agent_generator_id,
+            parameters={"with_default": None},
+        )

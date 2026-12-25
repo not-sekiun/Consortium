@@ -40,8 +40,9 @@ from consortium.harness.permissions.policy import (
 # A value holding one of these could chain a second command after the one a rule
 # expects, as in `git status; rm -rf ~`. A rule that marks calls safe never matches
 # such a value, so the call falls through to the tool's own classifier. PowerShell runs
-# what is in parentheses even without a `$` before them.
-_SHELL_CONTROL = re.compile(r"[;&|<>`(\r\n]")
+# what is in parentheses even without a `$` before them, and a script block given to a
+# method without them, as in `$pid.ForEach{calc}`.
+_SHELL_CONTROL = re.compile(r"[;&|<>`($\{\r\n]")
 
 # A Windows drive such as `C:`, kept apart while `..` segments are collapsed.
 _DRIVE = re.compile(r"[A-Za-z]:")

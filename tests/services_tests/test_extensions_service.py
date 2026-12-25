@@ -943,6 +943,18 @@ async def test_a_plugin_that_fails_to_start_stays_loaded_and_the_error_is_raised
     await env.service.unload_extension("fake.plugin", force=True)
 
 
+async def test_a_plugin_that_does_not_start_in_time_at_startup_is_logged_with_the_reason(
+    env, log_messages
+):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    recorder.callbacks[("start", "fake.plugin")] = asyncio.Event().wait
+
+    await env.service.load_framework_extensions(timeout=0.05)
+
+    assert labels(env) == ["fake.plugin"]
+    assert any("0.05 seconds" in message for message in log_messages)
+
+
 async def test_a_plugin_that_fails_to_start_at_startup_stays_loaded_with_its_dependents(
     env,
 ):
@@ -1221,6 +1233,23 @@ async def test_shutdown_waits_for_a_plugin_that_is_still_starting(env):
     await loading
 
     assert recorder.labels_of("stop") == ["fake.plugin"]
+    assert labels(env) == []
+
+
+async def test_shutdown_cancels_the_start_of_a_plugin_that_hangs(env):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    gate = Gate("start", "fake.plugin")
+
+    loading = asyncio.create_task(env.service.load_framework_extensions(timeout=None))
+    await gate.entered()
+    plugin = env.service.get_extension_by_label("fake.plugin")
+    async with asyncio.timeout(5):
+        await env.service.shutdown_framework_extensions(timeout=0.05)
+        # A plugin that fails to start does not fail the batch.
+        await asyncio.gather(loading, return_exceptions=True)
+
+    assert plugin.status.state is State.INITIALIZED
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
     assert labels(env) == []
 
 
@@ -1569,9 +1598,7 @@ async def test_an_unload_is_refused_if_the_plugin_is_still_starting_after_the_ti
     assert labels(env) == []
 
 
-async def test_a_forced_unload_tears_down_a_plugin_that_is_still_starting(
-    env, log_messages
-):
+async def test_a_forced_unload_cancels_the_start_of_a_plugin_and_tears_it_down(env):
     gate, loading, plugin = await _hold_a_plugin_while_it_starts(env)
 
     assert (
@@ -1581,17 +1608,11 @@ async def test_a_forced_unload_tears_down_a_plugin_that_is_still_starting(
 
     assert labels(env) == []
     assert recorder.labels_of("teardown") == ["fake.plugin"]
-    assert any(
-        "was still starting after 0.01 seconds and is unloaded regardless" in message
-        for message in log_messages
-    )
     assert registry_is_idle(env)
-    # The start was not interrupted, so it still finishes. Stop what is left running.
-    gate.open()
-    await loading
-    await running(plugin)
-    await plugin.stop()
-    await plugin.wait_until_stopped()
+    # Its start was cancelled, so it does not run once it is torn down.
+    with pytest.raises(PluginStartError):
+        await loading
+    assert plugin.status.state is State.INITIALIZED
 
 
 # --- Shutting down while extensions load or unload ---

@@ -56,13 +56,6 @@ _listener_already_running_error = (
         ),
     )
 )
-_listener_not_running_error = (
-    api_excs.ListenerNotRunningError.from_consortium_exception(
-        consortium_exception=listeners_framework_exceptions.ListenerNotRunningError(
-            runnable_str="<listener_string>",
-        ),
-    )
-)
 
 
 @router.get(
@@ -216,9 +209,7 @@ async def stop_listener_by_listener_id(
         404: {
             "model": _listener_not_found_error.to_pydantic_model(),
         },
-        409: {
-            "model": _listener_not_running_error.to_pydantic_model(),
-        },
+        409: {"model": ListenerStopConflictErrorResponse},
         422: {"model": RequestValidationErrorResponse},
     },
     summary="Cancel Listener",
@@ -232,6 +223,10 @@ async def cancel_listener_by_listener_id(
         listener = await services.listeners_service.cancel_listener_by_listener_id(
             listener_id=listener_id
         )
+    except listeners_framework_exceptions.ListenerStopError as exc:
+        raise api_excs.ListenerStopError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
     except consortium_exceptions.ListenerNotFoundError as exc:
         raise api_excs.ListenerNotFoundError.from_consortium_exception(
             consortium_exception=exc,

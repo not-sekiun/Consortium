@@ -16,7 +16,7 @@ from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.cli.commands import server as server_command
 from consortium.cli.commands.common import PASSWORD_FROM_INPUT
 from consortium.cli.output import EXIT_USAGE
-from consortium.server import start_server
+from consortium.server import server_reloader, start_server
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     ServerConfigLoadError,
 )
@@ -92,6 +92,67 @@ def test_a_termination_signal_shuts_the_server_down(tmp_path):
 
     assert "Server shutdown complete" in output, output
     assert process.returncode == 0
+
+
+# In a process of its own, which must end. The server itself is not needed for it.
+@pytest.mark.parametrize("leftover", ["task", "thread"])
+def test_work_left_after_the_shutdown_does_not_keep_the_process_going(leftover):
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio, sys, time\n"
+            "from consortium.server import start_server\n"
+            "async def ignores_its_cancellation():\n"
+            "    while True:\n"
+            "        try:\n"
+            "            await asyncio.sleep(60)\n"
+            "        except asyncio.CancelledError:\n"
+            "            pass\n"
+            "async def serve(arguments):\n"
+            "    work = (\n"
+            "        ignores_its_cancellation()\n"
+            "        if sys.argv[1] == 'task'\n"
+            "        else asyncio.to_thread(time.sleep, 60)\n"
+            "    )\n"
+            "    serve.task = asyncio.create_task(work)\n"
+            "    await asyncio.sleep(0.1)\n"
+            "start_server._start_server = serve\n"
+            "start_server._LEFTOVER_WORK_TIMEOUT_SECONDS = 0.5\n"
+            "start_server.main(type('Arguments', (), {'reload': False}))\n",
+            leftover,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert process.returncode == 0, process.stderr
+    assert "still running" in process.stderr
+
+
+# In a process of its own, which would be ended early.
+def test_work_that_ends_after_the_shutdown_does_not_end_the_process():
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import asyncio, time\n"
+            "from consortium.server import start_server\n"
+            "async def serve(arguments):\n"
+            "    await asyncio.to_thread(time.sleep, 0)\n"
+            "start_server._start_server = serve\n"
+            "start_server._LEFTOVER_WORK_TIMEOUT_SECONDS = 0.2\n"
+            "start_server.main(type('Arguments', (), {'reload': False}))\n"
+            "time.sleep(1)\n"
+            "print('went on')\n",
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert process.stdout == "went on\n", process.stderr
 
 
 def test_start_server_reports_a_config_that_cannot_be_loaded(monkeypatch, capsys):
@@ -380,6 +441,22 @@ def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypat
     expected = PASSWORD_FROM_INPUT if reload else "piped-secret"
     arguments = vars(started.call_args.kwargs["arguments"])
     assert arguments["server.database.in_memory_admin.password"] == expected
+
+
+# Whichever way the flag is written, or each one would start another reloader.
+@pytest.mark.parametrize("flags", [["-r"], ["--rel"], ["-rs", "config.yaml"]])
+def test_a_server_that_the_reloader_runs_does_not_reload(flags, monkeypatch):
+    from consortium.cli.main import run
+
+    started = Mock()
+    monkeypatch.setattr(start_server, "sync_extension_dependencies", Mock())
+    monkeypatch.setattr(start_server, "main", started)
+
+    run(argv=["server", *flags])
+    assert started.call_args.kwargs["arguments"].reload
+    monkeypatch.setenv(server_reloader._STARTED_BY_RELOADER, "1")
+    run(argv=["server", *flags])
+    assert not started.call_args.kwargs["arguments"].reload
 
 
 def test_server_command_refuses_an_overlong_admin_password(monkeypatch, capsys):

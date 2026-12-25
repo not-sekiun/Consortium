@@ -27,6 +27,8 @@ def test_sanitize_default_resource_filename():
     assert sanitize_default_resource_filename(".", "res123") == "res123"
     assert sanitize_default_resource_filename("..", "res123") == "res123"
     assert sanitize_default_resource_filename("evil\x00.txt", "res123") == "res123"
+    # Windows allows none of these, and Linux file names often have them.
+    assert sanitize_default_resource_filename("a:b?c\n.png", "res123") == "a_b_c_.png"
 
 
 def test_resolve_download_output_path(tmp_path):

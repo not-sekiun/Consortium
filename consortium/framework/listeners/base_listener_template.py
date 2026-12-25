@@ -93,8 +93,8 @@ def resolve_listener_parameters(
             )
         try:
             option = options[option_name]
-            # Allow `None` for non-required options
-            if value is None and not option.required:
+            # Allow `None` only for optional options without a concrete default
+            if value is None and not option.required and option.default_value is None:
                 continue
             option.validate_value(value)
         except OptionValueValidationFrameworkError as exc:
@@ -103,6 +103,7 @@ def resolve_listener_parameters(
                 option_value=value,
                 listener_template_str=listener_template_str,
                 error_message=str(exc),
+                detail=exc.detail,
             ) from None
 
     return parameters

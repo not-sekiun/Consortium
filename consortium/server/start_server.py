@@ -1,8 +1,10 @@
 import argparse
 import asyncio
+import os
 import pathlib
 import signal
 import sys
+import threading
 from typing import Any
 
 from loguru import logger
@@ -34,6 +36,10 @@ _logger = logger.bind(logger_name="Server", logger_type=LoggerType.SERVER_LOGGER
 
 _ADMIN_USERNAME_SETTING = "server.database.in_memory_admin.username"
 _ADMIN_PASSWORD_SETTING = "server.database.in_memory_admin.password"
+
+
+# How long what an extension left running has to end once the server has shut down.
+_LEFTOVER_WORK_TIMEOUT_SECONDS = 5.0
 
 
 # The options that override a setting are stored under the path of that setting, such as
@@ -137,17 +143,65 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     await Server(services=services).start_server()
 
 
+# A task that ignores its cancellation, or a thread that does not return, would keep the
+# process going without end: `asyncio.run` waits for the one and the interpreter for the
+# other. Neither waits for the daemon thread of this timer, which ends the process then.
+def _limit_leftover_work(
+    tasks: set[asyncio.Task], threads: set[threading.Thread], exit_code: int
+) -> None:
+    def end_process() -> None:
+        leftover_work = [
+            *(repr(task) for task in tasks if not task.done()),
+            *(repr(thread) for thread in threads if thread.is_alive()),
+        ]
+        if not leftover_work:
+            return
+        _logger.warning(
+            "Ending the process, although this was still running {:g} seconds after the "
+            "server shut down: {}",
+            _LEFTOVER_WORK_TIMEOUT_SECONDS,
+            ", ".join(leftover_work),
+        )
+        sys.stdout.flush()
+        sys.stderr.flush()
+        os._exit(exit_code)
+
+    if tasks or threads:
+        timer = threading.Timer(_LEFTOVER_WORK_TIMEOUT_SECONDS, end_process)
+        timer.daemon = True
+        timer.start()
+
+
+async def _run_server(arguments: argparse.Namespace) -> None:
+    threads_before = set(threading.enumerate())
+    exit_code = 1
+    try:
+        await _start_server(arguments=arguments)
+        exit_code = 0
+    except asyncio.CancelledError:
+        # How a signal stops it.
+        exit_code = 0
+        raise
+    finally:
+        new_threads = set(threading.enumerate()) - threads_before
+        _limit_leftover_work(
+            tasks=asyncio.all_tasks() - {asyncio.current_task()},
+            threads={thread for thread in new_threads if not thread.daemon},
+            exit_code=exit_code,
+        )
+
+
 def main(arguments: argparse.Namespace) -> None:
     # With the reload flag, the entire server is run again (through the entry point
-    # script) with all the same arguments except that flag, in a subprocess that is
-    # stopped and started whenever a file changes. Not inside `asyncio.run`, which would
+    # script) with all the same arguments, in a subprocess that is stopped and started
+    # whenever a file changes. Not inside `asyncio.run`, which would
     # keep the first Ctrl+C from the reloader.
     if arguments.reload:
         # The reloader re-runs the entry point script, so it needs the project root.
         server_reloader.main(consortium_root=pathlib.Path(__file__).parents[2])
         return
     try:
-        asyncio.run(_start_server(arguments=arguments))
+        asyncio.run(_run_server(arguments=arguments))
     except KeyboardInterrupt, asyncio.CancelledError:
         pass
     except (

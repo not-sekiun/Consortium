@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -31,6 +32,7 @@ def _engine(
     mode: Mode = Mode.ALLOW_ALL,
     timeout_seconds: int = 60,
     max_tool_calls: int = 50,
+    rules: Sequence[dict[str, Any]] = (),
 ) -> Engine:
     """An engine on a real config file, with its workspace in `folder`/ws."""
     config = folder / "harness.yaml"
@@ -39,6 +41,7 @@ def _engine(
         "permissions:\n"
         f"  audit_log: '{folder / 'ws' / 'logs'}'\n"
         f"  max_tool_calls_per_turn: {max_tool_calls}\n"
+        f"  rules: {json.dumps(list(rules))}\n"
         "workspace:\n"
         f"  root: '{folder / 'ws'}'\n"
         f"  command_timeout_seconds: {timeout_seconds}\n",
@@ -107,12 +110,35 @@ def test_file_calls_are_classified_by_their_path(
     assert policy.classify(tool, args).risk is expected
 
 
-def test_an_absolute_path_is_judged_by_where_it_leads(tmp_path, workspace):
-    policy = tool_policy(_engine(tmp_path).tools)
-    inside = {"path": str(workspace / "a.txt")}
-    outside = {"path": str(tmp_path / "a.txt")}
-    assert policy.classify("read_file", inside).risk is Risk.SAFE
-    assert policy.classify("read_file", outside).risk is Risk.FORBIDDEN
+def test_a_path_rule_cannot_be_avoided_by_writing_the_path_another_way(
+    tmp_path, workspace
+):
+    (workspace / "secrets").mkdir()
+    (workspace / "secrets" / "plan.txt").write_text("needle", encoding="utf-8")
+    engine = _engine(tmp_path, "Unused.")
+    rule = PermissionRule.model_validate(
+        {
+            "tool": "read_file",
+            "when": {"path": {"glob": "secrets/**"}},
+            "risk": "forbidden",
+        }
+    )
+    policy = tool_policy(engine.tools, compile_rules([rule], engine.tools))
+    paths = [
+        "secrets/plan.txt",
+        "a/../secrets/plan.txt",
+        str(workspace / "secrets" / "plan.txt"),
+        f"../{workspace.name}/secrets/plan.txt",
+    ]
+    if os.name == "nt":
+        # Relative to the current folder of the workspace's drive.
+        paths.append(f"{workspace.drive}secrets/plan.txt")
+    for path in paths:
+        assert policy.classify("read_file", {"path": path}).risk is Risk.FORBIDDEN
+    # The model hears which path to use.
+    refusal = policy.classify("read_file", {"path": str(workspace / "a.txt")})
+    assert refusal.risk is Risk.FORBIDDEN
+    assert "'a.txt'" in refusal.reason
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows file names")
@@ -129,8 +155,10 @@ def test_windows_names_with_a_special_meaning_are_forbidden(tmp_path, workspace,
         ("git status", Risk.RISKY),
         ("rm -rf ./build", Risk.RISKY),
         ("rm -rf ~/project/build", Risk.RISKY),
+        ("docker run --rm alpine ls /", Risk.RISKY),
         ("Remove-Item -Recurse C:\\temp\\x", Risk.RISKY),
         ("rm -rf /", Risk.FORBIDDEN),
+        ("echo a\0b", Risk.FORBIDDEN),
         ("sudo rm -rf --no-preserve-root /", Risk.FORBIDDEN),
         ("rm -rf ~", Risk.FORBIDDEN),
         ("rm -rf ~/*", Risk.FORBIDDEN),
@@ -206,7 +234,7 @@ def test_a_link_cannot_carry_a_permission_rule_to_another_folder(tmp_path, works
     linked = policy.classify("write_file", {"path": "notes/link/a.py", "content": ""})
     assert direct.risk is Risk.SAFE
     assert linked.risk is Risk.FORBIDDEN
-    assert str(workspace / "src" / "a.py") in linked.reason
+    assert "'src/a.py'" in linked.reason
     # An argument the tool does not have cannot make the rule match.
     shell = policy.classify("run_shell", {"command": "ls", "path": "notes/a"})
     assert shell.risk is Risk.RISKY
@@ -301,6 +329,30 @@ def test_editing_keeps_the_files_line_endings(tmp_path, workspace):
     assert (workspace / "a.txt").read_bytes() == b"1\r\n2\r\nthree\r\n"
 
 
+@pytest.mark.parametrize(
+    ("old_text", "new_text", "expected"),
+    [
+        ("one\ntwo", "1\n2", b"1\n2\nthree\r\nfour\r\n"),
+        ("\nthree\nfour", "\n3\n4", b"one\ntwo\n3\n4\r\n"),
+        ("four", "4\n5", b"one\ntwo\nthree\r\n4\r\n5\r\n"),
+        ("one", "0\n1", b"0\n1\ntwo\nthree\r\nfour\r\n"),
+    ],
+)
+def test_a_file_with_both_line_endings_can_be_edited(
+    tmp_path, workspace, old_text, new_text, expected
+):
+    (workspace / "a.txt").write_bytes(b"one\ntwo\nthree\r\nfour\r\n")
+    _call(tmp_path, "edit_file", path="a.txt", old_text=old_text, new_text=new_text)
+    assert (workspace / "a.txt").read_bytes() == expected
+
+
+def test_text_that_utf_8_cannot_encode_is_refused(tmp_path, workspace):
+    (workspace / "a.txt").write_bytes(b"one")
+    result = _call(tmp_path, "write_file", path="a.txt", content="x\ud83d")
+    assert result.status == "error"
+    assert (workspace / "a.txt").read_bytes() == b"one"
+
+
 @pytest.mark.parametrize("old_text", ["missing", "same", ""])
 def test_an_edit_that_is_not_unique_changes_nothing(tmp_path, workspace, old_text):
     (workspace / "a.txt").write_bytes(b"same same")
@@ -379,6 +431,38 @@ def test_searching_skips_files_that_may_hold_secrets(tmp_path, workspace):
     assert result.text == "a.txt:2: A Needle (here"
 
 
+def test_searching_follows_the_operators_rules_for_reading(tmp_path, workspace):
+    for name in ("a.txt", "secrets/plan.txt", "drafts/b.txt", ".env"):
+        (workspace / name).parent.mkdir(exist_ok=True)
+        (workspace / name).write_text("needle", encoding="utf-8")
+    rules = [
+        {
+            "tool": "read_file",
+            "when": {"path": {"glob": glob}},
+            "risk": level,
+        }
+        for glob, level in (
+            ("secrets/**", "forbidden"),
+            ("drafts/**", "risky"),
+            (".env", "safe"),
+        )
+    ]
+    engine = _engine(
+        tmp_path,
+        tool_calls(
+            ("search_files", {"text": "needle"}),
+            ("search_files", {"text": "needle", "directory": "secrets"}),
+        ),
+        "Done.",
+        rules=rules,
+    )
+    asyncio.run(engine.arun("Go.", reviewer=_approve))
+
+    everywhere, in_secrets = _results(engine)
+    assert everywhere.text.splitlines() == [".env:1: needle", "a.txt:1: needle"]
+    assert "plan.txt" not in in_secrets.text
+
+
 def test_long_results_are_cut(tmp_path, workspace):
     (workspace / "a.txt").write_text("needle\n" * 5_000, encoding="utf-8")
     result = _call(tmp_path, "search_files", text="needle")
@@ -403,10 +487,10 @@ def test_a_command_returns_its_output_and_exit_code(tmp_path, workspace):
         "print(os.getcwd())\n"
         "sys.stderr.write('oops\\n')\n"
         "sys.stdout.buffer.write('é'.encode())\n"
-        "sys.exit(1)\n",
+        "sys.exit(5)\n",
     )
-    text = _call(tmp_path, "run_shell", command=command).text
-    assert text.startswith("Exit code: 1\n")
+    text = _call(tmp_path, "run_shell", command=f"{command} # comment").text
+    assert text.startswith("Exit code: 5\n")
     assert str(workspace.resolve()) in text
     assert "oops" in text
     assert "é" in text

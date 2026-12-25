@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import re
 import shutil
@@ -196,6 +197,15 @@ async def build_artifact_in_container(
     finally:
         # Best effort. The container is disposable, and a removal failure must not
         # replace the build error that is already on its way out.
-        await run_command("docker", "rm", "--force", container_name)
+        removal = asyncio.create_task(
+            run_command("docker", "rm", "--force", container_name)
+        )
+        try:
+            # Shielded, as a cancellation that lands here would end the removal too.
+            await asyncio.shield(removal)
+        except asyncio.CancelledError:
+            await asyncio.wait([removal])
+            output_path.unlink(missing_ok=True)
+            raise
 
     return output_path

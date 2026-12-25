@@ -9,14 +9,19 @@ from consortium.api.models.listener_models import ListenerModel
 from consortium.framework._core.runnables import runnable_life_cycle
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
+    ListenerStartError,
     ListenerStopError,
 )
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
 )
+from consortium.framework.options import SingleValueOption
 from consortium.framework.signal_exceptions import (
     ListenerRuntimeError as SignalListenerRuntimeError,
+)
+from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
+    InvalidListenerParameterValueError,
 )
 from consortium.server.services.listeners_service import ListenersService
 from tests.extension_services_helpers import make_extension_services
@@ -120,6 +125,19 @@ class _StuckInHookListener(BaseListener):
 class _StuckInRunListener(BaseListener):
     async def on_running(self) -> None:
         await asyncio.Event().wait()
+
+
+class _IgnoringItsCancellationListener(BaseListener):
+    async def on_running(self) -> None:
+        while not self.environment.go_on.is_set():
+            try:
+                await self.environment.go_on.wait()
+            except asyncio.CancelledError:
+                pass
+
+
+class _IgnoringItsCancellationTemplate(_ListenerTemplate):
+    listener = _IgnoringItsCancellationListener
 
 
 class _StuckInHookTemplate(_ListenerTemplate):
@@ -280,6 +298,34 @@ async def test_a_listener_that_crashes_or_completes_emits_its_event(
     assert ListenerModel.model_validate(event.data).status.state is state
 
 
+class _IgnoresItsStopTemplate(_CompletingTemplate):
+    class _IgnoresItsStop(_CompletingTemplate.listener):
+        async def on_running(self):
+            await asyncio.Event().wait()
+
+    listener = _IgnoresItsStop
+
+
+# Removed, nothing could end its run any more, which may hold a port.
+async def test_a_stopped_listener_whose_run_goes_on_is_not_changed_or_removed():
+    service, _ = _make_service(_make_template(_IgnoresItsStopTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(), parameters={}
+    )
+    listener_id = listener.listener_id
+    await service.start_listener_by_listener_id(listener_id, blocking=True)
+    await service.stop_listener_by_listener_id(listener_id)
+    assert listener.status.state is State.STOPPED
+
+    with pytest.raises(ListenerAlreadyRunningError):
+        service.remove_listener_by_listener_id(listener_id)
+    with pytest.raises(ListenerAlreadyRunningError):
+        service.update_listener_by_listener_id(listener_id, parameters={})
+
+    await service.cancel_listener_by_listener_id(listener_id)
+    service.remove_listener_by_listener_id(listener_id)
+
+
 # Changed or removed while on_started() or on_stopped() works, it would go on with its old
 # parameters, or run without being registered.
 @pytest.mark.parametrize("state", [State.STARTED, State.STOPPING])
@@ -311,7 +357,7 @@ async def test_a_listener_that_is_starting_or_stopping_is_not_changed_or_removed
     await asyncio.wait_for(operation, timeout=5)
     if state is State.STARTED:
         await listener.wait_until_started()
-        await service.stop_listener_by_listener_id(listener_id)
+        await service.stop_listener_by_listener_id(listener_id, blocking=True)
     service.remove_listener_by_listener_id(listener_id)
 
 
@@ -324,7 +370,7 @@ async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(
     template, state, monkeypatch
 ):
     # The limit has no public setting; shortened so the test does not take seconds.
-    monkeypatch.setattr(runnable_life_cycle, "_STOP_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
     service, _ = _make_service(_make_template(template))
     listener = service.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=uuid.uuid4(), parameters={}
@@ -341,3 +387,73 @@ async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(
         # Would wait for a run that still goes on.
         await service.start_listener_by_listener_id(listener_id, blocking=True)
         await service.cancel_listener_by_listener_id(listener_id, blocking=True)
+
+
+async def test_a_listener_that_does_not_start_in_time_can_be_started_again(monkeypatch):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
+    service, _ = _make_service(_make_template(_SlowHooksTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(), parameters={}
+    )
+    listener.environment.go_on = asyncio.Event()
+
+    async with asyncio.timeout(5):
+        with pytest.raises(ListenerStartError):
+            await service.start_listener_by_listener_id(listener.listener_id)
+        assert listener.status.state is State.INITIALIZED
+
+        listener.environment.go_on.set()
+        await service.start_listener_by_listener_id(listener.listener_id, blocking=True)
+        await service.stop_listener_by_listener_id(listener.listener_id, blocking=True)
+
+
+async def test_a_cancel_does_not_wait_forever_for_a_run_that_ignores_it(monkeypatch):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
+    service, _ = _make_service(_make_template(_IgnoringItsCancellationTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(), parameters={}
+    )
+    listener.environment.go_on = asyncio.Event()
+
+    async with asyncio.timeout(5):
+        await service.start_listener_by_listener_id(listener.listener_id, blocking=True)
+        with pytest.raises(ListenerStopError):
+            await service.cancel_listener_by_listener_id(listener.listener_id)
+
+        # It settles once the run ends.
+        listener.environment.go_on.set()
+        await listener.wait_until_stopped()
+        assert listener.status.state is State.CANCELLED
+
+
+async def test_updating_listener_rejects_none_for_optional_option_with_default():
+    class _OptionalDefaultsTemplate(_CompletingTemplate):
+        label = "tests.optional_defaults_listener"
+        options = {
+            SingleValueOption(
+                "with_default", required=False, default_value=1.0, value_type=float
+            ),
+            SingleValueOption(
+                "without_default", required=False, default_value=None, value_type=str
+            ),
+        }
+
+    service, _ = _make_service(_make_template(_OptionalDefaultsTemplate))
+    listener = service.create_listener_from_listener_template_by_listener_template_id(
+        listener_template_id=uuid.uuid4(),
+        parameters={"without_default": "initial"},
+    )
+
+    updated = service.update_listener_by_listener_id(
+        listener.listener_id,
+        parameters={"without_default": None},
+    )
+    assert updated.parameters == {"with_default": 1.0, "without_default": None}
+
+    with pytest.raises(InvalidListenerParameterValueError):
+        service.update_listener_by_listener_id(
+            listener.listener_id,
+            parameters={"with_default": None},
+        )

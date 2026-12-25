@@ -13,7 +13,7 @@ from typing import IO, Annotated, Any, Literal
 from uuid import uuid4
 
 from langchain.tools import BaseTool, ToolException, tool
-from pydantic import Field
+from pydantic import Field, StrictBool
 
 from consortium.api.rest import RestAPI
 from consortium.harness.permissions.policy import Classification, Classifier, Risk
@@ -332,7 +332,7 @@ def _build_transfer_tools(servers: Servers, workspace: Workspace) -> list[BaseTo
         ],
         name: str = "",
         description: str = "",
-        is_directory: bool = False,
+        is_directory: StrictBool = False,
         archive_format: ArchiveFormat | None = None,
     ) -> str:
         """Upload a workspace file or directory to the server as a new asset."""

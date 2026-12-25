@@ -79,6 +79,20 @@ nav = [
             "scripts/install-ps1.md",
             "scripts/install-sh.md",
             "scripts/generate-distilled-mitre-attack-data.md"
+        ] },
+        { "Built-in Extensions" = [
+            "built-in-extensions/built-in-extensions-overview.md",
+            { "Plugins" = [
+                "built-in-extensions/plugins/auto-updater.md",
+                "built-in-extensions/plugins/consortium-mcp.md",
+                "built-in-extensions/plugins/debug-console.md",
+                "built-in-extensions/plugins/persistence.md",
+                "built-in-extensions/plugins/repository-webui.md"
+            ] },
+            { "Event Hooks" = [
+                "built-in-extensions/event-hooks/event-logger-hook.md",
+                "built-in-extensions/event-hooks/webhook-sender.md"
+            ] }
         ] }
     ] },
     { "Server API" = [
@@ -313,6 +327,9 @@ media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 toggle.icon = "lucide/moon"
 toggle.name = "Switch to system preference"
+
+# Include extension READMEs directly at build time
+[project.plugins.include-markdown]
 
 # Mkdocstrings plugin settings
 [project.plugins.mkdocstrings.handlers.python]

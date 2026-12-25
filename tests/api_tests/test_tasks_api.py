@@ -3,6 +3,7 @@ import asyncio
 import pytest
 
 from consortium.api.models.task_models import TaskModel
+from consortium.framework.options import ListValueOption
 from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
@@ -254,3 +255,29 @@ async def test_task_remains_queryable_after_owning_agent_is_deleted(
     )
 
     await admin_client.delete(f"/api/tasks/{task['task_id']}")
+
+
+async def test_a_validating_function_cannot_change_the_default_of_an_option(
+    services, mock_agent, monkeypatch
+):
+    def add_host(arguments):
+        arguments["hosts"].append("added")
+
+    agent = services.agents_service.get_agent_by_agent_id(
+        agent_id=mock_agent["agent_id"]
+    )
+    capability = agent._agent_handler.capabilities["mock_cmd"]
+    hosts = ListValueOption(
+        name="hosts", required=False, default_value=["a"], value_type=str
+    )
+    monkeypatch.setattr(capability, "options", {"hosts": hosts})
+    monkeypatch.setattr(capability, "validating_function", staticmethod(add_host))
+
+    given = {"hosts": ["b"]}
+    assert (await agent.submit_task("mock_cmd", given)).arguments == {
+        "hosts": ["b", "added"]
+    }
+    assert given == {"hosts": ["b"]}
+    for _ in range(2):
+        task = await agent.submit_task("mock_cmd", {})
+        assert task.arguments == {"hosts": ["a", "added"]}
