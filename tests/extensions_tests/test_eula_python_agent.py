@@ -45,6 +45,9 @@ from consortium.framework.agents.agent_message_models import (
     Payload,
     TaskOutputMessageModel,
 )
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentCapabilityOptionValueValidationError,
+)
 from consortium.server.objects.task_objects import TaskState
 from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
 
@@ -270,6 +273,42 @@ async def test_cat_and_shell_report_failure_on_broad_os_errors(tmp_path):
         shell=str(tmp_path),
     )
     assert shell_task.status.state == TaskState.FAILED
+
+
+async def test_shell_runs_compound_cd_command_without_intercepting_it(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    before_cwd = os.getcwd()
+    command = (
+        f'cd "{sub}"; echo ran_compound'
+        if sys.platform == "win32"
+        else f'cd "{sub}" && echo ran_compound'
+    )
+
+    task = await _run_capability(
+        ShellCapability,
+        shell_capability,
+        command=command,
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert os.getcwd() == before_cwd
+    assert any(
+        "ran_compound" in entry.message for entry in task.event_logger.get_events()
+    )
+
+
+@pytest.mark.parametrize("bad_timeout", [0, -5])
+async def test_shell_rejects_non_positive_timeout(bad_timeout):
+    harness = AgentHarness()
+    harness.offer(ShellCapability)
+    agent = harness.register_agent()
+
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await agent.submit_task(
+            command="shell",
+            arguments={"command": "echo hi", "timeout": bad_timeout},
+        )
 
 
 def test_run_agent_recovers_from_capability_exceptions_and_transient_network_errors():
