@@ -90,3 +90,24 @@ async def test_interact_agent_interpreter_announces_its_agents_completed_tasks(
             "AGENT_TASK_COMPLETED", {"agent_id": _AGENT_ID, "task": task}
         )
         await _printed_line(capsys, "task output")
+
+
+@pytest.mark.parametrize(
+    ("state", "prefix"), [("SUCCEEDED", "[*]"), ("FAILED", "[-]"), ("ERRORED", "[-]")]
+)
+async def test_failed_tasks_are_announced_as_errors(
+    client_sessions, fake_server, capsys, state, prefix
+):
+    session = await connect_session(client_sessions)
+    task = wire_payload(
+        TaskModel,
+        status={"state": state, "error": None},
+        event_log={"total_count": 1, "entries": [{"message": "task output"}]},
+    )
+
+    async with running(_build_interpreter(InteractAgentInterpreter, session)):
+        fake_server.sockets_of("operator")[0].push_event(
+            "AGENT_TASK_COMPLETED", {"agent_id": _AGENT_ID, "task": task}
+        )
+        # The fake server sends the event type as the event's message.
+        assert prefix in await _printed_line(capsys, "AGENT_TASK_COMPLETED")
