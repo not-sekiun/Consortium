@@ -3,7 +3,7 @@
 import grpc
 import warnings
 
-from consortium.server.grpc.generated import generator_provider_pb2 as consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2
+from consortium.server.grpc.generated import provider_pb2 as consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2
 
 GRPC_GENERATED_VERSION = '1.86.1'
 GRPC_VERSION = grpc.__version__
@@ -18,7 +18,7 @@ except ImportError:
 if _version_not_supported:
     raise RuntimeError(
         f'The grpc package installed is at version {GRPC_VERSION},'
-        + ' but the generated code in consortium/server/grpc/generated/generator_provider_pb2_grpc.py depends on'
+        + ' but the generated code in consortium/server/grpc/generated/provider_pb2_grpc.py depends on'
         + f' grpcio>={GRPC_GENERATED_VERSION}.'
         + f' Please upgrade your grpc module to grpcio>={GRPC_GENERATED_VERSION}'
         + f' or downgrade your generated code using grpcio-tools<={GRPC_VERSION}.'
@@ -36,8 +36,8 @@ class ProviderControlStub:
         """
         self.Connect = channel.stream_stream(
                 '/consortium.provider.v1.ProviderControl/Connect',
-                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.ProviderEvent.SerializeToString,
-                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.ServerCommand.FromString,
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ProviderEvent.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ServerCommand.FromString,
                 _registered_method=True)
 
 
@@ -46,8 +46,8 @@ class ProviderControlServicer:
 
     def Connect(self, request_iterator, context):
         """Open for as long as the provider is connected. The first event is ProviderHello, which
-        the server answers with Welcome. A provider that loses the connection ends its builds
-        and its listeners: the server has already given them up.
+        the server answers with Welcome. A provider that loses the connection ends the runs
+        of its generators and listeners: the server has already given them up.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -58,8 +58,8 @@ def add_ProviderControlServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'Connect': grpc.stream_stream_rpc_method_handler(
                     servicer.Connect,
-                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.ProviderEvent.FromString,
-                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.ServerCommand.SerializeToString,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ProviderEvent.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ServerCommand.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -87,8 +87,8 @@ class ProviderControl:
             request_iterator,
             target,
             '/consortium.provider.v1.ProviderControl/Connect',
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.ProviderEvent.SerializeToString,
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.ServerCommand.FromString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ProviderEvent.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ServerCommand.FromString,
             options,
             channel_credentials,
             insecure,
@@ -111,8 +111,8 @@ class GeneratorBridgeStub:
         """
         self.UploadPayload = channel.stream_unary(
                 '/consortium.provider.v1.GeneratorBridge/UploadPayload',
-                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.UploadPayloadRequest.SerializeToString,
-                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.UploadPayloadResponse.FromString,
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.UploadPayloadRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.UploadPayloadResponse.FromString,
                 _registered_method=True)
 
 
@@ -120,9 +120,10 @@ class GeneratorBridgeServicer:
     """Missing associated documentation comment in .proto file."""
 
     def UploadPayload(self, request_iterator, context):
-        """Uploads the payload of a running build. The first message is the header, and every
-        later one a chunk. Finish the upload before sending BuildFinished. A build has one
-        payload, but an upload that failed can be tried again.
+        """Uploads the payload of a generator run. The first message is the header, and every later
+        one a chunk. Wait for the response before sending GeneratorFinished, which ends the run.
+        A run has one payload, but an upload that failed can be tried again. Fails with
+        PERMISSION_DENIED if the generator is not running (any more).
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -133,8 +134,8 @@ def add_GeneratorBridgeServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'UploadPayload': grpc.stream_unary_rpc_method_handler(
                     servicer.UploadPayload,
-                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.UploadPayloadRequest.FromString,
-                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.UploadPayloadResponse.SerializeToString,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.UploadPayloadRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.UploadPayloadResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -162,8 +163,8 @@ class GeneratorBridge:
             request_iterator,
             target,
             '/consortium.provider.v1.GeneratorBridge/UploadPayload',
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.UploadPayloadRequest.SerializeToString,
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.UploadPayloadResponse.FromString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.UploadPayloadRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.UploadPayloadResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -197,18 +198,18 @@ class ListenerBridgeStub:
         """
         self.RegisterAgent = channel.unary_unary(
                 '/consortium.provider.v1.ListenerBridge/RegisterAgent',
-                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentRequest.SerializeToString,
-                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentResponse.FromString,
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.RegisterAgentRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.RegisterAgentResponse.FromString,
                 _registered_method=True)
         self.GetNextTaskMessage = channel.unary_stream(
                 '/consortium.provider.v1.ListenerBridge/GetNextTaskMessage',
-                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.GetNextTaskMessageRequest.SerializeToString,
-                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.TaskMessagePart.FromString,
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.GetNextTaskMessageRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.TaskMessagePart.FromString,
                 _registered_method=True)
         self.SubmitTaskOutput = channel.stream_unary(
                 '/consortium.provider.v1.ListenerBridge/SubmitTaskOutput',
-                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputRequest.SerializeToString,
-                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputResponse.FromString,
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputResponse.FromString,
                 _registered_method=True)
 
 
@@ -253,18 +254,18 @@ def add_ListenerBridgeServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'RegisterAgent': grpc.unary_unary_rpc_method_handler(
                     servicer.RegisterAgent,
-                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentRequest.FromString,
-                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentResponse.SerializeToString,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.RegisterAgentRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.RegisterAgentResponse.SerializeToString,
             ),
             'GetNextTaskMessage': grpc.unary_stream_rpc_method_handler(
                     servicer.GetNextTaskMessage,
-                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.GetNextTaskMessageRequest.FromString,
-                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.TaskMessagePart.SerializeToString,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.GetNextTaskMessageRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.TaskMessagePart.SerializeToString,
             ),
             'SubmitTaskOutput': grpc.stream_unary_rpc_method_handler(
                     servicer.SubmitTaskOutput,
-                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputRequest.FromString,
-                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputResponse.SerializeToString,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -303,8 +304,8 @@ class ListenerBridge:
             request,
             target,
             '/consortium.provider.v1.ListenerBridge/RegisterAgent',
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentRequest.SerializeToString,
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.RegisterAgentResponse.FromString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.RegisterAgentRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.RegisterAgentResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -330,8 +331,8 @@ class ListenerBridge:
             request,
             target,
             '/consortium.provider.v1.ListenerBridge/GetNextTaskMessage',
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.GetNextTaskMessageRequest.SerializeToString,
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.TaskMessagePart.FromString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.GetNextTaskMessageRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.TaskMessagePart.FromString,
             options,
             channel_credentials,
             insecure,
@@ -357,8 +358,8 @@ class ListenerBridge:
             request_iterator,
             target,
             '/consortium.provider.v1.ListenerBridge/SubmitTaskOutput',
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputRequest.SerializeToString,
-            consortium_dot_server_dot_grpc_dot_generated_dot_generator__provider__pb2.SubmitTaskOutputResponse.FromString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputResponse.FromString,
             options,
             channel_credentials,
             insecure,

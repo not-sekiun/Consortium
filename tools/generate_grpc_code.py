@@ -31,7 +31,7 @@ def main() -> int:
             f"--python_out={_REPO_ROOT}",
             f"--pyi_out={_REPO_ROOT}",
             f"--grpc_python_out={_REPO_ROOT}",
-            f"{_PACKAGE_PATH}/generator_provider.proto",
+            f"{_PACKAGE_PATH}/provider.proto",
         ]
     )
 

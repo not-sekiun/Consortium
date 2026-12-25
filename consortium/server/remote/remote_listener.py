@@ -51,8 +51,8 @@ class RemoteListener(BaseListener):
             listener_template=listener_template,
             parameters=self.parameters,
         )
-        session = listener_template.session
-        session.start_listener_run(run=run)
+        remote_provider = listener_template.remote_provider
+        remote_provider.start_listener_run(run=run)
         is_accepted = False
         try:
             async with asyncio.timeout(_START_ANSWER_TIMEOUT_SECONDS):
@@ -70,7 +70,7 @@ class RemoteListener(BaseListener):
         finally:
             # on_running(), which closes the run otherwise, will not run.
             if not is_accepted:
-                session.close_listener_run(run=run)
+                remote_provider.close_listener_run(run=run)
 
     async def on_running(self) -> None:
         run = self._run
@@ -81,14 +81,16 @@ class RemoteListener(BaseListener):
         # Here and not in on_cancelled(), which does not run if the cancel() is itself
         # cancelled.
         finally:
-            self.creating_listener_template.session.close_listener_run(run=run)
+            self.creating_listener_template.remote_provider.close_listener_run(run=run)
         if state is State.ERRORED:
             raise sig_excs.RunnableRuntimeError(message=error_message)
 
     # The service that stops a listener limits how long this may take.
     async def on_stopped(self) -> None:
-        refusal = await self.creating_listener_template.session.stop_listener_run(
-            run=self._run
+        refusal = (
+            await self.creating_listener_template.remote_provider.stop_listener_run(
+                run=self._run
+            )
         )
         if refusal is not None:
             raise sig_excs.RunnableStopError(message=refusal)

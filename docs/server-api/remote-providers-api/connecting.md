@@ -5,20 +5,20 @@ This page covers generating gRPC client code, authenticating a channel, managing
 
 ## Generating client code
 
-Generate client stubs from `proto/consortium/provider/v1/generator_provider.proto` in the
+Generate client stubs from `proto/consortium/provider/v1/provider.proto` in the
 repository.
 
 === "Python"
 
-    Copy `generator_provider.proto` into your provider project directory and run:
+    Copy `provider.proto` into your provider project directory and run:
 
     ```shell
     pip install grpcio grpcio-tools protobuf
-    python -m grpc_tools.protoc --proto_path=. --python_out=. --pyi_out=. --grpc_python_out=. generator_provider.proto
+    python -m grpc_tools.protoc --proto_path=. --python_out=. --pyi_out=. --grpc_python_out=. provider.proto
     ```
 
-    This generates `generator_provider_pb2.py` (message definitions),
-    `generator_provider_pb2.pyi` (type stubs), and `generator_provider_pb2_grpc.py` (service
+    This generates `provider_pb2.py` (message definitions),
+    `provider_pb2.pyi` (type stubs), and `provider_pb2_grpc.py` (service
     stubs).
 
 === "Go"
@@ -27,7 +27,7 @@ repository.
     `protoc-gen-go` and `protoc-gen-go-grpc` installed and an existing `pb` directory:
 
     ```shell
-    protoc --proto_path=. --go_out=pb --go_opt=paths=source_relative --go_opt=Mgenerator_provider.proto=example.com/provider/pb --go-grpc_out=pb --go-grpc_opt=paths=source_relative --go-grpc_opt=Mgenerator_provider.proto=example.com/provider/pb generator_provider.proto
+    protoc --proto_path=. --go_out=pb --go_opt=paths=source_relative --go_opt=Mprovider.proto=example.com/provider/pb --go-grpc_out=pb --go-grpc_opt=paths=source_relative --go-grpc_opt=Mprovider.proto=example.com/provider/pb provider.proto
     ```
 
 ## Channel configuration and authentication
@@ -94,7 +94,6 @@ The server responds with a `ServerCommand` containing `Welcome`:
 
 | Field                       | Description |
 |-----------------------------|-------------|
-| `session_id`                | Unique identifier for this connection. Required by `UploadPayloadHeader`. |
 | `heartbeat_timeout_seconds` | Maximum idle interval allowed between incoming `ProviderEvent` messages. |
 
 ### Protocol versioning
@@ -118,7 +117,7 @@ while idle.
 Keep the `Connect` read loop non-blocking:
 
 - Run builds, listener accept loops, and bridge RPCs in background tasks or threads so
-  subsequent commands such as `CancelBuild` or `StopListener` are processed immediately.
+  subsequent commands such as `CancelGenerator` or `StopListener` are processed immediately.
 - Serialize writes to the `Connect` stream (for example, with an `asyncio.Lock`), since gRPC
   streams allow only one in-flight write at a time.
 
@@ -134,7 +133,7 @@ server:
 - Retains existing generator, listener, and agent records.
 
 When a session drops, the provider should cancel and clean up all local builds and listeners
-immediately, because their `build_id` and `run_id` identifiers are no longer valid.
+immediately, because their `run_id` identifiers are no longer valid.
 
 After reconnecting, register all templates again. Existing generators and listeners rebind to
 their template by `label`. If a template's option definitions have changed, starting an
@@ -150,26 +149,25 @@ repository root against a local server running with `--grpc`:
 ```bash
 (
   echo '{"hello": {"provider_name": "grpcurl", "protocol_version": "1.0"}}'
-  echo '{"register_listener_template": {"request_id": "1", "label": "bad label", "listener_type": "x"}}'
+  echo '{"register_listener_template": {"label": "bad label", "listener_type": "x"}}'
   sleep 5
 ) | grpcurl -plaintext \
-    -import-path proto/consortium/provider/v1 -proto generator_provider.proto \
+    -import-path proto/consortium/provider/v1 -proto provider.proto \
     -d @ 127.0.0.1:50051 consortium.provider.v1.ProviderControl/Connect
 ```
 
-The server returns `Welcome`, followed by a `RegistrationResult` rejecting the invalid
+The server returns `Welcome`, followed by a `RegisterListenerTemplateAck` rejecting the invalid
 template label:
 
 ```json title="Output"
 {
   "welcome": {
-    "sessionId": "d45769b7-5cdc-4d6a-ac3e-edcdb3c6ea69",
     "heartbeatTimeoutSeconds": 30
   }
 }
 {
-  "registrationResult": {
-    "requestId": "1",
+  "registerListenerTemplateAck": {
+    "label": "bad label",
     "errorMessage": "Failed to register the listener template 'bad label'. A label may contain only ASCII letters, digits, '.', '_' and '-', and must start and end with a letter or digit."
   }
 }
@@ -190,8 +188,8 @@ import asyncio
 import os
 import sys
 
-import generator_provider_pb2 as pb2
-import generator_provider_pb2_grpc as pb2_grpc
+import provider_pb2 as pb2
+import provider_pb2_grpc as pb2_grpc
 import grpc
 
 
@@ -217,7 +215,6 @@ class Provider:
         self.channel = channel
         self.stream = pb2_grpc.ProviderControlStub(channel).Connect()
         self.write_lock = asyncio.Lock()
-        self.session_id = ""
 
     async def send(self, **event) -> None:
         async with self.write_lock:  # (3)
@@ -231,14 +228,15 @@ class Provider:
             async for command in self.stream:
                 match command.WhichOneof("payload"):
                     case "welcome":
-                        self.session_id = command.welcome.session_id
                         timeout = command.welcome.heartbeat_timeout_seconds
                         tasks.create_task(self.send_heartbeats(every=timeout / 3))
                         await self.register()
-                    case "registration_result":
-                        result = command.registration_result
-                        outcome = "accepted" if result.accepted else "refused"
-                        print(result.request_id, outcome, result.error_message)
+                    case (
+                        "register_agent_template_ack" | "register_listener_template_ack"
+                    ) as kind:
+                        ack = getattr(command, kind)
+                        outcome = "accepted" if ack.accepted else "refused"
+                        print(ack.label, outcome, ack.error_message)
                     case None:  # (5)
                         pass
                     case kind:

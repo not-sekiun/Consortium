@@ -15,15 +15,16 @@ import "google/protobuf/struct.proto";
 
 service ProviderControl {
   // Open for as long as the provider is connected. The first event is ProviderHello, which
-  // the server answers with Welcome. A provider that loses the connection ends its builds
-  // and its listeners: the server has already given them up.
+  // the server answers with Welcome. A provider that loses the connection ends the runs
+  // of its generators and listeners: the server has already given them up.
   rpc Connect(stream ProviderEvent) returns (stream ServerCommand);
 }
 
 service GeneratorBridge {
-  // Uploads the payload of a running build. The first message is the header, and every
-  // later one a chunk. Finish the upload before sending BuildFinished. A build has one
-  // payload, but an upload that failed can be tried again.
+  // Uploads the payload of a generator run. The first message is the header, and every later
+  // one a chunk. Wait for the response before sending GeneratorFinished, which ends the run.
+  // A run has one payload, but an upload that failed can be tried again. Fails with
+  // PERMISSION_DENIED if the generator is not running (any more).
   rpc UploadPayload(stream UploadPayloadRequest) returns (UploadPayloadResponse);
 }
 
@@ -48,26 +49,42 @@ service ListenerBridge {
   rpc SubmitTaskOutput(stream SubmitTaskOutputRequest) returns (SubmitTaskOutputResponse);
 }
 
-// ---- Provider to server ----
+// ---- The control stream ----
 
+// From the provider to the server.
 message ProviderEvent {
   oneof payload {
     ProviderHello hello = 1;
     Heartbeat heartbeat = 2;
-    RegisterTemplate register_template = 3;
-    UnregisterTemplate unregister_template = 4;
-    StartBuildAck start_build_ack = 5;
-    StopBuildAck stop_build_ack = 6;
-    BuildStepUpdate build_step_update = 7;
-    BuildLogEntry build_log_entry = 8;
-    BuildProgress build_progress = 9;
-    BuildFinished build_finished = 10;
-    RegisterListenerTemplate register_listener_template = 11;
-    UnregisterListenerTemplate unregister_listener_template = 12;
-    StartListenerAck start_listener_ack = 13;
-    StopListenerAck stop_listener_ack = 14;
+    RegisterAgentTemplate register_agent_template = 3;
+    UnregisterAgentTemplate unregister_agent_template = 4;
+    RegisterListenerTemplate register_listener_template = 5;
+    UnregisterListenerTemplate unregister_listener_template = 6;
+    StartGeneratorAck start_generator_ack = 7;
+    StopGeneratorAck stop_generator_ack = 8;
+    StartListenerAck start_listener_ack = 9;
+    StopListenerAck stop_listener_ack = 10;
+    BuildStepUpdate build_step_update = 11;
+    GeneratorLogEntry generator_log_entry = 12;
+    GeneratorProgress generator_progress = 13;
+    GeneratorFinished generator_finished = 14;
     ListenerLogEntry listener_log_entry = 15;
     ListenerFinished listener_finished = 16;
+  }
+}
+
+// From the server to the provider.
+message ServerCommand {
+  oneof payload {
+    Welcome welcome = 1;
+    RegisterAgentTemplateAck register_agent_template_ack = 2;
+    RegisterListenerTemplateAck register_listener_template_ack = 3;
+    StartGenerator start_generator = 4;
+    StopGenerator stop_generator = 5;
+    CancelGenerator cancel_generator = 6;
+    StartListener start_listener = 7;
+    StopListener stop_listener = 8;
+    CancelListener cancel_listener = 9;
   }
 }
 
@@ -78,32 +95,33 @@ message ProviderHello {
   string protocol_version = 2;
 }
 
+// Answers ProviderHello.
+message Welcome {
+  double heartbeat_timeout_seconds = 1;
+}
+
 // The server disconnects a provider it has not heard from for the time given in Welcome.
 // Any event counts, so a heartbeat is only needed when there is nothing else to send.
 message Heartbeat {}
 
-message RegisterTemplate {
-  // Repeated in the RegistrationResult.
-  string request_id = 1;
-  // Unique on the server. Generators find their template by it after a reconnect.
-  string label = 2;
-  string name = 3;
-  string description = 4;
-  string version = 5;
-  // PEP 440 specifier, such as ">=0.1.0a1".
-  string compatible_framework_version = 6;
-  repeated string authors = 7;
-  // The type of an agent handler that is loaded on the server.
-  string agent_type = 8;
-  repeated string compatible_listener_types = 9;
-  repeated OptionSpec options = 10;
-  repeated BuildStepSpec build_steps = 11;
-}
+// ---- Registration ----
 
-// Builds of the template that are running go on, but cannot upload a payload any more. A
-// label that the provider has no template for is ignored.
-message UnregisterTemplate {
+// The server answers with RegisterAgentTemplateAck.
+message RegisterAgentTemplate {
+  // No extension and no other remote agent template can have it. Generators find their
+  // template by it after a reconnect.
   string label = 1;
+  string name = 2;
+  string description = 3;
+  string version = 4;
+  // PEP 440 specifier, such as ">=0.1.0a1".
+  string compatible_framework_version = 5;
+  repeated string authors = 6;
+  // The type of an agent handler that is loaded on the server.
+  string agent_type = 7;
+  repeated string compatible_listener_types = 8;
+  repeated OptionSpec options = 9;
+  repeated BuildStepSpec build_steps = 10;
 }
 
 message BuildStepSpec {
@@ -112,90 +130,97 @@ message BuildStepSpec {
   string description = 2;
 }
 
-// Answers StartBuild. Refuse for any reason the server cannot check, such as parameters
-// that do not go together or being busy with another build.
-message StartBuildAck {
-  string build_id = 1;
+message RegisterAgentTemplateAck {
+  // As it was sent, also if it is not valid.
+  string label = 1;
   bool accepted = 2;
-  // Shown to the operator when the build is refused.
   string error_message = 3;
 }
 
-// Answers StopBuild. A build whose stop is refused goes on.
-message StopBuildAck {
-  string build_id = 1;
-  bool accepted = 2;
-  // Shown to the operator when the stop is refused.
-  string error_message = 3;
+// Generators of the template that are running go on, but cannot upload a payload any more. A
+// label that the provider has no agent template for is ignored.
+message UnregisterAgentTemplate {
+  string label = 1;
 }
 
-message BuildStepUpdate {
-  string build_id = 1;
-  string step_name = 2;
-  BuildStepState state = 3;
-  // Set when the state is BUILD_STEP_STATE_ERRORED.
-  string error_message = 4;
-}
-
-enum BuildStepState {
-  BUILD_STEP_STATE_UNSPECIFIED = 0;
-  BUILD_STEP_STATE_RUNNING = 1;
-  BUILD_STEP_STATE_COMPLETED = 2;
-  BUILD_STEP_STATE_ERRORED = 3;
-}
-
-message BuildLogEntry {
-  string build_id = 1;
-  LogEntryType type = 2;
-  string message = 3;
-}
-
-enum LogEntryType {
-  LOG_ENTRY_TYPE_UNSPECIFIED = 0;
-  LOG_ENTRY_TYPE_INFO = 1;
-  LOG_ENTRY_TYPE_SUCCESS = 2;
-  LOG_ENTRY_TYPE_WARNING = 3;
-  LOG_ENTRY_TYPE_FAILURE = 4;
-  LOG_ENTRY_TYPE_ERROR = 5;
-  LOG_ENTRY_TYPE_ARTIFACT = 6;
-}
-
-message BuildProgress {
-  string build_id = 1;
-  // From 0 to 100.
-  double percent_complete = 2;
-  string message = 3;
-}
-
-message BuildFinished {
-  string build_id = 1;
-  bool success = 2;
-  // Shown to the operator when the build failed.
-  string error_message = 3;
-}
-
+// The server answers with RegisterListenerTemplateAck.
 message RegisterListenerTemplate {
-  // Repeated in the RegistrationResult.
-  string request_id = 1;
   // No extension and no other remote listener template can have it. Listeners find their
   // template by it after a reconnect.
-  string label = 2;
-  string name = 3;
-  string description = 4;
-  string version = 5;
+  string label = 1;
+  string name = 2;
+  string description = 3;
+  string version = 4;
   // PEP 440 specifier, such as ">=0.1.0a1".
-  string compatible_framework_version = 6;
-  repeated string authors = 7;
+  string compatible_framework_version = 5;
+  repeated string authors = 6;
   // Names the protocol that the listeners speak with agents, such as "http_consortium".
   // Agent templates list the types they are compatible with.
-  string listener_type = 8;
-  repeated OptionSpec options = 9;
+  string listener_type = 7;
+  repeated OptionSpec options = 8;
+}
+
+message RegisterListenerTemplateAck {
+  // As it was sent, also if it is not valid.
+  string label = 1;
+  bool accepted = 2;
+  string error_message = 3;
 }
 
 // Listeners of the template that are running go on. A label that the provider has no
 // listener template for is ignored.
 message UnregisterListenerTemplate {
   string label = 1;
+}
+
+// ---- Commands and acks ----
+
+// Answer with StartGeneratorAck. Every start of a generator has a new run_id, which only its
+// provider is told. Keep it secret: whoever has it can upload the payload.
+message StartGenerator {
+  string run_id = 1;
+  string template_label = 2;
+  // The ID that the payload of this run will have.
+  string payload_id = 3;
+  // By option name. An option without a value is left out.
+  map<string, OptionValue> parameters = 4;
+}
+
+// Answers StartGenerator. Refuse for any reason the server cannot check, such as parameters
+// that do not go together or being busy with another run.
+message StartGeneratorAck {
+  string run_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the start is refused.
+  string error_message = 3;
+}
+
+// Asks the provider to end a generator run. Answer with StopGeneratorAck.
+message StopGenerator {
+  string run_id = 1;
+}
+
+// Answers StopGenerator. A generator whose stop is refused goes on.
+message StopGeneratorAck {
+  string run_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the stop is refused.
+  string error_message = 3;
+}
+
+// Ends a generator run at once. The server ignores anything it still gets about the run, and
+// a provider ignores a run that it does not know.
+message CancelGenerator {
+  string run_id = 1;
+}
+
+// Answer with StartListenerAck. Every start of a listener has a new run_id, which only its
+// provider is told.
+message StartListener {
+  string run_id = 1;
+  string template_label = 2;
+  // By option name. An option without a value is left out.
+  map<string, OptionValue> parameters = 3;
 }
 
 // Answers StartListener. Accept once the listener can be reached. Refuse for any reason the
@@ -209,11 +234,59 @@ message StartListenerAck {
   string endpoint = 4;
 }
 
+// Asks the provider to end a listener. Answer with StopListenerAck.
+message StopListener {
+  string run_id = 1;
+}
+
 // Answers StopListener. A listener whose stop is refused goes on.
 message StopListenerAck {
   string run_id = 1;
   bool accepted = 2;
   // Shown to the operator when the stop is refused.
+  string error_message = 3;
+}
+
+// Ends a listener at once. The server ignores anything it still gets about the run, and a
+// provider ignores a run that it does not know.
+message CancelListener {
+  string run_id = 1;
+}
+
+// ---- Run status ----
+
+message BuildStepUpdate {
+  string run_id = 1;
+  string step_name = 2;
+  BuildStepState state = 3;
+  // Set when the state is BUILD_STEP_STATE_ERRORED.
+  string error_message = 4;
+}
+
+enum BuildStepState {
+  BUILD_STEP_STATE_UNSPECIFIED = 0;
+  BUILD_STEP_STATE_RUNNING = 1;
+  BUILD_STEP_STATE_COMPLETED = 2;
+  BUILD_STEP_STATE_ERRORED = 3;
+}
+
+message GeneratorLogEntry {
+  string run_id = 1;
+  LogEntryType type = 2;
+  string message = 3;
+}
+
+message GeneratorProgress {
+  string run_id = 1;
+  // From 0 to 100.
+  double percent_complete = 2;
+  string message = 3;
+}
+
+message GeneratorFinished {
+  string run_id = 1;
+  bool success = 2;
+  // Shown to the operator when the generator failed.
   string error_message = 3;
 }
 
@@ -231,77 +304,19 @@ message ListenerFinished {
   string error_message = 3;
 }
 
-// ---- Server to provider ----
-
-message ServerCommand {
-  oneof payload {
-    Welcome welcome = 1;
-    RegistrationResult registration_result = 2;
-    StartBuild start_build = 3;
-    StopBuild stop_build = 4;
-    CancelBuild cancel_build = 5;
-    StartListener start_listener = 6;
-    StopListener stop_listener = 7;
-    CancelListener cancel_listener = 8;
-  }
-}
-
-message Welcome {
-  // Identifies this connection in UploadPayloadHeader.
-  string session_id = 1;
-  double heartbeat_timeout_seconds = 2;
-}
-
-message RegistrationResult {
-  string request_id = 1;
-  bool accepted = 2;
-  string error_message = 3;
-}
-
-// Answer with StartBuildAck.
-message StartBuild {
-  string build_id = 1;
-  string template_label = 2;
-  // The ID the payload of this build has to be uploaded with.
-  string payload_id = 3;
-  // By option name. An option without a value is left out.
-  map<string, OptionValue> parameters = 4;
-}
-
-// Asks the provider to end a build. Answer with StopBuildAck.
-message StopBuild {
-  string build_id = 1;
-}
-
-// Ends a build at once. The server ignores anything it still gets about the build, and a
-// provider ignores a build that it does not know.
-message CancelBuild {
-  string build_id = 1;
-}
-
-// Answer with StartListenerAck. Every start of a listener has a new run_id, which only its
-// provider is told.
-message StartListener {
-  string run_id = 1;
-  string template_label = 2;
-  // By option name. An option without a value is left out.
-  map<string, OptionValue> parameters = 3;
-}
-
-// Asks the provider to end a listener. Answer with StopListenerAck.
-message StopListener {
-  string run_id = 1;
-}
-
-// Ends a listener at once. The server ignores anything it still gets about the run, and a
-// provider ignores a run that it does not know.
-message CancelListener {
-  string run_id = 1;
+enum LogEntryType {
+  LOG_ENTRY_TYPE_UNSPECIFIED = 0;
+  LOG_ENTRY_TYPE_INFO = 1;
+  LOG_ENTRY_TYPE_SUCCESS = 2;
+  LOG_ENTRY_TYPE_WARNING = 3;
+  LOG_ENTRY_TYPE_FAILURE = 4;
+  LOG_ENTRY_TYPE_ERROR = 5;
+  LOG_ENTRY_TYPE_ARTIFACT = 6;
 }
 
 // ---- Options ----
 
-// The types and constraints that the server checks before it starts a build.
+// The types and constraints that the server checks before it starts a generator or a listener.
 message OptionSpec {
   string name = 1;
   string description = 2;
@@ -405,18 +420,16 @@ message UploadPayloadRequest {
 }
 
 message UploadPayloadHeader {
-  string session_id = 1;
-  string build_id = 2;
-  string payload_id = 3;
-  string name = 4;
-  string description = 5;
+  string run_id = 1;
+  string name = 2;
+  string description = 3;
   // When set, the content is an archive in this format, such as "zip" or "gztar", and the
   // payload is the directory in it.
-  optional string archive_format = 6;
+  optional string archive_format = 4;
   // Of the uploaded content. The server refuses content that does not match.
-  optional string sha256_hex = 7;
+  optional string sha256_hex = 5;
   // Stored with the payload.
-  google.protobuf.Struct payload_data = 8;
+  google.protobuf.Struct payload_data = 6;
 }
 
 message UploadPayloadResponse {

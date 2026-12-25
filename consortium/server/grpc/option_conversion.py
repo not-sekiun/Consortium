@@ -8,7 +8,7 @@ from consortium.framework.options import (
     SingleValueOption,
     ToggleableChoicesValueOption,
 )
-from consortium.server.grpc.generated import generator_provider_pb2 as pb2
+from consortium.server.grpc.generated import provider_pb2 as pb2
 
 type Option = (
     SingleValueOption

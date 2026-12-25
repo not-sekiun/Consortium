@@ -2,7 +2,7 @@ import hmac
 
 import grpc
 
-from consortium.server.grpc.generated import generator_provider_pb2_grpc as pb2_grpc
+from consortium.server.grpc.generated import provider_pb2_grpc as pb2_grpc
 from consortium.server.grpc.generator_bridge_servicer import GeneratorBridgeServicer
 from consortium.server.grpc.listener_bridge_servicer import ListenerBridgeServicer
 from consortium.server.grpc.provider_control_servicer import ProviderControlServicer

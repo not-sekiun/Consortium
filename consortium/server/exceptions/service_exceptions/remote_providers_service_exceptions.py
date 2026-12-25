@@ -10,15 +10,15 @@ class RemoteProvidersServiceError(BaseServiceError):
 
 
 class RemoteProviderNotFoundError(RemoteProvidersServiceError):
-    """Raised when no connected remote provider has the session ID."""
+    """Raised when no connected remote provider has the provider ID."""
 
     code = "REMOTE_PROVIDER_NOT_FOUND_ERROR"
 
-    def __init__(self, session_id: str):
+    def __init__(self, provider_id: str):
         super().__init__(
             message=(
                 f"Failed to find the requested remote provider. No connected remote "
-                f"provider was found with the provided session ID '{session_id}'."
+                f"provider was found with the provided provider ID '{provider_id}'."
             )
         )
 
@@ -60,23 +60,21 @@ class InvalidRemoteListenerTemplateError(RemoteProvidersServiceError):
         )
 
 
+# The message of the next two leaves out the run ID, because the service logs it: the ID can
+# be that of a run of the other kind, and whoever has it can act for that run.
 class RemoteListenerRunNotFoundError(RemoteProvidersServiceError):
     """Raised when no remote provider runs a listener with the run ID."""
 
     code = "REMOTE_LISTENER_RUN_NOT_FOUND_ERROR"
 
-    def __init__(self, run_id: str):
-        super().__init__(message=f"No listener is running with the run ID '{run_id}'.")
+    def __init__(self):
+        super().__init__(message="No listener is running with the provided run ID.")
 
 
-class RemoteBuildNotFoundError(RemoteProvidersServiceError):
-    """Raised when a remote provider has no running build with the given IDs."""
+class RemoteGeneratorRunNotFoundError(RemoteProvidersServiceError):
+    """Raised when no remote provider runs a generator with the run ID."""
 
-    code = "REMOTE_BUILD_NOT_FOUND_ERROR"
+    code = "REMOTE_GENERATOR_RUN_NOT_FOUND_ERROR"
 
-    def __init__(self, build_id: str):
-        super().__init__(
-            message=(
-                f"The session has no running build '{build_id}' with this payload ID."
-            )
-        )
+    def __init__(self):
+        super().__init__(message="No generator is running with the provided run ID.")

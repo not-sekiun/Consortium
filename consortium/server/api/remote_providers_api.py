@@ -7,8 +7,8 @@ from consortium.api.models.remote_provider_models import (
     RemoteProviderSummaryModel,
 )
 from consortium.server.api.mappers import (
-    remote_provider_session_to_model,
-    remote_provider_session_to_summary_model,
+    remote_provider_to_model,
+    remote_provider_to_summary_model,
 )
 from consortium.server.exceptions.api_exceptions import (
     remote_providers_api_exceptions as api_excs,
@@ -40,7 +40,7 @@ router = APIRouter(
 _remote_provider_not_found_error = (
     api_excs.RemoteProviderNotFoundError.from_consortium_exception(
         consortium_exception=svc_excs.RemoteProviderNotFoundError(
-            session_id="<session_id>"
+            provider_id="<provider_id>"
         ),
     )
 )
@@ -59,32 +59,32 @@ async def get_all_remote_providers(
     services: Services,
 ) -> list[RemoteProviderSummaryModel]:
     return [
-        remote_provider_session_to_summary_model(session=session)
-        for session in services.remote_providers_service.get_all_remote_provider_sessions()
+        remote_provider_to_summary_model(remote_provider=remote_provider)
+        for remote_provider in services.remote_providers_service.get_all_remote_providers()
     ]
 
 
 @router.get(
-    "/{session_id}",
-    dependencies=[requires(UserPermissions.READ_REMOTE_PROVIDER_BY_SESSION_ID)],
+    "/{provider_id}",
+    dependencies=[requires(UserPermissions.READ_REMOTE_PROVIDER_BY_PROVIDER_ID)],
     responses={
         200: {"model": RemoteProviderModel},
         404: {"model": _remote_provider_not_found_error.to_pydantic_model()},
         422: {"model": RequestValidationErrorResponse},
     },
-    summary="Get Remote Provider By Session ID",
+    summary="Get Remote Provider By Provider ID",
     description=(
         "Return the specified connected remote provider and its registered templates."
     ),
 )
-async def get_remote_provider_by_session_id(
-    session_id: UUID4,
+async def get_remote_provider_by_provider_id(
+    provider_id: UUID4,
     services: Services,
 ) -> RemoteProviderModel:
     try:
-        session = (
-            services.remote_providers_service.get_remote_provider_session_by_session_id(
-                session_id=session_id
+        remote_provider = (
+            services.remote_providers_service.get_remote_provider_by_provider_id(
+                provider_id=provider_id
             )
         )
     except svc_excs.RemoteProviderNotFoundError as exc:
@@ -92,4 +92,4 @@ async def get_remote_provider_by_session_id(
             consortium_exception=exc
         ) from None
 
-    return remote_provider_session_to_model(session=session)
+    return remote_provider_to_model(remote_provider=remote_provider)

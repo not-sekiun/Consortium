@@ -1,7 +1,7 @@
 # Protocol Reference
 
 Reference for the `consortium.provider.v1` protobuf contract defined in
-`proto/consortium/provider/v1/generator_provider.proto`. Field numbers correspond to
+`proto/consortium/provider/v1/provider.proto`. Field numbers correspond to
 protobuf tag numbers.
 
 ## Control stream envelopes
@@ -18,43 +18,42 @@ listeners are multiplexed on the same control stream and correlated by identifie
 |----:|--------------------------------|----------------|
 | 1   | `hello`                        | 1 `provider_name`, 2 `protocol_version` |
 | 2   | `heartbeat`                    | None |
-| 3   | `register_template`            | 1 `request_id`, 2 `label`, 3 `name`, 4 `description`, 5 `version`, 6 `compatible_framework_version`, 7 `authors[]`, 8 `agent_type`, 9 `compatible_listener_types[]`, 10 `options[]`, 11 `build_steps[]` (1 `name`, 2 `description`) |
-| 4   | `unregister_template`          | 1 `label` |
-| 5   | `start_build_ack`              | 1 `build_id`, 2 `accepted`, 3 `error_message` |
-| 6   | `stop_build_ack`               | 1 `build_id`, 2 `accepted`, 3 `error_message` |
-| 7   | `build_step_update`            | 1 `build_id`, 2 `step_name`, 3 `state`, 4 `error_message` |
-| 8   | `build_log_entry`              | 1 `build_id`, 2 `type`, 3 `message` |
-| 9   | `build_progress`               | 1 `build_id`, 2 `percent_complete`, 3 `message` |
-| 10  | `build_finished`               | 1 `build_id`, 2 `success`, 3 `error_message` |
-| 11  | `register_listener_template`   | 1 `request_id`, 2 `label`, 3 `name`, 4 `description`, 5 `version`, 6 `compatible_framework_version`, 7 `authors[]`, 8 `listener_type`, 9 `options[]` |
-| 12  | `unregister_listener_template` | 1 `label` |
-| 13  | `start_listener_ack`           | 1 `run_id`, 2 `accepted`, 3 `error_message`, 4 `endpoint` |
-| 14  | `stop_listener_ack`            | 1 `run_id`, 2 `accepted`, 3 `error_message` |
+| 3   | `register_agent_template`      | 1 `label`, 2 `name`, 3 `description`, 4 `version`, 5 `compatible_framework_version`, 6 `authors[]`, 7 `agent_type`, 8 `compatible_listener_types[]`, 9 `options[]`, 10 `build_steps[]` (1 `name`, 2 `description`) |
+| 4   | `unregister_agent_template`    | 1 `label` |
+| 5   | `register_listener_template`   | 1 `label`, 2 `name`, 3 `description`, 4 `version`, 5 `compatible_framework_version`, 6 `authors[]`, 7 `listener_type`, 8 `options[]` |
+| 6   | `unregister_listener_template` | 1 `label` |
+| 7   | `start_generator_ack`          | 1 `run_id`, 2 `accepted`, 3 `error_message` |
+| 8   | `stop_generator_ack`           | 1 `run_id`, 2 `accepted`, 3 `error_message` |
+| 9   | `start_listener_ack`           | 1 `run_id`, 2 `accepted`, 3 `error_message`, 4 `endpoint` |
+| 10  | `stop_listener_ack`            | 1 `run_id`, 2 `accepted`, 3 `error_message` |
+| 11  | `build_step_update`            | 1 `run_id`, 2 `step_name`, 3 `state`, 4 `error_message` |
+| 12  | `generator_log_entry`          | 1 `run_id`, 2 `type`, 3 `message` |
+| 13  | `generator_progress`           | 1 `run_id`, 2 `percent_complete`, 3 `message` |
+| 14  | `generator_finished`           | 1 `run_id`, 2 `success`, 3 `error_message` |
 | 15  | `listener_log_entry`           | 1 `run_id`, 2 `type`, 3 `message` |
 | 16  | `listener_finished`            | 1 `run_id`, 2 `success`, 3 `error_message` |
 
 ### `ServerCommand` (server to provider)
 
-| No. | Field                 | Message fields | Expected response |
-|----:|-----------------------|----------------|-------------------|
-| 1   | `welcome`             | 1 `session_id`, 2 `heartbeat_timeout_seconds` | None |
-| 2   | `registration_result` | 1 `request_id`, 2 `accepted`, 3 `error_message` | None |
-| 3   | `start_build`         | 1 `build_id`, 2 `template_label`, 3 `payload_id`, 4 `parameters{}` | `start_build_ack` |
-| 4   | `stop_build`          | 1 `build_id` | `stop_build_ack` |
-| 5   | `cancel_build`        | 1 `build_id` | None |
-| 6   | `start_listener`      | 1 `run_id`, 2 `template_label`, 3 `parameters{}` | `start_listener_ack` |
-| 7   | `stop_listener`       | 1 `run_id` | `stop_listener_ack` |
-| 8   | `cancel_listener`     | 1 `run_id` | None |
+| No. | Field                            | Message fields | Expected response |
+|----:|----------------------------------|----------------|-------------------|
+| 1   | `welcome`                        | 1 `heartbeat_timeout_seconds` | None |
+| 2   | `register_agent_template_ack`    | 1 `label`, 2 `accepted`, 3 `error_message` | None |
+| 3   | `register_listener_template_ack` | 1 `label`, 2 `accepted`, 3 `error_message` | None |
+| 4   | `start_generator`                | 1 `run_id`, 2 `template_label`, 3 `payload_id`, 4 `parameters{}` | `start_generator_ack` |
+| 5   | `stop_generator`                 | 1 `run_id` | `stop_generator_ack` |
+| 6   | `cancel_generator`               | 1 `run_id` | None |
+| 7   | `start_listener`                 | 1 `run_id`, 2 `template_label`, 3 `parameters{}` | `start_listener_ack` |
+| 8   | `stop_listener`                  | 1 `run_id` | `stop_listener_ack` |
+| 9   | `cancel_listener`                | 1 `run_id` | None |
 
 ## Identifiers
 
 | Identifier   | Issued by | Scope |
 |--------------|-----------|-------|
-| `session_id` | Server    | One `ProviderControl.Connect` session; regenerated on each reconnect. |
-| `request_id` | Provider  | One template registration request; echoed in `RegistrationResult`. |
-| `build_id`   | Server    | One remote agent generator build run. |
+| `label`      | Provider  | One template of its kind; echoed in `RegisterAgentTemplateAck` and `RegisterListenerTemplateAck`. |
 | `payload_id` | Server    | Reserved payload identifier for a single build run. |
-| `run_id`     | Server    | One remote listener run; authorizes `ListenerBridge` calls for that run. |
+| `run_id`     | Server    | One remote generator or listener run; authorizes `UploadPayload` or `ListenerBridge` calls for that run. |
 | `agent_id`   | Server    | Registered agent identifier; persists across listener restarts. |
 
 ## Bridge messages
@@ -62,7 +61,7 @@ listeners are multiplexed on the same control stream and correlated by identifie
 | Message                     | Fields |
 |-----------------------------|--------|
 | `UploadPayloadRequest`      | One of 1 `header`, 2 `chunk` |
-| `UploadPayloadHeader`       | 1 `session_id`, 2 `build_id`, 3 `payload_id`, 4 `name`, 5 `description`, 6 `archive_format`, 7 `sha256_hex`, 8 `payload_data` |
+| `UploadPayloadHeader`       | 1 `run_id`, 2 `name`, 3 `description`, 4 `archive_format`, 5 `sha256_hex`, 6 `payload_data` |
 | `UploadPayloadResponse`     | 1 `bytes_received` |
 | `RegisterAgentRequest`      | 1 `run_id`, 2 `message_json` |
 | `RegisterAgentResponse`     | 1 `agent_id` |
@@ -121,18 +120,18 @@ and listener runs associated with it.
 | `OK`                  | The provider closed its write side of the stream cleanly. |
 | `FAILED_PRECONDITION` | The first event was not `ProviderHello`, a duplicate `ProviderHello` was sent, or the major `protocol_version` is unsupported. |
 | `DEADLINE_EXCEEDED`   | No `ProviderEvent` was received within `heartbeat_timeout_seconds`. |
-| `NOT_FOUND`           | `UnregisterTemplate` named an agent template label not registered by this session. |
 | `UNIMPLEMENTED`       | An empty or unrecognized `ProviderEvent` was received. |
 | `UNAVAILABLE`         | The server is unreachable or shutting down. Reconnect after backing off. |
 
-Invalid template registrations do not terminate `Connect`; inspect `RegistrationResult`.
+Invalid template registrations do not terminate `Connect`; inspect
+`RegisterAgentTemplateAck` or `RegisterListenerTemplateAck`.
 
 ### `UploadPayload`
 
 | Status                | Cause | Retryable |
 |-----------------------|-------|-----------|
 | `INVALID_ARGUMENT`    | First message was not `UploadPayloadHeader`, a subsequent message was not `chunk`, `payload_data` could not be converted, or the archive format/content is invalid. | Only after correcting the request |
-| `PERMISSION_DENIED`   | No active build matches `session_id`, `build_id`, and `payload_id`. | No |
+| `PERMISSION_DENIED`   | No active generator run matches `run_id`, or the run ended while the upload was in flight. | No |
 | `RESOURCE_EXHAUSTED`  | Total payload exceeds `max_payload_bytes`, or a single gRPC message exceeds 4 MiB. | Only with smaller content or chunks |
 | `DATA_LOSS`           | Uploaded content does not match `sha256_hex`. | Yes |
 | `ALREADY_EXISTS`      | A payload has already been uploaded for this build. | No |

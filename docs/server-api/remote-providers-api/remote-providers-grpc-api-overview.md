@@ -17,8 +17,8 @@ Use a remote provider instead of an in-process extension when:
 A remote provider supports two independent capabilities. A single provider process can
 register agent templates, listener templates, or both:
 
-- **Remote agent generators** register agent templates (`RegisterTemplate`), build agent
-  payloads when an operator starts a generator (`StartBuild`), and upload the resulting
+- **Remote agent generators** register agent templates (`RegisterAgentTemplate`), build agent
+  payloads when an operator starts a generator (`StartGenerator`), and upload the resulting
   artifacts to the server through `GeneratorBridge`.
 - **Remote listeners** register listener templates (`RegisterListenerTemplate`), accept
   incoming agent connections using any transport protocol when an operator starts a listener
@@ -57,7 +57,7 @@ process can implement both over a single gRPC channel.
 
 ## gRPC services
 
-The contract is defined in `proto/consortium/provider/v1/generator_provider.proto` under the
+The contract is defined in `proto/consortium/provider/v1/provider.proto` under the
 package `consortium.provider.v1` and exposes three services:
 
 | Service and method                  | RPC type                | Role      | Purpose |
@@ -80,15 +80,15 @@ sequenceDiagram
     participant S as Server
     participant P as Provider
     P->>S: Connect: ProviderHello
-    S-->>P: Welcome (session_id, heartbeat_timeout_seconds)
-    P->>S: RegisterTemplate and/or RegisterListenerTemplate
-    S-->>P: RegistrationResult for each request
+    S-->>P: Welcome (heartbeat_timeout_seconds)
+    P->>S: RegisterAgentTemplate and/or RegisterListenerTemplate
+    S-->>P: RegisterAgentTemplateAck and/or RegisterListenerTemplateAck
     loop While idle
         P->>S: Heartbeat
     end
     O->>S: Start generator or listener
-    S-->>P: StartBuild or StartListener
-    P->>S: StartBuildAck or StartListenerAck
+    S-->>P: StartGenerator or StartListener
+    P->>S: StartGeneratorAck or StartListenerAck
     Note over S,P: GeneratorBridge or ListenerBridge RPCs run during execution
     P->>S: Close stream
     Note over S: Unregisters templates and marks active runs ERRORED
@@ -113,10 +113,10 @@ binding to a non-loopback address for providers on other hosts, configure
 Operators with the appropriate permissions can inspect connected remote providers and their
 registered templates through the client or REST API:
 
-| Interface | List all connected providers    | Inspect one provider and its templates   |
-|-----------|---------------------------------|------------------------------------------|
-| Client    | `remote_provider list`          | `remote_provider info <session_id>`      |
-| REST API  | `GET /api/remote-providers/all` | `GET /api/remote-providers/{session_id}` |
+| Interface | List all connected providers    | Inspect one provider and its templates    |
+|-----------|---------------------------------|-------------------------------------------|
+| Client    | `remote_provider list`          | `remote_provider info <provider_id>`      |
+| REST API  | `GET /api/remote-providers/all` | `GET /api/remote-providers/{provider_id}` |
 
 ## Guide structure
 

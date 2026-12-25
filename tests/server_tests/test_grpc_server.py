@@ -8,8 +8,8 @@ import grpc
 import pytest
 
 from consortium.server.grpc.generated import (
-    generator_provider_pb2 as pb2,
-    generator_provider_pb2_grpc as pb2_grpc,
+    provider_pb2 as pb2,
+    provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.server_models import GrpcConfigModel
@@ -75,10 +75,10 @@ async def _welcome(stream) -> pb2.Welcome:
     return (await stream.read()).welcome
 
 
-# A provider can see that its stream has ended just before the server removes its session.
-async def _wait_for_sessions(service: RemoteProvidersService, expected: list) -> None:
+# A provider can see that its stream has ended just before the server removes it.
+async def _wait_for_providers(service: RemoteProvidersService, expected: list) -> None:
     async with asyncio.timeout(5):
-        while service.get_all_remote_provider_sessions() != expected:
+        while service.get_all_remote_providers() != expected:
             await asyncio.sleep(0.01)
 
 
@@ -91,23 +91,21 @@ async def test_a_provider_is_listed_while_it_is_connected(
 
     welcomes = [await _welcome(stream) for stream in streams]
 
-    sessions = remote_providers_service.get_all_remote_provider_sessions()
-    assert [str(session.session_id) for session in sessions] == [
-        welcome.session_id for welcome in welcomes
-    ]
-    assert welcomes[0].session_id != welcomes[1].session_id
+    remote_providers = remote_providers_service.get_all_remote_providers()
+    assert len(remote_providers) == 2
+    assert remote_providers[0].provider_id != remote_providers[1].provider_id
     assert welcomes[0].heartbeat_timeout_seconds == 20
-    assert sessions[0].provider_name == "build-box"
-    assert sessions[0].protocol_version == "1.0"
-    assert "127.0.0.1" in sessions[0].remote_address
+    assert remote_providers[0].provider_name == "build-box"
+    assert remote_providers[0].protocol_version == "1.0"
+    assert "127.0.0.1" in remote_providers[0].remote_address
 
     await streams[0].done_writing()
     assert await streams[0].code() == grpc.StatusCode.OK
-    await _wait_for_sessions(remote_providers_service, expected=[sessions[1]])
+    await _wait_for_providers(remote_providers_service, expected=[remote_providers[1]])
 
     # A provider that goes away without ending its stream.
     streams[1].cancel()
-    await _wait_for_sessions(remote_providers_service, expected=[])
+    await _wait_for_providers(remote_providers_service, expected=[])
 
 
 @pytest.mark.anyio
@@ -117,16 +115,16 @@ async def test_heartbeats_keep_a_provider_connected(
     _, port = await start_server(heartbeat_timeout_seconds=0.5)
     stream = await connect(port)
     await _welcome(stream)
-    (session,) = remote_providers_service.get_all_remote_provider_sessions()
+    (remote_provider,) = remote_providers_service.get_all_remote_providers()
 
     for _ in range(8):
         await asyncio.sleep(0.1)
         await stream.write(HEARTBEAT)
-    assert remote_providers_service.get_all_remote_provider_sessions() == [session]
-    assert session.datetime_last_seen > session.datetime_connected
+    assert remote_providers_service.get_all_remote_providers() == [remote_provider]
+    assert remote_provider.datetime_last_seen > remote_provider.datetime_connected
 
     assert await stream.code() == grpc.StatusCode.DEADLINE_EXCEEDED
-    await _wait_for_sessions(remote_providers_service, expected=[])
+    await _wait_for_providers(remote_providers_service, expected=[])
 
 
 @pytest.mark.anyio
@@ -162,7 +160,7 @@ async def test_a_bad_first_event_is_refused(
     stream = await connect(port)
     await stream.write(event)
     assert await stream.code() == grpc.StatusCode.FAILED_PRECONDITION
-    assert remote_providers_service.get_all_remote_provider_sessions() == []
+    assert remote_providers_service.get_all_remote_providers() == []
 
 
 @pytest.mark.anyio
@@ -174,7 +172,7 @@ async def test_a_second_hello_ends_the_connection(
     await _welcome(stream)
     await stream.write(HELLO)
     assert await stream.code() == grpc.StatusCode.FAILED_PRECONDITION
-    await _wait_for_sessions(remote_providers_service, expected=[])
+    await _wait_for_providers(remote_providers_service, expected=[])
 
 
 @pytest.mark.anyio
@@ -184,7 +182,7 @@ async def test_a_provider_with_the_token_can_connect(start_server):
         stream = pb2_grpc.ProviderControlStub(channel).Connect(
             metadata=[("authorization", "Bearer secret")]
         )
-        assert (await _welcome(stream)).session_id
+        assert (await _welcome(stream)).heartbeat_timeout_seconds
 
 
 # None of the calls sends a message, so they are refused before the server reads one.
@@ -226,7 +224,7 @@ async def test_a_provider_with_a_signed_certificate_can_connect(start_server):
         port=port, certificate=PROVIDER_TLS_CERTIFICATE, key=PROVIDER_TLS_KEY
     ) as channel:
         stream = pb2_grpc.ProviderControlStub(channel).Connect()
-        assert (await _welcome(stream)).session_id
+        assert (await _welcome(stream)).heartbeat_timeout_seconds
 
 
 @pytest.mark.anyio
@@ -263,15 +261,15 @@ async def test_stopping_the_server_disconnects_providers(
         await server.stop(grace=0.1)
 
     assert await stream.code() != grpc.StatusCode.OK
-    await _wait_for_sessions(remote_providers_service, expected=[])
+    await _wait_for_providers(remote_providers_service, expected=[])
 
 
 _END_WITH_PROVIDERS_CONNECTED = """
 import asyncio, gc, pathlib, sys, time
 import grpc
 from consortium.server.grpc.generated import (
-    generator_provider_pb2 as pb2,
-    generator_provider_pb2_grpc as pb2_grpc,
+    provider_pb2 as pb2,
+    provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.server_models import GrpcConfigModel
@@ -336,4 +334,4 @@ async def test_the_server_can_listen_on_ipv6(start_server):
     _, port = await start_server(local_host="::1")
     async with grpc.aio.insecure_channel(f"[::1]:{port}") as channel:
         stream = pb2_grpc.ProviderControlStub(channel).Connect()
-        assert (await _welcome(stream)).session_id
+        assert (await _welcome(stream)).heartbeat_timeout_seconds

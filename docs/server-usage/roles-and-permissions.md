@@ -145,7 +145,7 @@ REST API endpoint (or Events WebSocket API) they authorize.
 | `UPDATE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` | Update an agent generator by its ID.                 |
 | `DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` | Delete an agent generator by its ID.                 |
 | `READ_ALL_REMOTE_PROVIDERS`                    | Read all connected remote providers.                 |
-| `READ_REMOTE_PROVIDER_BY_SESSION_ID`           | Read a connected remote provider by its session ID.  |
+| `READ_REMOTE_PROVIDER_BY_PROVIDER_ID`          | Read a connected remote provider by its provider ID. |
 | `READ_ALL_AGENTS`                              | Read all agents.                                     |
 | `READ_AGENT_BY_AGENT_ID`                       | Read an agent by its agent ID.                       |
 | `READ_ALL_AGENT_TASKS`                         | Read all agent tasks.                                |

@@ -15,8 +15,8 @@ from consortium.framework.agents.agent_message_models import (
 from consortium.framework.agents.agent_outcomes import Success
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
 from consortium.server.grpc.generated import (
-    generator_provider_pb2 as pb2,
-    generator_provider_pb2_grpc as pb2_grpc,
+    provider_pb2 as pb2,
+    provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.logging_models import LoggingConfigModel
@@ -140,8 +140,8 @@ def connect(open_channel):
 # A provider at the other end of a real connection.
 class Provider:
     def __init__(self, channel: grpc.aio.Channel):
+        self.channel = channel
         self.stream = pb2_grpc.ProviderControlStub(channel).Connect()
-        self.session_id = ""
 
     async def send(self, **event) -> None:
         await self.stream.write(pb2.ProviderEvent(**event))
@@ -157,7 +157,7 @@ class Provider:
         await self.send(
             hello=pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
         )
-        self.session_id = (await self.receive("welcome")).session_id
+        await self.receive("welcome")
 
     async def disconnect(self) -> None:
         await self.stream.done_writing()

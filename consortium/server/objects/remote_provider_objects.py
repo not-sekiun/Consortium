@@ -8,14 +8,14 @@ from consortium.framework._core.utils import utc_now
 
 if TYPE_CHECKING:
     from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
-    from consortium.server.remote.remote_build import RemoteBuild
+    from consortium.server.remote.remote_generator_run import RemoteGeneratorRun
     from consortium.server.remote.remote_listener_run import RemoteListenerRun
     from consortium.server.remote.remote_listener_template import (
         RemoteListenerTemplate,
     )
 
 
-# What a provider is told to do with a build or with a run of a listener.
+# What a provider is told to do with a run of a generator or listener.
 class RunCommand(Enum):
     START = auto()
     STOP = auto()
@@ -23,9 +23,9 @@ class RunCommand(Enum):
 
 
 # The connection of a remote provider, from its hello until it disconnects.
-class RemoteProviderSession:
+class RemoteProvider:
     def __init__(self, provider_name: str, protocol_version: str, remote_address: str):
-        self.session_id = uuid.uuid4()
+        self.provider_id = uuid.uuid4()
         self.provider_name = provider_name
         self.protocol_version = protocol_version
         self.remote_address = remote_address
@@ -33,24 +33,24 @@ class RemoteProviderSession:
         self.datetime_last_seen = self.datetime_connected
         # By label.
         self.agent_templates: dict[str, RemoteAgentTemplate] = {}
-        # The builds that are not over, by ID.
-        self.builds: dict[str, RemoteBuild] = {}
+        # The runs of generators that are not over, by ID.
+        self.generator_runs: dict[str, RemoteGeneratorRun] = {}
         # By label.
         self.listener_templates: dict[str, RemoteListenerTemplate] = {}
         # The runs of listeners that are not over, by ID.
         self.listener_runs: dict[str, RemoteListenerRun] = {}
         # Sent by the task that owns the connection.
         self.outgoing_commands: asyncio.Queue[
-            tuple[RunCommand, RemoteBuild | RemoteListenerRun]
+            tuple[RunCommand, RemoteGeneratorRun | RemoteListenerRun]
         ] = asyncio.Queue()
 
     def __str__(self) -> str:
-        return f"'{self.provider_name}' ({self.session_id})"
+        return f"'{self.provider_name}' ({self.provider_id})"
 
     def __repr__(self) -> str:
         return (
-            f"RemoteProviderSession("
-            f"session_id={self.session_id!r}, "
+            f"RemoteProvider("
+            f"provider_id={self.provider_id!r}, "
             f"provider_name={self.provider_name!r}, "
             f"protocol_version={self.protocol_version!r}, "
             f"remote_address={self.remote_address!r}, "
@@ -62,23 +62,23 @@ class RemoteProviderSession:
     def record_contact(self) -> None:
         self.datetime_last_seen = utc_now()
 
-    def start_build(self, build: RemoteBuild) -> None:
-        self.builds[str(build.build_id)] = build
-        self.outgoing_commands.put_nowait((RunCommand.START, build))
+    def start_generator_run(self, run: RemoteGeneratorRun) -> None:
+        self.generator_runs[str(run.run_id)] = run
+        self.outgoing_commands.put_nowait((RunCommand.START, run))
 
-    # Returns why the provider refused, or None if the build has ended.
-    async def stop_build(self, build: RemoteBuild) -> str | None:
-        if build.finished.done():
+    # Returns why the provider refused, or None if the run has ended.
+    async def stop_generator_run(self, run: RemoteGeneratorRun) -> str | None:
+        if run.finished.done():
             return None
-        build.stop_answer = asyncio.get_running_loop().create_future()
-        self.outgoing_commands.put_nowait((RunCommand.STOP, build))
-        return await build.stop_answer
+        run.stop_answer = asyncio.get_running_loop().create_future()
+        self.outgoing_commands.put_nowait((RunCommand.STOP, run))
+        return await run.stop_answer
 
     # Does not wait, so a cancellation cannot interrupt it.
-    def close_build(self, build: RemoteBuild) -> None:
-        del self.builds[str(build.build_id)]
-        if not build.finished.done():
-            self.outgoing_commands.put_nowait((RunCommand.CANCEL, build))
+    def close_generator_run(self, run: RemoteGeneratorRun) -> None:
+        del self.generator_runs[str(run.run_id)]
+        if not run.finished.done():
+            self.outgoing_commands.put_nowait((RunCommand.CANCEL, run))
 
     def start_listener_run(self, run: RemoteListenerRun) -> None:
         self.listener_runs[str(run.run_id)] = run

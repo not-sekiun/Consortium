@@ -29,7 +29,7 @@ _SPECTATOR_PERMISSIONS = frozenset(
         UserPermissions.READ_ALL_AGENT_GENERATORS,
         UserPermissions.READ_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID,
         UserPermissions.READ_ALL_REMOTE_PROVIDERS,
-        UserPermissions.READ_REMOTE_PROVIDER_BY_SESSION_ID,
+        UserPermissions.READ_REMOTE_PROVIDER_BY_PROVIDER_ID,
         UserPermissions.READ_ALL_AGENTS,
         UserPermissions.READ_AGENT_BY_AGENT_ID,
         UserPermissions.READ_ALL_AGENT_TASKS,

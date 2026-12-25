@@ -115,7 +115,7 @@ class UserPermissions(StrEnum):
 
     # Permissions for the /api/remote-providers endpoint
     READ_ALL_REMOTE_PROVIDERS = "READ_ALL_REMOTE_PROVIDERS"
-    READ_REMOTE_PROVIDER_BY_SESSION_ID = "READ_REMOTE_PROVIDER_BY_SESSION_ID"
+    READ_REMOTE_PROVIDER_BY_PROVIDER_ID = "READ_REMOTE_PROVIDER_BY_PROVIDER_ID"
 
     # Permissions for the /api/agents endpoint
     READ_ALL_AGENTS = "READ_ALL_AGENTS"

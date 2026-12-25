@@ -34,7 +34,7 @@ class RemoteProviderCommand(BaseConnectedCommand):
     )
     autocompletes = {
         "list": None,
-        "info": Autocomplete.REMOTE_PROVIDER_SESSION_ID,
+        "info": Autocomplete.REMOTE_PROVIDER_ID,
     }
 
     def configure_parser(self, parser: ArgumentParser) -> None:
@@ -60,7 +60,7 @@ class RemoteProviderCommand(BaseConnectedCommand):
         parser_info = subparsers.add_parser(
             "info",
             help=(
-                "Display information for a connected remote provider by its session "
+                "Display information for a connected remote provider by its provider "
                 "ID, including the templates it has registered."
             ),
             formatter_class=RawDescriptionHelpFormatter,
@@ -72,8 +72,8 @@ class RemoteProviderCommand(BaseConnectedCommand):
             ),
         )
         parser_info.add_argument(
-            "session_id",
-            help="Session ID of the remote provider to display information for.",
+            "provider_id",
+            help="Provider ID of the remote provider to display information for.",
         )
 
     @staticmethod
@@ -83,22 +83,22 @@ class RemoteProviderCommand(BaseConnectedCommand):
         remote_providers = (
             await context.client_session.rest_api.get_all_remote_providers()
         )
-        # No event says that a provider connected or disconnected, so the session IDs
+        # No event says that a provider connected or disconnected, so the provider IDs
         # to complete are fetched again after each listing.
         context.client_session.completion_store.invalidate(
-            Autocomplete.REMOTE_PROVIDER_SESSION_ID
+            Autocomplete.REMOTE_PROVIDER_ID
         )
 
         table = Table(title="Remote Providers", highlight=True)
         # `info` needs the whole ID, which a narrow terminal would otherwise cut off.
-        table.add_column("Session ID", no_wrap=True)
+        table.add_column("Provider ID", no_wrap=True)
         table.add_column("Name")
         table.add_column("Remote Address")
         table.add_column("Last Seen")
         for remote_provider in remote_providers:
             add_table_row(
                 table,
-                remote_provider.session_id,
+                remote_provider.provider_id,
                 remote_provider.provider_name,
                 remote_provider.remote_address,
                 format_datetime_as_human_readable_str(
@@ -116,14 +116,14 @@ class RemoteProviderCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        remote_provider = await rest_api.get_remote_provider_by_session_id(
-            session_id=parsed_args.session_id
+        remote_provider = await rest_api.get_remote_provider_by_provider_id(
+            provider_id=parsed_args.provider_id
         )
 
         table = Table(title="Remote Provider Information", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
-        add_table_row(table, "Session ID", remote_provider.session_id)
+        add_table_row(table, "Provider ID", remote_provider.provider_id)
         add_table_row(table, "Name", remote_provider.provider_name)
         add_table_row(table, "Protocol Version", remote_provider.protocol_version)
         add_table_row(table, "Remote Address", remote_provider.remote_address)

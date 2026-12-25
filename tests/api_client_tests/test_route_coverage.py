@@ -70,8 +70,8 @@ ROUTE_METHODS: dict[tuple[str, str], str] = {
     ("GET", "/api/remote-providers/all"): "get_all_remote_providers",
     (
         "GET",
-        "/api/remote-providers/{session_id}",
-    ): "get_remote_provider_by_session_id",
+        "/api/remote-providers/{provider_id}",
+    ): "get_remote_provider_by_provider_id",
     ("GET", "/api/agents/all"): "get_all_agents",
     ("GET", "/api/agents/{agent_id}"): "get_agent_by_agent_id",
     ("PATCH", "/api/agents/{agent_id}"): "update_agent_by_agent_id",

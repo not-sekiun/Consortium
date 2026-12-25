@@ -12,18 +12,18 @@ from consortium.server.exceptions.service_exceptions.remote_providers_service_ex
     InvalidRemoteAgentTemplateError,
     InvalidRemoteListenerTemplateError,
     RemoteAgentTemplateNotFoundError,
-    RemoteBuildNotFoundError,
+    RemoteGeneratorRunNotFoundError,
     RemoteListenerRunNotFoundError,
     RemoteProviderNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.payload_objects import Payload
-from consortium.server.objects.remote_provider_objects import RemoteProviderSession
+from consortium.server.objects.remote_provider_objects import RemoteProvider
 from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplate,
     RemoteAgentTemplateRegistration,
 )
-from consortium.server.remote.remote_build import RemoteBuild
+from consortium.server.remote.remote_generator_run import RemoteGeneratorRun
 from consortium.server.remote.remote_listener_run import RemoteListenerRun
 from consortium.server.remote.remote_listener_template import (
     RemoteListenerTemplate,
@@ -63,7 +63,7 @@ class RemoteProvidersService:
         self._payloads_service = payloads_service
         # A remote listener has the services of a listener of an extension.
         self._get_extension_services = get_extension_services
-        self._sessions: dict[str, RemoteProviderSession] = {}
+        self._remote_providers: dict[str, RemoteProvider] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -76,55 +76,57 @@ class RemoteProvidersService:
         return "RemoteProvidersService()"
 
     @log_and_propagate_error_on_service_method
-    def get_all_remote_provider_sessions(self) -> list[RemoteProviderSession]:
-        return list(self._sessions.values())
+    def get_all_remote_providers(self) -> list[RemoteProvider]:
+        return list(self._remote_providers.values())
 
     @log_and_propagate_error_on_service_method
-    def get_remote_provider_session_by_session_id(
-        self, session_id: str | uuid.UUID
-    ) -> RemoteProviderSession:
-        session_id = normalize_uuid(value=session_id)
+    def get_remote_provider_by_provider_id(
+        self, provider_id: str | uuid.UUID
+    ) -> RemoteProvider:
+        provider_id = normalize_uuid(value=provider_id)
         try:
-            return self._sessions[session_id]
+            return self._remote_providers[provider_id]
         except KeyError:
-            raise RemoteProviderNotFoundError(session_id=session_id) from None
+            raise RemoteProviderNotFoundError(provider_id=provider_id) from None
 
     @log_and_propagate_error_on_service_method
-    def add_remote_provider_session(self, session: RemoteProviderSession) -> None:
-        self._sessions[str(session.session_id)] = session
+    def add_remote_provider(self, remote_provider: RemoteProvider) -> None:
+        self._remote_providers[str(remote_provider.provider_id)] = remote_provider
         self._logger.info(
-            "Remote provider {} connected from {}", session, session.remote_address
+            "Remote provider {} connected from {}",
+            remote_provider,
+            remote_provider.remote_address,
         )
 
     # Its generators and listeners stay. They can start again once a provider registers
     # their template.
     @log_and_propagate_error_on_service_method
-    def remove_remote_provider_session(self, session: RemoteProviderSession) -> None:
-        del self._sessions[str(session.session_id)]
-        for agent_template in session.agent_templates.values():
+    def remove_remote_provider(self, remote_provider: RemoteProvider) -> None:
+        del self._remote_providers[str(remote_provider.provider_id)]
+        for agent_template in remote_provider.agent_templates.values():
             self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
                 agent_template_id=agent_template.agent_template_id
             )
-        for build in session.builds.values():
-            build.finish(
-                state=State.ERRORED,
-                error_message="The remote provider disconnected.",
-            )
-        for listener_template in session.listener_templates.values():
-            self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
-                listener_template_id=listener_template.listener_template_id
-            )
-        for run in session.listener_runs.values():
+        for run in remote_provider.generator_runs.values():
             run.finish(
                 state=State.ERRORED,
                 error_message="The remote provider disconnected.",
             )
-        self._logger.info("Remote provider {} disconnected", session)
+        for listener_template in remote_provider.listener_templates.values():
+            self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
+                listener_template_id=listener_template.listener_template_id
+            )
+        for run in remote_provider.listener_runs.values():
+            run.finish(
+                state=State.ERRORED,
+                error_message="The remote provider disconnected.",
+            )
+        self._logger.info("Remote provider {} disconnected", remote_provider)
 
     @log_and_propagate_error_on_service_method
     def add_remote_agent_template(
         self,
-        session: RemoteProviderSession,
+        remote_provider: RemoteProvider,
         registration: RemoteAgentTemplateRegistration,
     ) -> RemoteAgentTemplate:
         self._validate_registration(
@@ -140,7 +142,7 @@ class RemoteProvidersService:
             agent_type=registration.agent_type
         )
         agent_template = RemoteAgentTemplate(
-            session=session,
+            remote_provider=remote_provider,
             agent_templates_service=self._agent_templates_service,
             payloads_service=self._payloads_service,
             registration=registration,
@@ -148,31 +150,35 @@ class RemoteProvidersService:
         self._agent_templates_service.add_remote_agent_template(
             agent_template=agent_template
         )
-        session.agent_templates[agent_template.label] = agent_template
+        remote_provider.agent_templates[agent_template.label] = agent_template
         self._logger.info(
-            "Remote provider {} registered agent template {}", session, agent_template
+            "Remote provider {} registered agent template {}",
+            remote_provider,
+            agent_template,
         )
         return agent_template
 
-    # Builds that are running go on.
+    # Generators that are running go on.
     @log_and_propagate_error_on_service_method
     def remove_remote_agent_template(
-        self, session: RemoteProviderSession, label: str
+        self, remote_provider: RemoteProvider, label: str
     ) -> None:
-        if label not in session.agent_templates:
+        if label not in remote_provider.agent_templates:
             raise RemoteAgentTemplateNotFoundError(label=label)
-        agent_template = session.agent_templates.pop(label)
+        agent_template = remote_provider.agent_templates.pop(label)
         self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
             agent_template_id=agent_template.agent_template_id
         )
         self._logger.info(
-            "Remote provider {} unregistered agent template {}", session, agent_template
+            "Remote provider {} unregistered agent template {}",
+            remote_provider,
+            agent_template,
         )
 
     @log_and_propagate_error_on_service_method
     def add_remote_listener_template(
         self,
-        session: RemoteProviderSession,
+        remote_provider: RemoteProvider,
         registration: RemoteListenerTemplateRegistration,
     ) -> RemoteListenerTemplate:
         self._validate_registration(
@@ -185,17 +191,17 @@ class RemoteProvidersService:
                 label=registration.label, reason="It has no listener type."
             )
         listener_template = RemoteListenerTemplate(
-            session=session,
+            remote_provider=remote_provider,
             services=self._get_extension_services(registration.label),
             registration=registration,
         )
         self._listener_templates_service.add_remote_listener_template(
             listener_template=listener_template
         )
-        session.listener_templates[listener_template.label] = listener_template
+        remote_provider.listener_templates[listener_template.label] = listener_template
         self._logger.info(
             "Remote provider {} registered listener template {}",
-            session,
+            remote_provider,
             listener_template,
         )
         return listener_template
@@ -204,9 +210,9 @@ class RemoteProvidersService:
     # asked: its registration was refused, or it unregisters the template again.
     @log_and_propagate_error_on_service_method
     def remove_remote_listener_template(
-        self, session: RemoteProviderSession, label: str
+        self, remote_provider: RemoteProvider, label: str
     ) -> None:
-        listener_template = session.listener_templates.pop(label, None)
+        listener_template = remote_provider.listener_templates.pop(label, None)
         if listener_template is None:
             return
         self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
@@ -214,44 +220,37 @@ class RemoteProvidersService:
         )
         self._logger.info(
             "Remote provider {} unregistered listener template {}",
-            session,
+            remote_provider,
             listener_template,
         )
 
     # Only the provider that runs a listener knows the ID of the run.
     @log_and_propagate_error_on_service_method
     def get_remote_listener_run(self, run_id: str) -> RemoteListenerRun:
-        for session in self._sessions.values():
-            run = session.listener_runs.get(run_id)
+        for remote_provider in self._remote_providers.values():
+            run = remote_provider.listener_runs.get(run_id)
             if (
                 run is not None
                 and not run.finished.done()
                 and run.listener.status.state in (State.RUNNING, State.STOPPING)
             ):
                 return run
-        raise RemoteListenerRunNotFoundError(run_id=run_id)
+        raise RemoteListenerRunNotFoundError()
 
-    # Only the provider that runs a build knows all three IDs.
+    # Only the provider that runs a generator knows the ID of the run.
     @log_and_propagate_error_on_service_method
-    def get_remote_build(
-        self, session_id: str, build_id: str, payload_id: str
-    ) -> RemoteBuild:
-        for session in self._sessions.values():
-            build = session.builds.get(build_id)
-            if (
-                str(session.session_id) == session_id
-                and build is not None
-                and not build.finished.done()
-                and str(build.payload_id) == payload_id
-            ):
-                return build
-        raise RemoteBuildNotFoundError(build_id=build_id)
+    def get_remote_generator_run(self, run_id: str) -> RemoteGeneratorRun:
+        for remote_provider in self._remote_providers.values():
+            run = remote_provider.generator_runs.get(run_id)
+            if run is not None and not run.finished.done():
+                return run
+        raise RemoteGeneratorRunNotFoundError()
 
     # `content` is an archive of a directory if there is an `archive_format`.
     @log_and_propagate_error_on_service_method
     async def create_payload(
         self,
-        build: RemoteBuild,
+        run: RemoteGeneratorRun,
         content: BinaryIO,
         archive_format: str | None,
         name: str | None,
@@ -260,27 +259,27 @@ class RemoteProvidersService:
     ) -> Payload:
         if archive_format is None:
             payload = await self._payloads_service.create_payload_file(
-                agent_template_id=build.agent_template.agent_template_id,
-                build_parameters=build.parameters,
+                agent_template_id=run.agent_template.agent_template_id,
+                build_parameters=run.parameters,
                 content=content,
                 payload_data=payload_data,
-                resource_id=build.payload_id,
+                resource_id=run.payload_id,
                 name=name,
                 description=description,
             )
         else:
             payload = await self._payloads_service.create_payload_directory(
-                agent_template_id=build.agent_template.agent_template_id,
-                build_parameters=build.parameters,
+                agent_template_id=run.agent_template.agent_template_id,
+                build_parameters=run.parameters,
                 content=content,
                 payload_data=payload_data,
-                resource_id=build.payload_id,
+                resource_id=run.payload_id,
                 archive_file_format=archive_format,
                 name=name,
                 description=description,
             )
-        build.event_logger.artifact(
-            message=f"Uploaded payload '{payload.name}' ({build.payload_id})"
+        run.event_logger.artifact(
+            message=f"Uploaded payload '{payload.name}' ({run.payload_id})"
         )
         return payload
 

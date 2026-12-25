@@ -50,40 +50,62 @@ VALUE_TYPE_FLOAT: ValueType
 VALUE_TYPE_BOOLEAN: ValueType
 
 class ProviderEvent(_message.Message):
-    __slots__ = ("hello", "heartbeat", "register_template", "unregister_template", "start_build_ack", "stop_build_ack", "build_step_update", "build_log_entry", "build_progress", "build_finished", "register_listener_template", "unregister_listener_template", "start_listener_ack", "stop_listener_ack", "listener_log_entry", "listener_finished")
+    __slots__ = ("hello", "heartbeat", "register_agent_template", "unregister_agent_template", "register_listener_template", "unregister_listener_template", "start_generator_ack", "stop_generator_ack", "start_listener_ack", "stop_listener_ack", "build_step_update", "generator_log_entry", "generator_progress", "generator_finished", "listener_log_entry", "listener_finished")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_FIELD_NUMBER: _ClassVar[int]
-    REGISTER_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
-    UNREGISTER_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
-    START_BUILD_ACK_FIELD_NUMBER: _ClassVar[int]
-    STOP_BUILD_ACK_FIELD_NUMBER: _ClassVar[int]
-    BUILD_STEP_UPDATE_FIELD_NUMBER: _ClassVar[int]
-    BUILD_LOG_ENTRY_FIELD_NUMBER: _ClassVar[int]
-    BUILD_PROGRESS_FIELD_NUMBER: _ClassVar[int]
-    BUILD_FINISHED_FIELD_NUMBER: _ClassVar[int]
+    REGISTER_AGENT_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
+    UNREGISTER_AGENT_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
     REGISTER_LISTENER_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
     UNREGISTER_LISTENER_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
+    START_GENERATOR_ACK_FIELD_NUMBER: _ClassVar[int]
+    STOP_GENERATOR_ACK_FIELD_NUMBER: _ClassVar[int]
     START_LISTENER_ACK_FIELD_NUMBER: _ClassVar[int]
     STOP_LISTENER_ACK_FIELD_NUMBER: _ClassVar[int]
+    BUILD_STEP_UPDATE_FIELD_NUMBER: _ClassVar[int]
+    GENERATOR_LOG_ENTRY_FIELD_NUMBER: _ClassVar[int]
+    GENERATOR_PROGRESS_FIELD_NUMBER: _ClassVar[int]
+    GENERATOR_FINISHED_FIELD_NUMBER: _ClassVar[int]
     LISTENER_LOG_ENTRY_FIELD_NUMBER: _ClassVar[int]
     LISTENER_FINISHED_FIELD_NUMBER: _ClassVar[int]
     hello: ProviderHello
     heartbeat: Heartbeat
-    register_template: RegisterTemplate
-    unregister_template: UnregisterTemplate
-    start_build_ack: StartBuildAck
-    stop_build_ack: StopBuildAck
-    build_step_update: BuildStepUpdate
-    build_log_entry: BuildLogEntry
-    build_progress: BuildProgress
-    build_finished: BuildFinished
+    register_agent_template: RegisterAgentTemplate
+    unregister_agent_template: UnregisterAgentTemplate
     register_listener_template: RegisterListenerTemplate
     unregister_listener_template: UnregisterListenerTemplate
+    start_generator_ack: StartGeneratorAck
+    stop_generator_ack: StopGeneratorAck
     start_listener_ack: StartListenerAck
     stop_listener_ack: StopListenerAck
+    build_step_update: BuildStepUpdate
+    generator_log_entry: GeneratorLogEntry
+    generator_progress: GeneratorProgress
+    generator_finished: GeneratorFinished
     listener_log_entry: ListenerLogEntry
     listener_finished: ListenerFinished
-    def __init__(self, hello: _Optional[_Union[ProviderHello, _Mapping]] = ..., heartbeat: _Optional[_Union[Heartbeat, _Mapping]] = ..., register_template: _Optional[_Union[RegisterTemplate, _Mapping]] = ..., unregister_template: _Optional[_Union[UnregisterTemplate, _Mapping]] = ..., start_build_ack: _Optional[_Union[StartBuildAck, _Mapping]] = ..., stop_build_ack: _Optional[_Union[StopBuildAck, _Mapping]] = ..., build_step_update: _Optional[_Union[BuildStepUpdate, _Mapping]] = ..., build_log_entry: _Optional[_Union[BuildLogEntry, _Mapping]] = ..., build_progress: _Optional[_Union[BuildProgress, _Mapping]] = ..., build_finished: _Optional[_Union[BuildFinished, _Mapping]] = ..., register_listener_template: _Optional[_Union[RegisterListenerTemplate, _Mapping]] = ..., unregister_listener_template: _Optional[_Union[UnregisterListenerTemplate, _Mapping]] = ..., start_listener_ack: _Optional[_Union[StartListenerAck, _Mapping]] = ..., stop_listener_ack: _Optional[_Union[StopListenerAck, _Mapping]] = ..., listener_log_entry: _Optional[_Union[ListenerLogEntry, _Mapping]] = ..., listener_finished: _Optional[_Union[ListenerFinished, _Mapping]] = ...) -> None: ...
+    def __init__(self, hello: _Optional[_Union[ProviderHello, _Mapping]] = ..., heartbeat: _Optional[_Union[Heartbeat, _Mapping]] = ..., register_agent_template: _Optional[_Union[RegisterAgentTemplate, _Mapping]] = ..., unregister_agent_template: _Optional[_Union[UnregisterAgentTemplate, _Mapping]] = ..., register_listener_template: _Optional[_Union[RegisterListenerTemplate, _Mapping]] = ..., unregister_listener_template: _Optional[_Union[UnregisterListenerTemplate, _Mapping]] = ..., start_generator_ack: _Optional[_Union[StartGeneratorAck, _Mapping]] = ..., stop_generator_ack: _Optional[_Union[StopGeneratorAck, _Mapping]] = ..., start_listener_ack: _Optional[_Union[StartListenerAck, _Mapping]] = ..., stop_listener_ack: _Optional[_Union[StopListenerAck, _Mapping]] = ..., build_step_update: _Optional[_Union[BuildStepUpdate, _Mapping]] = ..., generator_log_entry: _Optional[_Union[GeneratorLogEntry, _Mapping]] = ..., generator_progress: _Optional[_Union[GeneratorProgress, _Mapping]] = ..., generator_finished: _Optional[_Union[GeneratorFinished, _Mapping]] = ..., listener_log_entry: _Optional[_Union[ListenerLogEntry, _Mapping]] = ..., listener_finished: _Optional[_Union[ListenerFinished, _Mapping]] = ...) -> None: ...
+
+class ServerCommand(_message.Message):
+    __slots__ = ("welcome", "register_agent_template_ack", "register_listener_template_ack", "start_generator", "stop_generator", "cancel_generator", "start_listener", "stop_listener", "cancel_listener")
+    WELCOME_FIELD_NUMBER: _ClassVar[int]
+    REGISTER_AGENT_TEMPLATE_ACK_FIELD_NUMBER: _ClassVar[int]
+    REGISTER_LISTENER_TEMPLATE_ACK_FIELD_NUMBER: _ClassVar[int]
+    START_GENERATOR_FIELD_NUMBER: _ClassVar[int]
+    STOP_GENERATOR_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_GENERATOR_FIELD_NUMBER: _ClassVar[int]
+    START_LISTENER_FIELD_NUMBER: _ClassVar[int]
+    STOP_LISTENER_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_LISTENER_FIELD_NUMBER: _ClassVar[int]
+    welcome: Welcome
+    register_agent_template_ack: RegisterAgentTemplateAck
+    register_listener_template_ack: RegisterListenerTemplateAck
+    start_generator: StartGenerator
+    stop_generator: StopGenerator
+    cancel_generator: CancelGenerator
+    start_listener: StartListener
+    stop_listener: StopListener
+    cancel_listener: CancelListener
+    def __init__(self, welcome: _Optional[_Union[Welcome, _Mapping]] = ..., register_agent_template_ack: _Optional[_Union[RegisterAgentTemplateAck, _Mapping]] = ..., register_listener_template_ack: _Optional[_Union[RegisterListenerTemplateAck, _Mapping]] = ..., start_generator: _Optional[_Union[StartGenerator, _Mapping]] = ..., stop_generator: _Optional[_Union[StopGenerator, _Mapping]] = ..., cancel_generator: _Optional[_Union[CancelGenerator, _Mapping]] = ..., start_listener: _Optional[_Union[StartListener, _Mapping]] = ..., stop_listener: _Optional[_Union[StopListener, _Mapping]] = ..., cancel_listener: _Optional[_Union[CancelListener, _Mapping]] = ...) -> None: ...
 
 class ProviderHello(_message.Message):
     __slots__ = ("provider_name", "protocol_version")
@@ -93,13 +115,18 @@ class ProviderHello(_message.Message):
     protocol_version: str
     def __init__(self, provider_name: _Optional[str] = ..., protocol_version: _Optional[str] = ...) -> None: ...
 
+class Welcome(_message.Message):
+    __slots__ = ("heartbeat_timeout_seconds",)
+    HEARTBEAT_TIMEOUT_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    heartbeat_timeout_seconds: float
+    def __init__(self, heartbeat_timeout_seconds: _Optional[float] = ...) -> None: ...
+
 class Heartbeat(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
 
-class RegisterTemplate(_message.Message):
-    __slots__ = ("request_id", "label", "name", "description", "version", "compatible_framework_version", "authors", "agent_type", "compatible_listener_types", "options", "build_steps")
-    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+class RegisterAgentTemplate(_message.Message):
+    __slots__ = ("label", "name", "description", "version", "compatible_framework_version", "authors", "agent_type", "compatible_listener_types", "options", "build_steps")
     LABEL_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
@@ -110,7 +137,6 @@ class RegisterTemplate(_message.Message):
     COMPATIBLE_LISTENER_TYPES_FIELD_NUMBER: _ClassVar[int]
     OPTIONS_FIELD_NUMBER: _ClassVar[int]
     BUILD_STEPS_FIELD_NUMBER: _ClassVar[int]
-    request_id: str
     label: str
     name: str
     description: str
@@ -121,13 +147,7 @@ class RegisterTemplate(_message.Message):
     compatible_listener_types: _containers.RepeatedScalarFieldContainer[str]
     options: _containers.RepeatedCompositeFieldContainer[OptionSpec]
     build_steps: _containers.RepeatedCompositeFieldContainer[BuildStepSpec]
-    def __init__(self, request_id: _Optional[str] = ..., label: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., version: _Optional[str] = ..., compatible_framework_version: _Optional[str] = ..., authors: _Optional[_Iterable[str]] = ..., agent_type: _Optional[str] = ..., compatible_listener_types: _Optional[_Iterable[str]] = ..., options: _Optional[_Iterable[_Union[OptionSpec, _Mapping]]] = ..., build_steps: _Optional[_Iterable[_Union[BuildStepSpec, _Mapping]]] = ...) -> None: ...
-
-class UnregisterTemplate(_message.Message):
-    __slots__ = ("label",)
-    LABEL_FIELD_NUMBER: _ClassVar[int]
-    label: str
-    def __init__(self, label: _Optional[str] = ...) -> None: ...
+    def __init__(self, label: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., version: _Optional[str] = ..., compatible_framework_version: _Optional[str] = ..., authors: _Optional[_Iterable[str]] = ..., agent_type: _Optional[str] = ..., compatible_listener_types: _Optional[_Iterable[str]] = ..., options: _Optional[_Iterable[_Union[OptionSpec, _Mapping]]] = ..., build_steps: _Optional[_Iterable[_Union[BuildStepSpec, _Mapping]]] = ...) -> None: ...
 
 class BuildStepSpec(_message.Message):
     __slots__ = ("name", "description")
@@ -137,71 +157,24 @@ class BuildStepSpec(_message.Message):
     description: str
     def __init__(self, name: _Optional[str] = ..., description: _Optional[str] = ...) -> None: ...
 
-class StartBuildAck(_message.Message):
-    __slots__ = ("build_id", "accepted", "error_message")
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
+class RegisterAgentTemplateAck(_message.Message):
+    __slots__ = ("label", "accepted", "error_message")
+    LABEL_FIELD_NUMBER: _ClassVar[int]
     ACCEPTED_FIELD_NUMBER: _ClassVar[int]
     ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
+    label: str
     accepted: bool
     error_message: str
-    def __init__(self, build_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+    def __init__(self, label: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
 
-class StopBuildAck(_message.Message):
-    __slots__ = ("build_id", "accepted", "error_message")
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
-    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
-    accepted: bool
-    error_message: str
-    def __init__(self, build_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
-
-class BuildStepUpdate(_message.Message):
-    __slots__ = ("build_id", "step_name", "state", "error_message")
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    STEP_NAME_FIELD_NUMBER: _ClassVar[int]
-    STATE_FIELD_NUMBER: _ClassVar[int]
-    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
-    step_name: str
-    state: BuildStepState
-    error_message: str
-    def __init__(self, build_id: _Optional[str] = ..., step_name: _Optional[str] = ..., state: _Optional[_Union[BuildStepState, str]] = ..., error_message: _Optional[str] = ...) -> None: ...
-
-class BuildLogEntry(_message.Message):
-    __slots__ = ("build_id", "type", "message")
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    TYPE_FIELD_NUMBER: _ClassVar[int]
-    MESSAGE_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
-    type: LogEntryType
-    message: str
-    def __init__(self, build_id: _Optional[str] = ..., type: _Optional[_Union[LogEntryType, str]] = ..., message: _Optional[str] = ...) -> None: ...
-
-class BuildProgress(_message.Message):
-    __slots__ = ("build_id", "percent_complete", "message")
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    PERCENT_COMPLETE_FIELD_NUMBER: _ClassVar[int]
-    MESSAGE_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
-    percent_complete: float
-    message: str
-    def __init__(self, build_id: _Optional[str] = ..., percent_complete: _Optional[float] = ..., message: _Optional[str] = ...) -> None: ...
-
-class BuildFinished(_message.Message):
-    __slots__ = ("build_id", "success", "error_message")
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    SUCCESS_FIELD_NUMBER: _ClassVar[int]
-    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
-    success: bool
-    error_message: str
-    def __init__(self, build_id: _Optional[str] = ..., success: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+class UnregisterAgentTemplate(_message.Message):
+    __slots__ = ("label",)
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    label: str
+    def __init__(self, label: _Optional[str] = ...) -> None: ...
 
 class RegisterListenerTemplate(_message.Message):
-    __slots__ = ("request_id", "label", "name", "description", "version", "compatible_framework_version", "authors", "listener_type", "options")
-    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("label", "name", "description", "version", "compatible_framework_version", "authors", "listener_type", "options")
     LABEL_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
@@ -210,7 +183,6 @@ class RegisterListenerTemplate(_message.Message):
     AUTHORS_FIELD_NUMBER: _ClassVar[int]
     LISTENER_TYPE_FIELD_NUMBER: _ClassVar[int]
     OPTIONS_FIELD_NUMBER: _ClassVar[int]
-    request_id: str
     label: str
     name: str
     description: str
@@ -219,13 +191,91 @@ class RegisterListenerTemplate(_message.Message):
     authors: _containers.RepeatedScalarFieldContainer[str]
     listener_type: str
     options: _containers.RepeatedCompositeFieldContainer[OptionSpec]
-    def __init__(self, request_id: _Optional[str] = ..., label: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., version: _Optional[str] = ..., compatible_framework_version: _Optional[str] = ..., authors: _Optional[_Iterable[str]] = ..., listener_type: _Optional[str] = ..., options: _Optional[_Iterable[_Union[OptionSpec, _Mapping]]] = ...) -> None: ...
+    def __init__(self, label: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., version: _Optional[str] = ..., compatible_framework_version: _Optional[str] = ..., authors: _Optional[_Iterable[str]] = ..., listener_type: _Optional[str] = ..., options: _Optional[_Iterable[_Union[OptionSpec, _Mapping]]] = ...) -> None: ...
+
+class RegisterListenerTemplateAck(_message.Message):
+    __slots__ = ("label", "accepted", "error_message")
+    LABEL_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    label: str
+    accepted: bool
+    error_message: str
+    def __init__(self, label: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
 
 class UnregisterListenerTemplate(_message.Message):
     __slots__ = ("label",)
     LABEL_FIELD_NUMBER: _ClassVar[int]
     label: str
     def __init__(self, label: _Optional[str] = ...) -> None: ...
+
+class StartGenerator(_message.Message):
+    __slots__ = ("run_id", "template_label", "payload_id", "parameters")
+    class ParametersEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: OptionValue
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[OptionValue, _Mapping]] = ...) -> None: ...
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    TEMPLATE_LABEL_FIELD_NUMBER: _ClassVar[int]
+    PAYLOAD_ID_FIELD_NUMBER: _ClassVar[int]
+    PARAMETERS_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    template_label: str
+    payload_id: str
+    parameters: _containers.MessageMap[str, OptionValue]
+    def __init__(self, run_id: _Optional[str] = ..., template_label: _Optional[str] = ..., payload_id: _Optional[str] = ..., parameters: _Optional[_Mapping[str, OptionValue]] = ...) -> None: ...
+
+class StartGeneratorAck(_message.Message):
+    __slots__ = ("run_id", "accepted", "error_message")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    accepted: bool
+    error_message: str
+    def __init__(self, run_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class StopGenerator(_message.Message):
+    __slots__ = ("run_id",)
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    def __init__(self, run_id: _Optional[str] = ...) -> None: ...
+
+class StopGeneratorAck(_message.Message):
+    __slots__ = ("run_id", "accepted", "error_message")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    accepted: bool
+    error_message: str
+    def __init__(self, run_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class CancelGenerator(_message.Message):
+    __slots__ = ("run_id",)
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    def __init__(self, run_id: _Optional[str] = ...) -> None: ...
+
+class StartListener(_message.Message):
+    __slots__ = ("run_id", "template_label", "parameters")
+    class ParametersEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: OptionValue
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[OptionValue, _Mapping]] = ...) -> None: ...
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    TEMPLATE_LABEL_FIELD_NUMBER: _ClassVar[int]
+    PARAMETERS_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    template_label: str
+    parameters: _containers.MessageMap[str, OptionValue]
+    def __init__(self, run_id: _Optional[str] = ..., template_label: _Optional[str] = ..., parameters: _Optional[_Mapping[str, OptionValue]] = ...) -> None: ...
 
 class StartListenerAck(_message.Message):
     __slots__ = ("run_id", "accepted", "error_message", "endpoint")
@@ -239,6 +289,12 @@ class StartListenerAck(_message.Message):
     endpoint: str
     def __init__(self, run_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ..., endpoint: _Optional[str] = ...) -> None: ...
 
+class StopListener(_message.Message):
+    __slots__ = ("run_id",)
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    def __init__(self, run_id: _Optional[str] = ...) -> None: ...
+
 class StopListenerAck(_message.Message):
     __slots__ = ("run_id", "accepted", "error_message")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
@@ -248,6 +304,54 @@ class StopListenerAck(_message.Message):
     accepted: bool
     error_message: str
     def __init__(self, run_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class CancelListener(_message.Message):
+    __slots__ = ("run_id",)
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    def __init__(self, run_id: _Optional[str] = ...) -> None: ...
+
+class BuildStepUpdate(_message.Message):
+    __slots__ = ("run_id", "step_name", "state", "error_message")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    STEP_NAME_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    step_name: str
+    state: BuildStepState
+    error_message: str
+    def __init__(self, run_id: _Optional[str] = ..., step_name: _Optional[str] = ..., state: _Optional[_Union[BuildStepState, str]] = ..., error_message: _Optional[str] = ...) -> None: ...
+
+class GeneratorLogEntry(_message.Message):
+    __slots__ = ("run_id", "type", "message")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    TYPE_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    type: LogEntryType
+    message: str
+    def __init__(self, run_id: _Optional[str] = ..., type: _Optional[_Union[LogEntryType, str]] = ..., message: _Optional[str] = ...) -> None: ...
+
+class GeneratorProgress(_message.Message):
+    __slots__ = ("run_id", "percent_complete", "message")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    PERCENT_COMPLETE_FIELD_NUMBER: _ClassVar[int]
+    MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    percent_complete: float
+    message: str
+    def __init__(self, run_id: _Optional[str] = ..., percent_complete: _Optional[float] = ..., message: _Optional[str] = ...) -> None: ...
+
+class GeneratorFinished(_message.Message):
+    __slots__ = ("run_id", "success", "error_message")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    SUCCESS_FIELD_NUMBER: _ClassVar[int]
+    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    success: bool
+    error_message: str
+    def __init__(self, run_id: _Optional[str] = ..., success: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
 
 class ListenerLogEntry(_message.Message):
     __slots__ = ("run_id", "type", "message")
@@ -268,104 +372,6 @@ class ListenerFinished(_message.Message):
     success: bool
     error_message: str
     def __init__(self, run_id: _Optional[str] = ..., success: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
-
-class ServerCommand(_message.Message):
-    __slots__ = ("welcome", "registration_result", "start_build", "stop_build", "cancel_build", "start_listener", "stop_listener", "cancel_listener")
-    WELCOME_FIELD_NUMBER: _ClassVar[int]
-    REGISTRATION_RESULT_FIELD_NUMBER: _ClassVar[int]
-    START_BUILD_FIELD_NUMBER: _ClassVar[int]
-    STOP_BUILD_FIELD_NUMBER: _ClassVar[int]
-    CANCEL_BUILD_FIELD_NUMBER: _ClassVar[int]
-    START_LISTENER_FIELD_NUMBER: _ClassVar[int]
-    STOP_LISTENER_FIELD_NUMBER: _ClassVar[int]
-    CANCEL_LISTENER_FIELD_NUMBER: _ClassVar[int]
-    welcome: Welcome
-    registration_result: RegistrationResult
-    start_build: StartBuild
-    stop_build: StopBuild
-    cancel_build: CancelBuild
-    start_listener: StartListener
-    stop_listener: StopListener
-    cancel_listener: CancelListener
-    def __init__(self, welcome: _Optional[_Union[Welcome, _Mapping]] = ..., registration_result: _Optional[_Union[RegistrationResult, _Mapping]] = ..., start_build: _Optional[_Union[StartBuild, _Mapping]] = ..., stop_build: _Optional[_Union[StopBuild, _Mapping]] = ..., cancel_build: _Optional[_Union[CancelBuild, _Mapping]] = ..., start_listener: _Optional[_Union[StartListener, _Mapping]] = ..., stop_listener: _Optional[_Union[StopListener, _Mapping]] = ..., cancel_listener: _Optional[_Union[CancelListener, _Mapping]] = ...) -> None: ...
-
-class Welcome(_message.Message):
-    __slots__ = ("session_id", "heartbeat_timeout_seconds")
-    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    HEARTBEAT_TIMEOUT_SECONDS_FIELD_NUMBER: _ClassVar[int]
-    session_id: str
-    heartbeat_timeout_seconds: float
-    def __init__(self, session_id: _Optional[str] = ..., heartbeat_timeout_seconds: _Optional[float] = ...) -> None: ...
-
-class RegistrationResult(_message.Message):
-    __slots__ = ("request_id", "accepted", "error_message")
-    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
-    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
-    ERROR_MESSAGE_FIELD_NUMBER: _ClassVar[int]
-    request_id: str
-    accepted: bool
-    error_message: str
-    def __init__(self, request_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
-
-class StartBuild(_message.Message):
-    __slots__ = ("build_id", "template_label", "payload_id", "parameters")
-    class ParametersEntry(_message.Message):
-        __slots__ = ("key", "value")
-        KEY_FIELD_NUMBER: _ClassVar[int]
-        VALUE_FIELD_NUMBER: _ClassVar[int]
-        key: str
-        value: OptionValue
-        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[OptionValue, _Mapping]] = ...) -> None: ...
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    TEMPLATE_LABEL_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_ID_FIELD_NUMBER: _ClassVar[int]
-    PARAMETERS_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
-    template_label: str
-    payload_id: str
-    parameters: _containers.MessageMap[str, OptionValue]
-    def __init__(self, build_id: _Optional[str] = ..., template_label: _Optional[str] = ..., payload_id: _Optional[str] = ..., parameters: _Optional[_Mapping[str, OptionValue]] = ...) -> None: ...
-
-class StopBuild(_message.Message):
-    __slots__ = ("build_id",)
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
-    def __init__(self, build_id: _Optional[str] = ...) -> None: ...
-
-class CancelBuild(_message.Message):
-    __slots__ = ("build_id",)
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    build_id: str
-    def __init__(self, build_id: _Optional[str] = ...) -> None: ...
-
-class StartListener(_message.Message):
-    __slots__ = ("run_id", "template_label", "parameters")
-    class ParametersEntry(_message.Message):
-        __slots__ = ("key", "value")
-        KEY_FIELD_NUMBER: _ClassVar[int]
-        VALUE_FIELD_NUMBER: _ClassVar[int]
-        key: str
-        value: OptionValue
-        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[OptionValue, _Mapping]] = ...) -> None: ...
-    RUN_ID_FIELD_NUMBER: _ClassVar[int]
-    TEMPLATE_LABEL_FIELD_NUMBER: _ClassVar[int]
-    PARAMETERS_FIELD_NUMBER: _ClassVar[int]
-    run_id: str
-    template_label: str
-    parameters: _containers.MessageMap[str, OptionValue]
-    def __init__(self, run_id: _Optional[str] = ..., template_label: _Optional[str] = ..., parameters: _Optional[_Mapping[str, OptionValue]] = ...) -> None: ...
-
-class StopListener(_message.Message):
-    __slots__ = ("run_id",)
-    RUN_ID_FIELD_NUMBER: _ClassVar[int]
-    run_id: str
-    def __init__(self, run_id: _Optional[str] = ...) -> None: ...
-
-class CancelListener(_message.Message):
-    __slots__ = ("run_id",)
-    RUN_ID_FIELD_NUMBER: _ClassVar[int]
-    run_id: str
-    def __init__(self, run_id: _Optional[str] = ...) -> None: ...
 
 class OptionSpec(_message.Message):
     __slots__ = ("name", "description", "required", "single_value", "list_value", "choice_value", "toggleable_choices_value", "dictionary_value")
@@ -514,24 +520,20 @@ class UploadPayloadRequest(_message.Message):
     def __init__(self, header: _Optional[_Union[UploadPayloadHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ...) -> None: ...
 
 class UploadPayloadHeader(_message.Message):
-    __slots__ = ("session_id", "build_id", "payload_id", "name", "description", "archive_format", "sha256_hex", "payload_data")
-    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
-    BUILD_ID_FIELD_NUMBER: _ClassVar[int]
-    PAYLOAD_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("run_id", "name", "description", "archive_format", "sha256_hex", "payload_data")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
     NAME_FIELD_NUMBER: _ClassVar[int]
     DESCRIPTION_FIELD_NUMBER: _ClassVar[int]
     ARCHIVE_FORMAT_FIELD_NUMBER: _ClassVar[int]
     SHA256_HEX_FIELD_NUMBER: _ClassVar[int]
     PAYLOAD_DATA_FIELD_NUMBER: _ClassVar[int]
-    session_id: str
-    build_id: str
-    payload_id: str
+    run_id: str
     name: str
     description: str
     archive_format: str
     sha256_hex: str
     payload_data: _struct_pb2.Struct
-    def __init__(self, session_id: _Optional[str] = ..., build_id: _Optional[str] = ..., payload_id: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., archive_format: _Optional[str] = ..., sha256_hex: _Optional[str] = ..., payload_data: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
+    def __init__(self, run_id: _Optional[str] = ..., name: _Optional[str] = ..., description: _Optional[str] = ..., archive_format: _Optional[str] = ..., sha256_hex: _Optional[str] = ..., payload_data: _Optional[_Union[_struct_pb2.Struct, _Mapping]] = ...) -> None: ...
 
 class UploadPayloadResponse(_message.Message):
     __slots__ = ("bytes_received",)

@@ -146,15 +146,14 @@ import asyncio
 import json
 import sys
 
-import generator_provider_pb2 as pb2
-import generator_provider_pb2_grpc as pb2_grpc
+import provider_pb2 as pb2
+import provider_pb2_grpc as pb2_grpc
 import grpc
 from provider import Provider, serve
 
 POLL_SECONDS = 20
 
 TEMPLATE = pb2.RegisterListenerTemplate(
-    request_id="tcp-template",
     label="example.listeners.tcp_json",
     name="Example TCP listener",
     description="Exchanges newline-delimited JSON messages with agents over TCP.",
@@ -309,7 +308,8 @@ Start the provider against a server running with `--grpc`:
 python listener.py 127.0.0.1:50051
 ```
 
-Once `tcp-template accepted` is printed, create and start the listener in the client:
+Once `example.listeners.tcp_json accepted` is printed, create and start the listener in the
+client:
 
 ```text
 listeners

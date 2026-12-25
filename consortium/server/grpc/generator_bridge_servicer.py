@@ -12,17 +12,17 @@ from consortium.server.exceptions.service_exceptions.agent_templates_service_exc
     AgentTemplateNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
-    RemoteBuildNotFoundError,
+    RemoteGeneratorRunNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
     ResourceIDReservationNotFoundError,
 )
 from consortium.server.grpc.generated import (
-    generator_provider_pb2 as pb2,
-    generator_provider_pb2_grpc as pb2_grpc,
+    provider_pb2 as pb2,
+    provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.grpc.reading import read_message
-from consortium.server.remote.remote_build import RemoteBuild
+from consortium.server.remote.remote_generator_run import RemoteGeneratorRun
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 from consortium.server.utils.error_utils import is_domain_error
 
@@ -56,7 +56,7 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
             await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT, f"The payload data is not JSON: {exc}"
             )
-        await self._get_build(header=header, context=context)
+        await self._get_run(run_id=header.run_id, context=context)
 
         with tempfile.SpooledTemporaryFile(max_size=SPOOL_TO_DISK_ABOVE) as content:
             checksum = hashlib.sha256()
@@ -71,8 +71,8 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
                         grpc.StatusCode.INVALID_ARGUMENT,
                         "Every message after the first has to be a chunk.",
                     )
-                # The build may have ended meanwhile.
-                await self._get_build(header=header, context=context)
+                # The run may have ended meanwhile.
+                await self._get_run(run_id=header.run_id, context=context)
                 size += len(request.chunk)
                 if size > self._max_payload_bytes:
                     await context.abort(
@@ -90,10 +90,10 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
                     "The content does not match its SHA-256 checksum.",
                 )
             content.seek(0)
-            build = await self._get_build(header=header, context=context)
+            run = await self._get_run(run_id=header.run_id, context=context)
             try:
                 await self._remote_providers_service.create_payload(
-                    build=build,
+                    run=run,
                     content=content,
                     archive_format=(
                         header.archive_format
@@ -107,12 +107,12 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
             except ResourceIDReservationNotFoundError:
                 await context.abort(
                     grpc.StatusCode.ALREADY_EXISTS,
-                    "The payload of this build has already been uploaded.",
+                    "The payload of this run has already been uploaded.",
                 )
             except AgentTemplateNotFoundError:
                 await context.abort(
                     grpc.StatusCode.FAILED_PRECONDITION,
-                    "The template of this build is no longer registered.",
+                    "The template of this run is no longer registered.",
                 )
             except InvalidRepositoryDirectoryArchiveFileFormatError as exc:
                 await context.abort(grpc.StatusCode.INVALID_ARGUMENT, exc.message)
@@ -125,14 +125,12 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
                 )
         return pb2.UploadPayloadResponse(bytes_received=size)
 
-    async def _get_build(
-        self, header: pb2.UploadPayloadHeader, context: grpc.aio.ServicerContext
-    ) -> RemoteBuild:
+    async def _get_run(
+        self, run_id: str, context: grpc.aio.ServicerContext
+    ) -> RemoteGeneratorRun:
         try:
-            return self._remote_providers_service.get_remote_build(
-                session_id=header.session_id,
-                build_id=header.build_id,
-                payload_id=header.payload_id,
+            return self._remote_providers_service.get_remote_generator_run(
+                run_id=run_id
             )
-        except RemoteBuildNotFoundError as exc:
+        except RemoteGeneratorRunNotFoundError as exc:
             await context.abort(grpc.StatusCode.PERMISSION_DENIED, exc.message)
