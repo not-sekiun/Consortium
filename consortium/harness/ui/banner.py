@@ -86,6 +86,14 @@ STYLE = Style.from_dict(
     }
 )
 
+# Only the built-in roles have a colour. The name of any other can be no class name: one
+# with a space in it is an error.
+_ROLE_STYLES = {
+    "ADMIN": "class:role.admin",
+    "OPERATOR": "class:role.operator",
+    "SPECTATOR": "class:role.spectator",
+}
+
 
 def _parse_art(markup: str) -> list[list[tuple[str, str]]]:
     """Split the art into lines of (colour, character) cells, padded to one width."""
@@ -548,7 +556,7 @@ def details_lines(
         connection = [
             ("class:good", "Connected"),
             ("class:label", f" as '{details.username}' ("),
-            (f"class:role.{details.role.lower()}", details.role),
+            (_ROLE_STYLES.get(details.role, "class:label"), details.role),
             ("class:label", ")"),
         ]
         listeners = str(details.running_listeners)

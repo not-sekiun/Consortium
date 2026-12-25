@@ -13,6 +13,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.plain_text import PlainTextOutput
 
+from consortium.api.models.server_models import ReleaseModel
 from consortium.harness import start_harness
 from consortium.harness.exceptions import (
     BackendUnavailableError,
@@ -332,6 +333,38 @@ async def test_cancelling_the_ui_waits_for_the_running_command_before_logout(tmp
     assert events == ["command_unwound:logouts=0"]
     assert fake.logins == [("admin", "hunter2")]
     assert fake.logouts == ["token-1"]
+
+
+# An admin can give a role any name.
+async def test_the_banner_shows_a_role_with_a_space_in_its_name(tmp_path):
+    async def details(session: ServerSession) -> ServerDetails:
+        return ServerDetails(
+            release=ReleaseModel(
+                version="1.0.0", codename="Test", datetime_released=None
+            ),
+            username="admin",
+            role="Blue Team",
+            running_listeners=0,
+            agents=0,
+        )
+
+    shown = io.StringIO()
+    async with running_server(fake=FakeConsortiumServer()) as server:
+        ui = _ui(
+            _config(tmp_path, _LLM + _servers_yaml(lab=server.remote_port)),
+            engine_factory=_Engine,
+            details_fetcher=details,
+        )
+        with (
+            create_pipe_input() as pipe_input,
+            create_app_session(input=pipe_input, output=PlainTextOutput(shown)),
+        ):
+            running = asyncio.ensure_future(ui.run())
+            await asyncio.wait_for(ui.wait_for_input(after_turn=0), 10)
+            pipe_input.send_text("/exit\r")
+            await asyncio.wait_for(running, 10)
+
+    assert "Blue Team" in shown.getvalue()
 
 
 async def test_unexpected_errors_name_only_their_type(tmp_path, run_lines):
