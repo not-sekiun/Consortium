@@ -205,9 +205,9 @@ async def test_cancel_ends_the_build_step_before_on_cancelled_runs():
 
 
 # CONTRACT: a build step that has already left RUNNING but is still unwinding (here in an
-# async on_fatal()) cannot be cancelled, and cancel() waits for it to finish rather than
-# returning with the step's runtime task still live.
-async def test_cancel_waits_for_a_build_step_that_is_still_unwinding():
+# on_fatal() that does not return) is cancelled too, so that cancel() neither waits for it
+# forever nor returns with the step's runtime task still live.
+async def test_cancel_ends_a_build_step_that_is_still_unwinding():
     generator = _create_generator(_SlowFatalAgentTemplate)
     generator.environment.in_on_fatal = asyncio.Event()
     generator.environment.release_on_fatal = asyncio.Event()
@@ -217,14 +217,10 @@ async def test_cancel_waits_for_a_build_step_that_is_still_unwinding():
     assert build_step.status.state is State.FATAL
     assert generator.status.state is State.RUNNING
 
-    cancelling = asyncio.create_task(generator.cancel())
-    await asyncio.sleep(0.05)
-    assert not cancelling.done()
-
-    generator.environment.release_on_fatal.set()
-    await asyncio.wait_for(cancelling, timeout=5)
+    await asyncio.wait_for(generator.cancel(), timeout=5)
 
     assert generator.status.state is State.CANCELLED
+    assert build_step.status.state is State.FATAL
     assert build_step._runtime_loop_task is None
 
 

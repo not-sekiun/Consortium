@@ -294,17 +294,20 @@ class RunnableLifeCycle(abc.ABC):
                 # transition runs synchronously before any await, so the loop never
                 # observes RUNNING and cannot take the completion branch.
                 self.stop_event.set()
-                fatal_error = await self._transition_to_fatal_and_notify(
-                    exc=exc,
-                    phase=RunnableLifeCyclePhase.STOP,
-                )
                 try:
-                    await self._on_stop_committed()
-                except Exception as hook_exc:
-                    # The runnable's own failure is the one to report.
-                    fatal_error.add_note(
-                        f"Winding down the stopped run also failed: {hook_exc!r}"
+                    fatal_error = await self._transition_to_fatal_and_notify(
+                        exc=exc,
+                        phase=RunnableLifeCyclePhase.STOP,
                     )
+                finally:
+                    # Also when a time limit ends this call in on_fatal().
+                    try:
+                        await self._on_stop_committed()
+                    except Exception as hook_exc:
+                        # The runnable's own failure is the one to report.
+                        self.status.error.add_note(
+                            f"Winding down the stopped run also failed: {hook_exc!r}"
+                        )
                 raise fatal_error from exc
             except BaseException:
                 # Cancelled (by its caller, or by a timeout such as an unload's) before
@@ -370,11 +373,9 @@ class RunnableLifeCycle(abc.ABC):
 
     async def cancel(self) -> None:
         async with self._lifecycle_lock:
-            # A run that goes on after it was stopped would hold up the next start forever.
-            if (
-                self.status.state is State.STOPPED
-                and await self._cancel_run_still_draining()
-            ):
+            # A run that goes on after it was stopped, or a hook that does not return at
+            # the end of one, would hold up the next start forever.
+            if await self._cancel_run_still_draining():
                 return
             if self.status.state != State.RUNNING:
                 raise self._runnable_life_cycle_exceptions.not_running(
@@ -436,13 +437,14 @@ class RunnableLifeCycle(abc.ABC):
             self.status._transition_to_cancelled()
 
     async def _cancel_run_still_draining(self) -> bool:
-        """Framework hook: cancels a run that goes on after it was stopped.
+        """Framework hook: cancels a run that goes on after it was stopped or has ended.
 
         A committed stop (STOPPED) or a stop gone FATAL releases on_running(), which is
         then meant to return; one that does not (it ignores stop_event, or is stuck in
-        I/O) runs on. This cancels it and waits for it, shielded, so the caller bounds
-        the wait. The state is left as it is. Returns whether there was such a run;
-        does nothing to a RUNNING runnable, which `cancel()` is for.
+        I/O) runs on. So does a run whose on_completed(), on_errored() or on_fatal() does
+        not return. This cancels it and waits for it, shielded, so the caller bounds the
+        wait. The state is left as it is. Returns whether there was such a run; does
+        nothing to a RUNNING runnable, which `cancel()` is for.
         """
         task = self._runtime_loop_task
         # Only a run already let go of: in any other state the task is a live run (or
@@ -450,7 +452,9 @@ class RunnableLifeCycle(abc.ABC):
         if (
             task is None
             or task.done()
-            or self.status.state not in (State.STOPPED, State.FATAL)
+            or self.status.state in (State.INITIALIZED, *LIVE_STATES)
+            # Called from a hook at the end of the run, which cannot wait for itself.
+            or task is asyncio.current_task()
         ):
             return False
         task.cancel()
@@ -479,14 +483,20 @@ class RunnableLifeCycle(abc.ABC):
         # the caller always propagates, even when it lands as the task ends.
         await _wait_for_task(task)
 
+    # Whether it can be neither reset, changed nor removed. That goes for a stopped run
+    # that is still draining too: nothing could end the run of a removed runnable.
+    def _is_in_use(self) -> bool:
+        task = self._runtime_loop_task
+        return self.status.state in LIVE_STATES or (
+            task is not None and not task.done()
+        )
+
     def reset(self) -> None:
         # reset() is legal only from INITIALIZED or a terminal state. A live runnable
         # must be stopped or cancelled first; resetting it here would orphan the runtime
         # loop task, which would then transition the freshly reset status back to
         # RUNNING.
-        # The same goes for a stopped run whose runtime loop is still draining.
-        task = self._runtime_loop_task
-        if self.status.state in LIVE_STATES or (task is not None and not task.done()):
+        if self._is_in_use():
             raise self._runnable_life_cycle_exceptions.already_running(
                 runnable_str=str(self),
             )
