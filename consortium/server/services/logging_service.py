@@ -1,6 +1,6 @@
 import pathlib
-import re
 import sys
+import traceback
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -8,6 +8,7 @@ from typing import Any
 from loguru import logger
 from pydantic import SecretStr
 
+from consortium.api.models.terminal_text import escape_message
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
     SinkConfigurationError,
     SinkFileSystemError,
@@ -21,22 +22,6 @@ from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 # Sentinel used to distinguish "not passed" from None in modify_sink's sink argument.
 # TODO: Transition to using Sentinel() in python 3.15
 _UNSET = object()
-
-# Every control character except tab and newline. A terminal acts on them, for example
-# clearing the screen. Also halves of surrogate pairs, which a log file cannot hold: the
-# whole entry would be missing from it.
-_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]")
-
-
-# What is logged can come from anyone, such as the username of a failed login. Lines after
-# the first are indented, so that text with newlines in it cannot pass for other entries.
-def _escape_control_characters(text: str) -> str:
-    escaped = _CONTROL_CHARACTERS.sub(lambda match: ascii(match[0])[1:-1], text)
-    return escaped.replace("\n", "\n    ")
-
-
-def _escape_message(record: Any) -> None:
-    record["message"] = _escape_control_characters(text=record["message"])
 
 
 @dataclass
@@ -54,7 +39,12 @@ class SinkInfo:
 class LoggingService:
     def __init__(self):
         logger.remove()  # Remove all default loggers.
-        logger.configure(patcher=_escape_message)
+        # What is logged can come from anyone, such as the username of a failed login.
+        logger.configure(
+            patcher=lambda record: record.update(
+                message=escape_message(record["message"])
+            )
+        )
 
         self._sinks: dict[str, SinkInfo] = {}
         self._logger = logger.bind(
@@ -92,8 +82,7 @@ class LoggingService:
             return value.get_secret_value() if isinstance(value, SecretStr) else value
         return value if isinstance(value, SecretStr) else SecretStr(value)
 
-    @staticmethod
-    def _log_formatter(record) -> str:
+    def _log_formatter(self, record) -> str:
         logger_type_to_color_str_map = {
             LoggerType.LISTENER_LOGGER: "<bold><blue>",
             LoggerType.AGENT_LOGGER: "<bold><red>",
@@ -123,14 +112,22 @@ class LoggingService:
         # when logging without a bound logger_name. Can't use an f-string because of the
         # loguru syntax, and the trailing newline is required for formatter functions.
         # A name can be made up of what an agent or operator sent, as a message can.
-        record["extra"]["_resolved_logger_name"] = _escape_control_characters(
-            text=str(logger_name)
-        )
+        record["extra"]["_resolved_logger_name"] = escape_message(str(logger_name))
+        # Not Loguru's `{exception}`: the message of an exception can quote what an agent
+        # sent, and Loguru has coloured it by the time it is text that can be escaped.
+        record["extra"]["_traceback"] = ""
+        if record["exception"] is not None:
+            lines = traceback.TracebackException(
+                *record["exception"],
+                capture_locals=self.logging_config.log_traceback_variables,
+            ).format()
+            text = escape_message("".join(lines).rstrip("\n"))
+            record["extra"]["_traceback"] = f"    {text}\n"
         return (
             "<dim><white>{time:YYYY-MM-DDTHH:mm:ss.SSSZ}</></> <level>{level:<8}</> "
             + color
             + "{extra[_resolved_logger_name]}"
-            + "</></>: {message}\n{exception}"
+            + "</></>: {message}\n{extra[_traceback]}"
         )
 
     def _add_sink_to_loguru(
@@ -174,8 +171,12 @@ class LoggingService:
         """Adds a new log sink to the logging service.
 
         All additional keyword arguments are forwarded directly to `loguru.logger.add`.
-        Unless `diagnose` is among them, tracebacks show the values of variables only when
-        `log_traceback_variables` is enabled.
+
+        Messages are escaped for every sink. Tracebacks are only escaped by the service's
+        default formatter, which shows the values of variables when
+        `log_traceback_variables` is enabled. A sink with a `format` of its own has the
+        tracebacks of loguru, where `diagnose` decides on the values and follows the same
+        setting unless it is given.
 
         Args:
             sink: The sink target, for example `sys.stdout`, a file path, or a

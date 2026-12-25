@@ -28,7 +28,7 @@ logging:
 | `retention`   | The number of log files to retain before deletion, or a time period (e.g. `"1 week"`). An integer or string, or `null` to keep all logs indefinitely.                | `1`                             |
 | `colorize`    | Whether to enable colorized output in the terminal/console. `true` to enable colored log messages in stdout, or `false` to disable.                                  | `true`                          |
 | `log_secrets` | Whether to log session diagnostics (such as session IDs) in the clear. `false` masks them as `**********`; `true` writes them verbatim. Never affects passwords. See the warning below. | `false`                         |
-| `log_traceback_variables` | Whether tracebacks in the logs show the values of the variables on each line. See the warning below. | `false` |
+| `log_traceback_variables` | Whether tracebacks in the logs show the values of the variables in each function. See the warning below. | `false` |
 
 !!! warning "log_secrets exposes session identifiers"
     `log_secrets` is off by default and should stay off outside of local debugging. When
@@ -46,9 +46,10 @@ logging:
 ## Text from other people
 
 Log messages can contain text that an agent or anyone who can reach the server chose, such
-as the username of a failed login. The server writes the control characters in it as
-`\x1b`, so it cannot clear the terminal, and indents every line of a message after the
-first, so it cannot pass for another entry.
+as the username of a failed login. The characters in it that a terminal acts on are
+written out, for example as `\x1b`, so it cannot clear the terminal, and every line of a
+message after the first is indented, so it cannot pass for another entry. The server does
+the same with tracebacks, which therefore have no colors.
 
 ## Passwords and secrets in logs
 

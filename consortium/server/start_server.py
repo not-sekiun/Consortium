@@ -11,6 +11,7 @@ from loguru import logger
 
 import consortium.server.server_extension_dependency_syncer as server_extension_dependency_syncer
 import consortium.server.server_reloader as server_reloader
+from consortium.api.models.terminal_text import escape_message
 from consortium.server.database.engine import is_in_memory_sqlite_url
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     ServerConfigLoadError,
@@ -53,6 +54,11 @@ def _config_overrides(arguments: argparse.Namespace) -> dict[str, Any]:
     return overrides
 
 
+# To the terminal, since logging may not be set up yet.
+def _print_start_failure(reason: str) -> None:
+    print(escape_message(f"Failed to start server. {reason}"))
+
+
 def _load_server_config(arguments: argparse.Namespace) -> ServerConfigFileModel:
     return load_server_config(
         arguments.server_config
@@ -68,7 +74,7 @@ def sync_extension_dependencies(arguments: argparse.Namespace) -> None:
     try:
         config = _load_server_config(arguments=arguments)
     except ServerConfigLoadError as exc:
-        print(f"Failed to start server. {exc.message}")
+        _print_start_failure(reason=exc.message)
         sys.exit(1)
     asyncio.run(
         server_extension_dependency_syncer.main(
@@ -106,7 +112,7 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     try:
         config = _load_server_config(arguments=arguments)
     except ServerConfigLoadError as exc:
-        print(f"Failed to start server. {exc.message}")
+        _print_start_failure(reason=exc.message)
         return
 
     try:
@@ -120,9 +126,8 @@ async def _start_server(arguments: argparse.Namespace) -> None:
     # a bad logging configuration still aborts with a readable message rather than
     # a traceback.
     except LoggingServiceError as exc:
-        print(
-            f"Failed to start server. The logging configuration contains invalid "
-            f"values: {exc}",
+        _print_start_failure(
+            reason=f"The logging configuration contains invalid values: {exc}"
         )
         return
 
@@ -208,5 +213,5 @@ def main(arguments: argparse.Namespace) -> None:
         PersistentDatabaseUnavailableError,
         IncompatibleDatabaseSchemaError,
     ) as exc:
-        print(f"Failed to start server. {exc.message}")
+        _print_start_failure(reason=exc.message)
         sys.exit(1)
