@@ -77,6 +77,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
             agent_name=agent.name,
             agent_tasks=agent_tasks,
             commands_to_required_arguments_map=commands_to_required_arguments_map,
+            full_id=parsed_args.full_id,
         )
 
         return ContinueSignal()

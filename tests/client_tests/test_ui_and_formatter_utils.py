@@ -336,7 +336,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             "agent_data": {"note": adversarial},
         },
     )
-    agent_command_utils.display_all_agents([agent])
+    agent_command_utils.display_all_agents(all_agents=[agent], full_id=True)
     agent_command_utils.display_agent_info(agent, verbose=False)
     compact_output = terminal.export_text(clear=False)
     assert "exec, noop" in compact_output
@@ -346,7 +346,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     agent_command_utils.display_agent_info(agent, verbose=True)
 
     agent_generator_command_utils.display_all_agent_generators(
-        [
+        all_agent_generators=[
             _model(
                 AgentGeneratorModel,
                 agent_generator_id="22222222-2222-4222-8222-222222222222",
@@ -360,11 +360,12 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
                     }
                 ],
             )
-        ]
+        ],
+        full_id=False,
     )
 
     listener_command_utils.display_all_listeners(
-        [
+        all_listeners=[
             _model(
                 ListenerModel,
                 listener_id="33333333-3333-4333-8333-333333333333",
@@ -373,7 +374,8 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
                 endpoint="http://127.0.0.1:8080",
                 status={"state": "RUNNING", "error": None},
             )
-        ]
+        ],
+        full_id=False,
     )
 
     task_info_table, task_events_table = (
@@ -627,7 +629,10 @@ def test_the_generator_list_shows_how_far_a_build_got(
     ]
 
     agent_generator_command_utils.display_all_agent_generators(
-        [_model(AgentGeneratorModel, agent_generator_build_steps=steps)]
+        all_agent_generators=[
+            _model(AgentGeneratorModel, agent_generator_build_steps=steps)
+        ],
+        full_id=False,
     )
 
     cells = [cell.strip() for cell in terminal.export_text().split("│")]

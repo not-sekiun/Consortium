@@ -6,7 +6,11 @@ from consortium.client.utils.formatter_utils import (
     format_agent_generator_state_string_with_color,
 )
 from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 from consortium.terminal.support import supports_unicode
 
 _PROGRESS_BAR_LENGTH = 10
@@ -32,9 +36,10 @@ def _create_build_progress(state: str, completed: int, total: int) -> Text:
 
 def display_all_agent_generators(
     all_agent_generators: list[AgentGeneratorModel],
+    full_id: bool,
 ) -> None:
     table = Table(title="Agent Generators", highlight=True)
-    table.add_column("Agent Generator ID")
+    add_id_column(table=table, name="Agent Generator ID")
     table.add_column("Name")
     table.add_column("Agent Type")
     table.add_column("Build Progress")
@@ -50,7 +55,9 @@ def display_all_agent_generators(
             completed += 1
         add_table_row(
             table,
-            agent_generator.agent_generator_id,
+            create_id_cell(
+                resource_id=agent_generator.agent_generator_id, full_id=full_id
+            ),
             agent_generator.name,
             agent_generator.agent_type,
             _create_build_progress(

@@ -81,7 +81,7 @@ async def _type(interpreter, *lines: str) -> None:
 async def _list_tasks(session, terminal, *arguments: str) -> str:
     terminal.export_text()
     interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
-    await _type(interpreter, " ".join(("task list", *arguments)))
+    await _type(interpreter, " ".join(("task list --full-id", *arguments)))
     return terminal.export_text()
 
 
@@ -197,7 +197,7 @@ async def test_one_agents_tasks_from_the_agents_prompt_and_its_own(
         repl_state=ReplState(),
         agent=AgentModel.model_validate(agent),
     )
-    await _type(interact, "task list --running")
+    await _type(interact, "task list --full-id --running")
     shown = terminal.export_text()
     assert _id("t-r") in shown
     assert _id("t-q") not in shown and _id("t-other") not in shown

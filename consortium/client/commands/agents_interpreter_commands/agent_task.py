@@ -21,7 +21,10 @@ from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.utils.agent_task_command_utils import (
     create_task_info_and_task_events_tables,
 )
-from consortium.client.utils.argparse_utils import positive_int
+from consortium.client.utils.argparse_utils import (
+    add_full_id_argument,
+    positive_int,
+)
 from consortium.client.utils.formatter_utils import (
     format_agent_task_status_string_with_color,
     format_argparse_epilog,
@@ -35,7 +38,12 @@ from consortium.client.utils.printer_utils import (
     print_success,
     print_warning,
 )
-from consortium.client.utils.ui_utils import add_table_row, confirm_yes_no
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    confirm_yes_no,
+    create_id_cell,
+)
 
 
 class TaskCommand(BaseConnectedCommand):
@@ -117,6 +125,7 @@ class TaskCommand(BaseConnectedCommand):
             ),
             action="store_true",
         )
+        add_full_id_argument(parser=parser_list)
 
         # info sub-command
         parser_info = subparsers.add_parser(
@@ -306,12 +315,13 @@ class TaskCommand(BaseConnectedCommand):
         agent_name: str,
         agent_tasks: list[TaskModel],
         commands_to_required_arguments_map: dict[str, list[str]],
+        full_id: bool,
     ) -> None:
         table = Table(
             title=Text(f"Tasks For '{agent_name}' ({agent_id})"),
             highlight=True,
         )
-        table.add_column("Task ID")
+        add_id_column(table=table, name="Task ID")
         table.add_column("Command")
         table.add_column("Required Arguments")
         table.add_column("Status")
@@ -319,7 +329,7 @@ class TaskCommand(BaseConnectedCommand):
         for agent_task in agent_tasks:
             add_table_row(
                 table,
-                agent_task.task_id,
+                create_id_cell(resource_id=agent_task.task_id, full_id=full_id),
                 str(agent_task.command),
                 format_dict_as_single_line_key_value_string(
                     input_dict={
@@ -440,6 +450,7 @@ class TaskCommand(BaseConnectedCommand):
                         agent_name=agent.name,
                         agent_tasks=agent_tasks,
                         commands_to_required_arguments_map=commands_to_required_arguments_map,
+                        full_id=parsed_args.full_id,
                     )
             if agents_with_no_tasks:
                 print_info(
@@ -468,6 +479,7 @@ class TaskCommand(BaseConnectedCommand):
                 agent_name=agent.name,
                 agent_tasks=agent_tasks,
                 commands_to_required_arguments_map=commands_to_required_arguments_map,
+                full_id=parsed_args.full_id,
             )
 
         return ContinueSignal()

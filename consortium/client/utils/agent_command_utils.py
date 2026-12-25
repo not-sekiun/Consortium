@@ -13,7 +13,11 @@ from consortium.client.utils.formatter_utils import (
     format_opsec_level,
 )
 from consortium.client.utils.printer_utils import console, print_success
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 
 async def describe_agent(
@@ -49,9 +53,9 @@ async def rename_agent(
     print_success(f"Renamed agent '{agent.name}' ({agent.agent_id}) to '{name}'")
 
 
-def display_all_agents(all_agents: list[AgentModel]) -> None:
+def display_all_agents(all_agents: list[AgentModel], full_id: bool) -> None:
     table = Table(title="Agents", highlight=True)
-    table.add_column("Agent ID")
+    add_id_column(table=table, name="Agent ID")
     table.add_column("Name")
     table.add_column("Agent Type")
     table.add_column("Endpoint")
@@ -60,7 +64,7 @@ def display_all_agents(all_agents: list[AgentModel]) -> None:
     for agent in all_agents:
         add_table_row(
             table,
-            str(agent.agent_id),
+            create_id_cell(resource_id=agent.agent_id, full_id=full_id),
             str(agent.name),
             agent.agent_type,
             str(agent.endpoint),

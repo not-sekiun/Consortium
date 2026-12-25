@@ -25,7 +25,11 @@ from consortium.client.utils.printer_utils import (
     print_error_detail,
     print_success,
 )
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 client_sessions_service = client_singletons.client_sessions_service
 
@@ -76,9 +80,9 @@ def describe_client_session(
 # Client sessions are held client side by the client sessions service rather than
 # fetched from a server, so they are sourced here rather than passed in, matching every
 # other client session util.
-def display_all_client_sessions() -> None:
+def display_all_client_sessions(full_id: bool) -> None:
     table = Table(title="Client Sessions", highlight=True)
-    table.add_column("Client Session ID")
+    add_id_column(table=table, name="Client Session ID")
     table.add_column("Name")
     table.add_column("Username")
     table.add_column("Remote Host")
@@ -86,7 +90,9 @@ def display_all_client_sessions() -> None:
     for client_session in client_sessions_service.get_all_client_sessions():
         add_table_row(
             table,
-            str(client_session.client_session_id),
+            create_id_cell(
+                resource_id=client_session.client_session_id, full_id=full_id
+            ),
             str(client_session.name),
             str(client_session.username),
             str(client_session.remote_host),

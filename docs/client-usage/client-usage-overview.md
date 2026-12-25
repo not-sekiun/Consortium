@@ -217,6 +217,15 @@ the
 server emits events, so newly created resources become completable without a manual
 refresh.
 
+Lists show the first 8 characters of each ID. Commands need the whole ID: type its start
+and press `Tab`, or add `-f` or `--full-id` to a list command to show whole IDs, for
+which the other columns make room:
+
+```text
+list --full-id
+asset list -f
+```
+
 Press `Ctrl+C` to stop the command that is running and return to the prompt. The client
 stays connected. A request that already reached the server is not undone.
 

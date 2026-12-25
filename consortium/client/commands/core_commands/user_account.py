@@ -17,6 +17,7 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_role_str_with_color,
@@ -27,7 +28,11 @@ from consortium.client.utils.printer_utils import (
     print_success,
     print_warning,
 )
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 
 class UserAccountCommand(BaseConnectedCommand):
@@ -65,7 +70,7 @@ class UserAccountCommand(BaseConnectedCommand):
             help="Available sub-commands", dest="sub_command", required=True
         )
 
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help="List all user accounts along with their essential information.",
             formatter_class=RawDescriptionHelpFormatter,
@@ -76,6 +81,7 @@ class UserAccountCommand(BaseConnectedCommand):
                 """,
             ),
         )
+        add_full_id_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -271,13 +277,15 @@ class UserAccountCommand(BaseConnectedCommand):
         accounts = await context.client_session.rest_api.get_all_user_accounts()
 
         table = Table(title="User Accounts", highlight=True)
-        table.add_column("User Account ID")
+        add_id_column(table=table, name="User Account ID")
         table.add_column("Username")
         table.add_column("Role")
         for account in accounts:
             add_table_row(
                 table,
-                account.user_account_id,
+                create_id_cell(
+                    resource_id=account.user_account_id, full_id=parsed_args.full_id
+                ),
                 account.username,
                 Text.from_markup(
                     format_role_str_with_color(role=account.role.name),

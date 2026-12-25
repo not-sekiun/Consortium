@@ -18,6 +18,23 @@ from consortium.client.utils.printer_utils import console
 from consortium.terminal.support import supports_unicode
 from consortium.terminal.text import escape_text
 
+# How much of an ID the list tables show unless the user asks for all of it.
+_SHORT_ID_LENGTH = 8
+
+
+def shorten_id(resource_id: object) -> str:
+    return str(resource_id)[:_SHORT_ID_LENGTH]
+
+
+# Never wrapped or cut off: the other columns make room for the ID.
+def add_id_column(table: Table, name: str) -> None:
+    table.add_column(name, no_wrap=True)
+
+
+def create_id_cell(resource_id: object, full_id: bool) -> Text:
+    shown = str(resource_id) if full_id else shorten_id(resource_id)
+    return Text(escape_text(shown), style="repr.uuid")
+
 
 def _to_literal_table_cell(value: Any, *, highlight: bool) -> Text:
     # Before the table is laid out, so that its columns fit what is shown.

@@ -1,4 +1,14 @@
-from argparse import ArgumentTypeError
+from argparse import ArgumentParser, ArgumentTypeError
+
+
+# For every command that lists things with an ID.
+def add_full_id_argument(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "-f",
+        "--full-id",
+        help="Show whole IDs instead of their first 8 characters.",
+        action="store_true",
+    )
 
 
 def positive_int(value: str) -> int:
