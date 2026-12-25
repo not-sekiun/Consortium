@@ -1,32 +1,68 @@
-# Consortium MCP
+# Consortium MCP Plugin
 
-This proof of concept exposes the server's finalized REST operations as MCP tools
-using FastMCP's Streamable HTTP transport.
+Exposes Consortium's REST API operations as Model Context Protocol (MCP) tools over
+FastMCP's Streamable HTTP transport.
 
-The curated toolset excludes login, current-session logout, websocket ticket
-issuance, asset uploads, and binary downloads. Administrative logout tools remain
-available. Tool names use snake_case and stay within 56 characters. GET tools have
-read-only annotations; DELETE tools and agent tasking have destructive annotations.
+| Property           | Value |
+|--------------------|-------|
+| Label              | `consortium.plugins.consortium_mcp` |
+| Extension path     | `plugins/consortium_mcp` |
+| Enabled by default | No |
+| Autostart          | Yes |
+| HTTP mount         | `/mcp/` (Bearer authentication required) |
 
-Install this plugin's dependencies into the server environment:
+## Behavior
 
-```powershell
-uv pip install -r consortium/extensions/plugins/consortium_mcp/pyproject.toml
+During `on_setup`, the plugin mounts an authenticated ASGI application at `/mcp` via
+`extension_app_service.mount()`. Once all extensions have loaded and the server's OpenAPI
+schema is finalized, its lifespan builds a `FastMCP` server from
+`extension_app_service.get_openapi_schema()` and dispatches tool invocations in-process
+through `extension_app_service.call_api()`.
+
+### Toolset curation and annotations
+
+- **Excluded routes:** Authentication and binary transfer routes are excluded from the MCP
+  toolset: `POST /api/login`, `POST /api/logout`, `POST /api/ws/ticket`,
+  `POST /api/assets/upload`, and `GET /api/{assets,artifacts,payloads}/download/{resource_id}`.
+  Administrative logout endpoints remain available.
+- **Tool names:** Generated tool names use `snake_case` and stay within 56 characters.
+  Longer `operationId` values (`create_listener_through_listener_template_by_listener_template_id`
+  and `create_agent_generator_through_agent_template_by_agent_template_id`) are mapped to
+  `create_listener_from_template` and `create_agent_generator_from_template`.
+- **Tool annotations:** `GET` operations are annotated with `read_only_hint=True`. `DELETE`
+  operations and `task_agent_by_agent_id` are annotated with `destructive_hint=True`.
+
+## Enabling and usage
+
+Enable the plugin and restart the server:
+
+```shell
+uv run consortium.py extension enable plugins/consortium_mcp
 ```
 
-Set `"enabled": true` in this directory's `manifest.json`, then restart the server.
-The plugin autostarts and reserves `/mcp` before HTTP configuration freezes. Changes,
-including stopping or unloading this plugin, require a server restart.
+The server's pre-flight dependency syncer automatically installs the dependencies declared
+in `consortium/extensions/plugins/consortium_mcp/pyproject.toml` on startup.
 
-Log in through `POST /api/login` with the usual username/password form fields.
-Configure your MCP client with the Streamable HTTP URL
-`http://localhost:9999/mcp/` and the header
-`Authorization: Bearer <access_token>` from the login response. `/mcp` redirects to
-`/mcp/` for authenticated requests.
+### Connecting an MCP client
 
-Each tool call forwards the current caller's Bearer token to the real REST endpoint,
-where Consortium enforces that caller's permissions. No shared token is configured.
+1. Authenticate through `POST /api/login` to obtain a Bearer `access_token`.
+2. Configure your MCP client with the Streamable HTTP endpoint:
 
-## TODO
+   ```text
+   http://<server-host>:<server-port>/mcp/
+   ```
 
-Update this README with new install instructions once we finalize the cli
+   (Use `https://` if the server has TLS enabled. Authenticated requests to `/mcp` redirect
+   to `/mcp/`.)
+
+3. Pass the header `Authorization: Bearer <access_token>` on all MCP requests.
+
+## Security and lifecycle notes
+
+- Every tool call forwards the caller's `Authorization` header to the underlying REST
+  endpoint, where Consortium enforces that caller's RBAC permissions and session validity.
+  No shared token is stored or reused across callers.
+- Client IP information is preserved on dispatched ASGI requests so `RemoteHostMiddleware`
+  host allowlist/denylist rules apply to MCP callers.
+- Because the plugin registers an HTTP mount before server routing freezes, enabling,
+  disabling, stopping, or unloading it requires a server restart.

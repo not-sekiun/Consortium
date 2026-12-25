@@ -1,64 +1,63 @@
 # Debug Console Plugin
 
-An interactive Python REPL attached to the running server, with every framework service
-already in scope.
+Attaches an interactive Python REPL directly to the running server process with all
+extension services pre-loaded in scope.
 
-- Label: `consortium.plugins.debug_console_plugin`
-- Autostart: yes
-- Enabled by default: no
+| Property           | Value |
+|--------------------|-------|
+| Label              | `consortium.plugins.debug_console_plugin` |
+| Extension path     | `plugins/debug_console` |
+| Enabled by default | No |
+| Autostart          | Yes |
 
-## What it does
+## Behavior
 
-The plugin opens a `prompt_toolkit` session on the server's terminal:
+When started, the plugin opens a `prompt_toolkit` session on the server terminal:
 
-```
+```text
 Consortium (Debug) >
 ```
 
-Input is executed inside the server's own event loop, so both sync and async
-expressions work directly without wrapping them in `asyncio.run`:
+Expressions execute directly on the server's asyncio event loop, so both synchronous and
+`await` expressions run without wrapping them in `asyncio.run`:
 
-```
+```text
 Consortium (Debug) > listeners_service.get_all_listeners()
 Consortium (Debug) > await agents_service.get_agent_by_agent_id(agent_id)
 ```
 
-Behaviour worth knowing:
+Key behaviors:
 
-- The globals dict is `vars(self.services)`, so every service is available by its
-  attribute name (`listeners_service`, `agents_service`, `logging_service`, ...).
-- Tab completion covers service names, then their public attributes and methods, tagged
-  ` meth ` or ` attr ` in the completion menu.
-- Non-`None` results are pretty printed with `rich`.
-- Assignments persist between lines: the code runs inside a generated temporary async
-  function that copies its locals back into the globals on exit.
-- Starting a block statement (anything ending in `:`) drops into a multiline prompt.
-  Accept it with `Meta+Enter` or `Esc` then `Enter`; cancel with `Ctrl+C`.
-- Exceptions are printed as a trimmed traceback showing only the innermost frame.
-- Exit with `exit` or `exit()`. This leaves the REPL only; the server keeps running and
-  is still stopped with CTRL-C.
+- **Namespace:** The REPL globals dictionary is initialized from `vars(self.services)`,
+  exposing every service on `ExtensionServices` by attribute name (`listeners_service`,
+  `agents_service`, `logging_service`, and so on).
+- **Tab completion:** Completes service names and their public attributes and methods,
+  labeled `meth` or `attr` in the completion menu.
+- **Formatting and persistence:** Non-`None` expression results are pretty-printed with
+  `rich`. Variable assignments persist across lines by copying locals from each executed
+  async wrapper back into the shared globals dictionary.
+- **Multiline input:** Any line ending with `:` enters multiline mode. Submit with
+  `Meta+Enter` (or `Esc` followed by `Enter`); cancel with `Ctrl+C`.
+- **Errors and exiting:** Exceptions print a trimmed traceback showing the innermost frame.
+  Type `exit` or `exit()` to close the REPL without stopping the server (stop the server
+  with `Ctrl+C` as usual).
+- **Log output handling:** During `on_started`, the plugin replaces the server's default
+  `stdout` log sink with a `StdoutProxy` so server log lines do not corrupt the active
+  prompt.
 
-On `on_started` the plugin also swaps the server's default `stdout` log sink for a
-`StdoutProxy` so that log output does not corrupt the prompt line.
+## Enabling and usage
 
-## Usage
+Enable the plugin and start the server from an interactive terminal:
 
-Enable it in `manifest.json`:
-
-```json
-{
-    "entry_point": "plugin:Plugin",
-    "enabled": true,
-    "type": "plugin"
-}
+```shell
+uv run consortium.py extension enable plugins/debug_console
 ```
 
-The plugin requires both `stdin` and `stdout` to be TTYs. If either is missing,
-redirected or closed, `on_started` raises `PluginStartError` naming the offending
-streams rather than failing later inside the prompt loop.
+Both `stdin` and `stdout` must be interactive TTYs. If either stream is missing, redirected,
+or closed, `on_started` raises `PluginStartError` naming the affected streams.
 
 ## Notes
 
-- This is a full `exec`/`eval` console over live server state with no sandboxing. It is
-  a debugging tool: anyone with access to the server terminal has complete control of
-  the framework. Keep it disabled outside of development.
+- This plugin provides unrestricted `exec`/`eval` access to live server state with no
+  sandboxing. Anyone with access to the server terminal has full control over the server
+  process. Keep it disabled outside development environments.
