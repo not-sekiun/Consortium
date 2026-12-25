@@ -139,8 +139,8 @@ async def _start_server(arguments: argparse.Namespace) -> None:
 
 def main(arguments: argparse.Namespace) -> None:
     # With the reload flag, the entire server is run again (through the entry point
-    # script) with all the same arguments except that flag, in a subprocess that is
-    # stopped and started whenever a file changes. Not inside `asyncio.run`, which would
+    # script) with all the same arguments, in a subprocess that is stopped and started
+    # whenever a file changes. Not inside `asyncio.run`, which would
     # keep the first Ctrl+C from the reloader.
     if arguments.reload:
         # The reloader re-runs the entry point script, so it needs the project root.

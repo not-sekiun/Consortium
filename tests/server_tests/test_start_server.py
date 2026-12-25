@@ -16,7 +16,7 @@ from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.cli.commands import server as server_command
 from consortium.cli.commands.common import PASSWORD_FROM_INPUT
 from consortium.cli.output import EXIT_USAGE
-from consortium.server import start_server
+from consortium.server import server_reloader, start_server
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
     ServerConfigLoadError,
 )
@@ -351,6 +351,22 @@ def test_server_command_reads_a_bare_admin_password_from_stdin(reload, monkeypat
     expected = PASSWORD_FROM_INPUT if reload else "piped-secret"
     arguments = vars(started.call_args.kwargs["arguments"])
     assert arguments["server.database.in_memory_admin.password"] == expected
+
+
+# Whichever way the flag is written, or each one would start another reloader.
+@pytest.mark.parametrize("flags", [["-r"], ["--rel"], ["-rs", "config.yaml"]])
+def test_a_server_that_the_reloader_runs_does_not_reload(flags, monkeypatch):
+    from consortium.cli.main import run
+
+    started = Mock()
+    monkeypatch.setattr(start_server, "sync_extension_dependencies", Mock())
+    monkeypatch.setattr(start_server, "main", started)
+
+    run(argv=["server", *flags])
+    assert started.call_args.kwargs["arguments"].reload
+    monkeypatch.setenv(server_reloader._STARTED_BY_RELOADER, "1")
+    run(argv=["server", *flags])
+    assert not started.call_args.kwargs["arguments"].reload
 
 
 def test_server_command_refuses_an_overlong_admin_password(monkeypatch, capsys):
