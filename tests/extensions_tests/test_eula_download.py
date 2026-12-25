@@ -342,3 +342,43 @@ async def test_nested_file_creates_missing_parent_directories(download):
         "nested/deep": None,
         "nested/deep/file.txt": b"ok",
     }
+
+
+async def test_non_recursive_directory_download_skips_subdirectories(
+    download, tmp_path
+):
+    docs = tmp_path / "docs"
+    (docs / "sub").mkdir(parents=True)
+    (docs / "top.txt").write_bytes(b"top")
+    (docs / "sub" / "nested.txt").write_bytes(b"nested")
+
+    task = await download.run(_python_agent, source=str(docs), recursive=False)
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert _tree(download.artifacts.path) == {"top.txt": b"top"}
+
+
+async def test_ignore_empty_dirs_skips_direct_and_nested_empty_directories(
+    download, tmp_path
+):
+    docs = tmp_path / "docs"
+    (docs / "empty").mkdir(parents=True)
+    (docs / "nested_empty" / "inner_empty").mkdir(parents=True)
+    (docs / "populated" / "deep").mkdir(parents=True)
+    (docs / "top.txt").write_bytes(b"top")
+    (docs / "populated" / "deep" / "file.txt").write_bytes(b"data")
+
+    task = await download.run(
+        _python_agent,
+        source=str(docs),
+        recursive=True,
+        ignore_empty_dirs=True,
+    )
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert _tree(download.artifacts.path) == {
+        "top.txt": b"top",
+        "populated": None,
+        "populated/deep": None,
+        "populated/deep/file.txt": b"data",
+    }
