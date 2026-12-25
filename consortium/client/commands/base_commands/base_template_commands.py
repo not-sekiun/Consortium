@@ -640,18 +640,17 @@ class BaseTemplateCreateCommand[TContext: ConnectedContext = ConnectedContext](
         )
         resource_id = getattr(resource, self.resource_id_key)
         resource_name = resource.name
-        if parsed_args.no_start:
-            print_success(
-                f"Created {self.resource_kind}: '{resource_name}' ({resource_id})",
-            )
-        else:
+        # Before the start, which can fail and leave it created.
+        print_success(
+            f"Created {self.resource_kind}: '{resource_name}' ({resource_id})",
+        )
+        if not parsed_args.no_start:
             await self._start_resource(
                 rest_api=rest_api,
                 resource_id=resource_id,
             )
             print_success(
-                f"Created and started {self.resource_kind}: "
-                f"'{resource_name}' ({resource_id})",
+                f"Started {self.resource_kind}: '{resource_name}' ({resource_id})",
             )
 
         return ContinueSignal()
