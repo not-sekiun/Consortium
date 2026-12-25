@@ -9,6 +9,7 @@ import pytest
 from consortium.api.models.enums import State
 from consortium.framework.framework_exceptions.plugins_framework_exceptions import (
     PluginFatalError,
+    PluginStartError,
     PluginStopError,
 )
 from consortium.framework.plugins import BasePlugin
@@ -183,7 +184,7 @@ async def test_a_plugin_whose_autostart_times_out_stays_loaded_and_is_not_torn_d
 ):
     plugin = _Plugin(autostart=True, on_started="hang")
 
-    with pytest.raises(TimeoutError):
+    with pytest.raises(PluginStartError, match="0.05 seconds"):
         await registry.service.load_extension(
             loaded=plugin, kind=registry.kind, timeout=0.05
         )

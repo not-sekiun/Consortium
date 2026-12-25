@@ -271,7 +271,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: ExtensionKind[ExtensionT],
         ignore_enabled: bool = False,
-        timeout: float | None = 5,
+        timeout: float | None = 30,
     ) -> ExtensionT | None: ...
 
     @overload
@@ -280,7 +280,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 5,
+        timeout: float | None = 30,
     ) -> Any | None: ...
 
     @log_and_propagate_error_on_service_method
@@ -289,7 +289,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: ExtensionKind | None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 5,
+        timeout: float | None = 30,
     ) -> Any | None:
         """Loads one extension from its root directory, and starts it if it autostarts.
 
@@ -353,7 +353,7 @@ class ExtensionsService:
         self,
         loaded: ExtensionT,
         kind: ExtensionKind[ExtensionT],
-        timeout: float | None = 5,
+        timeout: float | None = 30,
     ) -> ExtensionT:
         """Loads an extension that is already instantiated, as `load_extension_from_directory` does.
 
@@ -498,7 +498,14 @@ class ExtensionsService:
         # Shutdown's stop pass skips a runnable that has not started, so one started
         # after shutdown began would never be stopped.
         self._registry.ensure_open()
-        await asyncio.wait_for(loaded.start(), timeout=timeout)
+        try:
+            await asyncio.wait_for(loaded.start(), timeout=timeout)
+        except TimeoutError:
+            raise loaded._runnable_life_cycle_exceptions.start(
+                runnable_str=str(loaded),
+                error_message=f"It did not start within {timeout:g} seconds.",
+                detail={},
+            ) from None
 
     @log_and_propagate_error_on_service_method
     async def unload_extension(
@@ -630,7 +637,7 @@ class ExtensionsService:
         label: str,
         force: bool = False,
         unload_timeout: float | None = 5,
-        load_timeout: float | None = 5,
+        load_timeout: float | None = 30,
         ignore_enabled: bool = False,
     ) -> Any | None:
         """Unloads an extension and loads it again from its root directory.
@@ -673,7 +680,7 @@ class ExtensionsService:
         self,
         directory: pathlib.Path | None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 5,
+        timeout: float | None = 30,
         disabled_types: Collection[ExtensionType] = (),
     ) -> None:
         """Discovers and loads every extension under a directory, in two stages.

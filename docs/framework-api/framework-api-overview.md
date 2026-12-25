@@ -309,7 +309,8 @@ order, then loads them in two stages:
    registered, and so do the extensions that depend on it.
 
 `on_setup()` has 60 seconds to finish. After that it is cancelled, and the extension fails to
-load.
+load. A plugin has 30 seconds to start. After that its start is cancelled, and it stays
+registered without running.
 
 An extension that cannot be discovered, resolved or registered is logged and skipped,
 together with what depends on it; the others still load. The `__init__()` of an extension
