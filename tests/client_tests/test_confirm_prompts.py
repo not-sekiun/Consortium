@@ -16,10 +16,13 @@ from consortium.client.models.alias_models import Alias
 from consortium.client.models.context_models import (
     DisconnectedContext,
 )
-from consortium.client.models.interpreter_signal_models import ContinueSignal
+from consortium.client.models.interpreter_signal_models import (
+    ContinueSignal,
+    ExitClientSessionSignal,
+)
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.utils.ui_utils import confirm_yes_no
-from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.conftest import connect_session, eventually, typed_input
 from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
@@ -175,6 +178,20 @@ async def test_alias_set_confirmed_overwrites_existing_alias(alias_file):
 _TASK_ID = "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"
 
 
+def _task(state: str) -> dict:
+    return wire_payload(
+        TaskModel,
+        task_id=_TASK_ID,
+        command="pwd",
+        arguments={},
+        status={"state": state, "error": None},
+        datetime_created="2026-01-01T00:00:00+00:00",
+        datetime_started="2026-01-01T00:00:00+00:00",
+        datetime_completed="2026-01-01T00:00:01+00:00",
+        event_log={"current_progress": None, "total_count": 0, "entries": []},
+    )
+
+
 async def _watch_task(client_sessions, answer: str) -> None:
     session = await connect_session(client_sessions)
     interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
@@ -193,21 +210,7 @@ async def test_task_watch_high_limit_declined_cancels_without_rest_call(
 async def test_task_watch_high_limit_confirmed_fetches_task(
     client_sessions, fake_server
 ):
-    fake_server.respond(
-        "GET",
-        f"/tasks/{_TASK_ID}",
-        body=wire_payload(
-            TaskModel,
-            task_id=_TASK_ID,
-            command="pwd",
-            arguments={},
-            status={"state": "SUCCEEDED", "error": None},
-            datetime_created="2026-01-01T00:00:00+00:00",
-            datetime_started="2026-01-01T00:00:00+00:00",
-            datetime_completed="2026-01-01T00:00:01+00:00",
-            event_log={"current_progress": None, "total_count": 0, "entries": []},
-        ),
-    )
+    fake_server.respond("GET", f"/tasks/{_TASK_ID}", body=_task("SUCCEEDED"))
 
     await _watch_task(client_sessions, "y")
 
@@ -215,6 +218,26 @@ async def test_task_watch_high_limit_confirmed_fetches_task(
     assert fake_server.bodies("GET", f"/tasks/{_TASK_ID}")[0]["params"] == {
         "limit": 150
     }
+
+
+async def test_a_watch_ends_when_the_connection_is_lost(client_sessions, fake_server):
+    fake_server.respond("GET", f"/tasks/{_TASK_ID}", body=_task("RUNNING"))
+    session = await connect_session(client_sessions)
+    interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
+
+    # Nothing is typed after it: a new prompt would block until the timeout.
+    with typed_input(f"task watch {_TASK_ID}"):
+        run = asyncio.create_task(interpreter.run())
+
+        async def watching() -> bool:
+            return fake_server.calls("GET", f"/tasks/{_TASK_ID}") > 0
+
+        await eventually(watching)
+        fake_server.sockets_of("operator")[0].drop()
+        signal = await asyncio.wait_for(run, 5)
+
+    assert isinstance(signal, ExitClientSessionSignal)
+    assert client_sessions.get_all_client_sessions() == []
 
 
 @pytest.mark.parametrize(("answer", "deletions"), [("yes", 1), ("n", 0), ("\x04", 0)])
