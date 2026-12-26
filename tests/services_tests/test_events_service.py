@@ -32,6 +32,27 @@ async def test_sync_handler_receives_the_event():
     assert received[0].message == "hello"
 
 
+# Every handler receives the same event.
+@pytest.mark.anyio
+async def test_a_handler_changing_a_serialized_event_does_not_change_the_event():
+    service = EventsService()
+    received = []
+
+    def changing_handler(event: Event) -> None:
+        event.to_json()["data"]["hosts"].append("b")
+
+    service.register_event_handler_to_event_type(
+        EventType.START_SERVER, changing_handler
+    )
+    service.register_event_handler_to_event_type(
+        EventType.START_SERVER, received.append
+    )
+
+    await service.trigger_event(EventType.START_SERVER, data={"hosts": ["a"]})
+
+    assert received[0].data == {"hosts": ["a"]}
+
+
 @pytest.mark.anyio
 async def test_sync_handler_raise_does_not_stop_sibling_handlers():
     service = EventsService()

@@ -873,7 +873,7 @@ class Agent:
             "connected_listener": self.connected_listener.to_json_reference()
             if self.connected_listener is not None
             else None,
-            "agent_data": self.agent_data,
+            "agent_data": copy.deepcopy(self.agent_data),
         }
 
     def to_json_reference(self) -> dict[str, JsonValue]:

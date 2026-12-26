@@ -516,3 +516,20 @@ def test_toggleable_choices_option_accepts_known_keys_mapped_to_booleans(value):
 def test_toggleable_choices_option_rejects_invalid_mappings(value):
     with pytest.raises(OptionValueValidationError):
         _FEATURES.validate_value(value)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        ListValueOption(name="opt", value_type=str, default_value=["a"]),
+        DictionaryValueOption(name="opt", value_type=str, default_value={"a": "b"}),
+        ToggleableChoicesValueOption(
+            name="opt", available_values={"a"}, default_value={"a": True}
+        ),
+    ],
+    ids=["list", "dictionary", "toggleable-choices"],
+)
+def test_changing_a_serialized_option_does_not_change_the_option(option):
+    option.to_json()["default_value"].clear()
+
+    assert option.default_value
