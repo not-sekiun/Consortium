@@ -1,7 +1,5 @@
 from typing import TYPE_CHECKING
 
-from prompt_toolkit import HTML
-
 from consortium.client.commands.core_commands import (
     CONNECTED_CORE_COMMANDS,
     GeneratorsCommand,
@@ -15,6 +13,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     skip_list_without_permission,
 )
+from consortium.client.ui.prompts import create_prompt
 from consortium.client.utils.commands.agent_generators import (
     display_all_agent_generators,
 )
@@ -40,9 +39,7 @@ class GeneratorsInterpreter(BaseConnectedInterpreter):
         repl_state: ReplState,
     ):
         super().__init__(
-            prompt=HTML(
-                "<b>Consortium (<ansigreen>Generators</ansigreen>)\n> </b>",
-            ),
+            prompt=create_prompt(location="<ansigreen>Generators</ansigreen>"),
             commands=COMBINED_GENERATORS_INTERPRETER_CORE_COMMANDS,
             client_session=client_session,
             repl_state=repl_state,

@@ -5,6 +5,8 @@ import subprocess
 import sys
 
 import pytest
+from prompt_toolkit.formatted_text import to_formatted_text
+from prompt_toolkit.formatted_text.utils import fragment_list_to_text
 from pydantic import BaseModel, ValidationError, model_validator
 from rich.panel import Panel
 from rich.styled import Styled
@@ -30,6 +32,7 @@ from consortium.client.ui import (
     messages,
 )
 from consortium.client.ui.progress import with_spinner
+from consortium.client.ui.prompts import create_prompt
 from consortium.client.ui.tables import add_table_row
 from consortium.client.utils.commands import (
     agent_generators as agent_generators_utils,
@@ -60,6 +63,18 @@ def test_a_terminal_without_unicode_gets_ascii_tables_and_panels(terminal, monke
     assert output.isascii()
     for shown in ("averylo~", "body", "'key': 'value'"):
         assert shown in output
+
+
+@pytest.mark.parametrize(("term", "symbol"), [("xterm-256color", "❯"), ("linux", ">")])
+def test_the_prompt_has_the_symbol_that_the_terminal_can_show(
+    monkeypatch, term, symbol
+):
+    monkeypatch.setenv("TERM", term)
+    prompt = create_prompt(location="<ansired>Agents</ansired>: {name}")
+
+    shown = fragment_list_to_text(to_formatted_text(prompt.format(name="<b>")))
+
+    assert shown == f"Consortium (Agents: <b>)\n{symbol} "
 
 
 def test_a_terminal_without_unicode_gets_an_ascii_traceback(terminal, monkeypatch):

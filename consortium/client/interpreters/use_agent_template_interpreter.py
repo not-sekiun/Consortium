@@ -1,8 +1,6 @@
 from argparse import Namespace
 from typing import TYPE_CHECKING
 
-from prompt_toolkit import HTML
-
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.client.commands.core_commands import GeneratorsCommand
 from consortium.client.commands.use_agent_template_interpreter_commands import (
@@ -22,6 +20,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.repl_interface.parser import ParsedCommand
+from consortium.client.ui.prompts import create_prompt
 from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:
@@ -37,9 +36,9 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
     ):
         self.agent_template = TemplateInUse.from_agent_template(agent_template)
         super().__init__(
-            prompt=HTML(
-                "<b>Consortium (<ansigreen>Generators</ansigreen>: "
-                "<ansigreen>'{name}' ({agent_template_id})</ansigreen>)\n> </b>",
+            prompt=create_prompt(
+                location="<ansigreen>Generators</ansigreen>: "
+                "<ansigreen>'{name}' ({agent_template_id})</ansigreen>"
             ).format(
                 name=escape_text(agent_template.name),
                 agent_template_id=agent_template.agent_template_id,
