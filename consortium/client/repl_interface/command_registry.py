@@ -1,5 +1,6 @@
 from argparse import Namespace
 from collections.abc import Callable, Iterable
+from difflib import get_close_matches
 
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.context_models import AnyContext
@@ -63,7 +64,11 @@ class CommandRegistry:
     ) -> InterpreterSignal:
         command = self._commands.get(parsed_command.command)
         if command is None:
-            print_error(f"Command '{parsed_command.command}' not found")
+            message = f"Command '{parsed_command.command}' not found"
+            matches = get_close_matches(parsed_command.command, self._commands, n=1)
+            if matches:
+                message += f". Did you mean '{matches[0]}'?"
+            print_error(message)
             return ContinueSignal()
 
         try:
