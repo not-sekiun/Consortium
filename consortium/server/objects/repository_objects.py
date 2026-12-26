@@ -1,3 +1,4 @@
+import copy
 import functools
 import hashlib
 import io
@@ -519,7 +520,7 @@ class RepositoryFile:
             )
             if include_checksum
             else None,
-            "data": self.data,
+            "data": copy.deepcopy(self.data),
         }
 
 
@@ -906,5 +907,5 @@ class RepositoryDirectory:
             if dt_modified is not None
             else None,
             "is_directory": self.is_directory,
-            "data": self.data,
+            "data": copy.deepcopy(self.data),
         }

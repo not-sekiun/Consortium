@@ -177,13 +177,14 @@ def main(consortium_root: pathlib.Path) -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        _print_delimiter_text(
-            f"[{datetime.now().isoformat()}] Stopping server...",
-        )
-        observer.stop()
-        observer.join()
+        # Before anything else: a second Ctrl+C elsewhere would leave the server running.
         try:
+            _print_delimiter_text(
+                f"[{datetime.now().isoformat()}] Stopping server...",
+            )
             server_subprocess_manager.stop_server()
         except KeyboardInterrupt:
             # Ctrl+C a second time gives up on the shutdown.
             server_subprocess_manager.kill_server()
+        observer.stop()
+        observer.join()

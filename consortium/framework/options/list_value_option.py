@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Callable
 from typing import get_type_hints
 
@@ -315,7 +316,7 @@ class ListValueOption(BaseOption[list[Primitive]]):
             "name": self.name,
             "description": self.description,
             "required": self.required,
-            "default_value": self.default_value,
+            "default_value": copy.deepcopy(self.default_value),
             "allow_duplicates": self.allow_duplicates,
             "value_type": self.value_type.__name__ if self.value_type else None,
             "minimum_length": self.minimum_length,

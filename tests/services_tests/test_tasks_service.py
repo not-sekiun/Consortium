@@ -9,6 +9,9 @@ from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
 )
+from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
+    AgentCapabilityExecutionError,
+)
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotDeletableError,
     TaskNotFoundError,
@@ -86,6 +89,27 @@ def _attach_runtime(
 
 
 # --- record store queries ---
+
+
+def test_changing_a_serialized_task_does_not_change_the_task():
+    task = Task(agent_id=uuid.uuid4(), command="scan", arguments={"hosts": ["a"]})
+
+    task.to_json()["arguments"]["hosts"].append("b")
+
+    assert task.arguments == {"hosts": ["a"]}
+
+
+def test_changing_the_error_of_a_serialized_task_does_not_change_the_task():
+    task = Task(agent_id=uuid.uuid4(), command="scan", arguments={})
+    task.status.error = AgentCapabilityExecutionError(
+        agent_capability_name="scan",
+        error_message="failed",
+        detail={"hosts": ["a"]},
+    )
+
+    task.to_json()["status"]["error"]["detail"]["hosts"].append("b")
+
+    assert task.status.error.detail == {"hosts": ["a"]}
 
 
 async def test_registered_tasks_are_queryable_by_owner_and_state():
@@ -349,10 +373,6 @@ async def test_terminal_tasks_are_retained_and_their_runtimes_left_attached():
 
 
 def _an_error():
-    from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (  # noqa: E501
-        AgentCapabilityExecutionError,
-    )
-
     return AgentCapabilityExecutionError(
         agent_capability_name="mock_cmd",
         error_message="mock failure",

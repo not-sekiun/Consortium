@@ -12,7 +12,7 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
 )
-from consortium.framework.options import SingleValueOption
+from consortium.framework.options import ListValueOption, SingleValueOption
 from consortium.framework.signal_exceptions.options_signal_exceptions import (
     OptionValueValidationError,
 )
@@ -458,6 +458,29 @@ async def test_a_rejected_option_value_carries_the_detail_of_its_validating_func
         await agent.submit_task(command=capability.name, arguments={"port": 22})
 
     assert exc_info.value.detail == {"allowed": [8080]}
+
+
+async def test_a_validating_function_cannot_change_the_default_of_an_option(
+    harness, agent
+):
+    def add_host(arguments):
+        arguments["hosts"].append("added")
+
+    hosts = ListValueOption(
+        name="hosts", required=False, default_value=["a"], value_type=str
+    )
+    for _ in range(2):
+        task, capability = await harness.submit(
+            agent=agent,
+            options={"hosts": hosts},
+            validating_function=staticmethod(add_host),
+        )
+        assert task.arguments == {"hosts": ["a", "added"]}
+
+    given = {"hosts": ["b"]}
+    task = await agent.submit_task(command=capability.name, arguments=given)
+    assert task.arguments == {"hosts": ["b", "added"]}
+    assert given == {"hosts": ["b"]}
 
 
 # --- agent teardown ---

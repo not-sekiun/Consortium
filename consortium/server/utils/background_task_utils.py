@@ -3,11 +3,16 @@ from collections.abc import (
     Coroutine,
     Set as AbstractSet,
 )
+from typing import Any
 
 from loguru import logger
+from pydantic import JsonValue
 
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils.error_utils import is_domain_error
+
+# How long a coroutine that `run_with_time_limit` cancels can take to end.
+_CANCEL_TIMEOUT_SECONDS = 10.0
 
 _background_tasks = set()
 
@@ -97,3 +102,41 @@ async def wait_for_background_tasks(
         if still_running:
             return still_running
     return set()
+
+
+# What `run_with_time_limit` ran was given up on, or was cancelled by its own code.
+class TaskInterruptedError(Exception):
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+        self.detail: dict[str, JsonValue] = {}
+
+
+# Runs what an extension can hold up (its hook, or a stop or an event that calls hooks) in
+# a task of its own, so that it cannot hold up the server: one that takes longer than
+# `timeout` is cancelled, and left behind if it does not end then. Whatever it had begun
+# is then left as it is, such as a runnable that is still STOPPING. It also tells a
+# `CancelledError` of its own (it awaited a task that it had cancelled) from a
+# cancellation of the server.
+async def run_with_time_limit(
+    coroutine: Coroutine[Any, Any, None], timeout: float
+) -> None:
+    task = asyncio.create_task(coroutine)
+    try:
+        await asyncio.wait({task}, timeout=timeout)
+    finally:
+        # Also when the caller is cancelled.
+        in_time = task.done()
+        if not in_time:
+            task.cancel()
+            await asyncio.wait({task}, timeout=_CANCEL_TIMEOUT_SECONDS)
+    if not in_time:
+        message = f"It did not finish within {timeout:g} seconds and was cancelled."
+        if not task.done():
+            message += (
+                f" It was still running {_CANCEL_TIMEOUT_SECONDS:g} seconds later."
+            )
+        raise TaskInterruptedError(message)
+    if task.cancelled():
+        raise TaskInterruptedError("A task that it was waiting for was cancelled.")
+    task.result()

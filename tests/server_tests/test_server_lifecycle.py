@@ -37,6 +37,7 @@ from consortium.server.models.server_models import (
 from consortium.server.objects.role_objects import RoleReference
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
+from consortium.server.utils import background_task_utils
 from consortium.server.utils.background_task_utils import (
     run_async_background_task,
     wait_for_background_tasks,
@@ -671,6 +672,75 @@ async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_do
 
     assert steps == ["run ended", "run ended", ("teardown", state, state, 1)]
     assert not services.database_service.is_started
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("hook", ["on_stopped", "on_cancelled"])
+async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
+    server, monkeypatch, hook
+):
+    # The limits have no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(background_task_utils, "_CANCEL_TIMEOUT_SECONDS", 0.1)
+    server, services = server
+    entered, ended_runs, release = [], [], asyncio.Event()
+
+    def ignores_its_cancellation(name):
+        async def run(*args):
+            entered.append(name)
+            while not release.is_set():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await release.wait()
+
+        return run
+
+    def runs_until_cancelled(name):
+        async def run():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended_runs.append(name)
+
+        return run
+
+    async def refuses():
+        raise ListenerStopError("Busy.")
+
+    async def while_serving():
+        listener, generator = await _create_listener_and_generator(services)
+        plugin = _ParkedPlugin()
+        for runnable in (listener, generator, plugin):
+            monkeypatch.setattr(
+                runnable, "on_running", runs_until_cancelled(type(runnable).__name__)
+            )
+            # A refused stop is what gets a runnable cancelled.
+            monkeypatch.setattr(runnable, "on_stopped", refuses)
+            monkeypatch.setattr(
+                runnable, hook, ignores_its_cancellation(type(runnable).__name__)
+            )
+        await _start(services, listener, generator)
+        await services.extensions_service.load_extension(
+            loaded=plugin, kind=services.plugin_kind
+        )
+        await plugin.start()
+        await plugin.wait_until_started()
+        services.events_service.register_event_handler_to_event_type(
+            event_type=EventType.STOP_SERVER,
+            event_handler=ignores_its_cancellation("event"),
+        )
+
+    running = asyncio.create_task(run_server(server, services, while_serving))
+    try:
+        done, _ = await asyncio.wait({running}, timeout=10)
+        assert done
+        assert not services.database_service.is_started
+        assert len(entered) == 4
+        assert len(ended_runs) == 3
+    finally:
+        # Lets a shutdown that is blocked end, so that the test fails and does not hang.
+        release.set()
+        await running
 
 
 @pytest.mark.anyio

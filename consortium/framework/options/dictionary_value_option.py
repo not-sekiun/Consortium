@@ -1,3 +1,4 @@
+import copy
 import re
 from collections.abc import Callable
 from typing import get_type_hints
@@ -282,7 +283,7 @@ class DictionaryValueOption(BaseOption[dict[str, Primitive]]):
             "name": self.name,
             "description": self.description,
             "required": self.required,
-            "default_value": self.default_value,
+            "default_value": copy.deepcopy(self.default_value),
             "key_validating_regex": self.key_validating_regex,
             "key_validating_function": resolve_validating_function_string(
                 validating_function=self.key_validating_function,
