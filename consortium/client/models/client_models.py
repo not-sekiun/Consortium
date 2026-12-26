@@ -3,7 +3,7 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 from consortium.client.models.alias_models import AliasesConfig
-from consortium.client.models.logging_models import LoggingConfigModel
+from consortium.client.models.logging_models import LoggingConfig
 from consortium.terminal.support import ColorSetting, SymbolsSetting
 
 
@@ -31,7 +31,7 @@ class ClientConfig(BaseModel):
 
     connection: ConnectionConfig
     terminal: TerminalConfig = Field(default_factory=TerminalConfig)
-    logging: LoggingConfigModel = Field(default_factory=LoggingConfigModel)
+    logging: LoggingConfig = Field(default_factory=LoggingConfig)
     aliases: AliasesConfig = Field(default_factory=AliasesConfig)
 
 
