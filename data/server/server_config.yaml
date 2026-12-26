@@ -81,6 +81,6 @@ logging:
   retention: 1
   # Log session identifiers unmasked. Only for debugging on your own machine.
   log_secrets: false
-  # Show the values of variables in logged tracebacks, which can include passwords. Only
-  # for debugging on your own machine.
+  # Show the values of variables and of failed database queries in logged tracebacks, which
+  # can include passwords. Only for debugging on your own machine.
   log_traceback_variables: false
