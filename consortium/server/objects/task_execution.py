@@ -160,9 +160,14 @@ class TaskExecution:
             )
             return
 
+        # Everything below is derived from the saved completion, not the `outcome` passed
+        # to `_save_outcome`: when the original outcome could not be persisted (for
+        # example non-serializable result data), a fallback error outcome was saved
+        # instead, and the system log must match the durable record rather than the
+        # outcome that was dropped.
         if (
             completion.previous_state == TaskState.QUEUED
-            and outcome.state == TaskState.SUCCEEDED
+            and completion.task.state == TaskState.SUCCEEDED
         ):
             self.agent.logger.warning(
                 "Agent {} completed task {} but the task never left QUEUED, its launch "
@@ -171,10 +176,10 @@ class TaskExecution:
                 self.agent,
                 completion.task,
             )
-        if outcome.event_type is not None and outcome.message is not None:
+        if completion.entry is not None and completion.entry.message is not None:
             task_logger.log(
-                EventLogger._LOGURU_LEVELS[outcome.event_type],
-                outcome.message,
+                EventLogger._LOGURU_LEVELS[completion.entry.event_type],
+                completion.entry.message,
             )
         await self._events_service.trigger_event(
             event_type=EventType.AGENT_TASK_COMPLETED,
