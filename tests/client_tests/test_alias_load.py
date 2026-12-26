@@ -71,8 +71,9 @@ def _saved(path: Path) -> dict[str, dict[str, str]]:
 
 
 async def test_the_client_starts_with_configured_and_saved_aliases(
-    alias_file, config_file, client_sessions, fake_server, terminal
+    alias_file, config_file, client_sessions, fake_server, terminal, monkeypatch
 ):
+    monkeypatch.setenv("TERM", "xterm-256color")
     _save(alias_file, saved="home", **{"@": "exec"})
     client = Client(
         config=load_client_config(path=config_file), config_path=config_file

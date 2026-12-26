@@ -243,8 +243,8 @@ async def test_unknown_sub_command_suggests_only_a_similar_one(
     assert isinstance(await _type(interpreter, f"session {typed}"), ExitClientSignal)
     shown = capsys.readouterr().err
     assert f"'{typed}'" in shown
-    # The list of every sub-command names it once.
-    assert shown.count("'connect'") == 1 + suggested
+    # The list of every sub-command follows, and names it too.
+    assert ("'connect'" in shown.partition("(choose from")[0]) == suggested
 
 
 async def test_dispatch_does_not_swallow_an_exit_from_execution():
