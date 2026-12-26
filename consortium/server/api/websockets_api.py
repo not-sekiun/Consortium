@@ -20,6 +20,7 @@ from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
     Services,
     get_current_user,
+    is_rate_limiting_disabled,
     requires,
 )
 from consortium.server.services.websocket_tickets_service import (
@@ -72,7 +73,7 @@ _ticket_store_full_error = ServiceUnavailableError(
     summary="Issue Websocket Ticket",
     description="Issue a short-lived, single-use ticket for the current session to connect to the events websocket.",
 )
-@limiter.limit("20/minute")
+@limiter.limit("20/minute", exempt_when=is_rate_limiting_disabled)
 async def issue_websocket_ticket(
     request: Request,  # Declaring request here is necessary for the rate limiter
     user: Annotated[User, Depends(get_current_user)],

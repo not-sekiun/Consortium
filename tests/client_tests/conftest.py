@@ -154,8 +154,11 @@ def _rebind_client_console(target: Console, replacement: Console) -> None:
 # caches a color system and injects ANSI escape codes into captured output, breaking
 # plain substring assertions. Point client modules at a plain console by default; tests
 # that assert on rendered styles request the `terminal` fixture instead.
-@pytest.fixture(autouse=True, scope="package")
-def plain_client_console():
+#
+# New for every test, as starting the client sets up the console and NO_COLOR.
+@pytest.fixture(autouse=True)
+def plain_client_console(monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "")
     original = printer_utils.console
     plain = printer_utils.ClientConsole(
         emoji=False,

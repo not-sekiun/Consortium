@@ -19,7 +19,6 @@ class LoggingConfigModel(BaseModel):
     log_file: str | None = None
     rotation: str | int | None = None
     retention: str | int | None = 1
-    colorize: bool = True
     # When true, tracebacks in the logs show the values of the variables on each line,
     # which can include passwords. Intended for local debugging only.
     log_traceback_variables: bool = False

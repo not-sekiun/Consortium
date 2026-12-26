@@ -779,6 +779,7 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
             grpc=GrpcConfigModel(enabled=True, local_port=port),
         ),
         logging_config=LoggingConfigModel(),
+        log_color=False,
         server_data_directory=tmp_path,
     )
     generators = services.agent_generators_service

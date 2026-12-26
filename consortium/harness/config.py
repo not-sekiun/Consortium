@@ -16,6 +16,7 @@ from pydantic import (
 from consortium.api.models.enums import OpSecLevel
 from consortium.harness.exceptions import ModelConfigError
 from consortium.harness.permissions.policy import Mode, Risk, opsec_rank
+from consortium.terminal.support import ColorSetting, SymbolsSetting
 
 CONSORTIUM_ROOT = Path(__file__).resolve().parents[2]
 
@@ -331,6 +332,15 @@ class HistoryConfig(BaseModel):
         return self
 
 
+class TerminalConfig(BaseModel):
+    """How the interactive UI is drawn."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
+
+    color: ColorSetting = "auto"
+    symbols: SymbolsSetting = "auto"
+
+
 class LoggingConfig(BaseModel):
     """The harness's own log, apart from the permission audit log."""
 
@@ -355,6 +365,7 @@ class HarnessConfig(BaseModel):
     workspace: WorkspaceConfig | None = None
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     history: HistoryConfig = Field(default_factory=HistoryConfig)
+    terminal: TerminalConfig = Field(default_factory=TerminalConfig)
     logging: LoggingConfig = Field(default_factory=LoggingConfig)
 
 

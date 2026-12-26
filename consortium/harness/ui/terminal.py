@@ -1,9 +1,9 @@
 """What the terminal running the harness can show, and the symbols the UI draws with.
 
 ``detect_terminal`` runs once, before the UI takes over stdout, and everything the UI
-draws adapts to what it finds. Colour support comes from rich, which reads NO_COLOR,
-FORCE_COLOR, COLORTERM, TERM and the Windows console. Unicode support is judged as the
-client judges it, by ``consortium.terminal.support``.
+draws adapts to what it finds. Whether to use colour and Unicode at all is decided as for
+the other programs, by ``consortium.terminal.support``. How many colours there are comes
+from rich, which reads COLORTERM, TERM and the Windows console.
 
 Where the terminal has 256 colours or more, its colour theme is asked for too (OSC 10,
 11 and 4), so what the UI draws in shades can be blended from the theme's own colours
@@ -19,8 +19,6 @@ from dataclasses import dataclass
 
 from prompt_toolkit.output import ColorDepth
 from rich.console import Console
-
-from consortium.terminal.support import supports_unicode
 
 
 @dataclass(frozen=True)
@@ -265,17 +263,24 @@ def query_terminal_theme(timeout: float = 0.25) -> TerminalTheme | None:
 
 
 def detect_terminal(
+    color: bool,
+    unicode: bool,
     *,
     console: Console | None = None,
     query_theme: Callable[[], TerminalTheme | None] = query_terminal_theme,
 ) -> TerminalSupport:
-    """Detect the terminal's colour and Unicode support, and its colour theme.
+    """Detect how many colours the terminal has, and its colour theme.
 
     Call it before the UI takes over stdout and stdin.
     """
-    colour_system = (Console() if console is None else console).color_system
+    colour_system = None
+    if color:
+        # Rich finds none for a terminal it does not know, such as TERM=dumb.
+        colour_system = (Console() if console is None else console).color_system or (
+            "256"
+        )
     return TerminalSupport(
         colour_system=colour_system,
-        unicode=supports_unicode(),
+        unicode=unicode,
         theme=query_theme() if colour_system in _RGB_COLOUR_SYSTEMS else None,
     )

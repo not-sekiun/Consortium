@@ -24,7 +24,6 @@ from rich.progress import (
 )
 
 from consortium.client.utils.printer_utils import console
-from consortium.terminal.support import supports_unicode
 
 
 # Streams a downloaded repository resource (an asset, artifact or payload) to
@@ -79,7 +78,7 @@ async def download_resource_stream_to_file(
 # byte of an upload has been sent.
 def _create_transfer_progress() -> Progress:
     return Progress(
-        SpinnerColumn("dots" if supports_unicode() else "line"),
+        SpinnerColumn("dots" if console.unicode else "line"),
         TextColumn("[progress.description]{task.description}"),
         BarColumn(),
         TaskProgressColumn(),

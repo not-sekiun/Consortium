@@ -5,9 +5,10 @@ import functools
 import pathlib
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import Any, get_args
 
 from consortium.cli.output import CLIUsageError
+from consortium.terminal.support import ColorSetting, SymbolsSetting
 
 # Stored by argparse when a password option is given without a value.
 PASSWORD_FROM_INPUT = object()
@@ -121,12 +122,26 @@ def add_logging_options(parser: argparse.ArgumentParser) -> argparse._ArgumentGr
     return logging
 
 
-def add_log_colorize_option(logging: argparse._ArgumentGroup) -> None:
-    logging.add_argument(
-        "--log-colorize",
-        dest="logging.colorize",
-        action=argparse.BooleanOptionalAction,
-        help="Color the terminal output.",
+def add_terminal_options(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
+    terminal = add_config_section(parser=parser, section="terminal")
+    terminal.add_argument(
+        "--color",
+        dest="terminal.color",
+        choices=get_args(ColorSetting),
+        help="Color the output. `auto` does on a terminal, unless NO_COLOR is set.",
+    )
+    return terminal
+
+
+def add_symbols_option(terminal: argparse._ArgumentGroup) -> None:
+    terminal.add_argument(
+        "--symbols",
+        dest="terminal.symbols",
+        choices=get_args(SymbolsSetting),
+        help=(
+            "What to draw borders, bullets and spinners with. `auto` uses Unicode if "
+            "the terminal can show it."
+        ),
     )
 
 

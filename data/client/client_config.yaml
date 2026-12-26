@@ -19,6 +19,14 @@ connection:
   use_tls: false
   tls_ca_file: null
 
+terminal:
+  # auto, always or never. auto colors the output on a terminal, unless the environment
+  # variable NO_COLOR is set.
+  color: auto
+  # auto, unicode or ascii: what borders, bullets and spinners are drawn with. auto uses
+  # Unicode if the terminal can show it. Names and other text are shown as they are.
+  symbols: auto
+
 logging:
   # TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR or CRITICAL.
   level: INFO
@@ -28,8 +36,6 @@ logging:
   rotation: null
   # How many old files to keep, or for how long, such as "7 days". null keeps them all.
   retention: 1
-  # Color the terminal output.
-  colorize: true
   # Show the values of variables in logged tracebacks, which can include passwords. Only
   # for debugging on your own machine.
   log_traceback_variables: false

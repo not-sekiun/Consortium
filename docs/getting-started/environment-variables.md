@@ -60,10 +60,11 @@ Everything else is a flag. See [`install.sh`](../scripts/install-sh.md#options) 
 
 | Variable | Used by | Effect |
 |----------|---------|--------|
-| `NO_COLOR` | CLI commands, client and harness | Any value except an empty one turns color off, as described at [no-color.org](https://no-color.org). |
-| `FORCE_COLOR` | CLI commands, client and harness | Keeps color on when the output is not a terminal. |
+| `NO_COLOR` | Everything | Any value except an empty one turns color off, as described at [no-color.org](https://no-color.org). |
+| `FORCE_COLOR` | Everything | Keeps color on when the output is not a terminal. |
 | `PROMPT_TOOLKIT_COLOR_DEPTH` | Prompts and menus | Sets the color depth, such as `DEPTH_8_BIT`. |
 | `TERM` | CLI commands and harness | `dumb` turns off the interactive menus, and gives the harness a plain line prompt. |
 
-Log output follows the [`colorize` setting](../server-usage/logging.md) instead of
-`NO_COLOR`.
+The server, client and harness follow `NO_COLOR` and `FORCE_COLOR` while their
+[`terminal.color` setting](../server-usage/server-configuration.md#terminal-section) is
+`auto`. `always` and `never` go before both variables.

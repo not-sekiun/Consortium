@@ -25,7 +25,8 @@ uv run consortium.py client
     [Running the Client in Docker](running-the-client-in-docker.md).
 
 On a terminal that cannot show Unicode, the client draws its logo, tables, bullets and
-progress with ASCII characters. If its output goes to a file or a pipe with an encoding that
+progress with ASCII characters. The [`symbols` setting](#launching-the-client) changes what
+it draws with. If its output goes to a file or a pipe with an encoding that
 lacks a character, that character is written out, for example as `\u4f60`.
 
 At startup the client reads `data/client/client_config.yaml` and attempts to connect. The
@@ -42,12 +43,15 @@ connection:
   use_tls: false
   tls_ca_file: null
 
+terminal:
+  color: auto
+  symbols: auto
+
 logging:
   level: INFO
   log_file: "data/client/logs/{time}.log"
   rotation: null
   retention: 1
-  colorize: true
   log_traceback_variables: false
 
 aliases:
@@ -72,6 +76,11 @@ else: a password of only digits has to be written `"123456"`.
 | `use_tls`     | Whether to connect over HTTPS and WSS. See [Connecting over TLS](#connecting-over-tls). | `false`  |
 | `tls_ca_file` | Path to a PEM file of the certificates to trust in place of the system's. Relative paths are resolved against the project root. | `null` |
 
+| `terminal` setting | Description | If omitted |
+|---------------|------------------------------------------------------------------------------------|---------------|
+| `color`       | `auto` colors the output on a terminal, unless [`NO_COLOR`](../getting-started/environment-variables.md#terminal-output) is set. `always` also colors it in a file or a pipe. `never` turns color off. | `auto` |
+| `symbols`     | What borders, bullets and spinners are drawn with: `unicode`, `ascii`, or `auto` for Unicode if the terminal can show it. Names and other text are shown as they are. | `auto` |
+
 See [Logging](../server-usage/logging.md) for the `logging` section and
 [Alias configuration](aliases-and-resource-files.md#alias-configuration) for `aliases`.
 
@@ -95,6 +104,8 @@ file. Relative paths are resolved against the current working directory:
 | `--port <port>`           | Server port to connect to (overrides `remote_port`).                                                           |
 | `--tls`, `--no-tls`       | Whether to connect over HTTPS and WSS (overrides `use_tls`).                                                   |
 | `--tls-ca-file <path>`    | PEM file of the certificates to trust (overrides `tls_ca_file`), or `none` for the system's.                   |
+| `--color <when>`         | `auto`, `always` or `never` (overrides `color`).                                                               |
+| `--symbols <set>`        | `auto`, `unicode` or `ascii` (overrides `symbols`).                                                            |
 | `-d`, `--debug` and `--log-*` | See [Logging](../server-usage/logging.md#command-line-flags).                                              |
 
 ```shell
