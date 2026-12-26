@@ -1,7 +1,5 @@
 from typing import TYPE_CHECKING
 
-from prompt_toolkit import HTML
-
 from consortium.client.commands.agents_interpreter_commands import (
     AGENTS_INTERPRETER_COMMANDS,
 )
@@ -15,6 +13,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     skip_list_without_permission,
 )
+from consortium.client.ui.prompts import create_prompt
 from consortium.client.utils.commands.agents import display_all_agents
 
 if TYPE_CHECKING:
@@ -34,7 +33,7 @@ class AgentsInterpreter(BaseConnectedInterpreter):
         repl_state: ReplState,
     ):
         super().__init__(
-            prompt=HTML("<b>Consortium (<ansired>Agents</ansired>)\n> </b>"),
+            prompt=create_prompt(location="<ansired>Agents</ansired>"),
             commands=COMBINED_AGENTS_INTERPRETER_CORE_COMMANDS,
             client_session=client_session,
             repl_state=repl_state,

@@ -1,7 +1,6 @@
 from argparse import Namespace
 from typing import TYPE_CHECKING
 
-from prompt_toolkit import HTML
 from rich.panel import Panel
 from rich.text import Text
 
@@ -35,6 +34,7 @@ from consortium.client.ui.formatters import (
     format_agent_task_event_type_string_with_color,
 )
 from consortium.client.ui.messages import print_error, print_info, print_warning
+from consortium.client.ui.prompts import create_prompt
 from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:
@@ -57,9 +57,9 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         }
 
         super().__init__(
-            prompt=HTML(
-                "<b>Consortium (<ansired>Agents</ansired>: "
-                "<ansired>'{name}' ({agent_id})</ansired>)\n> </b>",
+            prompt=create_prompt(
+                location="<ansired>Agents</ansired>: "
+                "<ansired>'{name}' ({agent_id})</ansired>"
             ).format(name=escape_text(agent.name), agent_id=agent.agent_id),
             commands=(
                 *(

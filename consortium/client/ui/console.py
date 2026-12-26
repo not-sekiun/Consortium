@@ -15,6 +15,7 @@ _RICH_SYMBOLS_AS_ASCII = str.maketrans({"…": "~", "❱": ">", "▲": "^"})
 # What the client itself draws with.
 @dataclass(frozen=True, slots=True)
 class Symbols:
+    prompt: str
     bullet: str
     branch: str  # Leads from an error to its cause or its details
     line: str
@@ -23,10 +24,10 @@ class Symbols:
 
 
 _UNICODE_SYMBOLS = Symbols(
-    bullet="•", branch="╰─", line="─", heavy_line="━", spinner="dots"
+    prompt="❯", bullet="•", branch="╰─", line="─", heavy_line="━", spinner="dots"
 )
 _ASCII_SYMBOLS = Symbols(
-    bullet="*", branch="`-", line="-", heavy_line="=", spinner="line"
+    prompt=">", bullet="*", branch="`-", line="-", heavy_line="=", spinner="line"
 )
 
 
