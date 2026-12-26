@@ -53,6 +53,8 @@ _EULA_CAPABILITY_NAMES = {
     "mv",
     "open",
     "ping",
+    "pkill",
+    "ps",
     "pwd",
     "rm",
     "shell",

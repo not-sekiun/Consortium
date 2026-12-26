@@ -11,6 +11,8 @@ from .agent_capabilities.ls import LsCapability
 from .agent_capabilities.mv import MvCapability
 from .agent_capabilities.open import OpenCapability
 from .agent_capabilities.ping import PingCapability
+from .agent_capabilities.pkill import PkillCapability
+from .agent_capabilities.ps import PsCapability
 from .agent_capabilities.pwd import PwdCapability
 from .agent_capabilities.rm import RmCapability
 from .agent_capabilities.shell import ShellCapability
@@ -46,4 +48,6 @@ class AgentHandler(BaseAgentHandler):
         CpCapability,
         RmCapability,
         MvCapability,
+        PsCapability,
+        PkillCapability,
     }
