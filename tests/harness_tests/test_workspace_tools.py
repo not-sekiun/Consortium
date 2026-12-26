@@ -520,8 +520,14 @@ def test_the_middle_of_long_output_is_cut(tmp_path, workspace):
 
 
 def test_a_command_that_floods_its_output_is_stopped(tmp_path, workspace):
-    # Ends by itself at 200 MB, so it cannot fill the disk if it is not stopped.
-    command = _python(workspace, "for _ in range(2_000): print('x' * 100_000)")
+    # Writes 30 MB, more than the limit, and then waits, as the size is only checked while
+    # the command runs. Ends by itself after 30 seconds if it is not stopped.
+    command = _python(
+        workspace,
+        "import time\n"
+        "for _ in range(300): print('x' * 100_000, flush=True)\n"
+        "time.sleep(30)\n",
+    )
     text = _call(tmp_path, "run_shell", command=command).text
     assert text.startswith("Stopped: it wrote too much output.")
 
