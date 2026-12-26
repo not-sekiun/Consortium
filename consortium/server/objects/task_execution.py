@@ -269,12 +269,11 @@ class TaskExecution:
                 self._report_ignored_cancellation(
                     task=task, capability_run=capability_run
                 )
-                # A capability still running here ignored its cancellation and may raise
-                # long after its task has ended. That error is ignored, but it is still
-                # retrieved and redacted so it never surfaces as an unretrieved-task
-                # exception carrying its chain.
-                if not capability_run.done():
-                    capability_run.add_done_callback(self._log_abandoned_capability)
+                # A stopped capability can still raise: while cleaning up, or long after
+                # its task has ended if it ignored its cancellation. That error does not
+                # change the outcome, but it is retrieved and redacted so it never
+                # surfaces as an unretrieved-task exception carrying its chain.
+                capability_run.add_done_callback(self._log_abandoned_capability)
                 return self._stop_outcome
         finally:
             stop_requested.cancel()
