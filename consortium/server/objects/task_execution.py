@@ -293,9 +293,11 @@ class TaskExecution:
             )
         return outcome_of_result(capability_name=self.capability_name, result=result)
 
+    # The outbox goes first: it is then discarded before anything is awaited, so that no
+    # reader can collect the launch message after the caller decided to discard it.
     async def _close_queues(self, discard_outbox: bool) -> None:
-        await self.inbox.shutdown(immediate=True)
         await self.outbox.shutdown(immediate=discard_outbox)
+        await self.inbox.shutdown(immediate=True)
 
     # A capability that does not let its cancellation propagate is an extension bug. The
     # task ends all the same, but quietly recovering would leave it undiagnosable.

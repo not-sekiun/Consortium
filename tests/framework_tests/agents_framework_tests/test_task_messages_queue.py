@@ -150,6 +150,28 @@ async def test_an_immediate_shutdown_drops_buffered_messages():
     assert await queue.get() is END_OF_STREAM
 
 
+# What confirms a delivery can take a while. A message dropped in the meantime is not
+# delivered, and does not count as one.
+async def test_a_message_dropped_while_its_delivery_is_confirmed_is_not_delivered():
+    queue = TaskMessagesQueue()
+    await queue.put(TaskLaunchMessageModel(task_id=uuid.uuid4(), command="ping"))
+    confirming, confirm = asyncio.Event(), asyncio.Event()
+
+    async def _confirm(_):
+        confirming.set()
+        await confirm.wait()
+
+    getter = asyncio.create_task(queue.get(before_dequeue=_confirm))
+    await confirming.wait()
+    shutdown = asyncio.create_task(queue.shutdown(immediate=True))
+    await asyncio.sleep(0)
+    confirm.set()
+
+    assert await asyncio.wait_for(getter, timeout=1) is END_OF_STREAM
+    await asyncio.wait_for(shutdown, timeout=1)
+    assert not queue.launch_delivered
+
+
 # A consumer already blocked in get() is woken by the next put, or by a shutdown out from
 # under it, rather than hanging forever.
 @pytest.mark.parametrize("wake_with", ["put", "shutdown"])
