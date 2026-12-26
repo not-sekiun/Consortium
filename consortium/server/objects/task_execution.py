@@ -34,6 +34,7 @@ from consortium.server.objects.task_outcome import (
     outcome_of_error,
     outcome_of_result,
 )
+from consortium.server.utils.background_task_utils import run_async_background_task
 
 if TYPE_CHECKING:
     from consortium.framework.agents import BaseAgentCapability
@@ -77,6 +78,7 @@ def contains_database_error(exc: BaseException) -> bool:
 # One task from submission to its saved outcome. `run` is the only thing that finishes the
 # task, whatever ends it: the capability returning or failing, a stop, or a defect. That
 # leaves nothing to race over, and a task is only ever unfinished while `run` is running.
+# It is also the only thing that announces the task and that closes its queues.
 class TaskExecution:
     def __init__(
         self,
@@ -136,6 +138,18 @@ class TaskExecution:
             # The submitter may be gone. Reading the exception marks it as handled.
             self._created.exception()
             return
+        # Announced here rather than by the submitter, which may be gone. In the
+        # background, so that a slow handler does not hold up the task.
+        run_async_background_task(
+            coroutine=self._events_service.trigger_event(
+                event_type=EventType.AGENT_TASKED,
+                message=f"Tasked agent: {self.agent}",
+                data={
+                    "agent_id": str(self.agent.agent_id),
+                    "task": task.to_json(),
+                },
+            )
+        )
         self._created.set_result(task)
 
         task_logger = logger.bind(

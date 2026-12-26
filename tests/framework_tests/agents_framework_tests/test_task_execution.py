@@ -550,6 +550,13 @@ async def test_a_submitter_that_gives_up_does_not_stop_the_task(
     await harness.wait_for_completions()
     [task] = await harness.tasks_service.get_all_tasks()
     assert task.state == TaskState.SUCCEEDED
+    # The task is announced from start to end, although nobody waited for it.
+    announced = [
+        event.event_type
+        for event in harness.events.events
+        if event.event_type in (EventType.AGENT_TASKED, EventType.AGENT_TASK_COMPLETED)
+    ]
+    assert announced == [EventType.AGENT_TASKED, EventType.AGENT_TASK_COMPLETED]
 
 
 async def test_a_task_that_cannot_be_recorded_is_not_run(harness, agent, monkeypatch):
@@ -564,6 +571,7 @@ async def test_a_task_that_cannot_be_recorded_is_not_run(harness, agent, monkeyp
 
     assert _Tracked.instances == []
     assert await harness.tasks_service.get_all_tasks() == []
+    assert harness.events.events_of_type(EventType.AGENT_TASKED) == []
     # Nothing of it is left in the way of the next task.
     task, capability = await harness.submit(agent)
     message = input_message(task, n=1)

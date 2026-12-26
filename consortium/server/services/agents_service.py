@@ -728,16 +728,6 @@ class AgentsService:
             agent=agent, command=command, arguments=arguments
         )
 
-        run_async_background_task(
-            coroutine=self._events_service.trigger_event(
-                event_type=EventType.AGENT_TASKED,
-                message=f"Tasked agent: {agent}",
-                data={
-                    "agent_id": str(agent.agent_id),
-                    "task": task.to_json(),
-                },
-            )
-        )
         self._logger.info("Tasked agent {} with task {}", agent, task)
         self._logger.debug("Tasked agent {!r} with task {!r}", agent, task)
         return task
