@@ -7,12 +7,18 @@ from typing import Any
 
 from loguru import logger
 
-from consortium.harness.config import CONSORTIUM_ROOT, LoggingConfig, load_config
+from consortium.harness.config import (
+    CONSORTIUM_ROOT,
+    LoggingConfig,
+    TerminalConfig,
+    load_config,
+)
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import HarnessError
 from consortium.harness.permissions.policy import Mode, Permissions
 from consortium.harness.permissions.review import reject_all
 from consortium.harness.servers import Servers
+from consortium.terminal.support import export_color, use_color, use_unicode
 from consortium.terminal.text import escape_message, escape_text
 
 HARNESS_CONFIG_YAML_FILE = CONSORTIUM_ROOT / "data" / "harness" / "harness_config.yaml"
@@ -40,15 +46,20 @@ def main(arguments: argparse.Namespace) -> int:
     except HarnessError:
         # The config is loaded again to run, which reports what is wrong with it.
         mode = Mode.ASK_RISKY
+        terminal_config = TerminalConfig()
     else:
         mode = config.permissions.mode
+        terminal_config = config.terminal
         _configure_logging(config=config.logging)
 
     # The bypass flag comes from the command line only, never from a file.
     permissions = Permissions(mode, bypass=arguments.dangerously_skip_permissions)
     if arguments.prompt is None:
         return _run_interactive(
-            config_path=config_path, permissions=permissions, overrides=overrides
+            config_path=config_path,
+            permissions=permissions,
+            overrides=overrides,
+            terminal_config=terminal_config,
         )
     return _run_once(
         config_path=config_path,
@@ -80,7 +91,10 @@ def _configure_logging(config: LoggingConfig) -> None:
 
 
 def _run_interactive(
-    config_path: pathlib.Path, permissions: Permissions, overrides: dict[str, Any]
+    config_path: pathlib.Path,
+    permissions: Permissions,
+    overrides: dict[str, Any],
+    terminal_config: TerminalConfig,
 ) -> int:
     # prompt_toolkit fails with a traceback when either end is not a terminal (piped,
     # redirected, or in CI), each platform in its own way.
@@ -93,10 +107,16 @@ def _run_interactive(
 
     # Imported here so the one-shot path does not load prompt_toolkit or LangGraph.
     from consortium.harness.ui.harness_ui import HarnessUI
+    from consortium.harness.ui.terminal import detect_terminal
 
+    color = use_color(setting=terminal_config.color)
+    export_color(color=color)
     try:
         ui = HarnessUI(
             config_path=config_path,
+            terminal=detect_terminal(
+                color=color, unicode=use_unicode(setting=terminal_config.symbols)
+            ),
             engine_factory=functools.partial(Engine, overrides=overrides),
             permissions=permissions,
             overrides=overrides,

@@ -11,11 +11,11 @@ from consortium.api.models.agent_capability_models import (
     MitreAttackTechniqueModel,
     OpSecLevelModel,
 )
-from consortium.terminal.support import supports_unicode
+from consortium.client.utils.printer_utils import console
 
 
 def _bullet() -> str:
-    return "•" if supports_unicode() else "*"
+    return "•" if console.unicode else "*"
 
 
 def _format_validation_error_location(location: Sequence[str | int]) -> str:

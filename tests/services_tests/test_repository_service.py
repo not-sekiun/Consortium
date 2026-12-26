@@ -517,6 +517,7 @@ def test_build_server_services_exposes_repository_services(tmp_path: pathlib.Pat
     services = build_server_services(
         server_config=ServerConfigModel(),
         logging_config=LoggingConfigModel(level="CRITICAL"),
+        log_color=False,
         server_data_directory=tmp_path,
     )
 

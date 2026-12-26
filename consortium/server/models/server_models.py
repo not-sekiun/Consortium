@@ -17,6 +17,7 @@ from consortium.server.models.config_path_types import ProjectFilePath
 from consortium.server.models.extension_models import ExtensionType
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.utils.environment_utils import is_loopback_address
+from consortium.terminal.support import ColorSetting
 
 # The models below mirror the sections of server_config.yaml. A misspelt setting is an
 # error, and errors never repeat the values they are about, which can be credentials.
@@ -119,6 +120,8 @@ class ServerConfigModel(BaseModel):
     remote_host_whitelist: Sequence[str] = ()
     remote_host_blacklist: Sequence[str] = ()
     server_header: str | None = None
+    # Whether to limit how often an address can log in and ask for websocket tickets.
+    rate_limiting: bool = True
     # Extensions of these types are not loaded at startup, whatever their manifests say.
     # "all", in place of the list or in it, stands for every type.
     disabled_extension_types: Sequence[ExtensionType] = ()
@@ -164,12 +167,20 @@ class ServerConfigModel(BaseModel):
         return self
 
 
+# The server draws no symbols, so there is no setting for them.
+class TerminalConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    color: ColorSetting = "auto"
+
+
 # The whole of server_config.yaml. Only the loader and startup see it: they hand each
 # section to what needs it.
 class ServerConfigFileModel(BaseModel):
     model_config = _CONFIG_SECTION
 
     server: ServerConfigModel = ServerConfigModel()
+    terminal: TerminalConfigModel = TerminalConfigModel()
     logging: LoggingConfigModel = LoggingConfigModel()
 
 

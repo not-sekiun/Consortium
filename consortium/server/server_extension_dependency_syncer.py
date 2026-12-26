@@ -668,7 +668,8 @@ async def _sync_extension_dependencies(
         os.chdir(original_cwd)
 
 
-async def main(disabled_types: Collection[ExtensionType]):
+async def main(disabled_types: Collection[ExtensionType], color: bool):
+    _console.no_color = not color
     try:
         with _console.status(
             "Server start pre-flight check: resolving extension dependencies...",

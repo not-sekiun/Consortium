@@ -102,6 +102,8 @@ and `permissions.rules` can only be set in the file.
 | `--command-timeout <seconds>` | `workspace.command_timeout_seconds` | Time limit for a shell command. |
 | `--summarize-at-tokens <tokens>` | `history.summarize_at_tokens` | Summarize a conversation this long, or `none` to keep every message. |
 | `--keep-tokens <tokens>` | `history.keep_tokens` | How much of the latest conversation is kept word for word. |
+| `--color <when>` | `terminal.color` | `auto`, `always` or `never`. |
+| `--symbols <set>` | `terminal.symbols` | `auto`, `unicode` or `ascii`. |
 | `-d`, `--debug` and `--log-*` | `logging` | See [Logging](../server-usage/logging.md#command-line-flags). |
 
 In one-shot mode (`--prompt`), configuration, backend, or model errors are printed to

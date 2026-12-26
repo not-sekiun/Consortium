@@ -221,6 +221,12 @@ def test_provider_failure_is_reported_without_exposing_credentials() -> None:
         assert "secret-api-key" not in text
 
 
+# Opening the UI sets NO_COLOR for the whole process.
+@pytest.fixture(autouse=True)
+def restore_no_color(monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "")
+
+
 def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> None:
     with (
         patch("consortium.harness.ui.harness_ui.HarnessUI") as ui_cls,
@@ -232,6 +238,7 @@ def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> 
     assert exit_code == EXIT_OK
     ui_cls.assert_called_once_with(
         config_path=HARNESS_CONFIG_YAML_FILE,
+        terminal=ANY,
         engine_factory=ANY,
         permissions=ANY,
         overrides={},

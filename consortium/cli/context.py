@@ -109,7 +109,8 @@ class CLIContext:
             self._configure_logging()
             services = build_server_services(
                 server_config=server_config,
-                logging_config=LoggingConfigModel(level="CRITICAL", colorize=False),
+                logging_config=LoggingConfigModel(level="CRITICAL"),
+                log_color=False,
                 server_data_directory=self._server_data_directory,
             )
             # Never keep the server's stdout or file sinks: stdout is reserved for the

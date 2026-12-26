@@ -49,7 +49,7 @@ def test_start_server_hands_each_section_to_the_services(monkeypatch, capsys):
     )
     assert capsys.readouterr().out == ""
     builder.assert_called_once_with(
-        server_config=config.server, logging_config=config.logging
+        server_config=config.server, logging_config=config.logging, log_color=False
     )
     server_factory.assert_called_once_with(services=builder.return_value)
     server.start_server.assert_awaited_once_with()
@@ -262,6 +262,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
             "plugin",
             "--disable-extensions",
             "event-hook",
+            "--no-rate-limiting",
             "--session-lifetime-hours",
             "0.5",
             "--grpc",
@@ -291,7 +292,8 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
             "none",
             "--log-retention",
             "3",
-            "--no-log-colorize",
+            "--color",
+            "never",
             "--log-secrets",
             "--log-traceback-variables",
         ]
@@ -307,6 +309,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
         "server.remote_host_whitelist": ["10.0.0.1", "10.0.0.2"],
         "server.remote_host_blacklist": ["10.0.0.3"],
         "server.server_header": "nginx",
+        "server.rate_limiting": False,
         "server.disabled_extension_types": ["plugin", "event-hook"],
         "server.ssl.keyfile": str(tmp_path / "key.pem"),
         "server.ssl.certfile": str(tmp_path / "cert.pem"),
@@ -328,7 +331,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
         "logging.log_file": str(tmp_path / "server.log"),
         "logging.rotation": None,
         "logging.retention": 3,
-        "logging.colorize": False,
+        "terminal.color": "never",
         "logging.log_secrets": True,
         "logging.log_traceback_variables": True,
     }

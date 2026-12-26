@@ -2,10 +2,11 @@ import argparse
 
 from consortium.cli.commands.common import (
     add_config_section,
-    add_log_colorize_option,
     add_log_traceback_variables_option,
     add_logging_options,
     add_password_option,
+    add_symbols_option,
+    add_terminal_options,
     or_none,
     path_option,
     read_password_option,
@@ -90,8 +91,10 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         ),
     )
 
+    terminal = add_terminal_options(parser=parser)
+    add_symbols_option(terminal=terminal)
+
     logging = add_logging_options(parser=parser)
-    add_log_colorize_option(logging=logging)
     add_log_traceback_variables_option(logging=logging)
 
 

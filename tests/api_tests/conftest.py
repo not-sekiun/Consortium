@@ -1,14 +1,12 @@
 import contextlib
 import pathlib
 import shutil
-from collections.abc import Iterator
 
 import httpx2
 import pytest
 
 from consortium.api.models.enums import UserPermissions
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
-from consortium.server.api import login_api, websockets_api
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
@@ -25,22 +23,6 @@ def anyio_backend():
     return "asyncio"
 
 
-# The rate limited endpoints (login at 5/minute, websocket ticket issuance at 20/minute)
-# are keyed on the remote address, and every request made through httpx2.ASGITransport
-# shares a single address. The session clients below, any fixture that re-logs them in,
-# and any test that asks for several tickets would otherwise exhaust those buckets and
-# start getting 429s. Each Limiter is a module-level singleton whose `enabled` flag is
-# read per request, so flipping them here disables the limits for the whole test session.
-@pytest.fixture(scope="session", autouse=True)
-def disable_rate_limiters() -> Iterator[None]:
-    rate_limited_api_modules = (login_api, websockets_api)
-    for api_module in rate_limited_api_modules:
-        api_module.limiter.enabled = False
-    yield
-    for api_module in rate_limited_api_modules:
-        api_module.limiter.enabled = True
-
-
 @pytest.fixture(scope="session")
 def logging_config() -> LoggingConfigModel:
     # No file sink: no test reads the server's log file, and a shared path would make
@@ -50,7 +32,6 @@ def logging_config() -> LoggingConfigModel:
         log_file=None,
         rotation=None,
         retention=1,
-        colorize=True,
     )
 
 
@@ -58,7 +39,6 @@ def logging_config() -> LoggingConfigModel:
 async def app(
     logging_config: LoggingConfigModel,
     tmp_path_factory: pytest.TempPathFactory,
-    disable_rate_limiters,
 ):
     """Initialize the FastAPI app once for the entire test session."""
     server_data_directory = tmp_path_factory.mktemp("api_server_data")
@@ -70,11 +50,14 @@ async def app(
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
+            # Every request comes from the same address.
+            rate_limiting=False,
             # Only the extensions the tests load themselves: the ones installed in
             # `consortium/extensions` could contact outside services.
             disabled_extension_types="all",
         ),
         logging_config=logging_config,
+        log_color=False,
         server_data_directory=server_data_directory,
     )
     server = Server(services=server_services)

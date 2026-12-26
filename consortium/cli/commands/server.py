@@ -3,10 +3,10 @@ from typing import get_args
 
 from consortium.cli.commands.common import (
     add_config_section,
-    add_log_colorize_option,
     add_log_traceback_variables_option,
     add_logging_options,
     add_password_option,
+    add_terminal_options,
     or_none,
     path_option,
     read_password_option,
@@ -93,6 +93,12 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         type=or_none(str),
         metavar="HEADER",
         help="Value of the Server response header, or `none` to send none.",
+    )
+    server.add_argument(
+        "--rate-limiting",
+        dest="server.rate_limiting",
+        action=argparse.BooleanOptionalAction,
+        help="Limit how often an address can log in and ask for websocket tickets.",
     )
     server.add_argument(
         "--disable-extensions",
@@ -241,8 +247,9 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         dest=_ADMIN_PASSWORD_SETTING,
     )
 
+    add_terminal_options(parser=parser)
+
     logging = add_logging_options(parser=parser)
-    add_log_colorize_option(logging=logging)
     logging.add_argument(
         "--log-secrets",
         dest="logging.log_secrets",

@@ -15,7 +15,6 @@ from consortium.api.rest import RestAPI
 from tests.api_tests.conftest import (  # noqa: F401 (fixtures)
     anyio_backend,
     app,
-    disable_rate_limiters,
     load_mock_agent_profiles,
     load_mock_listener_profiles,
     logging_config,
