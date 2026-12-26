@@ -53,14 +53,14 @@ from consortium.client.repl_interface.command_registry import (
 from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.repl_interface.parser import ParsedCommand
 from consortium.client.repl_interface.prompt_reader import PromptMessage, PromptReader
-from consortium.client.utils.lifecycle_utils import run_cleanup_steps
-from consortium.client.utils.printer_utils import (
+from consortium.client.ui.messages import (
     print_error,
     print_error_detail,
     print_info,
     print_success,
     print_warning,
 )
+from consortium.client.utils.lifecycle_utils import run_cleanup_steps
 
 _client_sessions_service = client_singletons.client_sessions_service
 

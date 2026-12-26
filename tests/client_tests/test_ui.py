@@ -11,13 +11,6 @@ from rich.styled import Styled
 from rich.table import Table
 from rich.text import Text
 
-import consortium.client.utils.agent_command_utils as agent_command_utils
-import consortium.client.utils.agent_generator_command_utils as agent_generator_command_utils
-import consortium.client.utils.agent_task_command_utils as agent_task_command_utils
-import consortium.client.utils.banner_command_utils as banner_command_utils
-import consortium.client.utils.formatter_utils as formatter_utils
-import consortium.client.utils.listener_command_utils as listener_command_utils
-import consortium.client.utils.printer_utils as printer_utils
 from consortium.api.models.agent_capability_models import (
     MitreAttackTechniqueModel,
     OpSecLevelModel,
@@ -30,10 +23,23 @@ from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
-from consortium.client.utils.repository_resource_command_utils import (
+from consortium.client.ui import (
+    banner,
+    console as client_console,
+    formatters,
+    messages,
+)
+from consortium.client.ui.progress import with_spinner
+from consortium.client.ui.tables import add_table_row
+from consortium.client.utils.commands import (
+    agent_generators as agent_generators_utils,
+    agent_tasks as agent_tasks_utils,
+    agents as agents_utils,
+    listeners as listeners_utils,
+)
+from consortium.client.utils.commands.repository_resources import (
     download_resource_stream_to_file,
 )
-from consortium.client.utils.ui_utils import add_table_row, with_spinner
 from tests.client_tests.conftest import connect_session, eventually, is_styled, running
 from tests.client_tests.wire_payloads import wire_model, wire_payload
 
@@ -46,9 +52,9 @@ def test_a_terminal_without_unicode_gets_ascii_tables_and_panels(terminal, monke
     table.add_column("Name", max_width=8)
     add_table_row(table, "averylongname")
 
-    printer_utils.console.print(table)
-    printer_utils.console.print(Panel("body", title="Panel"))
-    printer_utils.print_error_detail({"key": "value"})
+    client_console.console.print(table)
+    client_console.console.print(Panel("body", title="Panel"))
+    messages.print_error_detail({"key": "value"})
 
     output = terminal.export_text()
     assert output.isascii()
@@ -63,7 +69,7 @@ def test_a_terminal_without_unicode_gets_an_ascii_traceback(terminal, monkeypatc
     try:
         compile("1 +* 2", "agent.py", "exec")
     except SyntaxError:
-        printer_utils.console.print_exception()
+        client_console.console.print_exception()
 
     output = terminal.export_text()
     assert "SyntaxError" in output
@@ -92,7 +98,7 @@ async def test_an_error_during_a_spinner_is_drawn_as_at_any_other_time(
     monkeypatch.setenv("TERM", "xterm-256color")
 
     def fail_to_connect() -> None:
-        printer_utils.print_error("Failed to connect.", exc=OSError("refused"))
+        messages.print_error("Failed to connect.", exc=OSError("refused"))
 
     @with_spinner(text="Working...")
     async def connect() -> None:
@@ -139,13 +145,13 @@ def test_format_validation_error_renders_nested_locations_and_model_errors():
 
     with pytest.raises(ValidationError) as nested_exc:
         Payload(items=[{"count": "bad"}])
-    nested_formatted = formatter_utils.format_validation_error(nested_exc.value)
+    nested_formatted = formatters.format_validation_error(nested_exc.value)
     assert "1 validation error:" in nested_formatted
     assert "items[0].count:" in nested_formatted
 
     with pytest.raises(ValidationError) as model_exc:
         Payload(items=[])
-    model_formatted = formatter_utils.format_validation_error(model_exc.value)
+    model_formatted = formatters.format_validation_error(model_exc.value)
     assert "(model):" in model_formatted
     assert "items cannot be empty" in model_formatted
 
@@ -203,19 +209,19 @@ def test_add_table_row_escapes_plain_values_and_preserves_rich_renderables(termi
     assert is_styled(styled_output, "custom")
 
 
-def test_printer_utils_disable_markup_by_default_and_allow_opt_in(terminal):
+def test_messages_disable_markup_by_default_and_allow_opt_in(terminal):
     url_str = "https://example.com"
     literal = f"[/][bold red]raw[/] :smile: {url_str}"
 
-    printer_utils.print_success(literal)
-    printer_utils.print_info(literal)
-    printer_utils.print_warning(literal)
-    printer_utils.print_error(
+    messages.print_success(literal)
+    messages.print_info(literal)
+    messages.print_warning(literal)
+    messages.print_error(
         literal,
         exc=ValueError("cause [/][bold]text[/] :smile: C:\\Temp\\"),
     )
-    printer_utils.print_warning("[bold red]styled[/]", markup=True)
-    printer_utils.print_success(Text("renderable", style="bold cyan"))
+    messages.print_warning("[bold red]styled[/]", markup=True)
+    messages.print_success(Text("renderable", style="bold cyan"))
 
     plain_output = terminal.export_text(clear=False)
     styled_output = terminal.export_text(styles=True)
@@ -238,7 +244,7 @@ def test_printer_utils_disable_markup_by_default_and_allow_opt_in(terminal):
 
 def test_ansi_formatters_disable_emoji_substitution():
     highlighted = Text.from_ansi(
-        formatter_utils.format_object_as_rich_ansi_highlight_str(
+        formatters.format_object_as_rich_ansi_highlight_str(
             "secret:smile:value [/] C:\\Temp\\"
         )
     ).plain
@@ -249,7 +255,7 @@ def test_ansi_formatters_disable_emoji_substitution():
     assert "😄" not in highlighted
 
     styled = Text.from_ansi(
-        formatter_utils.format_rich_text_as_ansi("[yellow]:smile:[/]")
+        formatters.format_rich_text_as_ansi("[yellow]:smile:[/]")
     ).plain
     assert ":smile:" in styled
     assert "😄" not in styled
@@ -258,20 +264,20 @@ def test_ansi_formatters_disable_emoji_substitution():
 def test_color_formatters_escape_unknown_and_mitre_values():
     adversarial = "[/][bold red]pwn[/]"
     for formatter in (
-        formatter_utils.format_listener_state_string_with_color,
-        formatter_utils.format_agent_generator_state_string_with_color,
-        formatter_utils.format_agent_task_progress_status_string_with_color,
-        formatter_utils.format_agent_task_status_string_with_color,
-        formatter_utils.format_role_str_with_color,
-        formatter_utils.format_agent_status_string_with_color,
-        formatter_utils.format_agent_task_event_type_string_with_color,
-        formatter_utils.format_opsec_level_string_with_color,
+        formatters.format_listener_state_string_with_color,
+        formatters.format_agent_generator_state_string_with_color,
+        formatters.format_agent_task_progress_status_string_with_color,
+        formatters.format_agent_task_status_string_with_color,
+        formatters.format_role_str_with_color,
+        formatters.format_agent_status_string_with_color,
+        formatters.format_agent_task_event_type_string_with_color,
+        formatters.format_opsec_level_string_with_color,
     ):
         rendered = Text.from_markup(formatter(adversarial))
         assert rendered.plain == adversarial
 
     mitre_rendered = Text.from_markup(
-        formatter_utils.format_mitre_attack_technique(
+        formatters.format_mitre_attack_technique(
             _model(
                 MitreAttackTechniqueModel,
                 tactics=["execution", adversarial],
@@ -284,7 +290,7 @@ def test_color_formatters_escape_unknown_and_mitre_values():
     assert "T1059" in mitre_rendered.plain
 
     opsec_with_reason = Text.from_markup(
-        formatter_utils.format_opsec_level(
+        formatters.format_opsec_level(
             _model(
                 OpSecLevelModel,
                 level="HIGH",
@@ -297,7 +303,7 @@ def test_color_formatters_escape_unknown_and_mitre_values():
     assert f"Spawns shell {adversarial}" in opsec_with_reason.plain
 
     opsec_without_reason = Text.from_markup(
-        formatter_utils.format_opsec_level(
+        formatters.format_opsec_level(
             _model(
                 OpSecLevelModel,
                 level="SILENT",
@@ -369,16 +375,16 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             "agent_data": {"note": adversarial},
         },
     )
-    agent_command_utils.display_all_agents(all_agents=[agent], full_id=True)
-    agent_command_utils.display_agent_info(agent, verbose=False)
+    agents_utils.display_all_agents(all_agents=[agent], full_id=True)
+    agents_utils.display_agent_info(agent, verbose=False)
     compact_output = terminal.export_text(clear=False)
     assert "exec, noop" in compact_output
     assert "Agent Capabilities Information" not in compact_output
     assert "Agent Capabilities Description" not in compact_output
 
-    agent_command_utils.display_agent_info(agent, verbose=True)
+    agents_utils.display_agent_info(agent, verbose=True)
 
-    agent_generator_command_utils.display_all_agent_generators(
+    agent_generators_utils.display_all_agent_generators(
         all_agent_generators=[
             _model(
                 AgentGeneratorModel,
@@ -397,7 +403,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
         full_id=False,
     )
 
-    listener_command_utils.display_all_listeners(
+    listeners_utils.display_all_listeners(
         all_listeners=[
             _model(
                 ListenerModel,
@@ -412,7 +418,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     )
 
     task_info_table, task_events_table = (
-        agent_task_command_utils.create_task_info_and_task_events_tables(
+        agent_tasks_utils.create_task_info_and_task_events_tables(
             _model(
                 TaskModel,
                 **{
@@ -488,7 +494,7 @@ async def test_banner_renders_server_values_literally(
         body={"version": "1.0", "codename": _ADVERSARIAL, "datetime_released": None},
     )
 
-    await banner_command_utils.display_banner(rest_api=session.rest_api)
+    await banner.display_banner(rest_api=session.rest_api)
 
     plain_output = terminal.export_text(clear=False)
     assert f"'{_ADVERSARIAL}'" in plain_output
@@ -557,8 +563,8 @@ _HOSTILE = "\x1b[2J\x1b]52;c;YQ==\x07\x9b2J\u202e\ud800"
     [
         lambda console, text: console.print(text, markup=False),
         lambda console, text: console.print(Panel(Text(text, style="red"))),
-        lambda console, text: printer_utils.print_error("x", exc=ValueError(text)),
-        lambda console, text: printer_utils.print_error_detail({"host": text}),
+        lambda console, text: messages.print_error("x", exc=ValueError(text)),
+        lambda console, text: messages.print_error_detail({"host": text}),
     ],
     ids=["text", "panel", "error", "detail"],
 )
@@ -585,12 +591,12 @@ def test_a_table_shows_control_characters_as_text(terminal):
 @pytest.mark.parametrize(
     "show",
     [
-        printer_utils.print_success,
-        printer_utils.print_info,
-        printer_utils.print_warning,
-        printer_utils.print_error,
-        lambda text: printer_utils.print_error(ValueError(text)),
-        lambda text: printer_utils.print_error("x", exc=ValueError(text)),
+        messages.print_success,
+        messages.print_info,
+        messages.print_warning,
+        messages.print_error,
+        lambda text: messages.print_error(ValueError(text)),
+        lambda text: messages.print_error("x", exc=ValueError(text)),
     ],
     ids=["success", "info", "warning", "error", "exception", "cause"],
 )
@@ -626,8 +632,8 @@ async def test_an_agent_with_a_control_character_in_its_name_can_be_used(
 )
 def test_a_datetime_is_shown_in_the_time_zone_of_the_user(time_zone, expected):
     code = (
-        "from consortium.client.utils import formatter_utils\n"
-        "print(formatter_utils.format_datetime_as_human_readable_str("
+        "from consortium.client.ui import formatters\n"
+        "print(formatters.format_datetime_as_human_readable_str("
         "'2026-12-25T20:14:00+00:00'))"
     )
 
@@ -661,7 +667,7 @@ def test_the_generator_list_shows_how_far_a_build_got(
         for number, state in enumerate(step_states, start=1)
     ]
 
-    agent_generator_command_utils.display_all_agent_generators(
+    agent_generators_utils.display_all_agent_generators(
         all_agent_generators=[
             _model(AgentGeneratorModel, agent_generator_build_steps=steps)
         ],

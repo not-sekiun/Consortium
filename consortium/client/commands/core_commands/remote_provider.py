@@ -9,18 +9,14 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.utils.argparse_utils import add_full_id_argument
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_argparse_epilog,
     format_datetime_as_human_readable_str,
     format_list_as_multi_line_bulleted_string,
 )
-from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import (
-    add_id_column,
-    add_table_row,
-    create_id_cell,
-)
+from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
+from consortium.client.utils.commands.arguments import add_full_id_argument
 
 
 class RemoteProviderCommand(BaseConnectedCommand):

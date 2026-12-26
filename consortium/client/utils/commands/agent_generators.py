@@ -2,20 +2,14 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_agent_generator_state_string_with_color,
 )
-from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import (
-    add_id_column,
-    add_table_row,
-    create_id_cell,
-)
-
-_PROGRESS_BAR_LENGTH = 10
+from consortium.client.ui.progress import create_progress_line
+from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
 
 
-# A line, heavy as far as the build got, and the number of completed steps.
 def _create_build_progress(state: str, completed: int, total: int) -> Text:
     match state:
         case "COMPLETED":
@@ -24,13 +18,7 @@ def _create_build_progress(state: str, completed: int, total: int) -> Text:
             color = "red"
         case _:
             color = "yellow"
-    done_chr, rest_chr = ("━", "─") if console.unicode else ("=", "-")
-    filled = _PROGRESS_BAR_LENGTH * completed // total if total else 0
-    return Text.assemble(
-        (done_chr * filled, f"bold {color}"),
-        (rest_chr * (_PROGRESS_BAR_LENGTH - filled), "dim"),
-        f" {completed}/{total}",
-    )
+    return create_progress_line(color=color, completed=completed, total=total)
 
 
 def display_all_agent_generators(

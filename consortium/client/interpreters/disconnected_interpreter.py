@@ -5,9 +5,7 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.base_interpreter import (
     BaseDisconnectedInterpreter,
 )
-from consortium.client.utils.client_session_command_utils import (
-    display_all_client_sessions,
-)
+from consortium.client.utils.commands.client_sessions import display_all_client_sessions
 
 
 class DisconnectedInterpreter(BaseDisconnectedInterpreter):

@@ -9,15 +9,13 @@ from rich.table import Table
 from consortium.api.models.repository_models import PayloadModel
 from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.utils.agent_template_command_utils import (
-    display_agent_template_info,
-)
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_argparse_epilog,
     format_dict_as_multi_line_bulleted_key_value_string,
 )
-from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.ui.tables import add_table_row
+from consortium.client.utils.commands.agent_templates import display_agent_template_info
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI

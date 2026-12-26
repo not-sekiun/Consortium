@@ -21,9 +21,7 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
-from consortium.client.utils.formatter_utils import (
-    format_datetime_as_human_readable_str,
-)
+from consortium.client.ui.formatters import format_datetime_as_human_readable_str
 from tests.client_tests.conftest import build_client, connect_session, typed_input
 
 pytestmark = pytest.mark.anyio

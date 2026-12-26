@@ -18,7 +18,10 @@ import consortium.client.start_client as start_client_module
 from consortium.cli.main import run
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
-from consortium.client.utils import printer_utils
+from consortium.client.ui import (
+    console as client_console,
+    messages,
+)
 from tests.client_tests.conftest import (
     CONNECTION_DETAILS,
     build_client,
@@ -172,7 +175,7 @@ def test_the_color_setting_applies_to_all_that_the_client_prints(
 
     startup.start(*options)
 
-    printer_utils.print_error("message")
+    messages.print_error("message")
     assert ("31m" in capsys.readouterr().out) == colored
     assert startup.logger.add.call_args_list[0].kwargs["colorize"] == colored
     # What the prompt draws with.
@@ -195,7 +198,7 @@ def test_the_symbols_setting_replaces_what_the_terminal_seems_to_support(
 
     startup.start(*options)
 
-    printer_utils.console.print(Panel("body"))
+    client_console.console.print(Panel("body"))
     shown = capsys.readouterr().out
     assert "body" in shown
     assert shown.isascii() == is_ascii
@@ -489,8 +492,8 @@ def test_the_client_can_print_to_an_output_that_only_takes_ascii(tmp_path):
 import random
 from consortium.cli.main import main
 from consortium.client import start_client
-from consortium.client.utils.banner_command_utils import display_banner
-from consortium.client.utils.formatter_utils import format_list_as_multi_line_bulleted_string
+from consortium.client.ui.banner import display_banner
+from consortium.client.ui.formatters import format_list_as_multi_line_bulleted_string
 
 class Client:
     def __init__(self, config, config_path): pass

@@ -4,8 +4,8 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchAgentsInterpreterSignal,
 )
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import print_info
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.ui.messages import print_info
 
 
 class AgentsCommand(BaseConnectedCommand):

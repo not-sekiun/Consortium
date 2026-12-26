@@ -2,15 +2,9 @@ from rich.table import Table
 
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.rest import RestAPI
-from consortium.client.utils.formatter_utils import (
-    format_list_as_multi_line_bulleted_string,
-)
-from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import (
-    add_id_column,
-    add_table_row,
-    create_id_cell,
-)
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import format_list_as_multi_line_bulleted_string
+from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
 
 
 def display_all_listener_templates(

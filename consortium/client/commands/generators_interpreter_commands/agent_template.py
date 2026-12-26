@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from consortium.client.commands.base_commands import BaseTemplateCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.utils.agent_template_command_utils import (
+from consortium.client.utils.commands.agent_templates import (
     display_agent_template_info,
     display_all_agent_templates,
 )

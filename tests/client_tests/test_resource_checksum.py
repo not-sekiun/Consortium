@@ -7,7 +7,7 @@ import zlib
 
 import pytest
 
-from consortium.client.utils.repository_resource_command_utils import (
+from consortium.client.utils.commands.repository_resources import (
     archive_directory_to_file,
     compute_directory_zip_md5_candidates,
     download_resource_stream_to_file,

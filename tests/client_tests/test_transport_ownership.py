@@ -21,7 +21,7 @@ from consortium.client.models.repl_state_model import ReplState
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.repl_interface.base_interpreter import BaseConnectedInterpreter
-from consortium.client.utils.repository_resource_command_utils import (
+from consortium.client.utils.commands.repository_resources import (
     download_resource_stream_to_file,
 )
 from tests.client_tests.conftest import connect_session, running, typed_input

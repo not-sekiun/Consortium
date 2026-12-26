@@ -9,8 +9,8 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import (
     BaseConnectedCommand,
 )
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import print_success
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.ui.messages import print_success
 
 
 class GeneratorStopCommand(BaseConnectedCommand):

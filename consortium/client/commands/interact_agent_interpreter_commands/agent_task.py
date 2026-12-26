@@ -8,7 +8,7 @@ from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     InterpreterSignal,
 )
-from consortium.client.utils.formatter_utils import format_argparse_epilog
+from consortium.client.ui.formatters import format_argparse_epilog
 
 
 class TaskCommand(TaskAgentsInterpreterCommand):

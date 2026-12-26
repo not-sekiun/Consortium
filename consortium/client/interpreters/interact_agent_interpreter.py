@@ -30,15 +30,11 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.repl_interface.parser import ParsedCommand
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_agent_task_event_type_string_with_color,
 )
-from consortium.client.utils.printer_utils import (
-    console,
-    print_error,
-    print_info,
-    print_warning,
-)
+from consortium.client.ui.messages import print_error, print_info, print_warning
 from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:

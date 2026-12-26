@@ -31,21 +31,17 @@ from consortium.client.repl_interface.base_command import (
     BaseConnectedCommand,
     BaseDisconnectedCommand,
 )
-from consortium.client.utils.argparse_utils import add_full_id_argument
-from consortium.client.utils.client_session_command_utils import (
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.ui.messages import print_error, print_info, print_success
+from consortium.client.ui.progress import with_spinner
+from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.client_sessions import (
     describe_client_session,
     disconnect_client_session,
     display_all_client_sessions,
     display_client_session_info,
     rename_client_session,
 )
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import (
-    print_error,
-    print_info,
-    print_success,
-)
-from consortium.client.utils.ui_utils import with_spinner
 
 client_sessions_service = client_singletons.client_sessions_service
 

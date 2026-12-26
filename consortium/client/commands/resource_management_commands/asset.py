@@ -17,20 +17,16 @@ from consortium.client.models.interpreter_signal_models import (
     InterpreterSignal,
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.utils.environment_utils import (
-    print_containerized_missing_path_notice,
-)
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import (
-    print_error,
-    print_info,
-    print_success,
-)
-from consortium.client.utils.repository_resource_command_utils import (
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.ui.messages import print_error, print_info, print_success
+from consortium.client.ui.tables import add_table_row, shorten_id
+from consortium.client.utils.commands.repository_resources import (
     archive_directory_to_file,
     report_resource_upload_progress,
 )
-from consortium.client.utils.ui_utils import add_table_row, shorten_id
+from consortium.client.utils.environment_utils import (
+    print_containerized_missing_path_notice,
+)
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI
