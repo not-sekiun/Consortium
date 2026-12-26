@@ -65,8 +65,6 @@ class ParkedCapability(ExtensionServicesMixin):
     def to_json(cls) -> dict:
         return {"name": cls.name}
 
-    # Mirrors BaseAgentCapability.execute(): run the body, then shut both queues down
-    # gracefully so readers see end of stream once buffered output is drained.
     async def execute(self, task_launch_message: TaskLaunchMessageModel):
         self.started.set()
         try:
@@ -74,9 +72,6 @@ class ParkedCapability(ExtensionServicesMixin):
         except asyncio.CancelledError:
             self.cancelled = True
             raise
-        finally:
-            for queue in (self.inbox, self.outbox):
-                await queue.shutdown(immediate=False)
 
     async def on_execute(self):
         await asyncio.Event().wait()

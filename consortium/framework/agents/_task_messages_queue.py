@@ -183,8 +183,9 @@ class TaskMessagesQueue[T: TaskMessage]:
         timeout: float | None = None,
         # Awaited with the next message while it is still queued. If it raises or is
         # cancelled the message stays at the front for the next reader, so work that has
-        # to succeed for the message to count as delivered belongs here. It runs holding
-        # this queue's lock, so it must not touch this queue.
+        # to succeed for the message to count as delivered belongs here. An immediate
+        # shutdown while it runs still drops the message. It runs holding this queue's
+        # lock, so it must not touch this queue.
         before_dequeue: Callable[[Any], Awaitable[None]] | None = None,
     ) -> T | object:
         loop = asyncio.get_running_loop()
@@ -215,7 +216,10 @@ class TaskMessagesQueue[T: TaskMessage]:
                         payload=payload,
                     )
                 )
-            # Every mutation takes the condition, so this is still the entry read above.
+                if not self._queue:
+                    return END_OF_STREAM
+            # Only an immediate shutdown changes the queue without holding the condition,
+            # and it empties it, so this is still the entry read above.
             self._queue.popleft()
             if issubclass(message_type, TaskLaunchMessageModel):
                 self.launch_delivered = True
@@ -236,15 +240,17 @@ class TaskMessagesQueue[T: TaskMessage]:
         )
 
     async def shutdown(self, immediate: bool = False) -> None:
+        # Takes effect before anything is awaited. A reader can hold the condition for as
+        # long as its `before_dequeue` runs, and must not get a message dropped here.
+        self._shutdown = True
+        if immediate:
+            # Drop any buffered messages so consumers see end of stream at once
+            # instead of draining the backlog first.
+            self._queue.clear()
+            self._current_memory_size = 0
         # Waiters block on `self._condition`, so they must be woken via notify_all while
         # holding the condition lock. This is why shutdown is async.
         async with self._condition:
-            self._shutdown = True
-            if immediate:
-                # Drop any buffered messages so consumers see end of stream at once
-                # instead of draining the backlog first.
-                self._queue.clear()
-                self._current_memory_size = 0
             self._condition.notify_all()
 
         # A shared reader has to notice the end of this stream just like a put, or it would

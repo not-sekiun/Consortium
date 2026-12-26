@@ -291,6 +291,41 @@ async def test_a_task_that_failed_is_only_sent_to_an_agent_that_already_started_
     )
 
 
+# An agent that is already polling can collect the launch message just as its task fails. It
+# then gets what follows too, or it would wait for the rest of a task that has ended.
+@pytest.mark.parametrize("loop_turns", [0, 1, 5])
+async def test_a_polling_agent_gets_all_or_nothing_of_a_task_that_fails_at_once(
+    harness, agent, loop_turns
+):
+    class _LaunchesThenFailsAtOnce(ParkedCapability):
+        async def on_execute(self):
+            await self.outbox.put(
+                TaskLaunchMessageModel(
+                    task_id=self.task.task_id, command=self.task.command
+                )
+            )
+            await self.outbox.put(input_message(self.task, payload="after-launch"))
+            for _ in range(loop_turns):
+                await asyncio.sleep(0)
+            return Failure(message="failed at once")
+
+    collected = []
+
+    async def _poll():
+        while message := await harness.outboxes(agent).get_next_task_message_sequential(
+            timeout=0.2
+        ):
+            collected.append(message)
+
+    polling = asyncio.create_task(_poll())
+    await asyncio.sleep(0)
+    task, _ = await harness.submit(agent, _LaunchesThenFailsAtOnce)
+    await harness.wait_for_terminal(task.task_id)
+    await polling
+
+    assert len(collected) in (0, 2)
+
+
 # --- stopping, here by removing the agent ---
 
 
@@ -414,6 +449,31 @@ async def test_cancelling_ends_a_task_as_cancelled(harness, agent, launched):
     await harness.wait_for_completions()
     # A cancelled task is finished, so it can now be deleted.
     await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+
+
+# The agent must never see the launch message of a task cancelled before it collected it,
+# even when it is just being handed over.
+async def test_cancelling_during_a_delivery_keeps_the_launch_from_the_agent(
+    harness, agent, monkeypatch
+):
+    task, capability = await harness.submit(agent)
+    await capability.outbox.put(
+        TaskLaunchMessageModel(task_id=task.task_id, command=task.command)
+    )
+    paused, resume = _pause(monkeypatch, harness.tasks_database, "mark_running")
+    delivery = asyncio.create_task(
+        harness.outboxes(agent).get_next_task_message_sequential(timeout=0.2)
+    )
+    await paused.wait()
+
+    await harness.task_execution_service.cancel_task(task_id=task.task_id)
+    while not capability.cancelled:
+        await asyncio.sleep(0)
+    resume.set()
+
+    assert await delivery is None
+    cancelled = await harness.wait_for_terminal(task.task_id)
+    assert cancelled.state == TaskState.CANCELLED
 
 
 async def test_cancelling_an_unknown_task_is_not_found(harness):
