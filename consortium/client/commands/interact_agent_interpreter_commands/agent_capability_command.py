@@ -26,19 +26,16 @@ from consortium.client.repl_interface.base_command import (
 )
 from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.repl_interface.lexer import Token, scan_tokens
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.formatters import (
     format_object_as_rich_ansi_highlight_str,
     format_opsec_level_epilog,
     format_rich_text_as_ansi,
     format_value_type_specification_epilog,
     format_value_type_specification_with_examples_epilog,
 )
-from consortium.client.utils.options_utils import (
+from consortium.client.ui.messages import print_error, print_info
+from consortium.client.utils.commands.options import (
     convert_option_value_strings_to_option_value,
-)
-from consortium.client.utils.printer_utils import (
-    print_error,
-    print_info,
 )
 
 _RESERVED_OPTION_NAMES = frozenset({"help", "value_type", "help_full"})
@@ -372,7 +369,7 @@ def construct_agent_capability_command(
                     # as we can reasonably do, we let the server handle more validation.
                     nargs = "*"
 
-                # Always parse as str so inline :type and -t reach options_utils.
+                # Always parse as str so inline :type and -t reach the conversion.
                 parser.add_argument(
                     normalized_name,
                     help=_escape_percent_signs(text=option.description),
@@ -562,7 +559,7 @@ def construct_agent_capability_command(
                             arguments[original_name] = deepcopy(option.default_value)
                         continue
 
-                # Convert to list of strings for options_utils processing
+                # Convert to list of strings for the conversion
                 if isinstance(option_value, list):
                     value_strings = [str(v) for v in option_value]
                 else:

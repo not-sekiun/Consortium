@@ -15,10 +15,10 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     skip_list_without_permission,
 )
-from consortium.client.utils.listener_command_utils import display_all_listeners
-from consortium.client.utils.listener_template_command_utils import (
+from consortium.client.utils.commands.listener_templates import (
     display_all_listener_templates,
 )
+from consortium.client.utils.commands.listeners import display_all_listeners
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession

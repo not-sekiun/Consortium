@@ -2,13 +2,13 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.api.models.task_models import TaskModel
-from consortium.client.utils.event_log_command_utils import create_event_log_table
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.formatters import (
     format_agent_task_status_string_with_color,
     format_datetime_as_human_readable_str,
     format_dict_as_multi_line_key_value_string,
 )
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.ui.tables import add_table_row
+from consortium.client.utils.commands.event_logs import create_event_log_table
 
 
 def create_task_info_and_task_events_tables(

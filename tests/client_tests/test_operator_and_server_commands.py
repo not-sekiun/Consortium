@@ -15,9 +15,7 @@ from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
 from consortium.client.interpreters.home_interpreter import HomeInterpreter
 from consortium.client.models.repl_state_model import ReplState
-from consortium.client.utils.formatter_utils import (
-    format_datetime_as_human_readable_str,
-)
+from consortium.client.ui.formatters import format_datetime_as_human_readable_str
 from tests.client_tests.completions import completions_for
 from tests.client_tests.conftest import connect_session, typed_input
 from tests.client_tests.wire_payloads import wire_payload

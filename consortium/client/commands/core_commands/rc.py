@@ -8,8 +8,8 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import print_error, print_info
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.ui.messages import print_error, print_info
 
 
 class RcCommand(BaseCommand[AnyContext]):

@@ -13,9 +13,8 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import (
     BaseConnectedCommand,
 )
-from consortium.client.utils.argparse_utils import positive_int
-from consortium.client.utils.event_log_command_utils import create_event_log_table
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_agent_generator_state_string_with_color,
     format_argparse_epilog,
     format_datetime_as_human_readable_str,
@@ -23,8 +22,9 @@ from consortium.client.utils.formatter_utils import (
     format_list_as_multi_line_bulleted_string,
     format_seconds_as_human_readable_str,
 )
-from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.ui.tables import add_table_row
+from consortium.client.utils.commands.arguments import positive_int
+from consortium.client.utils.commands.event_logs import create_event_log_table
 
 
 class GeneratorInfoCommand(BaseConnectedCommand):

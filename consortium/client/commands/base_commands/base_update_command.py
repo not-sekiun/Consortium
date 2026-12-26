@@ -12,14 +12,14 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.argparse_actions import ExtendedHelpAction
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.formatters import (
     format_value_type_specification_epilog,
     format_value_type_specification_with_examples_epilog,
 )
-from consortium.client.utils.options_utils import (
+from consortium.client.ui.messages import print_error, print_success
+from consortium.client.utils.commands.options import (
     convert_option_value_strings_to_option_value,
 )
-from consortium.client.utils.printer_utils import print_error, print_success
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI

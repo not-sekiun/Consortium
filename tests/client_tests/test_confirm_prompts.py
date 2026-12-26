@@ -7,7 +7,7 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
-import consortium.client.utils.ui_utils as ui_utils
+import consortium.client.ui.prompts as prompts
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.core_commands.alias import AliasCommand
@@ -21,7 +21,7 @@ from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
 )
 from consortium.client.models.repl_state_model import ReplState
-from consortium.client.utils.ui_utils import confirm_yes_no
+from consortium.client.ui.prompts import confirm_yes_no
 from tests.client_tests.conftest import connect_session, eventually, typed_input
 from tests.client_tests.wire_payloads import wire_payload
 
@@ -60,7 +60,7 @@ async def test_confirm_yes_no_returns_false_on_keyboard_interrupt(monkeypatch):
         async def prompt_async(self, *, message):
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(ui_utils, "PromptSession", lambda: InterruptSession())
+    monkeypatch.setattr(prompts, "PromptSession", lambda: InterruptSession())
     with (
         create_pipe_input() as pipe,
         create_app_session(input=pipe, output=DummyOutput()),

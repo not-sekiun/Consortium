@@ -25,23 +25,19 @@ from consortium.client.models.template_models import TemplateInUse
 from consortium.client.repl_interface.argparse_actions import ExtendedHelpAction
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.utils.argparse_utils import add_full_id_argument
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_argparse_epilog,
     format_snake_case_to_title,
     format_value_type_specification_epilog,
     format_value_type_specification_with_examples_epilog,
 )
-from consortium.client.utils.options_utils import (
+from consortium.client.ui.messages import print_error, print_info, print_success
+from consortium.client.ui.tables import add_table_row
+from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.options import (
     convert_option_value_strings_to_option_value,
 )
-from consortium.client.utils.printer_utils import (
-    console,
-    print_error,
-    print_info,
-    print_success,
-)
-from consortium.client.utils.ui_utils import add_table_row
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI

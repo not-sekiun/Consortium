@@ -39,16 +39,12 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseListenerTemplateInterpreterSignal,
 )
 from consortium.client.models.repl_state_model import ReplState
-from consortium.client.utils.banner_command_utils import display_banner
+from consortium.client.ui.banner import display_banner
+from consortium.client.ui.messages import print_error, print_info, print_success
+from consortium.client.ui.progress import with_spinner
 from consortium.client.utils.environment_utils import (
     print_containerized_working_directory_notice,
 )
-from consortium.client.utils.printer_utils import (
-    print_error,
-    print_info,
-    print_success,
-)
-from consortium.client.utils.ui_utils import with_spinner
 
 
 class Client:

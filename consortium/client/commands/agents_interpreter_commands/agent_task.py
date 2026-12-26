@@ -18,31 +18,23 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.utils.agent_task_command_utils import (
-    create_task_info_and_task_events_tables,
-)
-from consortium.client.utils.argparse_utils import (
-    add_full_id_argument,
-    positive_int,
-)
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_agent_task_status_string_with_color,
     format_argparse_epilog,
     format_datetime_as_human_readable_str,
     format_dict_as_single_line_key_value_string,
     format_list_as_multi_line_bulleted_string,
 )
-from consortium.client.utils.printer_utils import (
-    console,
-    print_info,
-    print_success,
-    print_warning,
+from consortium.client.ui.messages import print_info, print_success, print_warning
+from consortium.client.ui.prompts import confirm_yes_no
+from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
+from consortium.client.utils.commands.agent_tasks import (
+    create_task_info_and_task_events_tables,
 )
-from consortium.client.utils.ui_utils import (
-    add_id_column,
-    add_table_row,
-    confirm_yes_no,
-    create_id_cell,
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    positive_int,
 )
 
 

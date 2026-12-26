@@ -15,7 +15,7 @@ from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
 from consortium.client.repl_interface.lexer import scan_tokens
-from consortium.client.utils.formatter_utils import format_argparse_epilog
+from consortium.client.ui.formatters import format_argparse_epilog
 
 
 def _build_shell_command(context: AnyContext) -> str:

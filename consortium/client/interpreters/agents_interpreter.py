@@ -15,7 +15,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     skip_list_without_permission,
 )
-from consortium.client.utils.agent_command_utils import display_all_agents
+from consortium.client.utils.commands.agents import display_all_agents
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession

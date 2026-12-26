@@ -1,7 +1,7 @@
 import os
 from pathlib import Path, PurePosixPath
 
-from consortium.client.utils.printer_utils import print_info, print_warning
+from consortium.client.ui.messages import print_info, print_warning
 
 # Set on the image so the client can tell that it is running inside a container. There
 # is no portable way to detect this from the inside, so the environment variable is the

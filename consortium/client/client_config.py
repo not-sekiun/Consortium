@@ -9,7 +9,7 @@ from pydantic import BaseModel, ValidationError
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias, AliasesConfig, AliasFile
 from consortium.client.models.client_models import ClientConfig, Release
-from consortium.client.utils.formatter_utils import format_validation_error
+from consortium.client.ui.formatters import format_validation_error
 
 # File directory path related config variables. This is necessary since it allows the
 # client to be portable and not rely on hardcoded file paths even if they are relative
