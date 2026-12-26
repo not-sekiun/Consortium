@@ -219,6 +219,21 @@ async def test_argument_content_survives_alias_expansion_and_dispatch(
     assert context.raw_input == raw_input
 
 
+@pytest.mark.parametrize(
+    ("line", "suggested"), [("inpsect 42", True), ("whoami", False)]
+)
+async def test_unknown_command_suggests_only_a_similar_one(line, suggested, capsys):
+    command = _InspectCommand()
+    command.run = AsyncMock()
+    interpreter = await _interpreter(command)
+
+    assert isinstance(await _type(interpreter, line), ExitClientSignal)
+    command.run.assert_not_awaited()
+    shown = capsys.readouterr().out
+    assert f"'{line.split()[0]}' not found" in shown
+    assert ("'inspect'" in shown) == suggested
+
+
 async def test_dispatch_does_not_swallow_an_exit_from_execution():
     command = _InspectCommand()
     command.run = AsyncMock(side_effect=SystemExit(7))
