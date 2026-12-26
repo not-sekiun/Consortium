@@ -50,21 +50,26 @@ _LOGO_BANNER = Text.from_ansi(
     \x1b[2;38;2;146;131;116mCONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUMCONSORTIUM\x1b[0m
 """
 )
-_AD_ASTRA_BANNER = (
-    "[bold white]        .        x      "
-    "[bold red]    --[bold white]+             `        .          *   `     --.\n"
-    "[bold white]  <<o>>            `     .          +               o         [bold red]        --[bold white]X\n"
-    "[bold white]             x                       ,        +++       -<o>-       x\n"
-    "[bold white]    `   o          =      '    -o        .         `     x      o  \n"
-    "[bold red]       __________  _   _______ ____  ____  ____________  ____  ___        ---[bold white]X\n"
-    "[bold white]x   .[bold red] / ____/ __ \\/ | / / ___// __ \\/ __ \\/_  __/  _/ / / /  |/  /\n"
-    "[bold red]     / /   / / / /  |/ /\\__ \\/ / / / /_/ / / /  / // / / / /|_/ / [bold white]   +   `\n"
-    "[bold red]    / /___/ /_/ / /|  /___/ / /_/ / _, _/ / / _/ // /_/ / /  / /  [bold red]    --[bold white]X\n"
-    "[bold white] ,[bold red]  \\____/\\____/_/ |_//____/\\____/_/ |_| /_/ /___/\\____/_/  /_/   [bold white]`   .   -\n"
-    "[bold white]                          .                             -  \n"
-    "[bold white]   x    [bold red]        [bold white]+    .              <o>         X          [bold red]        [bold white]x * <<o>>\n"
-    "[bold white]      x              -x-       o          <o>        ,        ' `\n"
-    "[bold white] <o>      .--+x   .          [bold red]        [bold white]+ .        `     --.    x  [bold cyan]   [Ad astra!]\n"
+# One frame of the harness's banner (consortium/harness/ui/banner.py), whose stars twinkle.
+_AD_ASTRA_ART = """\
+ \x1b[1m+\x1b[0m·   \x1b[2;34m.\x1b[0m\x1b[34m·\x1b[0m     ·    \x1b[34m·\x1b[0m   ·  •\x1b[34m•\x1b[0m        \x1b[1m*\x1b[0m  · •\x1b[33m·\x1b[0m         ·           \x1b[2;34m·\x1b[0m\x1b[1;94m✦\x1b[0m\x1b[2;34m·\x1b[0m
+         \x1b[34m·\x1b[0m                 ·\x1b[1;94m✦\x1b[0m                        • \x1b[34m·\x1b[0m          \x1b[1;94m*\x1b[0m \x1b[34m*\x1b[0m\x1b[2m.\x1b[0m
+     \x1b[1;94m+\x1b[0m          \x1b[1;94m*\x1b[0m•   \x1b[34m•\x1b[0m \x1b[2m.\x1b[0m\x1b[2;33m.\x1b[0m   \x1b[2;34m.\x1b[0m            \x1b[1;94m•\x1b[0m  \x1b[2;34m·\x1b[0m\x1b[1;93m✦\x1b[0m        \x1b[34m·\x1b[0m   ·         \x1b[2;34m·\x1b[0m
+                            \x1b[1;94m+\x1b[0m  •   \x1b[33m•\x1b[0m    \x1b[2;34m·\x1b[0m\x1b[34m·\x1b[0m    \x1b[1;94m*\x1b[0m\x1b[2m·\x1b[0m      \x1b[2m.\x1b[0m \x1b[2;34m·\x1b[0m      \x1b[1m•\x1b[0m
+    \x1b[34m•\x1b[0m  \x1b[1;31m__________  _   _______ ____  ____  ____________  ____  ___\x1b[0m
+      \x1b[1;31m/ ____/ __ \\/ | / / ___// __ \\/ __ \\/_  __/  _/ / / /  |/  /\x1b[0m   \x1b[2m·\x1b[0m
+     \x1b[1;31m/ /   / / / /  |/ /\\__ \\/ / / / /_/ / / /  / // / / / /|_/ /\x1b[0m  \x1b[1m+\x1b[0m \x1b[1;94m✦\x1b[0m
+    \x1b[1;31m/ /___/ /_/ / /|  /___/ / /_/ / _, _/ / / _/ // /_/ / /  / /\x1b[0m    \x1b[34m·\x1b[0m
+    \x1b[1;31m\\____/\\____/_/ |_//____/\\____/_/ |_| /_/ /___/\\____/_/  /_/\x1b[0m  \x1b[1;94m*\x1b[0m   \x1b[34m•\x1b[0m
+    \x1b[2;34m·\x1b[0m\x1b[1;94m✦\x1b[0m\x1b[2;34m·\x1b[0m         ·            \x1b[1m*\x1b[0m \x1b[2m·\x1b[0m\x1b[1m✦\x1b[0m\x1b[2m·\x1b[0m       ·        \x1b[34m*\x1b[0m        ·   \x1b[1m+\x1b[0m
+   \x1b[1;93m*\x1b[0m\x1b[1m+\x1b[0m \x1b[2;34m·\x1b[0m *   \x1b[2m·\x1b[0m      \x1b[2;34m·\x1b[0m\x1b[1;94m✦\x1b[0m\x1b[2;34m·\x1b[0m  *  *    \x1b[2;34m·\x1b[0m      \x1b[33m·\x1b[0m           \x1b[1;94m*\x1b[0m \x1b[34m+\x1b[0m     \x1b[2m·\x1b[0m  *·\x1b[34m*\x1b[0m \x1b[2m·\x1b[0m \x1b[1m*\x1b[0m
+         ·            \x1b[34m·\x1b[0m              \x1b[33m·\x1b[0m   \x1b[1m+\x1b[0m \x1b[2m·\x1b[0m  ·       ·   \x1b[1;94m✦\x1b[0m
+     \x1b[1;94m+\x1b[0m       \x1b[1;93m✦\x1b[0m    \x1b[1;93m+\x1b[0m     \x1b[1;93m✦\x1b[0m                                  \x1b[1;36m[Ad astra!]\x1b[0m
+
+"""
+_AD_ASTRA_BANNER = Text.from_ansi(_AD_ASTRA_ART)
+_ASCII_AD_ASTRA_BANNER = Text.from_ansi(
+    _AD_ASTRA_ART.translate(str.maketrans({"·": ".", "•": "+", "✦": "*"}))
 )
 
 
@@ -110,7 +115,7 @@ async def display_banner(
     client_release = get_client_release()
     random_banner_art = random.choice(
         (
-            _AD_ASTRA_BANNER,
+            _AD_ASTRA_BANNER if console.unicode else _ASCII_AD_ASTRA_BANNER,
             _LOGO_BANNER if console.unicode else _ASCII_LOGO_BANNER,
         )
     )
