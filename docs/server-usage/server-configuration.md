@@ -172,10 +172,11 @@ configured** (such as the shipped file-backed SQLite database or PostgreSQL). Wh
 server runs on the in-memory SQLite fallback, task records and event logs are discarded
 when the server stops.
 
-Because agents and task handlers exist only in memory, any tasks that were still `QUEUED`
-or `RUNNING` when a previous server run stopped or crashed are automatically marked
-`ERRORED` on the next startup with a `"Task interrupted by server restart."` event log
-entry. Once recovered, those tasks can be inspected or deleted normally.
+Because agents and task handlers exist only in memory, any tasks that are still `QUEUED`
+or `RUNNING` when the server shuts down are stopped and marked `ERRORED`. If the server
+crashed, or could not end them in time, they are marked `ERRORED` on the next startup with
+a `"Task interrupted by server restart."` event log entry instead. Either way, those tasks
+can then be inspected or deleted normally.
 
 !!! warning
     Each persistent database is owned by a **single** running server instance at a time.

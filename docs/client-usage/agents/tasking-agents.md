@@ -86,8 +86,8 @@ cancel it first, and its current status is reported instead.
 Task records and their event logs survive server restarts when the server is configured
 with a persistent database (see
 [Task history durability](../../server-usage/server-configuration.md#task-history-durability)).
-Any tasks that were still **QUEUED** or **RUNNING** when the server stopped are
-automatically marked **ERRORED** on the next startup.
+Any tasks that are still **QUEUED** or **RUNNING** when the server stops are marked
+**ERRORED**.
 
 ## Interacting with a single agent
 

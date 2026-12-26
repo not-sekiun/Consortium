@@ -125,6 +125,21 @@ def outcome_of_agent_removal(
     )
 
 
+def outcome_of_server_shutdown(capability_name: str) -> TaskOutcome:
+    error_message = "The server shut down before this task completed."
+    return TaskOutcome(
+        state=TaskState.ERRORED,
+        error=TaskErrorRecord.from_framework_error(
+            error=AgentCapabilityExecutionError(
+                agent_capability_name=capability_name,
+                error_message=error_message,
+            )
+        ),
+        event_type=EventLogEntryType.ERROR,
+        message=error_message,
+    )
+
+
 def outcome_of_cancellation() -> TaskOutcome:
     # A cancellation is a deliberate operator action rather than a failure, so it carries
     # no error. The warning-level entry marks that the task's work was abandoned.
