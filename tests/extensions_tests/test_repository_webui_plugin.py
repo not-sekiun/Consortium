@@ -28,7 +28,6 @@ from consortium.extensions.plugins.repository_webui.previews import (
     resolve_subpath,
     sniff_magic,
 )
-from consortium.server.api import login_api
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (
     DatabaseConfigModel,
@@ -202,14 +201,13 @@ def anyio_backend():
 
 @pytest.fixture
 async def webui_env(tmp_path):
-    previous_limiter_enabled = login_api.limiter.enabled
-    login_api.limiter.enabled = False
     server_config = ServerConfigModel(
         local_host="127.0.0.1",
         local_port=0,
         remote_host_whitelist=[],
         remote_host_blacklist=[],
         server_header=None,
+        rate_limiting=False,
         database=DatabaseConfigModel(
             in_memory_admin=InMemoryAdminConfigModel(password=SecretStr("adminpass"))
         ),
@@ -269,7 +267,6 @@ async def webui_env(tmp_path):
                 blocking=True,
             )
         await services.database_service.stop()
-        login_api.limiter.enabled = previous_limiter_enabled
 
 
 async def test_static_mount_is_public_and_api_mount_requires_auth(webui_env):

@@ -49,6 +49,7 @@ def test_missing_ok_uses_defaults(path):
             "remote_host_whitelist": (),
             "remote_host_blacklist": (),
             "server_header": None,
+            "rate_limiting": True,
             "disabled_extension_types": (),
             "ssl": {"keyfile": None, "certfile": None},
             "sessions": {"lifetime_hours": 24},

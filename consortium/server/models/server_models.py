@@ -120,6 +120,8 @@ class ServerConfigModel(BaseModel):
     remote_host_whitelist: Sequence[str] = ()
     remote_host_blacklist: Sequence[str] = ()
     server_header: str | None = None
+    # Whether to limit how often an address can log in and ask for websocket tickets.
+    rate_limiting: bool = True
     # Extensions of these types are not loaded at startup, whatever their manifests say.
     # "all", in place of the list or in it, stands for every type.
     disabled_extension_types: Sequence[ExtensionType] = ()

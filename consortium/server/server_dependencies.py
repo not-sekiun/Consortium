@@ -5,6 +5,7 @@ from fastapi import (
     Depends,
     HTTPException,
     Query,
+    Request,
     WebSocket,
     WebSocketException,
     params,
@@ -37,6 +38,12 @@ def get_services(conn: HTTPConnection) -> ServerServices:
 
 
 Services = Annotated[ServerServices, Depends(get_services)]
+
+
+# For the `exempt_when` of a rate limit.
+def is_rate_limiting_disabled(request: Request) -> bool:
+    services = get_services(conn=request)
+    return not services.server_config_service.server_config.rate_limiting
 
 
 @dataclass(frozen=True)

@@ -127,7 +127,8 @@ Two failures are worth handling on this endpoint:
 | `429`  | The endpoint's rate limit has been tripped. Back off and retry.                  |
 | `503`  | The server is holding too many outstanding tickets and cannot issue more right now. Retry in a moment. |
 
-The endpoint is rate limited to 20 requests per minute per client address. A client
+The endpoint is [rate limited](../rest-api/limits.md#rate-limits) to 20 requests per minute
+per client address. A client
 needs exactly one ticket per handshake, so only page reloads and reconnect attempts
 spend from that budget and normal use never approaches it. A reconnect loop that retries
 without backing off will.

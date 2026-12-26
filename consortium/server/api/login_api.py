@@ -14,7 +14,10 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     UserAccountAuthenticationError,
     UserAccountsDatabaseError,
 )
-from consortium.server.server_dependencies import Services
+from consortium.server.server_dependencies import (
+    Services,
+    is_rate_limiting_disabled,
+)
 
 router = APIRouter(
     prefix="/api/login",
@@ -38,7 +41,7 @@ limiter = Limiter(key_func=get_remote_address)
     summary="Log In",
     description="Authenticate with a username and password and return a session token.",
 )
-@limiter.limit("5/minute")
+@limiter.limit("5/minute", exempt_when=is_rate_limiting_disabled)
 async def login_to_server(
     request: Request,  # Declaring request here is necessary for the rate limiter
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],

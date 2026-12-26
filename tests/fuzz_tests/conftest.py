@@ -8,7 +8,6 @@ import schemathesis
 import schemathesis.python.asgi as schemathesis_asgi
 from anyio.from_thread import BlockingPortal, start_blocking_portal
 
-from consortium.server.api import login_api, websockets_api
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import ServerConfigModel
 from consortium.server.server import Server
@@ -66,24 +65,10 @@ def patch_schemathesis_asgi_client(fuzz_portal: BlockingPortal) -> Iterator[None
     schemathesis_asgi._get_portal = original_get_portal
 
 
-@pytest.fixture(scope="session", autouse=True)
-def disable_rate_limiters() -> Iterator[None]:
-    # Fuzzing sends many requests to /api/login and /api/ws/ticket from the same ASGI
-    # client address; disable the module-level slowapi limiters so this suite works both
-    # standalone (`pytest tests/fuzz_tests`) and in an isolated xdist worker.
-    rate_limited_api_modules = (login_api, websockets_api)
-    for api_module in rate_limited_api_modules:
-        api_module.limiter.enabled = False
-    yield
-    for api_module in rate_limited_api_modules:
-        api_module.limiter.enabled = True
-
-
 @pytest.fixture(scope="session")
 def fuzz_server(
     tmp_path_factory: pytest.TempPathFactory,
     fuzz_portal: BlockingPortal,
-    disable_rate_limiters: None,
 ) -> Iterator[tuple[Any, str]]:
     logging_config = LoggingConfigModel(
         level="ERROR",
@@ -104,6 +89,8 @@ def fuzz_server(
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
+            # Every request comes from the same address.
+            rate_limiting=False,
             # Only the extensions the tests load themselves: the ones installed in
             # `consortium/extensions` could contact outside services.
             disabled_extension_types="all",

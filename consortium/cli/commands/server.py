@@ -95,6 +95,12 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         help="Value of the Server response header, or `none` to send none.",
     )
     server.add_argument(
+        "--rate-limiting",
+        dest="server.rate_limiting",
+        action=argparse.BooleanOptionalAction,
+        help="Limit how often an address can log in and ask for websocket tickets.",
+    )
+    server.add_argument(
         "--disable-extensions",
         dest="server.disabled_extension_types",
         action="append",
