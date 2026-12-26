@@ -215,6 +215,20 @@ async def test_status_to_json_serializes_the_error_a_runnable_ended_with(
     }
 
 
+async def test_changing_a_serialized_status_does_not_change_the_status(
+    runnable: _RecordingRunnable,
+):
+    runnable.behaviours["on_running"] = _raises(
+        sig_excs.RunnableRuntimeError(message="lost", detail={"hosts": ["a"]})
+    )
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+
+    runnable.status.to_json()["error"]["detail"]["hosts"].append("b")
+
+    assert runnable.status.to_json()["error"]["detail"] == {"hosts": ["a"]}
+
+
 def test_status_to_json_ignores_a_foreign_error_object():
     status = Status()
     status.error = ValueError("not a runnable runtime error")

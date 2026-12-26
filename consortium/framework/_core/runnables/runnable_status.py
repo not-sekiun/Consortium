@@ -1,3 +1,5 @@
+import copy
+
 from consortium.api.models.enums import State
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     RunnableFatalError,
@@ -94,7 +96,7 @@ class Status:
             "error": {
                 "code": self.error.code,
                 "message": self.error.message,
-                "detail": self.error.detail,
+                "detail": copy.deepcopy(self.error.detail),
             }
             if isinstance(self.error, (RunnableRuntimeError, RunnableFatalError))
             else None,

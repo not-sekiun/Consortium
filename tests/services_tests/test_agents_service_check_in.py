@@ -59,3 +59,16 @@ async def test_an_agent_with_text_that_cannot_be_encoded_is_not_registered(detai
         )
 
     assert service.get_all_agents() == []
+
+
+async def test_changing_a_serialized_agent_does_not_change_the_agent():
+    service = _agents_service(events_service=RecordingEventsService())
+    agent = service.register_agent(
+        listener_id=uuid.uuid4(),
+        agent_type="mock_alpha",
+        agent_data={"hosts": ["a"]},
+    )
+
+    agent.to_json()["agent_data"]["hosts"].append("b")
+
+    assert agent.agent_data == {"hosts": ["a"]}

@@ -561,3 +561,15 @@ def test_file_compute_md5_checksum_handles_missing_then_created_and_deleted(
 
     file_path.unlink()
     assert repo_file.compute_md5_checksum() is None
+
+
+def test_changing_a_serialized_resource_does_not_change_the_resource(
+    resource_class, source, tmp_path
+):
+    resource = resource_class.from_existing_path(
+        source_path=source, path=tmp_path / "stored", data={"tags": ["a"]}
+    )
+
+    resource.to_json()["data"]["tags"].append("b")
+
+    assert resource.data == {"tags": ["a"]}
