@@ -53,7 +53,7 @@ class TaskCompletionResult:
 
 @dataclass(frozen=True, slots=True)
 class TaskDeletionResult:
-    """Outcome of a conditional `DELETE ... RETURNING` for a task.
+    """Outcome of deleting a task if it has finished.
 
     Exactly one of three shapes is returned:
     - `deleted_task` is set (`existing_task` is `None`): the task was deleted.
@@ -64,6 +64,8 @@ class TaskDeletionResult:
 
     deleted_task: Task | None
     existing_task: Task | None
+    # The last entries of the deleted task's event log, which are gone with it.
+    deleted_event_log_page: EventLogPage | None
 
 
 def _require_json_serializable(value: Any) -> None:
@@ -634,28 +636,38 @@ class TasksDatabase(BaseDatabase):
 
     async def delete_task_by_task_id(self, task_id: uuid.UUID) -> TaskDeletionResult:
         async with self._session(action="delete the task") as session:
-            # Under PostgreSQL READ COMMITTED the conditional delete and the diagnostic
+            # Under PostgreSQL READ COMMITTED the conditional claim and the diagnostic
             # read take separate statement snapshots, so a task can finish between them.
-            # Re-read the task fresh and, if it has become terminal, re-issue the delete
+            # Re-read the task fresh and, if it has become terminal, re-issue the claim
             # once rather than reporting a now-deletable task as undeletable. A terminal
             # state is final, so a single retry settles it; SQLite serializes writes and
             # never reaches the retry.
             for _ in range(2):
-                deleted_row = (
+                # Changes nothing, but takes the write lock, so that the event log can be
+                # read before it is deleted along with the task.
+                claimed_row = (
                     await session.scalars(
-                        delete(TaskDBModel)
+                        update(TaskDBModel)
                         .where(
                             TaskDBModel.task_id == task_id,
                             TaskDBModel.state.in_(_TERMINAL_TASK_STATES),
                         )
+                        .values(state=TaskDBModel.state)
                         .returning(TaskDBModel)
                     )
                 ).one_or_none()
-                if deleted_row is not None:
-                    return TaskDeletionResult(
-                        deleted_task=deleted_row.to_domain_model(),
+                if claimed_row is not None:
+                    deletion = TaskDeletionResult(
+                        deleted_task=claimed_row.to_domain_model(),
                         existing_task=None,
+                        deleted_event_log_page=await _read_page_for_task_row(
+                            session=session, task_row=claimed_row
+                        ),
                     )
+                    await session.execute(
+                        delete(TaskDBModel).where(TaskDBModel.task_id == task_id)
+                    )
+                    return deletion
 
                 existing_row = await session.get(
                     TaskDBModel, task_id, populate_existing=True
@@ -671,9 +683,11 @@ class TasksDatabase(BaseDatabase):
                             if existing_row is not None
                             else None
                         ),
+                        deleted_event_log_page=None,
                     )
 
             return TaskDeletionResult(
                 deleted_task=None,
                 existing_task=existing_row.to_domain_model(),
+                deleted_event_log_page=None,
             )

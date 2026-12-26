@@ -342,7 +342,9 @@ class TasksService:
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.TASK_DELETED,
                 message=f"Deleted task: {deleted_task}",
-                data=deleted_task.to_json(),
+                data=deleted_task.to_json(
+                    event_log_page=deletion.deleted_event_log_page
+                ),
             )
         )
         self._logger.debug("Deleted task {}", deleted_task)
