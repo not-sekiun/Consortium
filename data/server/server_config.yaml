@@ -15,6 +15,9 @@ server:
   remote_host_blacklist: []
   # Value of the Server response header. null sends none.
   server_header: null
+  # Limit how often an address can log in and ask for websocket tickets, which slows down
+  # the guessing of passwords.
+  rate_limiting: true
   # Types of extension not to load: plugin, event-hook, listener, agent,
   # agent-handler, or all.
   disabled_extension_types: []

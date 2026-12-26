@@ -48,6 +48,7 @@ flags that accept it.
 | `--whitelist <host>`     | `server.remote_host_whitelist` | IP address or subnet allowed to connect; repeat for each.                                        |
 | `--blacklist <host>`     | `server.remote_host_blacklist` | IP address or subnet refused a connection; repeat for each.                                      |
 | `--server-header <val>`  | `server.server_header`         | Value of the `Server` HTTP response header.                                                    |
+| `--rate-limiting`, `--no-rate-limiting` | `server.rate_limiting` | [Limit](../server-api/rest-api/limits.md#rate-limits) how often an address can log in and ask for websocket tickets. |
 | `--disable-extensions <type>` | `server.disabled_extension_types` | Extension type not to load (`plugin`, `event-hook`, `listener`, `agent`, `agent-handler` or `all`); repeat for each type. |
 | `--ssl-keyfile <path>`   | `server.ssl.keyfile`           | TLS private key file, or `none`.                                                               |
 | `--ssl-certfile <path>`  | `server.ssl.certfile`          | TLS certificate file, or `none`.                                                               |
