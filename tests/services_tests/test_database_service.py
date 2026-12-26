@@ -304,6 +304,7 @@ def _build_services(tmp_path):
             server_header=None,
         ),
         logging_config=LoggingConfigModel(),
+        log_color=False,
         server_data_directory=tmp_path,
     )
 
@@ -397,6 +398,7 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
             disabled_extension_types="all",
         ),
         logging_config=LoggingConfigModel(),
+        log_color=False,
         server_data_directory=tmp_path,
     )
     assert not services.database_service.is_started
@@ -435,6 +437,7 @@ async def test_server_startup_warns_when_a_persistent_database_has_no_accounts(
             disabled_extension_types="all",
         ),
         logging_config=LoggingConfigModel(),
+        log_color=False,
         server_data_directory=tmp_path,
     )
     server = Server(services=services)

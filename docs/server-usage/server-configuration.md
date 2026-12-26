@@ -41,12 +41,14 @@ server:
       username: admin
       password: admin
 
+terminal:
+  color: auto
+
 logging:
   level: INFO
   log_file: "data/server/logs/{time}.log"
   rotation: null
   retention: 1
-  colorize: true
   log_secrets: false
   log_traceback_variables: false
 ```
@@ -86,6 +88,14 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `database.url`          | SQLAlchemy async database URL. See [Database](#database) for storage and startup behaviour. | `null` |
 | `database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.         | `admin`       |
 | `database.in_memory_admin.password` | Password of that account. Ignored, like the username, on a persistent database. | `admin` |
+
+### `terminal` section
+
+| Setting | Description | If omitted |
+|---------|-------------|------------|
+| `color` | `auto` colors the output on a terminal, unless [`NO_COLOR`](../getting-started/environment-variables.md#terminal-output) is set. `always` also colors it in a file or a pipe, such as the logs of a Docker container. `never` turns color off. | `auto` |
+
+`--color` overrides it for one run.
 
 ### `logging` section
 

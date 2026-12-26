@@ -9,13 +9,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from prompt_toolkit.output import ColorDepth
 from pydantic import ValidationError
+from rich.panel import Panel
 
 import consortium.client.client_config as client_config_module
 import consortium.client.start_client as start_client_module
 from consortium.cli.main import run
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
+from consortium.client.utils import printer_utils
 from tests.client_tests.conftest import (
     CONNECTION_DETAILS,
     build_client,
@@ -83,6 +86,8 @@ def test_startup_reports_invalid_config(startup, contents, error, capsys):
         ({"logging": {"levle": "INFO"}}, "logging.levle"),
         ({"aliases": {"local": {"x": 1}}}, "aliases.local.x"),
         ({"aliases": {"globl": {}}}, "aliases.globl"),
+        ({"terminal": {"color": True}}, "terminal.color"),
+        ({"terminal": {"symbols": "emoji"}}, "terminal.symbols"),
         ({"extra": {}}, "extra"),
     ],
 )
@@ -130,7 +135,6 @@ def test_startup_preserves_logging_defaults_and_debug_override(startup, debug):
     assert file_logging["retention"] == 1
     assert file_logging["rotation"] is None
     assert file_logging["level"] == ("DEBUG" if debug else "ERROR")
-    assert logger.add.call_args_list[0].kwargs["colorize"] is True
 
 
 def test_startup_applies_logging_options_without_a_logging_section(startup, tmp_path):
@@ -141,13 +145,60 @@ def test_startup_applies_logging_options_without_a_logging_section(startup, tmp_
         "10 MB",
         "--log-retention",
         "none",
-        "--no-log-colorize",
     )
 
-    terminal, file = startup.logger.add.call_args_list
-    assert terminal.kwargs["colorize"] is False
+    _, file = startup.logger.add.call_args_list
     assert file.kwargs["sink"] == str(tmp_path / "flag.log")
     assert (file.kwargs["rotation"], file.kwargs["retention"]) == ("10 MB", None)
+
+
+# The output of a test is not a terminal, so `auto` has no color without FORCE_COLOR.
+@pytest.mark.parametrize(
+    ("setting", "options", "variable", "colored"),
+    [
+        ("auto", (), None, False),
+        ("auto", (), "FORCE_COLOR", True),
+        ("always", (), "NO_COLOR", True),
+        ("never", (), "FORCE_COLOR", False),
+        ("never", ("--color", "always"), None, True),
+    ],
+)
+def test_the_color_setting_applies_to_all_that_the_client_prints(
+    startup, monkeypatch, capsys, setting, options, variable, colored
+):
+    if variable is not None:
+        monkeypatch.setenv(variable, "1")
+    write_client_config(startup.config_path, terminal={"color": setting})
+
+    startup.start(*options)
+
+    printer_utils.print_error("message")
+    assert ("31m" in capsys.readouterr().out) == colored
+    assert startup.logger.add.call_args_list[0].kwargs["colorize"] == colored
+    # What the prompt draws with.
+    assert (ColorDepth.from_env() is ColorDepth.DEPTH_1_BIT) == (not colored)
+
+
+@pytest.mark.parametrize(
+    ("setting", "options", "term", "is_ascii"),
+    [
+        ("ascii", (), "xterm-256color", True),
+        ("unicode", (), "linux", False),
+        ("unicode", ("--symbols", "ascii"), "xterm-256color", True),
+    ],
+)
+def test_the_symbols_setting_replaces_what_the_terminal_seems_to_support(
+    startup, monkeypatch, capsys, setting, options, term, is_ascii
+):
+    monkeypatch.setenv("TERM", term)
+    write_client_config(startup.config_path, terminal={"symbols": setting})
+
+    startup.start(*options)
+
+    printer_utils.console.print(Panel("body"))
+    shown = capsys.readouterr().out
+    assert "body" in shown
+    assert shown.isascii() == is_ascii
 
 
 @pytest.mark.parametrize(

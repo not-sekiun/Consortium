@@ -21,7 +21,6 @@ class LoggingConfigModel(BaseModel):
     log_file: ProjectPath | None = None
     rotation: str | int | None = None
     retention: str | int | None = 1
-    colorize: bool = True
     # When true, session diagnostics passed through LoggingService.secret() (such as
     # session ids) are logged in the clear instead of masked. Passwords and password
     # hashes are never logged either way. Intended for local debugging only.
@@ -32,7 +31,7 @@ class LoggingConfigModel(BaseModel):
 
 
 # Provide a custom logger type to color mapping. So that we can specially highlight log
-# lines in the colorized terminal output for loggers that are logging from specific
+# lines in the colored terminal output for loggers that are logging from specific
 # objects in the framework (this is typically all the user created objects).
 class LoggerType(StrEnum):
     LISTENER_LOGGER = "LISTENER_LOGGER"

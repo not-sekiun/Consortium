@@ -140,6 +140,12 @@ def test_invalid_logging_is_refused(tmp_path, logging):
         load_config(_write(tmp_path, f"{_LLM}logging: {logging}\n"))
 
 
+@pytest.mark.parametrize("terminal", ["{color: true}", "{symbols: emoji}", "{font: x}"])
+def test_invalid_terminal_settings_are_refused(tmp_path, terminal):
+    with pytest.raises(ModelConfigError, match="terminal"):
+        load_config(_write(tmp_path, f"{_LLM}terminal: {terminal}\n"))
+
+
 def test_an_impossible_date_is_invalid_yaml(tmp_path):
     with pytest.raises(ModelConfigError, match="Invalid YAML"):
         load_config(_write(tmp_path, "llm: {model: 2026-13-01}\n"))

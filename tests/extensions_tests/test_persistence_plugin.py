@@ -113,6 +113,7 @@ def _make_server(data_directory):
     services = build_server_services(
         server_config=ServerConfigModel(local_host="127.0.0.1", local_port=0),
         logging_config=LoggingConfigModel(),
+        log_color=False,
         server_data_directory=data_directory,
     )
     server = Server(services=services)

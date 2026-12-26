@@ -90,7 +90,6 @@ def fuzz_server(
         log_file=None,
         rotation=None,
         retention=1,
-        colorize=False,
     )
 
     # Point the server data directory at a throwaway temp directory so fuzzing
@@ -110,6 +109,7 @@ def fuzz_server(
             disabled_extension_types="all",
         ),
         logging_config=logging_config,
+        log_color=False,
         server_data_directory=server_data_directory,
     )
 

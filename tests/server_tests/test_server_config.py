@@ -69,12 +69,12 @@ def test_missing_ok_uses_defaults(path):
                 },
             },
         },
+        "terminal": {"color": "auto"},
         "logging": {
             "level": "INFO",
             "log_file": None,
             "rotation": None,
             "retention": 1,
-            "colorize": True,
             "log_secrets": False,
             "log_traceback_variables": False,
         },
@@ -94,12 +94,13 @@ server:
   database:
     url: sqlite+aiosqlite:///custom.db
     in_memory_admin: {{username: root, password: "0123"}}
+terminal:
+  color: never
 logging:
   level: WARNING
   log_file: '{log_file}'
   rotation: 1 MB
   retention: 3
-  colorize: false
   log_secrets: true
   log_traceback_variables: true
 """,
@@ -117,12 +118,12 @@ logging:
     in_memory_admin = config.server.database.in_memory_admin
     assert in_memory_admin.username == "root"
     assert in_memory_admin.password == SecretStr("0123")
+    assert config.terminal.color == "never"
     assert config.logging.model_dump() == {
         "level": "WARNING",
         "log_file": log_file,
         "rotation": "1 MB",
         "retention": 3,
-        "colorize": False,
         "log_secrets": True,
         "log_traceback_variables": True,
     }

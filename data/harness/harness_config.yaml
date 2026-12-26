@@ -103,6 +103,15 @@ history:
   summarize_at_tokens: 24000
   keep_tokens: 6000
 
+# How the interactive UI is drawn.
+terminal:
+  # auto, always or never. auto colors the output on a terminal, unless the environment
+  # variable NO_COLOR is set.
+  color: auto
+  # auto, unicode or ascii: what borders, bullets and spinners are drawn with. auto uses
+  # Unicode if the terminal can show it. Names and other text are shown as they are.
+  symbols: auto
+
 # The harness's own log, mostly of its requests to the Consortium servers: set the level
 # to DEBUG to see them all. It is only written to the file, never to the terminal.
 logging:

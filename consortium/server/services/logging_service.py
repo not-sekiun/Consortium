@@ -384,7 +384,9 @@ class LoggingService:
         """
         return list(self._sinks.values())
 
-    def configure_default_logging(self, logging_config: LoggingConfigModel) -> None:
+    def configure_default_logging(
+        self, logging_config: LoggingConfigModel, color: bool
+    ) -> None:
         """Configures default log level colors and registers the server's default
         sinks.
 
@@ -393,8 +395,8 @@ class LoggingService:
 
         Args:
             logging_config: The logging configuration model specifying the log level,
-                colorize flag, and optional log file path, rotation policy, and
-                retention policy.
+                and optional log file path, rotation policy, and retention policy.
+            color: Whether to color the output of the `stdout` sink.
 
         Raises:
             StaleSinkHandlerError: If a stale handler ID is encountered while removing
@@ -432,7 +434,7 @@ class LoggingService:
             level=logging_config.level,
             format=self._log_formatter,
             label="stdout",
-            colorize=logging_config.colorize,
+            colorize=color,
             is_server_default=True,
         )
 

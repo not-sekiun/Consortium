@@ -221,8 +221,8 @@ async def webui_env(tmp_path):
             log_file=None,
             rotation=None,
             retention=1,
-            colorize=False,
         ),
+        log_color=False,
         server_data_directory=tmp_path / "server_data",
     )
     server = Server(services=services)

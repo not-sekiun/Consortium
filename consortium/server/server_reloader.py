@@ -8,6 +8,7 @@ import time
 from datetime import datetime
 
 from prompt_toolkit import HTML, print_formatted_text
+from prompt_toolkit.output import ColorDepth
 from watchdog.events import (
     EVENT_TYPE_CREATED,
     EVENT_TYPE_DELETED,
@@ -112,7 +113,7 @@ class _FileChangeHandler(FileSystemEventHandler):
         return True
 
 
-def _print_delimiter_text(text) -> None:
+def _print_delimiter_text(text: str, color: bool) -> None:
     terminal_width = shutil.get_terminal_size(fallback=(80, 24)).columns
     if terminal_width < len(text) + 2:
         output = text
@@ -120,7 +121,10 @@ def _print_delimiter_text(text) -> None:
         text = f" {text} "
         padding = (terminal_width - len(text)) // 2
         output = "=" * padding + text + "=" * padding
-    print_formatted_text(HTML(f"<b><ansigreen>{output}</ansigreen></b>"))
+    print_formatted_text(
+        HTML(f"<b><ansigreen>{output}</ansigreen></b>"),
+        color_depth=None if color else ColorDepth.DEPTH_1_BIT,
+    )
 
 
 def _observed_directories(consortium_root: pathlib.Path) -> list[str]:
@@ -138,10 +142,11 @@ def _build_server_subprocess_arguments(
     return [executable, str(consortium_root / "consortium.py"), *argv[1:]]
 
 
-def main(consortium_root: pathlib.Path) -> None:
+def main(consortium_root: pathlib.Path, color: bool) -> None:
     _print_delimiter_text(
         f"[{datetime.now().isoformat()}] Starting server with framework reloading "
         f"enabled...",
+        color=color,
     )
     server_subprocess_arguments = _build_server_subprocess_arguments(
         executable=sys.executable,
@@ -172,6 +177,7 @@ def main(consortium_root: pathlib.Path) -> None:
                 _print_delimiter_text(
                     f"[{datetime.now().isoformat()}] Detected file change. Reloading "
                     f"server...",
+                    color=color,
                 )
                 server_subprocess_manager.restart_server()
     except KeyboardInterrupt:
@@ -181,6 +187,7 @@ def main(consortium_root: pathlib.Path) -> None:
         try:
             _print_delimiter_text(
                 f"[{datetime.now().isoformat()}] Stopping server...",
+                color=color,
             )
             server_subprocess_manager.stop_server()
         except KeyboardInterrupt:

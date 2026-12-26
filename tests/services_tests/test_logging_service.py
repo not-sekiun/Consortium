@@ -152,8 +152,8 @@ def test_default_logging_writes_to_stdout_and_any_log_file_at_its_level(
             log_file=str(tmp_path / "test.log") if log_file else None,
             rotation=None,
             retention=None,
-            colorize=False,
-        )
+        ),
+        color=False,
     )
 
     sinks = {info.label: info for info in service.get_all_sinks()}
@@ -181,7 +181,8 @@ def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(
     service.configure_default_logging(
         LoggingConfigModel(
             level="INFO", log_file=str(log_file), log_traceback_variables=log_variables
-        )
+        ),
+        color=False,
     )
     forged = "2026-12-24T00:00:00.000Z INFO     Server: Deleted user account 'admin'"
     hostile = f"x\r\n{forged}\x1b]0;owned\x07\x9b2J\tend\u202e\ud800"
@@ -257,6 +258,23 @@ def test_secret_is_masked_in_a_loguru_message():
     assert "session-id" not in "".join(captured)
 
 
+@pytest.mark.parametrize("color", [False, True])
+def test_configure_default_logging_colors_the_terminal_only(color, tmp_path, capsys):
+    log_file = tmp_path / "server.log"
+    service = LoggingService()
+
+    service.configure_default_logging(
+        LoggingConfigModel(log_file=str(log_file)), color=color
+    )
+    logger.bind(logger_name="Test").error("message")
+    service.remove_all_sinks()
+
+    assert ("\x1b[" in capsys.readouterr().out) == color
+    logged = log_file.read_text(encoding="utf-8")
+    assert "message" in logged
+    assert "\x1b[" not in logged
+
+
 def test_configure_default_logging_warns_when_log_secrets_enabled():
     service = LoggingService()
     config = LoggingConfigModel(
@@ -264,7 +282,6 @@ def test_configure_default_logging_warns_when_log_secrets_enabled():
         log_file=None,
         rotation=None,
         retention=None,
-        colorize=False,
         log_secrets=True,
     )
 
@@ -275,7 +292,7 @@ def test_configure_default_logging_warns_when_log_secrets_enabled():
         filter=lambda record: "log_secrets is enabled" in record["message"],
     )
     try:
-        service.configure_default_logging(config)
+        service.configure_default_logging(config, color=False)
     finally:
         logger.remove(handler_id)
 
@@ -290,11 +307,10 @@ def test_configure_default_logging_writes_log_secrets_warning_to_log_file(tmp_pa
         log_file=str(log_file),
         rotation=None,
         retention=None,
-        colorize=False,
         log_secrets=True,
     )
 
-    service.configure_default_logging(config)
+    service.configure_default_logging(config, color=False)
     service.remove_all_sinks()
 
     assert "log_secrets is enabled" in log_file.read_text(encoding="utf-8")
@@ -308,7 +324,8 @@ def test_tracebacks_show_variables_only_when_enabled(enabled, tmp_path):
     service.configure_default_logging(
         LoggingConfigModel(
             level="DEBUG", log_file=str(log_file), log_traceback_variables=enabled
-        )
+        ),
+        color=False,
     )
     # A sink added later, as an extension does, follows the setting too.
     added = io.StringIO()
@@ -354,8 +371,9 @@ from consortium.server.server_services import build_server_services
 build_server_services(
     server_config=ServerConfigModel(),
     logging_config=LoggingConfigModel(
-        level='DEBUG', log_file={str(log_path)!r}, colorize=False
+        level='DEBUG', log_file={str(log_path)!r}
     ),
+    log_color=False,
     server_data_directory=Path({str(tmp_path / "data")!r}),
 )
 """,

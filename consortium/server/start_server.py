@@ -31,6 +31,7 @@ from consortium.server.services.paths_service import (
     SERVER_CONFIG_FILE_NAME,
     default_server_data_directory,
 )
+from consortium.terminal.support import use_color
 from consortium.terminal.text import escape_message
 
 _logger = logger.bind(logger_name="Server", logger_type=LoggerType.SERVER_LOGGER)
@@ -78,7 +79,8 @@ def sync_extension_dependencies(arguments: argparse.Namespace) -> None:
         sys.exit(1)
     asyncio.run(
         server_extension_dependency_syncer.main(
-            disabled_types=config.server.disabled_extension_types
+            disabled_types=config.server.disabled_extension_types,
+            color=use_color(setting=config.terminal.color),
         )
     )
 
@@ -119,6 +121,7 @@ async def _start_server(arguments: argparse.Namespace) -> None:
         services = build_server_services(
             server_config=config.server,
             logging_config=config.logging,
+            log_color=use_color(setting=config.terminal.color),
         )
     # The logging service wraps loguru's own errors, so an invalid rotation or
     # retention value arrives here as a `SinkConfigurationError` and an unopenable log
@@ -202,8 +205,12 @@ def main(arguments: argparse.Namespace) -> None:
     # whenever a file changes. Not inside `asyncio.run`, which would
     # keep the first Ctrl+C from the reloader.
     if arguments.reload:
+        config = _load_server_config(arguments=arguments)
         # The reloader re-runs the entry point script, so it needs the project root.
-        server_reloader.main(consortium_root=pathlib.Path(__file__).parents[2])
+        server_reloader.main(
+            consortium_root=pathlib.Path(__file__).parents[2],
+            color=use_color(setting=config.terminal.color),
+        )
         return
     try:
         asyncio.run(_run_server(arguments=arguments))

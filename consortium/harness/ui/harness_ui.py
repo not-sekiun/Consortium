@@ -55,7 +55,7 @@ from consortium.harness.ui.jobs_view import (
 )
 from consortium.harness.ui.reply_view import format_reply
 from consortium.harness.ui.review_prompt import ask_review
-from consortium.harness.ui.terminal import TerminalSupport, detect_terminal
+from consortium.harness.ui.terminal import TerminalSupport
 from consortium.harness.ui.terminal_app import (
     DEFAULT_APPROVAL_GUARD_SECONDS,
     TerminalApp,
@@ -156,11 +156,12 @@ class HarnessUI:
     def __init__(
         self,
         config_path: str | Path,
+        # Detected before the UI takes over stdout.
+        terminal: TerminalSupport,
         engine_factory: Callable[[Path, Permissions, Servers], Model] = Engine,
         details_fetcher: Callable[
             [ServerSession], Awaitable[ServerDetails | None]
         ] = fetch_server_details,
-        terminal: TerminalSupport | None = None,
         permissions: Permissions | None = None,
         overrides: dict[str, Any] | None = None,
         *,
@@ -176,8 +177,7 @@ class HarnessUI:
         self._details_fetcher = details_fetcher
         self._clock = clock
 
-        # Detected now, before the UI takes over stdout.
-        self._terminal = detect_terminal() if terminal is None else terminal
+        self._terminal = terminal
         self._symbols = self._terminal.symbols
         # The banner is shown above the first prompt only.
         self._banner_live = True

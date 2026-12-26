@@ -245,6 +245,7 @@ class ServerServices:
 def build_server_services(
     server_config: ServerConfigModel,
     logging_config: LoggingConfigModel,
+    log_color: bool,
     # Injectable server data directory allows for tests to spin up temporary directories
     # without mutating anything in the actual development environment.
     server_data_directory: pathlib.Path | None = None,
@@ -257,6 +258,7 @@ def build_server_services(
     Args:
         server_config: The server configuration.
         logging_config: The logging configuration the logging service is set up with.
+        log_color: Whether the logs on the terminal are colored.
         server_data_directory: Overrides the directory the server reads and writes its
             data files from. Defaults to the project's `data/server` directory.
 
@@ -278,7 +280,9 @@ def build_server_services(
     # any other service is initialized otherwise their debug logs that log on
     # constructor initialization will be incorrectly formatted
     logging_service = LoggingService()
-    logging_service.configure_default_logging(logging_config=logging_config)
+    logging_service.configure_default_logging(
+        logging_config=logging_config, color=log_color
+    )
     server_config_service = ServerConfigService(server_config=server_config)
     paths_service = PathsService(server_data_directory=server_data_directory)
     # Must run before anything reads a path off `paths_service`, so a missing or

@@ -1365,6 +1365,7 @@ def server_services(server_config, tmp_path):
     return build_server_services(
         server_config=server_config,
         logging_config=LoggingConfigModel(),
+        log_color=False,
         server_data_directory=tmp_path,
     )
 
