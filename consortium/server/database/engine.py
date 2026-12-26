@@ -87,7 +87,7 @@ def create_engine(connection_string: str, **kwargs: Any) -> AsyncEngine:
     return engine
 
 
-def _create_in_memory_engine() -> AsyncEngine:
+def _create_in_memory_engine(show_query_values: bool) -> AsyncEngine:
     # A `:memory:` database belongs to one connection, and SQLAlchemy closes the
     # connection of a query that is cancelled. A named one in SQLite's memdb file system
     # lasts as long as any connection to it, so one is held open until the engine is
@@ -100,6 +100,7 @@ def _create_in_memory_engine() -> AsyncEngine:
         poolclass=AsyncAdaptedQueuePool,
         pool_size=1,
         max_overflow=0,
+        hide_parameters=not show_query_values,
     )
     event.listen(engine.sync_engine, "engine_disposed", lambda _: holder.close())
     return engine
@@ -175,6 +176,7 @@ def is_in_memory_sqlite_url(url: str | URL) -> bool:
 async def initialize_database(
     connection_string: str | None,
     require_persistent: bool = False,
+    show_query_values: bool = False,
 ) -> AsyncEngine:
     """Creates the engine and the tables, seeding the default roles into a new database.
 
@@ -185,6 +187,8 @@ async def initialize_database(
             in-memory aiosqlite database.
         require_persistent: Whether to refuse an in-memory database, so callers such as
             the CLI never report success for discarded changes.
+        show_query_values: Whether the error of a failed query includes the values it was
+            given, which can be secrets.
 
     Raises:
         PersistentDatabaseUnavailableError: If the configured database cannot be set up,
@@ -215,10 +219,12 @@ async def initialize_database(
                 "Using an in-memory aiosqlite database; data will not persist across "
                 "restarts."
             )
-        engine = _create_in_memory_engine()
+        engine = _create_in_memory_engine(show_query_values=show_query_values)
     else:
         try:
-            engine = create_engine(connection_string)
+            engine = create_engine(
+                connection_string, hide_parameters=not show_query_values
+            )
         except Exception as exc:
             raise PersistentDatabaseUnavailableError(
                 "Failed to create the database engine from the configured connection "

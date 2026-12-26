@@ -26,7 +26,7 @@ logging:
 | `rotation`    | The condition for rotating log files. A file size (e.g. `"10 MB"`), a time period (e.g. `"1 day"`), a specific time (e.g. `"00:00"`), or `null` to disable rotation. | `null`                          |
 | `retention`   | The number of log files to retain before deletion, or a time period (e.g. `"1 week"`). An integer or string, or `null` to keep all logs indefinitely.                | `1`                             |
 | `log_secrets` | Whether to log session diagnostics (such as session IDs) in the clear. `false` masks them as `**********`; `true` writes them verbatim. Never affects passwords. See the warning below. | `false`                         |
-| `log_traceback_variables` | Whether tracebacks in the logs show the values of the variables in each function. See the warning below. | `false` |
+| `log_traceback_variables` | Whether tracebacks in the logs show the values of the variables in each function and, on the server, the values given to a failed database query. See the warning below. | `false` |
 
 Whether the logs on the terminal are colored is set in the
 [`terminal` section](server-configuration.md#terminal-section). Log files never are.
@@ -65,9 +65,12 @@ The server and client protect credentials in their logs.
   password fields out of their `repr()`, and the client stores passwords as `SecretStr`.
 - **Request logs never include bodies.** The client logs one line per REST request with
   the method, URL, status, response length and duration, at `DEBUG` level.
-- **Database and validation errors are logged and returned without secret inputs,** so a
-  failed write or `422` validation error response cannot echo or leak the password it
-  carried.
+- **Database errors leave out the values given to the query** unless
+  `log_traceback_variables` is on, so a failed write does not log what it was writing. The
+  database's own message is kept, and some databases quote a value in it: PostgreSQL
+  names the conflicting value of a duplicate key.
+- **Validation errors are logged and returned without secret inputs,** so a `422` response
+  cannot echo or leak the password it carried.
 
 ## Command line flags
 

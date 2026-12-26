@@ -1,4 +1,5 @@
 import pathlib
+import uuid
 from unittest.mock import AsyncMock
 
 import pytest
@@ -46,7 +47,9 @@ def _make_database_service(database_url: str | None = None) -> DatabaseService:
             database=DatabaseConfigModel(url=database_url),
         )
     )
-    return DatabaseService(server_config_service=server_config_service)
+    return DatabaseService(
+        server_config_service=server_config_service, show_query_values=False
+    )
 
 
 @pytest.fixture
@@ -379,6 +382,56 @@ async def test_the_objects_of_a_template_share_its_database_namespace(tmp_path):
             listener_object.services.extension_database_service.namespace
             == listener_template.label
         )
+
+
+# What a query was given can be a password or anything an extension stores. A failed query
+# must not show it in any log, whoever logs the error, unless the server is told to.
+@pytest.mark.anyio
+@pytest.mark.parametrize("persistent", [False, True])
+@pytest.mark.parametrize("log_variables", [False, True])
+async def test_a_failed_query_logs_its_values_only_when_told_to(
+    tmp_path, persistent, log_variables
+):
+    # Not a literal: a traceback quotes the lines of this test.
+    secret = uuid.uuid4().hex
+    log_file = tmp_path / "server.log"
+    database_file = tmp_path / "server.sqlite"
+    services = build_server_services(
+        server_config=ServerConfigModel(
+            local_host="127.0.0.1",
+            local_port=0,
+            database=DatabaseConfigModel(
+                url=f"sqlite+aiosqlite:///{database_file.as_posix()}"
+                if persistent
+                else None
+            ),
+        ),
+        logging_config=LoggingConfigModel(
+            log_file=str(log_file), log_traceback_variables=log_variables
+        ),
+        log_color=False,
+        server_data_directory=tmp_path,
+    )
+    store = services.to_extension_services(
+        extension_label="acme.logged"
+    ).extension_database_service
+    await services.database_service.start()
+    try:
+        async with services.database_service.engine.begin() as connection:
+            await connection.execute(text("DROP TABLE extension_store_entries"))
+        with pytest.raises(DatabaseOperationError) as raised:
+            await store.get("state", secret)
+        logger.opt(exception=raised.value).error("An extension failed")
+    finally:
+        await services.database_service.stop()
+        await logger.complete()
+
+    logged = log_file.read_text(encoding="utf-8")
+    assert "An extension failed" in logged
+    assert (secret in logged) is log_variables
+    # In the error itself too, not only as a variable of the traceback.
+    query_error = raised.value.__cause__.__cause__
+    assert (secret in str(query_error)) is log_variables
 
 
 @pytest.mark.anyio
