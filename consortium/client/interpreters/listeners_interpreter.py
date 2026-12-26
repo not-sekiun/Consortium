@@ -1,7 +1,5 @@
 from typing import TYPE_CHECKING
 
-from prompt_toolkit import HTML
-
 from consortium.client.commands.core_commands import (
     CONNECTED_CORE_COMMANDS,
     ListenersCommand,
@@ -15,6 +13,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     skip_list_without_permission,
 )
+from consortium.client.ui.prompts import create_prompt
 from consortium.client.utils.commands.listener_templates import (
     display_all_listener_templates,
 )
@@ -41,9 +40,7 @@ class ListenersInterpreter(BaseConnectedInterpreter):
         repl_state: ReplState,
     ):
         super().__init__(
-            prompt=HTML(
-                "<b>Consortium (<ansiblue>Listeners</ansiblue>)\n> </b>",
-            ),
+            prompt=create_prompt(location="<ansiblue>Listeners</ansiblue>"),
             commands=COMBINED_LISTENERS_INTERPRETER_CORE_COMMANDS,
             client_session=client_session,
             repl_state=repl_state,

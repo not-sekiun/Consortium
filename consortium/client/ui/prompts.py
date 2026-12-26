@@ -1,6 +1,14 @@
-from prompt_toolkit import PromptSession
+from prompt_toolkit import HTML, PromptSession
 from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.patch_stdout import patch_stdout
+
+from consortium.client.ui.console import console
+
+
+# The prompt of an interpreter. `location` is HTML, and can have fields to `format`.
+def create_prompt(location: str | None) -> HTML:
+    title = "Consortium" if location is None else f"Consortium ({location})"
+    return HTML(f"<b>{title}\n{console.symbols.prompt} </b>")
 
 
 async def confirm_yes_no(prompt: AnyFormattedText) -> bool:
