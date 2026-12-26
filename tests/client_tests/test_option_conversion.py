@@ -8,7 +8,7 @@ from consortium.api.models.option_models import (
     SingleValueOptionModel,
     ToggleableChoicesValueOptionModel,
 )
-from consortium.client.utils.options_utils import (
+from consortium.client.utils.commands.options import (
     convert_option_value_strings_to_option_value,
 )
 from tests.client_tests.wire_payloads import wire_payload
@@ -149,7 +149,7 @@ def test_scalar_type_precedence_still_applies_to_values(option_type):
 def test_dictionary_type_override_warning_reports_resolved_type(monkeypatch):
     warnings = []
     monkeypatch.setattr(
-        "consortium.client.utils.options_utils.print_warning", warnings.append
+        "consortium.client.utils.commands.options.print_warning", warnings.append
     )
 
     name, result = _convert(

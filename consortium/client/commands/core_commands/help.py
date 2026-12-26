@@ -17,12 +17,13 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_argparse_epilog,
     format_opsec_level_string_with_color,
 )
-from consortium.client.utils.printer_utils import console, print_error
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.ui.messages import print_error
+from consortium.client.ui.tables import add_table_row
 
 if TYPE_CHECKING:
     from consortium.client.repl_interface.command_registry import CommandRegistry

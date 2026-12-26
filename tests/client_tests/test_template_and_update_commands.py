@@ -81,9 +81,7 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseListenerTemplateInterpreterSignal,
 )
 from consortium.client.models.template_models import TemplateInUse
-from consortium.client.utils.formatter_utils import (
-    format_datetime_as_human_readable_str,
-)
+from consortium.client.ui.formatters import format_datetime_as_human_readable_str
 from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio

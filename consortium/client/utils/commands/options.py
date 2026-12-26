@@ -8,7 +8,7 @@ from consortium.api.models.option_models import (
     SingleValueOptionModel,
     ToggleableChoicesValueOptionModel,
 )
-from consortium.client.utils.printer_utils import print_warning
+from consortium.client.ui.messages import print_warning
 
 
 def _parse_value_string_for_value_type_annotation(

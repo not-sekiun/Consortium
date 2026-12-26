@@ -15,21 +15,13 @@ from consortium.client.exceptions.client_session_exceptions import (
 from consortium.client.exceptions.client_sessions_service_exceptions import (
     ClientSessionNotFoundError,
 )
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_datetime_as_human_readable_str,
     format_role_str_with_color,
 )
-from consortium.client.utils.printer_utils import (
-    console,
-    print_error,
-    print_error_detail,
-    print_success,
-)
-from consortium.client.utils.ui_utils import (
-    add_id_column,
-    add_table_row,
-    create_id_cell,
-)
+from consortium.client.ui.messages import print_error, print_error_detail, print_success
+from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
 
 client_sessions_service = client_singletons.client_sessions_service
 

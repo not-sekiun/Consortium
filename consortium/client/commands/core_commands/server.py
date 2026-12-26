@@ -8,13 +8,13 @@ from consortium.client.models.interpreter_signal_models import (
     InterpreterSignal,
 )
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_argparse_epilog,
     format_datetime_as_human_readable_str,
     format_list_as_multi_line_bulleted_string,
 )
-from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.ui.tables import add_table_row
 
 
 class ServerCommand(BaseConnectedCommand):

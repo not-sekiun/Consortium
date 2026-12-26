@@ -8,9 +8,9 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.repl_interface.base_command import (
     BaseConnectedCommand,
 )
-from consortium.client.utils.argparse_utils import add_full_id_argument
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.listener_command_utils import display_all_listeners
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.listeners import display_all_listeners
 
 
 class ListenerListCommand(BaseConnectedCommand):

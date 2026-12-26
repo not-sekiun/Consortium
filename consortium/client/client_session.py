@@ -13,7 +13,7 @@ from consortium.client.exceptions.client_session_exceptions import (
 )
 from consortium.client.models.logging_models import LoggerType
 from consortium.client.repl_interface.completion_store import CompletionStore
-from consortium.client.utils.printer_utils import print_error
+from consortium.client.ui.messages import print_error
 
 
 class ClientSession:

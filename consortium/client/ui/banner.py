@@ -5,8 +5,8 @@ from rich.text import Text
 from consortium.api.models.enums import State
 from consortium.api.rest import RestAPI
 from consortium.client.client_config import get_client_release
-from consortium.client.utils.formatter_utils import format_role_str_with_color
-from consortium.client.utils.printer_utils import console
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import format_role_str_with_color
 
 _ASCII_LOGO_BANNER = Text.from_ansi(
     """
@@ -71,6 +71,8 @@ _AD_ASTRA_BANNER = Text.from_ansi(_AD_ASTRA_ART)
 _ASCII_AD_ASTRA_BANNER = Text.from_ansi(
     _AD_ASTRA_ART.translate(str.maketrans({"·": ".", "•": "+", "✦": "*"}))
 )
+_UNICODE_BANNERS = (_AD_ASTRA_BANNER, _LOGO_BANNER)
+_ASCII_BANNERS = (_ASCII_AD_ASTRA_BANNER, _ASCII_LOGO_BANNER)
 
 
 async def display_banner(
@@ -114,10 +116,7 @@ async def display_banner(
 
     client_release = get_client_release()
     random_banner_art = random.choice(
-        (
-            _AD_ASTRA_BANNER if console.unicode else _ASCII_AD_ASTRA_BANNER,
-            _LOGO_BANNER if console.unicode else _ASCII_LOGO_BANNER,
-        )
+        _UNICODE_BANNERS if console.unicode else _ASCII_BANNERS
     )
     author_banner = (
         "[bold white]    Author             : Sekiun (https://github.com/not-sekiun)"

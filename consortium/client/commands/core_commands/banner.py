@@ -4,8 +4,8 @@ from consortium.client.models.interpreter_signal_models import (
     InterpreterSignal,
 )
 from consortium.client.repl_interface.base_command import BaseCommand
-from consortium.client.utils.banner_command_utils import display_banner
-from consortium.client.utils.formatter_utils import format_argparse_epilog
+from consortium.client.ui.banner import display_banner
+from consortium.client.ui.formatters import format_argparse_epilog
 
 
 class BannerCommand(BaseCommand[AnyContext]):

@@ -13,17 +13,11 @@ from dataclasses import dataclass
 from typing import IO
 
 from rich.progress import (
-    BarColumn,
-    DownloadColumn,
     Progress,
-    SpinnerColumn,
-    TaskProgressColumn,
-    TextColumn,
-    TimeRemainingColumn,
-    TransferSpeedColumn,
 )
 
-from consortium.client.utils.printer_utils import console
+from consortium.client.ui.console import console
+from consortium.client.ui.progress import create_transfer_progress
 
 
 # Streams a downloaded repository resource (an asset, artifact or payload) to
@@ -68,26 +62,6 @@ async def download_resource_stream_to_file(
     except BaseException:
         temp_file_path.unlink(missing_ok=True)
         raise
-
-
-# Shared by every operation below so that the phases of a single command (archiving a
-# directory, then uploading it) are rendered identically. The spinner is what
-# distinguishes work that is still running from a display that has stalled, which
-# matters for the phases whose progress cannot be measured: the walk of a directory
-# before its total size is known, and the wait for the server's response after the last
-# byte of an upload has been sent.
-def _create_transfer_progress() -> Progress:
-    return Progress(
-        SpinnerColumn("dots" if console.unicode else "line"),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        TaskProgressColumn(),
-        DownloadColumn(),
-        TransferSpeedColumn(),
-        TimeRemainingColumn(),
-        console=console,
-        transient=True,
-    )
 
 
 # Wraps the file object handed to the REST API client so that an upload can be reported
@@ -161,7 +135,7 @@ def report_resource_upload_progress(
     total_size_bytes: int | None = None,
     description: str = "Uploading",
 ) -> Generator[IO[bytes]]:
-    with _create_transfer_progress() as progress:
+    with create_transfer_progress() as progress:
         upload_progress_task = progress.add_task(description, total=total_size_bytes)
 
         # What is counted here is the bytes written to the connection, which is the
@@ -250,7 +224,7 @@ async def archive_directory_to_file(
     output_archive_file_path: pathlib.Path,
     description: str = "Archiving directory",
 ) -> None:
-    with _create_transfer_progress() as progress:
+    with create_transfer_progress() as progress:
         # Started without a total, which renders as an indeterminate bar, because the
         # directory's size is not known until it has been walked.
         archive_progress_task = progress.add_task(description, total=None)

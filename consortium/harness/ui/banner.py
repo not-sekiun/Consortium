@@ -2,7 +2,7 @@
 starfield, and the session details.
 
 The lettering matches the REPL client's banner
-(``consortium/client/utils/banner_command_utils.py``); the harness keeps its own copy
+(``consortium/client/ui/banner.py``); the harness keeps its own copy
 because it may not import ``consortium.client``.
 
 Behind the lettering, and no wider than it, sits a still sky of dense stars, crossed

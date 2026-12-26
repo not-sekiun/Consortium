@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from consortium.client.commands.base_commands import BaseTemplateCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.utils.listener_template_command_utils import (
+from consortium.client.utils.commands.listener_templates import (
     display_all_listener_templates,
     display_listener_template_info,
 )
