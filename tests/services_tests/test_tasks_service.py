@@ -227,10 +227,13 @@ async def test_a_finished_task_can_be_deleted(services, state):
     await tasks_service.delete_task_by_task_id(task_id=task.task_id)
 
     assert await tasks_service.find_task(task_id=task.task_id) is None
-    # The event describes the task as it was when it was deleted.
+    # The event describes the task as it was when it was deleted, with its event log, which
+    # can no longer be read.
     [deleted_event] = events_service.events_of_type(EventType.TASK_DELETED)
     assert deleted_event["status"]["state"] == state
     assert deleted_event["event_log"]["total_count"] == 1
+    [entry] = deleted_event["event_log"]["entries"]
+    assert entry["message"] == "a note"
 
 
 @pytest.mark.parametrize("running", [False, True], ids=["queued", "running"])
