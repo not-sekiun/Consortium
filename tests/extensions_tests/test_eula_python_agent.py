@@ -25,6 +25,8 @@ from consortium.extensions.agents.consortium.eula.python.agent_source.agent impo
     cp_capability,
     kill_capability,
     open_capability,
+    pkill_capability,
+    ps_capability,
     rm_capability,
     shell_capability,
 )
@@ -49,6 +51,12 @@ from consortium.extensions.handlers.consortium.eula.agent_capabilities.kill impo
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.open import (
     OpenCapability,
 )
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.pkill import (
+    PkillCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.ps import (
+    PsCapability,
+)
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.rm import (
     RmCapability,
 )
@@ -64,6 +72,7 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
 )
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentCapabilityOptionValueValidationError,
+    AgentCapabilityValidatingFunctionError,
 )
 from consortium.server.objects.task_objects import TaskState
 from tests.extension_services_helpers import make_extension_services
@@ -722,3 +731,266 @@ async def test_capability_option_nullability_rejects_none_on_concrete_defaults()
     )
     assert task.arguments["name"] is None
     agent.error_pending_tasks(error_message="test cleanup")
+
+
+async def test_ps_lists_current_process_and_formats_table():
+    task = await _run_capability(PsCapability, ps_capability)
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    events = task.event_logger.get_events()
+    final_event = events[-1]
+    processes = final_event.data["processes"]
+    assert isinstance(processes, list) and len(processes) > 0
+    assert [proc["pid"] for proc in processes] == sorted(
+        proc["pid"] for proc in processes
+    )
+
+    current_pid = os.getpid()
+    current_ppid = os.getppid()
+    matching = [proc for proc in processes if proc["pid"] == current_pid]
+    assert len(matching) == 1
+    assert matching[0]["ppid"] == current_ppid
+    assert isinstance(matching[0]["name"], str) and matching[0]["name"]
+
+    assert "pid" in final_event.message
+    assert "ppid" in final_event.message
+    assert "name" in final_event.message
+    assert str(current_pid) in final_event.message
+
+
+async def test_ps_reports_failure_on_unsupported_platform(monkeypatch):
+    monkeypatch.setattr(sys, "platform", "unsupported-os")
+
+    task = await _run_capability(PsCapability, ps_capability)
+
+    assert task.status.state == TaskState.FAILED
+
+
+async def test_ps_escapes_rich_markup_in_process_names():
+    def _fake_ps_agent(context):
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=True,
+            message="Listed 1 process(es).",
+            data={
+                "processes": [
+                    {"pid": 42, "ppid": 1, "name": "[bold red]proc[/bold red]"}
+                ]
+            },
+        )
+
+    task = await _run_capability(PsCapability, _fake_ps_agent)
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    final_event = task.event_logger.get_events()[-1]
+    assert "[bold red]proc[/bold red]" in final_event.message
+
+    # Malformed process payload from the agent fails cleanly rather than raising.
+    def _malformed_ps_agent(context):
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=True,
+            message="Listed processes.",
+            data={"processes": [{"pid": "not-an-int"}]},
+        )
+
+    malformed_task = await _run_capability(PsCapability, _malformed_ps_agent)
+    assert malformed_task.status.state == TaskState.FAILED
+
+
+async def test_ps_filters_by_name_handler_side():
+    seen_arguments = []
+
+    def _fake_ps_agent(context):
+        seen_arguments.append(dict(context.arguments))
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=True,
+            message="Listed 3 process(es).",
+            data={
+                "processes": [
+                    {"pid": 10, "ppid": 1, "name": "Python.exe"},
+                    {"pid": 20, "ppid": 1, "name": "explorer.exe"},
+                    {"pid": 30, "ppid": 10, "name": "my_python_worker"},
+                ]
+            },
+        )
+
+    task = await _run_capability(PsCapability, _fake_ps_agent, name="PYTHON")
+
+    assert task.status.state == TaskState.SUCCEEDED, task.status
+    assert seen_arguments == [{}]
+    final_event = task.event_logger.get_events()[-1]
+    assert [proc["pid"] for proc in final_event.data["processes"]] == [10, 30]
+    assert "Python.exe" in final_event.message
+    assert "my_python_worker" in final_event.message
+    assert "explorer.exe" not in final_event.message
+
+    # Empty string filter is rejected by option validation.
+    harness = AgentHarness()
+    harness.offer(PsCapability)
+    agent = harness.register_agent()
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await agent.submit_task(command="ps", arguments={"name": ""})
+
+
+@pytest.mark.parametrize("force", [False, True])
+async def test_pkill_terminates_multiple_child_processes_by_pids(force):
+    children = [
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        for _ in range(2)
+    ]
+    try:
+        pids = [child.pid for child in children]
+        task = await _run_capability(
+            PkillCapability,
+            pkill_capability,
+            pids=pids,
+            force=force,
+        )
+        assert task.status.state == TaskState.SUCCEEDED, task.status
+        final_event = task.event_logger.get_events()[-1]
+        assert final_event.data["killed"] == pids
+        assert final_event.data["failed"] == []
+        for child in children:
+            assert child.wait(timeout=5) != 0
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+
+async def test_pkill_unions_pids_and_name_deduplicating_and_excluding_self(monkeypatch):
+    children = [
+        subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        for _ in range(3)
+    ]
+    try:
+        pid_only, pid_overlap, name_only = [child.pid for child in children]
+
+        # Scope the process list to the spawned test children plus our own PID so
+        # name matching cannot touch unrelated host or xdist worker processes.
+        monkeypatch.setattr(
+            eula_agent,
+            "_list_processes",
+            lambda: [
+                {"pid": os.getpid(), "ppid": os.getppid(), "name": "target_worker.exe"},
+                {"pid": pid_overlap, "ppid": os.getpid(), "name": "Target_Worker.exe"},
+                {"pid": name_only, "ppid": os.getpid(), "name": "my_target_worker"},
+                {"pid": 99999999, "ppid": 1, "name": "unrelated.exe"},
+            ],
+        )
+
+        task = await _run_capability(
+            PkillCapability,
+            pkill_capability,
+            pids=[pid_only, pid_overlap],
+            name="TARGET_WORKER",
+        )
+        assert task.status.state == TaskState.SUCCEEDED, task.status
+        final_event = task.event_logger.get_events()[-1]
+        assert final_event.data["killed"] == [pid_only, pid_overlap, name_only]
+        assert final_event.data["failed"] == []
+        for child in children:
+            assert child.wait(timeout=5) != 0
+    finally:
+        for child in children:
+            if child.poll() is None:
+                child.kill()
+                child.wait(timeout=5)
+
+
+async def test_pkill_by_name_fails_when_no_processes_match(monkeypatch):
+    monkeypatch.setattr(
+        eula_agent,
+        "_list_processes",
+        lambda: [{"pid": os.getpid(), "ppid": os.getppid(), "name": "only_self"}],
+    )
+
+    task = await _run_capability(
+        PkillCapability,
+        pkill_capability,
+        name="only_self",
+    )
+    assert task.status.state == TaskState.FAILED
+
+
+@pytest.mark.parametrize("bad_pid", [0, -1])
+async def test_pkill_rejects_invalid_options(bad_pid):
+    harness = AgentHarness()
+    harness.offer(PkillCapability)
+    agent = harness.register_agent()
+
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await agent.submit_task(command="pkill", arguments={"pids": [bad_pid]})
+
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await agent.submit_task(command="pkill", arguments={"name": ""})
+
+    with pytest.raises(AgentCapabilityValidatingFunctionError):
+        await agent.submit_task(command="pkill", arguments={})
+
+
+async def test_pkill_reports_partial_and_total_failures_for_bad_pids():
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        # Mix a real PID with a nonexistent PID and an out-of-range Windows PID:
+        # the valid child is still terminated, and the task reports partial failure.
+        nonexistent_pid = 2**30 + 1
+        overflow_pid = 2**40
+        partial_task = await _run_capability(
+            PkillCapability,
+            pkill_capability,
+            pids=[child.pid, nonexistent_pid, overflow_pid],
+        )
+        assert partial_task.status.state == TaskState.FAILED
+        assert child.wait(timeout=5) != 0
+        final_event = partial_task.event_logger.get_events()[-1]
+        assert final_event.data["killed"] == [child.pid]
+        assert [entry["pid"] for entry in final_event.data["failed"]] == [
+            nonexistent_pid,
+            overflow_pid,
+        ]
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait(timeout=5)
+
+    # Agent-side guards refuse non-positive PIDs or missing targets if reached directly.
+    messages = []
+    connection = SimpleNamespace(
+        post_task_message_to_listener=lambda **kwargs: messages.append(kwargs)
+    )
+    pkill_capability(
+        SimpleNamespace(
+            task_id="t-bad-pid",
+            command="pkill",
+            arguments={"pids": [0], "name": None, "force": False},
+            data={},
+            connection=connection,
+        )
+    )
+    pkill_capability(
+        SimpleNamespace(
+            task_id="t-empty",
+            command="pkill",
+            arguments={"pids": [], "name": None, "force": False},
+            data={},
+            connection=connection,
+        )
+    )
+    assert len(messages) == 2
+    assert all(msg["success"] is False for msg in messages)

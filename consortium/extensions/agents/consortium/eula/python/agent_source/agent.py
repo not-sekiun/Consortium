@@ -8,6 +8,7 @@ import os
 import platform
 import random
 import shutil
+import signal
 import socket
 import stat
 import subprocess
@@ -721,6 +722,299 @@ def cp_capability(context):
     )
 
 
+def _list_processes_linux():
+    processes = []
+    for entry in os.listdir("/proc"):
+        if not entry.isdecimal():
+            continue
+        try:
+            with open(
+                os.path.join("/proc", entry, "stat"),
+                encoding="utf-8",
+                errors="replace",
+            ) as stat_file:
+                proc_stat = stat_file.read()
+        except OSError:
+            continue  # exited while iterating, or hidden from us
+        # Format: pid (name) state ppid ...  The name may itself contain ")".
+        head, sep, tail = proc_stat.rpartition(")")
+        if not sep:
+            continue
+        fields = tail.split()
+        if len(fields) < 2:
+            continue
+        try:
+            ppid = int(fields[1])
+        except ValueError:
+            continue
+        processes.append(
+            {
+                "pid": int(entry),
+                "ppid": ppid,
+                "name": head.partition("(")[2],
+            }
+        )
+    return processes
+
+
+def _list_processes_macos():
+    class ShortInfo(ctypes.Structure):  # struct proc_bsdshortinfo
+        _fields_ = [
+            ("pid", ctypes.c_uint32),
+            ("ppid", ctypes.c_uint32),
+            ("pgid", ctypes.c_uint32),
+            ("status", ctypes.c_uint32),
+            ("comm", ctypes.c_char * 16),
+            ("rest", ctypes.c_uint32 * 8),
+        ]
+
+    proc_pidt_shortbsdinfo = 13
+    lib = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
+    lib.proc_listallpids.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.proc_listallpids.restype = ctypes.c_int
+    lib.proc_pidinfo.argtypes = [
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint64,
+        ctypes.c_void_p,
+        ctypes.c_int,
+    ]
+    lib.proc_pidinfo.restype = ctypes.c_int
+
+    initial_count = lib.proc_listallpids(None, 0)
+    if initial_count < 0:
+        raise OSError(ctypes.get_errno(), "proc_listallpids failed")
+
+    capacity = initial_count + 64  # room for new arrivals
+    pids = (ctypes.c_int * capacity)()
+    count = lib.proc_listallpids(pids, ctypes.sizeof(pids))
+    if count <= 0:
+        raise OSError(ctypes.get_errno(), "proc_listallpids failed")
+
+    processes = []
+    size = ctypes.sizeof(ShortInfo)
+    for pid in pids[:count]:
+        info = ShortInfo()
+        if (
+            lib.proc_pidinfo(pid, proc_pidt_shortbsdinfo, 0, ctypes.byref(info), size)
+            == size
+        ):
+            processes.append(
+                {
+                    "pid": pid,
+                    "ppid": info.ppid,
+                    "name": info.comm.decode("utf-8", errors="replace"),
+                }
+            )
+    return processes
+
+
+def _list_processes_windows():
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):  # PROCESSENTRY32W
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    th32cs_snapprocess = 0x2
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    for fn in (k32.Process32FirstW, k32.Process32NextW):
+        fn.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+        fn.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+
+    snapshot = k32.CreateToolhelp32Snapshot(th32cs_snapprocess, 0)
+    if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    processes = []
+    try:
+        entry = Entry(dwSize=ctypes.sizeof(Entry))
+        ok = k32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while ok:
+            processes.append(
+                {
+                    "pid": entry.th32ProcessID,
+                    "ppid": entry.th32ParentProcessID,
+                    "name": entry.szExeFile,
+                }
+            )
+            ok = k32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snapshot)
+    return processes
+
+
+def _list_processes():
+    if sys.platform.startswith("linux"):
+        return _list_processes_linux()
+    elif sys.platform == "darwin":
+        return _list_processes_macos()
+    elif sys.platform == "win32":
+        return _list_processes_windows()
+    raise NotImplementedError(f"unsupported platform: {sys.platform}")
+
+
+def ps_capability(context):
+    try:
+        processes = _list_processes()
+    except (OSError, NotImplementedError) as exc:
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=False,
+            message=f"Failed to list processes. {exc}",
+        )
+        return
+
+    processes.sort(key=lambda proc: proc["pid"])
+    context.connection.post_task_message_to_listener(
+        task_id=context.task_id,
+        success=True,
+        message=f"Listed {len(processes)} process(es).",
+        data={"processes": processes},
+    )
+
+
+def _kill_process_windows(pid):
+    from ctypes import wintypes
+
+    if pid > 0xFFFFFFFF:
+        raise OSError(f"PID {pid} is out of range for Windows.")
+
+    process_terminate = 0x0001
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+    k32.TerminateProcess.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+
+    handle = k32.OpenProcess(process_terminate, False, pid)
+    if not handle:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if not k32.TerminateProcess(handle, 1):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        k32.CloseHandle(handle)
+
+
+def pkill_capability(context):
+    pids = context.arguments.get("pids") or []
+    name = context.arguments.get("name")
+    force = context.arguments["force"]
+
+    if not isinstance(pids, list) or any(
+        not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0 for pid in pids
+    ):
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=False,
+            message=(
+                f"Failed to terminate processes. All PIDs must be positive integers: {pids}"
+            ),
+        )
+        return
+
+    if not pids and not name:
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=False,
+            message=(
+                "Failed to terminate processes. At least one of 'pids' or 'name' "
+                "must be provided."
+            ),
+        )
+        return
+
+    target_pids = []
+    seen_pids = set()
+    for pid in pids:
+        if pid not in seen_pids:
+            seen_pids.add(pid)
+            target_pids.append(pid)
+
+    if name:
+        try:
+            running_processes = _list_processes()
+        except (OSError, NotImplementedError) as exc:
+            context.connection.post_task_message_to_listener(
+                task_id=context.task_id,
+                success=False,
+                message=f"Failed to list processes for name match '{name}'. {exc}",
+            )
+            return
+
+        needle = name.lower()
+        self_pid = os.getpid()
+        for proc in sorted(running_processes, key=lambda item: item["pid"]):
+            proc_pid = proc["pid"]
+            if (
+                proc_pid > 0
+                and proc_pid != self_pid
+                and needle in proc["name"].lower()
+                and proc_pid not in seen_pids
+            ):
+                seen_pids.add(proc_pid)
+                target_pids.append(proc_pid)
+
+    if not target_pids:
+        context.connection.post_task_message_to_listener(
+            task_id=context.task_id,
+            success=False,
+            message=f"No running processes matched '{name}'.",
+            data={"killed": [], "failed": []},
+        )
+        return
+
+    killed = []
+    failed = []
+    sig_name = "SIGKILL" if force else "SIGTERM"
+    for pid in target_pids:
+        try:
+            if sys.platform == "win32":
+                _kill_process_windows(pid)
+            else:
+                sig = signal.SIGKILL if force else signal.SIGTERM
+                os.kill(pid, sig)
+            killed.append(pid)
+        except (OSError, OverflowError) as exc:
+            failed.append({"pid": pid, "error": str(exc)})
+
+    action_prefix = "Terminated" if sys.platform == "win32" else f"Sent {sig_name} to"
+    parts = []
+    if killed:
+        pid_list = ", ".join(str(pid) for pid in killed)
+        parts.append(f"{action_prefix} {len(killed)} process(es): {pid_list}.")
+    if failed:
+        failure_details = "; ".join(
+            f"{entry['pid']} ({entry['error']})" for entry in failed
+        )
+        parts.append(
+            f"Failed to terminate {len(failed)} process(es): {failure_details}."
+        )
+
+    context.connection.post_task_message_to_listener(
+        task_id=context.task_id,
+        success=not failed,
+        message=" ".join(parts),
+        data={"killed": killed, "failed": failed},
+    )
+
+
 def sleep_random(sleep_time, sleep_time_jitter):
     jitter_range = sleep_time * sleep_time_jitter
     random_jitter = random.uniform(-jitter_range, jitter_range)
@@ -1075,6 +1369,8 @@ class Agent:
             "cp": cp_capability,
             "rm": rm_capability,
             "mv": mv_capability,
+            "ps": ps_capability,
+            "pkill": pkill_capability,
         }
 
     def _sleep(self):
