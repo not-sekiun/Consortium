@@ -16,6 +16,10 @@ from rich.text import Text
 from consortium.terminal.support import supports_unicode
 from consortium.terminal.text import escape_message, escape_text
 
+# The symbols that Rich draws whatever the encoding: the end of text it cuts off, and in a
+# traceback the line that raised and the position of a syntax error.
+_ASCII_SYMBOLS = str.maketrans({"…": "~", "❱": ">", "▲": "^"})
+
 
 # Escapes text as it is rendered, so that no table, panel or message is forgotten. Rich
 # keeps its own control sequences apart from text.
@@ -35,8 +39,9 @@ class ClientConsole(Console):
                 yield segment
                 continue
             text = escape_text(segment.text)
-            # Rich marks text it cuts off with an ellipsis, whatever the encoding.
-            yield Segment(text if unicode else text.replace("…", "~"), segment.style)
+            yield Segment(
+                text if unicode else text.translate(_ASCII_SYMBOLS), segment.style
+            )
 
 
 # Global Rich console instance for the client to use for printing.
