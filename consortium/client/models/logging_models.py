@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 
-class LoggingConfigModel(BaseModel):
+class LoggingConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     level: Literal[
