@@ -528,6 +528,57 @@ async def test_cancel_after_removal_keeps_the_removal_outcome(harness):
     await harness.wait_for_completions()
 
 
+# --- stopping every task, for a server that is shutting down ---
+
+
+async def test_stopping_every_task_returns_once_their_ends_are_saved(harness):
+    agents = [harness.register_agent() for _ in range(2)]
+    submitted = [await harness.submit(agent) for agent in agents]
+    await harness.launch(agents[0], *submitted[0])
+
+    await harness.task_execution_service.stop_all_tasks(timeout=5)
+
+    for task, capability in submitted:
+        ended = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+        assert ended.state == TaskState.ERRORED
+        assert "shut down" in ended.error.message
+        assert capability.cancelled
+    assert harness.completions() == len(submitted)
+
+
+# Plugins still run after the tasks are stopped, and can task an agent.
+async def test_a_task_submitted_after_every_task_was_stopped_is_not_run(harness, agent):
+    class _Tracked(ParkedCapability):
+        name = "tracked"
+        instances = []
+
+    await harness.task_execution_service.stop_all_tasks(timeout=5)
+    task = await harness.task(agent, _Tracked)
+
+    ended = await harness.wait_for_terminal(task.task_id)
+    assert ended.state == TaskState.ERRORED
+    assert _Tracked.instances == []
+
+
+# The next start of the server ends what could not be saved in time.
+async def test_stopping_every_task_gives_up_on_a_database_that_is_down(
+    harness, agent, monkeypatch, quick_save_retries
+):
+    task, capability = await harness.submit(agent)
+    with monkeypatch.context() as patch:
+        _fail_first_calls(patch, harness.tasks_database, "complete_task", 10**9)
+        async with asyncio.timeout(2):
+            await harness.task_execution_service.stop_all_tasks(timeout=0.1)
+        # Lets the abandoned execution end while the database is still down.
+        await asyncio.sleep(0.05)
+
+    assert capability.cancelled
+    await asyncio.sleep(0.05)
+    unsaved = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    assert unsaved.state == TaskState.QUEUED
+    assert await harness.tasks_service.recover_interrupted_tasks()
+
+
 # --- submitting ---
 
 

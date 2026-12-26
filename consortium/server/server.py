@@ -73,7 +73,7 @@ _PENDING_START_TIMEOUT_SECONDS = 5.0
 _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
 # How long shutdown gives the handlers of the server stop event, which is when extensions
 # save their state, and each listener and agent generator to stop, and to end once it is
-# cancelled for not stopping.
+# cancelled for not stopping. The unfinished tasks get it once, all together.
 _STOP_TIMEOUT_SECONDS = 10.0
 
 
@@ -221,6 +221,13 @@ class Server:
         # Without a grace period: the connections of providers do not end by themselves.
         if self._grpc_server is not None:
             await self._grpc_server.stop(grace=None)
+
+        # Before the extensions, which a capability can use, and while event hooks can
+        # still be told how the tasks ended.
+        self._logger.info("Stopping all unfinished tasks...")
+        await self._services.task_execution_service.stop_all_tasks(
+            timeout=_STOP_TIMEOUT_SECONDS
+        )
 
         # Stop and tear down every extension: every plugin is stopped first, so a
         # running plugin never sees another one torn down, then every extension is torn

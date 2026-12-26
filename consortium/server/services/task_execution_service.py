@@ -20,6 +20,7 @@ from consortium.server.objects.task_execution import (
 from consortium.server.objects.task_outcome import (
     outcome_of_agent_removal,
     outcome_of_cancellation,
+    outcome_of_server_shutdown,
 )
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.tasks_service import TasksService
@@ -44,8 +45,10 @@ class TaskExecutionService:
         self._executions: dict[uuid.UUID, TaskExecution] = {}
         self._outboxes: dict[uuid.UUID, AgentOutboxes] = {}
         # The event loop only holds its tasks weakly. Kept apart from the server's
-        # background tasks, which shutdown waits for: an execution can last for days.
+        # background tasks, which shutdown waits for: an execution can last for days, so
+        # shutdown stops it instead.
         self._execution_runs: set[asyncio.Task] = set()
+        self._shutting_down = False
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -91,6 +94,14 @@ class TaskExecutionService:
         # guaranteed that removing it afterwards finds and stops this execution.
         self._executions[execution.task_id] = execution
         outboxes.add(task_id=execution.task_id, outbox=execution.outbox)
+        if self._shutting_down:
+            # A plugin can task an agent until it is stopped itself. Its task is recorded
+            # but never run.
+            execution.stop(
+                outcome=outcome_of_server_shutdown(
+                    capability_name=execution.capability_name
+                )
+            )
         execution_run = asyncio.create_task(self._run(execution=execution))
         self._execution_runs.add(execution_run)
         execution_run.add_done_callback(self._execution_runs.discard)
@@ -147,6 +158,28 @@ class TaskExecutionService:
             raise TaskNotFoundError(task_id=str(task_id))
         execution.stop(outcome=outcome_of_cancellation())
         self._logger.info("Requested cancellation of task {}", execution.task_id)
+
+    # Ends every unfinished task, and any submitted from now on. What has not ended after
+    # `timeout` seconds is abandoned: the next start of the server ends its record.
+    async def stop_all_tasks(self, timeout: float) -> None:
+        self._shutting_down = True
+        for execution in self._executions.values():
+            execution.stop(
+                outcome=outcome_of_server_shutdown(
+                    capability_name=execution.capability_name
+                )
+            )
+        if not self._execution_runs:
+            return
+        _, still_running = await asyncio.wait(self._execution_runs, timeout=timeout)
+        for execution_run in still_running:
+            execution_run.cancel()
+        if still_running:
+            self._logger.warning(
+                "{} task(s) did not end within {} seconds and were abandoned.",
+                len(still_running),
+                timeout,
+            )
 
     async def stop_tasks_of_removed_agent(
         self, agent: Agent, error_message: str
