@@ -1,3 +1,4 @@
+import copy
 import uuid
 from typing import Any
 
@@ -71,7 +72,7 @@ class TaskStatus:
             "error": {
                 "code": self.error.code,
                 "message": self.error.message,
-                "detail": self.error.detail,
+                "detail": copy.deepcopy(self.error.detail),
             }
             if isinstance(self.error, AgentCapabilitiesFrameworkError)
             else None,
@@ -201,7 +202,7 @@ class Task:
             "task_id": str(self.task_id),
             "agent_id": str(self.agent_id),
             "command": self.command,
-            "arguments": self.arguments,
+            "arguments": copy.deepcopy(self.arguments),
             "status": self.status.to_json(),
             "event_log": self.event_logger.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries

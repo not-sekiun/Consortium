@@ -1,10 +1,6 @@
-import asyncio
 import uuid
 from abc import ABC, abstractmethod
-from collections.abc import Coroutine, Sequence
-from typing import Any
-
-from pydantic import JsonValue
+from collections.abc import Sequence
 
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
@@ -18,44 +14,6 @@ from consortium.server.models.extension_models import ExtensionType
 SETUP_TIMEOUT_SECONDS = 60.0
 # How long an extension can take to tear down.
 TEARDOWN_TIMEOUT_SECONDS = 10.0
-# How long a hook that is cancelled can take to end.
-_CANCEL_TIMEOUT_SECONDS = 10.0
-
-
-# A hook that the server gave up on, or that was cancelled by its own code.
-class ExtensionHookInterruptedError(Exception):
-    def __init__(self, message: str) -> None:
-        super().__init__(message)
-        self.message = message
-        self.detail: dict[str, JsonValue] = {}
-
-
-# Runs `on_setup` or `on_teardown` in a task of its own, so that it cannot hold up the
-# server: one that takes longer than `timeout` is cancelled, and left behind if it does not
-# end then. It also tells a `CancelledError` of the hook's own (it awaited a task that it
-# had cancelled) from a cancellation of the server.
-async def run_extension_hook(hook: Coroutine[Any, Any, None], timeout: float) -> None:
-    task = asyncio.create_task(hook)
-    try:
-        await asyncio.wait({task}, timeout=timeout)
-    finally:
-        # Also when the caller is cancelled.
-        in_time = task.done()
-        if not in_time:
-            task.cancel()
-            await asyncio.wait({task}, timeout=_CANCEL_TIMEOUT_SECONDS)
-    if not in_time:
-        message = f"It did not finish within {timeout:g} seconds and was cancelled."
-        if not task.done():
-            message += (
-                f" It was still running {_CANCEL_TIMEOUT_SECONDS:g} seconds later."
-            )
-        raise ExtensionHookInterruptedError(message)
-    if task.cancelled():
-        raise ExtensionHookInterruptedError(
-            "A task that it was waiting for was cancelled."
-        )
-    task.result()
 
 
 # What differs between kinds of extension (plugins, event hooks, listener templates, agent

@@ -38,7 +38,7 @@ class AgentTaskRequestBodyModel(RequestModel):
     model_config = ConfigDict(allow_inf_nan=False)
 
     command: str
-    arguments: dict[str, JsonValue] | list[JsonValue]
+    arguments: dict[str, JsonValue]
 
 
 class CreateUserAccountRequestBodyModel(RequestModel):

@@ -24,9 +24,11 @@ from consortium.server.exceptions.service_exceptions.plugins_service_exceptions 
 from consortium.server.services.extensions.kinds.extension_kind import (
     SETUP_TIMEOUT_SECONDS,
     TEARDOWN_TIMEOUT_SECONDS,
-    ExtensionHookInterruptedError,
     ExtensionKind,
-    run_extension_hook,
+)
+from consortium.server.utils.background_task_utils import (
+    TaskInterruptedError,
+    run_with_time_limit,
 )
 
 
@@ -51,8 +53,8 @@ class PluginKind(ExtensionKind[BasePlugin]):
         # The same instance can be loaded again after it was unloaded.
         loaded._is_unloaded = False
         try:
-            await run_extension_hook(
-                hook=loaded.on_setup(), timeout=SETUP_TIMEOUT_SECONDS
+            await run_with_time_limit(
+                coroutine=loaded.on_setup(), timeout=SETUP_TIMEOUT_SECONDS
             )
         except plugins_signal_excs.PluginSetupError as exc:
             raise PluginSetupError(
@@ -60,7 +62,7 @@ class PluginKind(ExtensionKind[BasePlugin]):
                 error_message=exc.message,
                 detail=exc.detail,
             ) from None
-        except ExtensionHookInterruptedError as exc:
+        except TaskInterruptedError as exc:
             # Rolled back like the cancelled setup below.
             await self._roll_back(loaded, "setup was interrupted")
             raise PluginSetupError(
@@ -92,8 +94,8 @@ class PluginKind(ExtensionKind[BasePlugin]):
         # never raises, not even a `BaseException` such as the cancellation of the
         # teardown itself: that would replace the exception that is being propagated.
         try:
-            await run_extension_hook(
-                hook=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+            await run_with_time_limit(
+                coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
             )
         except BaseException as teardown_exc:
             default_logger.opt(exception=teardown_exc).error(
@@ -180,12 +182,12 @@ class PluginKind(ExtensionKind[BasePlugin]):
             await _force_cancel_plugin()
 
         try:
-            await run_extension_hook(
-                hook=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+            await run_with_time_limit(
+                coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
             )
         except (
             plugins_signal_excs.PluginTeardownError,
-            ExtensionHookInterruptedError,
+            TaskInterruptedError,
         ) as exc:
             if not force_unload:
                 raise PluginTeardownError(
@@ -217,8 +219,8 @@ class PluginKind(ExtensionKind[BasePlugin]):
     async def on_shutdown(self, loaded: BasePlugin, context: dict) -> None:
         logger = context.get("logger", default_logger)
         try:
-            await run_extension_hook(
-                hook=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+            await run_with_time_limit(
+                coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
             )
         except Exception as exc:
             logger.error(

@@ -54,6 +54,10 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.utils.background_task_utils import (
+    TaskInterruptedError,
+    run_with_time_limit,
+)
 from consortium.server.utils.error_utils import (
     is_domain_error,
     log_and_propagate_error_on_service_method,
@@ -1051,17 +1055,44 @@ class ExtensionsService:
                 runnable,
             )
             return
+
+        async def stop_and_wait() -> None:
+            if runnable.status.state == State.RUNNING:
+                await runnable.stop()
+            await runnable.wait_until_stopped()
+
+        async def cancel_and_wait() -> None:
+            if runnable.status.state == State.RUNNING:
+                # Its stop timed out in, or was refused by, `on_stopped`.
+                self._logger.warning("  - Cancelling {}.", runnable)
+                await runnable.cancel()
+                self._logger.warning("  - Cancelled: {}.", runnable)
+            elif (
+                runnable.status.state == State.STOPPING
+                and runnable._runtime_loop_task is not None
+            ):
+                # Its `on_stopped` ignored its cancellation, so its stop never ends and
+                # holds the lock that `cancel` needs.
+                runnable._runtime_loop_task.cancel()
+                await runnable.wait_until_stopped()
+                self._logger.warning(
+                    "  - Cancelled the run of {}, whose stop did not end.", runnable
+                )
+            elif await runnable._cancel_run_still_draining():
+                # Its stop was committed, or went FATAL, but its run goes on.
+                self._logger.warning(
+                    "  - Cancelled the run of {}, which went on after it was stopped.",
+                    runnable,
+                )
+
         # Bounded, and a runnable that refuses to stop or does not stop in time is
         # cancelled, so it is never torn down while it still runs: shutdown kills the
         # work before reclaiming what it uses, as a forced unload does.
         try:
-            async with asyncio.timeout(timeout):
-                if runnable.status.state == State.RUNNING:
-                    await runnable.stop()
-                await runnable.wait_until_stopped()
+            await run_with_time_limit(coroutine=stop_and_wait(), timeout=timeout)
             self._logger.success("  - Stopped: {}.", runnable)
             return
-        except TimeoutError:
+        except TaskInterruptedError:
             self._logger.warning(
                 "  - {} did not stop within {} seconds.", runnable, timeout
             )
@@ -1072,20 +1103,8 @@ class ExtensionsService:
                 exc,
             )
         try:
-            async with asyncio.timeout(timeout):
-                if runnable.status.state == State.RUNNING:
-                    # Its stop timed out in, or was refused by, `on_stopped`.
-                    self._logger.warning("  - Cancelling {}.", runnable)
-                    await runnable.cancel()
-                    self._logger.warning("  - Cancelled: {}.", runnable)
-                elif await runnable._cancel_run_still_draining():
-                    # Its stop was committed, or went FATAL, but its run goes on.
-                    self._logger.warning(
-                        "  - Cancelled the run of {}, which went on after it was "
-                        "stopped.",
-                        runnable,
-                    )
-        except TimeoutError:
+            await run_with_time_limit(coroutine=cancel_and_wait(), timeout=timeout)
+        except TaskInterruptedError:
             self._logger.error(
                 "  - {} was still running {} seconds after it was cancelled.",
                 runnable,

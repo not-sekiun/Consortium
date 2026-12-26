@@ -26,9 +26,11 @@ from consortium.server.services.events_service import EventsService
 from consortium.server.services.extensions.kinds.extension_kind import (
     SETUP_TIMEOUT_SECONDS,
     TEARDOWN_TIMEOUT_SECONDS,
-    ExtensionHookInterruptedError,
     ExtensionKind,
-    run_extension_hook,
+)
+from consortium.server.utils.background_task_utils import (
+    TaskInterruptedError,
+    run_with_time_limit,
 )
 
 
@@ -70,12 +72,12 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
             )
 
         try:
-            await run_extension_hook(
-                hook=loaded.on_setup(), timeout=SETUP_TIMEOUT_SECONDS
+            await run_with_time_limit(
+                coroutine=loaded.on_setup(), timeout=SETUP_TIMEOUT_SECONDS
             )
         except (
             event_hook_framework_excs.EventHookSetupError,
-            ExtensionHookInterruptedError,
+            TaskInterruptedError,
         ) as exc:
             self._deregister_all_event_types(loaded)
             raise EventHookSetupError(
@@ -148,12 +150,12 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
                     loaded=loaded, timeout=timeout, logger=logger, deregistered=removed
                 )
             try:
-                await run_extension_hook(
-                    hook=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                await run_with_time_limit(
+                    coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
                 )
             except (
                 event_hook_framework_excs.EventHookTeardownError,
-                ExtensionHookInterruptedError,
+                TaskInterruptedError,
             ) as exc:
                 if not force_unload:
                     raise EventHookTeardownError(
@@ -223,8 +225,8 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
                 exc,
             )
         try:
-            await run_extension_hook(
-                hook=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+            await run_with_time_limit(
+                coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
             )
         except Exception as exc:
             logger.error(
