@@ -697,10 +697,11 @@ def test_service_builder_and_engine_disposal(
     real_builder = server_services.build_server_services
     built_services = []
 
-    def build(server_config, logging_config, server_data_directory=None):
+    def build(server_config, logging_config, log_color, server_data_directory=None):
         services = real_builder(
             server_config=server_config,
             logging_config=logging_config,
+            log_color=log_color,
             server_data_directory=server_data_directory,
         )
         built_services.append(services)

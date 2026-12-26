@@ -50,7 +50,6 @@ def logging_config() -> LoggingConfigModel:
         log_file=None,
         rotation=None,
         retention=1,
-        colorize=True,
     )
 
 
@@ -75,6 +74,7 @@ async def app(
             disabled_extension_types="all",
         ),
         logging_config=logging_config,
+        log_color=False,
         server_data_directory=server_data_directory,
     )
     server = Server(services=server_services)

@@ -67,6 +67,7 @@ def _build(tmp_path, **config):
             },
         ),
         logging_config=LoggingConfigModel(),
+        log_color=False,
         server_data_directory=tmp_path,
     )
     server = Server(services=services)

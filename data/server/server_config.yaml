@@ -62,6 +62,11 @@ server:
       username: admin
       password: admin
 
+terminal:
+  # auto, always or never. auto colors the output on a terminal, unless the environment
+  # variable NO_COLOR is set.
+  color: auto
+
 logging:
   # TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR or CRITICAL.
   level: INFO
@@ -71,8 +76,6 @@ logging:
   rotation: null
   # How many old files to keep, or for how long, such as "7 days". null keeps them all.
   retention: 1
-  # Color the terminal output.
-  colorize: true
   # Log session identifiers unmasked. Only for debugging on your own machine.
   log_secrets: false
   # Show the values of variables in logged tracebacks, which can include passwords. Only

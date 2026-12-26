@@ -65,6 +65,7 @@ flags that accept it.
 | `-db`, `--database [URL]`| `server.database.url`          | SQLAlchemy async database URL; overrides `CONSORTIUM_DATABASE_URL`. With no URL, uses an in-memory database. |
 | `--admin-username <username>`   | `server.database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.           |
 | `--admin-password [<password>]` | `server.database.in_memory_admin.password` | Password of that account. With no value, reads the first line of standard input, or prompts twice in a terminal. |
+| `--color <when>`         | `terminal.color`               | `auto`, `always` or `never`.                                                                   |
 
 The flags for the `logging` section are listed in [Logging](logging.md#command-line-flags).
 

@@ -142,7 +142,7 @@ def test_a_second_interrupt_does_not_leave_the_server_running(tmp_path, monkeypa
             create_app_session(output=DummyOutput()),
             pytest.raises(KeyboardInterrupt),
         ):
-            server_reloader.main(consortium_root=tmp_path)
+            server_reloader.main(consortium_root=tmp_path, color=False)
     finally:
         for signal_number, handler in handlers.items():
             signal.signal(signal_number, handler)

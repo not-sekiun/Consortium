@@ -7,7 +7,6 @@ from consortium.api.rest import RestAPI
 from consortium.client.client_config import get_client_release
 from consortium.client.utils.formatter_utils import format_role_str_with_color
 from consortium.client.utils.printer_utils import console
-from consortium.terminal.support import supports_unicode
 
 _ASCII_LOGO_BANNER = Text.from_ansi(
     """
@@ -112,7 +111,7 @@ async def display_banner(
     random_banner_art = random.choice(
         (
             _AD_ASTRA_BANNER,
-            _LOGO_BANNER if supports_unicode() else _ASCII_LOGO_BANNER,
+            _LOGO_BANNER if console.unicode else _ASCII_LOGO_BANNER,
         )
     )
     author_banner = (

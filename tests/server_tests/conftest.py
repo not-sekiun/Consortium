@@ -77,6 +77,7 @@ async def make_server_services(server_data_directory: pathlib.Path) -> ServerSer
     services = build_server_services(
         server_config=ServerConfigModel(disabled_extension_types="all"),
         logging_config=LoggingConfigModel(),
+        log_color=False,
         server_data_directory=server_data_directory,
     )
     await services.extensions_service.load_extension(

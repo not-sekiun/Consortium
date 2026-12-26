@@ -44,6 +44,10 @@ history:
   summarize_at_tokens: 24000
   keep_tokens: 6000
 
+terminal:
+  color: auto
+  symbols: auto
+
 logging:
   level: INFO
   log_file: "data/harness/logs/{time}.log"
@@ -130,6 +134,15 @@ tools, which take several thousand tokens. Ollama's default window is small, so 
 shipped config sets `num_ctx` in `llm.options` to 32768. Raise it with the limit for a
 longer conversation, or lower both if the model does not fit in memory. `/clear` starts a
 new conversation at any time.
+
+## `terminal` section (optional)
+
+How the [interactive UI](interactive-ui.md) is drawn.
+
+| Field | Description |
+|-------|-------------|
+| `color` | `auto`, the default, uses color unless [`NO_COLOR`](../getting-started/environment-variables.md#terminal-output) is set. `always` ignores that variable, and `never` turns color off. |
+| `symbols` | What the UI is drawn with: `unicode`, `ascii`, or `auto`, the default, for Unicode if the terminal can show it. |
 
 ## `logging` section (optional)
 

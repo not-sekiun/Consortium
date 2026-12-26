@@ -3,6 +3,8 @@ import argparse
 from consortium.cli.commands.common import (
     add_config_section,
     add_logging_options,
+    add_symbols_option,
+    add_terminal_options,
     or_none,
     path_option,
 )
@@ -144,6 +146,9 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         metavar="TOKENS",
         help="How much of the latest conversation a summary leaves word for word.",
     )
+
+    terminal = add_terminal_options(parser=parser)
+    add_symbols_option(terminal=terminal)
 
     add_logging_options(parser=parser)
 

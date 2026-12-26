@@ -281,7 +281,7 @@ def test_framework_boundary():
 
 
 def test_server_boundary():
-    """consortium.server may import consortium.server.*, consortium.framework.*, consortium.api.models.*, and consortium.terminal.text only."""
+    """consortium.server may import consortium.server.*, consortium.framework.*, consortium.api.models.*, and consortium.terminal.* only."""
     server_dir = CONSORTIUM_ROOT / "server"
     violations: list[str] = []
 
@@ -293,7 +293,7 @@ def test_server_boundary():
             _is_module_or_submodule(target, "consortium.server")
             or _is_module_or_submodule(target, "consortium.framework")
             or _is_module_or_submodule(target, "consortium.api.models")
-            or target == "consortium.terminal.text"
+            or _is_module_or_submodule(target, "consortium.terminal")
         ):
             continue
         violations.append(_format_edge(edge))

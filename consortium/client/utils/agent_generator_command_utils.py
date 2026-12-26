@@ -11,7 +11,6 @@ from consortium.client.utils.ui_utils import (
     add_table_row,
     create_id_cell,
 )
-from consortium.terminal.support import supports_unicode
 
 _PROGRESS_BAR_LENGTH = 10
 
@@ -25,7 +24,7 @@ def _create_build_progress(state: str, completed: int, total: int) -> Text:
             color = "red"
         case _:
             color = "yellow"
-    done_chr, rest_chr = ("━", "─") if supports_unicode() else ("=", "-")
+    done_chr, rest_chr = ("━", "─") if console.unicode else ("=", "-")
     filled = _PROGRESS_BAR_LENGTH * completed // total if total else 0
     return Text.assemble(
         (done_chr * filled, f"bold {color}"),

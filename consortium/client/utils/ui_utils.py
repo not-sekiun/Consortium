@@ -15,7 +15,6 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.client.utils.printer_utils import console
-from consortium.terminal.support import supports_unicode
 from consortium.terminal.text import escape_text
 
 # How much of an ID the list tables show unless the user asks for all of it.
@@ -79,7 +78,7 @@ def with_spinner(
     def decorator(func):
         @wraps(func)
         async def wrapper(*args, **kwargs):
-            spinner_name = "dots" if supports_unicode() else "line"
+            spinner_name = "dots" if console.unicode else "line"
             if timeout is None:
                 spinner = Spinner(spinner_name, text=text)
                 with Live(
