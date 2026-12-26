@@ -15,12 +15,10 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     skip_list_without_permission,
 )
-from consortium.client.utils.agent_generator_command_utils import (
+from consortium.client.utils.commands.agent_generators import (
     display_all_agent_generators,
 )
-from consortium.client.utils.agent_template_command_utils import (
-    display_all_agent_templates,
-)
+from consortium.client.utils.commands.agent_templates import display_all_agent_templates
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession

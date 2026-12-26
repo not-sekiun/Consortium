@@ -2,15 +2,9 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.api.models.listener_models import ListenerModel
-from consortium.client.utils.formatter_utils import (
-    format_listener_state_string_with_color,
-)
-from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import (
-    add_id_column,
-    add_table_row,
-    create_id_cell,
-)
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import format_listener_state_string_with_color
+from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
 
 
 def display_all_listeners(all_listeners: list[ListenerModel], full_id: bool) -> None:

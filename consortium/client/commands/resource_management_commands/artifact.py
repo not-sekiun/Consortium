@@ -9,10 +9,10 @@ from rich.table import Table
 from consortium.api.models.repository_models import ArtifactModel
 from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
-from consortium.client.utils.agent_command_utils import display_agent_info
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import print_warning
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.ui.messages import print_warning
+from consortium.client.ui.tables import add_table_row
+from consortium.client.utils.commands.agents import display_agent_info
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI

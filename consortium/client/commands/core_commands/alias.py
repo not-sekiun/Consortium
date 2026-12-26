@@ -18,14 +18,11 @@ from consortium.client.repl_interface.base_command import (
     BaseCommand,
 )
 from consortium.client.repl_interface.lexer import tokenize
-from consortium.client.utils.formatter_utils import format_argparse_epilog
-from consortium.client.utils.printer_utils import (
-    console,
-    print_error,
-    print_info,
-    print_success,
-)
-from consortium.client.utils.ui_utils import add_table_row, confirm_yes_no
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.ui.messages import print_error, print_info, print_success
+from consortium.client.ui.prompts import confirm_yes_no
+from consortium.client.ui.tables import add_table_row
 
 
 class AliasCommand(BaseCommand[AnyContext]):

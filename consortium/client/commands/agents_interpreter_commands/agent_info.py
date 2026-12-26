@@ -7,10 +7,8 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.utils.agent_command_utils import display_agent_info
-from consortium.client.utils.formatter_utils import (
-    format_argparse_epilog,
-)
+from consortium.client.ui.formatters import format_argparse_epilog
+from consortium.client.utils.commands.agents import display_agent_info
 
 
 class AgentInfoCommand(BaseConnectedCommand):

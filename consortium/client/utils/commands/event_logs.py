@@ -2,11 +2,11 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.api.models.event_log_models import EventLogModel
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.formatters import (
     format_agent_task_event_type_string_with_color,
     format_datetime_as_human_readable_str,
 )
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.ui.tables import add_table_row
 
 
 # Shared builder for the event log entries table. Event logs are now attached to tasks,

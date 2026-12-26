@@ -1,7 +1,7 @@
 from consortium.client.commands.base_commands import BaseTemplateOptionCommand
 from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.models.template_models import TemplateInUse
-from consortium.client.utils.formatter_utils import format_argparse_epilog
+from consortium.client.ui.formatters import format_argparse_epilog
 
 
 class AgentTemplateOptionCommand(BaseTemplateOptionCommand[UseAgentTemplateContext]):

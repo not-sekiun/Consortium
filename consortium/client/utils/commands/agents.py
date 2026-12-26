@@ -3,7 +3,8 @@ from rich.text import Text
 
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.rest import RestAPI
-from consortium.client.utils.formatter_utils import (
+from consortium.client.ui.console import console
+from consortium.client.ui.formatters import (
     format_agent_status_string_with_color,
     format_datetime_as_human_readable_str,
     format_dict_as_multi_line_key_value_string,
@@ -12,12 +13,8 @@ from consortium.client.utils.formatter_utils import (
     format_mitre_attack_technique,
     format_opsec_level,
 )
-from consortium.client.utils.printer_utils import console, print_success
-from consortium.client.utils.ui_utils import (
-    add_id_column,
-    add_table_row,
-    create_id_cell,
-)
+from consortium.client.ui.messages import print_success
+from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
 
 
 async def describe_agent(

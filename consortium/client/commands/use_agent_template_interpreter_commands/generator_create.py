@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 from consortium.client.commands.base_commands import BaseTemplateCreateCommand
 from consortium.client.models.context_models import UseAgentTemplateContext
 from consortium.client.models.template_models import TemplateInUse
-from consortium.client.utils.formatter_utils import format_argparse_epilog
+from consortium.client.ui.formatters import format_argparse_epilog
 
 if TYPE_CHECKING:
     from consortium.api.models.agent_generator_models import AgentGeneratorModel

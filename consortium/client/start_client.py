@@ -12,8 +12,9 @@ from consortium.client.client_config import (
     load_client_config,
 )
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
+from consortium.client.ui.console import console
+from consortium.client.ui.messages import print_error, print_info
 from consortium.client.utils.logging_utils import log_formatter
-from consortium.client.utils.printer_utils import console, print_error, print_info
 from consortium.terminal.support import export_color, use_color
 from consortium.terminal.text import escape_message
 

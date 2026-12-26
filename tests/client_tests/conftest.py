@@ -25,7 +25,7 @@ from websockets.frames import Close
 import consortium.api.events as websocket_module
 import consortium.client.client_config as client_config
 import consortium.client.client_singletons as client_singletons
-import consortium.client.utils.printer_utils as printer_utils
+import consortium.client.ui.console as client_console
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import RestAPIProtocolError
 from consortium.api.models.user_models import UserModel
@@ -149,7 +149,7 @@ def _rebind_client_console(target: Console, replacement: Console) -> None:
             module.console = replacement
 
 
-# `printer_utils.console` detects TTY and color support once at import time during
+# The client's console detects TTY and color support once at import time during
 # pytest collection, before `capsys` redirects stdout. In an interactive terminal that
 # caches a color system and injects ANSI escape codes into captured output, breaking
 # plain substring assertions. Point client modules at a plain console by default; tests
@@ -159,8 +159,8 @@ def _rebind_client_console(target: Console, replacement: Console) -> None:
 @pytest.fixture(autouse=True)
 def plain_client_console(monkeypatch):
     monkeypatch.setenv("NO_COLOR", "")
-    original = printer_utils.console
-    plain = printer_utils.ClientConsole(
+    original = client_console.console
+    plain = client_console.ClientConsole(
         emoji=False,
         force_terminal=False,
         color_system=None,
@@ -183,7 +183,7 @@ def plain_client_console(monkeypatch):
 # `.export_text(styles=True)` what the terminal received.
 @pytest.fixture
 def terminal():
-    recording = printer_utils.ClientConsole(
+    recording = client_console.ClientConsole(
         file=io.StringIO(),
         record=True,
         width=200,
@@ -193,7 +193,7 @@ def terminal():
         emoji=False,
         legacy_windows=False,
     )
-    shared = printer_utils.console
+    shared = client_console.console
     _rebind_client_console(shared, recording)
     try:
         yield recording

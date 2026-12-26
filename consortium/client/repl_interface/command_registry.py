@@ -13,7 +13,7 @@ from consortium.client.repl_interface.autocompletes import AutocompleteDict
 from consortium.client.repl_interface.base_command import BaseCommand
 from consortium.client.repl_interface.lexer import tokenize
 from consortium.client.repl_interface.parser import ParsedCommand, parse
-from consortium.client.utils.printer_utils import print_error
+from consortium.client.ui.messages import print_error
 
 type ContextFactory = Callable[[ParsedCommand, Namespace], AnyContext]
 type CommandSpec = BaseCommand | type[BaseCommand]
