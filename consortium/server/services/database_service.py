@@ -62,8 +62,10 @@ class DatabaseService:
     def __init__(
         self,
         server_config_service: ServerConfigService,
+        show_query_values: bool,
     ) -> None:
         self._server_config_service = server_config_service
+        self._show_query_values = show_query_values
         self._engine: AsyncEngine | None = None
         self._session_factory_handle = _SessionFactoryHandle()
         self._logger = logger.bind(
@@ -135,6 +137,7 @@ class DatabaseService:
         self._engine = await initialize_database(
             connection_string=self._server_config_service.server_config.database.url,
             require_persistent=require_persistent,
+            show_query_values=self._show_query_values,
         )
         self._session_factory_handle.bind(create_session_factory(engine=self._engine))
 

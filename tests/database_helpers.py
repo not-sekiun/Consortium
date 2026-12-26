@@ -11,7 +11,7 @@ TEST_ACCOUNT_USERNAMES = ("admin", "operator", "spectator")
 
 
 async def create_in_memory_test_engine(create_tables: bool = True) -> AsyncEngine:
-    engine = _create_in_memory_engine()
+    engine = _create_in_memory_engine(show_query_values=False)
     if create_tables:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)

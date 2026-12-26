@@ -151,8 +151,8 @@ def add_log_traceback_variables_option(logging: argparse._ArgumentGroup) -> None
         dest="logging.log_traceback_variables",
         action=argparse.BooleanOptionalAction,
         help=(
-            "Show the values of variables in logged tracebacks, which can include "
-            "passwords. Only for local debugging."
+            "Show the values of variables and of failed database queries in logged "
+            "tracebacks, which can include passwords. Only for local debugging."
         ),
     )
 
