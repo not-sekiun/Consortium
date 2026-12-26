@@ -23,6 +23,7 @@ from rich.progress import (
     TransferSpeedColumn,
 )
 
+from consortium.client.utils.printer_utils import console
 from consortium.terminal.support import supports_unicode
 
 
@@ -50,7 +51,7 @@ async def download_resource_stream_to_file(
 
     try:
         async with aclosing(resource_stream):
-            with Progress(transient=True) as progress:
+            with Progress(console=console, transient=True) as progress:
                 downloading_task = progress.add_task("", total=total_size_bytes)
                 # Opened exclusively so that the download can never write over an
                 # unrelated file that happens to already sit at the temporary path.
@@ -85,6 +86,7 @@ def _create_transfer_progress() -> Progress:
         DownloadColumn(),
         TransferSpeedColumn(),
         TimeRemainingColumn(),
+        console=console,
         transient=True,
     )
 

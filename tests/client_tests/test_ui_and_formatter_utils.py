@@ -30,6 +30,9 @@ from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.utils.repository_resource_command_utils import (
+    download_resource_stream_to_file,
+)
 from consortium.client.utils.ui_utils import add_table_row, with_spinner
 from tests.client_tests.conftest import connect_session, eventually, is_styled, running
 from tests.client_tests.wire_payloads import wire_model, wire_payload
@@ -51,6 +54,36 @@ def test_a_terminal_without_unicode_gets_ascii_tables_and_panels(terminal, monke
     assert output.isascii()
     for shown in ("averylo~", "body", "'key': 'value'"):
         assert shown in output
+
+
+def test_a_terminal_without_unicode_gets_an_ascii_traceback(terminal, monkeypatch):
+    monkeypatch.setenv("TERM", "dumb")
+
+    # Marks both the line that raised and the position of the syntax error.
+    try:
+        compile("1 +* 2", "agent.py", "exec")
+    except SyntaxError:
+        printer_utils.console.print_exception()
+
+    output = terminal.export_text()
+    assert "SyntaxError" in output
+    assert output.isascii()
+    assert "\\u" not in output
+
+
+async def test_a_terminal_without_unicode_gets_an_ascii_progress_bar(
+    terminal, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("TERM", "linux")
+
+    async def stream():
+        yield b"half"
+
+    await download_resource_stream_to_file(stream(), tmp_path / "file", 8)
+
+    output = terminal.export_text()
+    assert "50%" in output
+    assert output.isascii()
 
 
 async def test_an_error_during_a_spinner_is_drawn_as_at_any_other_time(
