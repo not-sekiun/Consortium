@@ -21,9 +21,6 @@ from consortium.framework.signal_exceptions.agent_capabilties_signal_exception i
     AgentCapabilityExecutionError as AgentCapabilityExecutionSignalError,
     AgentCapabilityLaunchError as AgentCapabilityLaunchSignalError,
 )
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-)
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotFoundError,
     TasksDatabaseError,
@@ -53,26 +50,6 @@ _SAVE_RETRY_DELAYS = (0.5, 1.0, 2.0, 4.0)
 # Once those run out, saving is retried at this interval until it works: giving up would
 # leave an unfinished task that nothing is running.
 _SAVE_FALLBACK_RETRY_DELAY = 30.0
-
-
-def contains_database_error(exc: BaseException) -> bool:
-    # Whether `exc` is or wraps a database error, including inside groups.
-    stack: list[BaseException] = [exc]
-    seen: set[int] = set()
-    while stack:
-        current = stack.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        if isinstance(current, (BaseDatabaseError, TasksDatabaseError)):
-            return True
-        if isinstance(current, BaseExceptionGroup):
-            stack.extend(current.exceptions)
-        if current.__cause__ is not None:
-            stack.append(current.__cause__)
-        if current.__context__ is not None:
-            stack.append(current.__context__)
-    return False
 
 
 # One task from submission to its saved outcome. `run` is the only thing that finishes the
@@ -271,8 +248,8 @@ class TaskExecution:
                 )
                 # A stopped capability can still raise: while cleaning up, or long after
                 # its task has ended if it ignored its cancellation. That error does not
-                # change the outcome, but it is retrieved and redacted so it never
-                # surfaces as an unretrieved-task exception carrying its chain.
+                # change the outcome, but it is retrieved, so that it is logged here and
+                # not by asyncio as one that was never retrieved.
                 capability_run.add_done_callback(self._log_abandoned_capability)
                 return self._stop_outcome
         finally:
@@ -343,9 +320,7 @@ class TaskExecution:
         exc = capability_run.exception()
         if exc is None:
             return
-        self.agent.logger.opt(
-            exception=None if contains_database_error(exc) else exc
-        ).error(
+        self.agent.logger.opt(exception=exc).error(
             "Agent {} had capability '{}' raise after task {} was stopped. The error "
             "was ignored. {}: {}",
             self.agent,
@@ -369,11 +344,8 @@ class TaskExecution:
             (AgentCapabilityLaunchSignalError, AgentCapabilityExecutionSignalError),
         ):
             # Anything else escaped execute(), which classifies everything within the
-            # capability contract, so it is a defect. The traceback is left out when a
-            # database error is involved: it can carry the parameters bound to the query.
-            self.agent.logger.opt(
-                exception=None if contains_database_error(exc) else exc
-            ).critical(
+            # capability contract, so it is a defect.
+            self.agent.logger.opt(exception=exc).critical(
                 "An unexpected exception escaped agent {} capability '{}' on task {}. "
                 "{}: {}",
                 self.agent,
