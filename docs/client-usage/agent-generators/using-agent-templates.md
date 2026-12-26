@@ -7,7 +7,7 @@ context. The prompt changes to show which template you are configuring, for exam
 
 ```text
 Consortium (Generators: 'my_http_agent' (a1b2c3d4-...))
->
+❯
 ```
 
 In this context you set the template's options and then create an agent generator from

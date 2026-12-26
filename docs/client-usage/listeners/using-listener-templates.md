@@ -6,7 +6,7 @@ you are configuring, for example:
 
 ```text
 Consortium (Listeners: my_tcp_listener (a1b2c3d4-...))
->
+❯
 ```
 
 In this context you set the template's options to the values you want and then create a

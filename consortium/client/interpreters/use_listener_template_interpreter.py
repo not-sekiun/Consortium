@@ -1,8 +1,6 @@
 from argparse import Namespace
 from typing import TYPE_CHECKING
 
-from prompt_toolkit import HTML
-
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.core_commands import ListenersCommand
 from consortium.client.commands.use_listener_template_interpreter_commands import (
@@ -22,6 +20,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.repl_interface.parser import ParsedCommand
+from consortium.client.ui.prompts import create_prompt
 from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:
@@ -37,9 +36,9 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
     ):
         self.listener_template = TemplateInUse.from_listener_template(listener_template)
         super().__init__(
-            prompt=HTML(
-                "<b>Consortium (<ansiblue>Listeners</ansiblue>: "
-                "<ansiblue>{name} ({listener_template_id})</ansiblue>)\n> </b>",
+            prompt=create_prompt(
+                location="<ansiblue>Listeners</ansiblue>: "
+                "<ansiblue>{name} ({listener_template_id})</ansiblue>"
             ).format(
                 name=escape_text(listener_template.name),
                 listener_template_id=listener_template.listener_template_id,
