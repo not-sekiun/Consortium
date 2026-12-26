@@ -34,7 +34,7 @@ def account_env(server_data_directory):
 
     Returns the config file's path, for the tests that pass it with `-s`.
     """
-    config = server_data_directory / "server_config.json"
+    config = server_data_directory / "server_config.yaml"
     write_server_config(config, server_data_directory.parent / "consortium.db")
 
     async def seed(services):
@@ -201,6 +201,7 @@ def test_bare_password_flag_prompts_in_a_terminal(monkeypatch, capsys):
             "SUPERUSER",
         ),
         (["create", "   ", "--role", "OPERATOR", "--password", "x"], EXIT_USAGE, None),
+        (["create", " x", "--role", "OPERATOR", "--dry-run"], EXIT_USAGE, "username"),
         (
             ["create", "dave", "--role", "OPERATOR", "--password", "x" * 1025],
             EXIT_USAGE,

@@ -1,16 +1,21 @@
 # Complete Agent Profile
 
-Bringing all profile files together for the Recon Agent. This is the full source for a
-minimal but complete agent profile.
+Bringing all the files together for the Recon Agent. This is the full source for a
+minimal but complete agent: the agent handler that runs its tasks, and the agent profile
+that builds it. Each needs its own `manifest.json`, as shown in
+[AgentHandler](agent-handler.md#setting-up-the-project-files) and
+[Agents Overview](../agents-overview.md#project-structure).
 
-## agent_type.py
+## The agent handler
+
+`consortium/extensions/handlers/recon_agent/agent_handler.py`:
 
 ```python
 import pathlib
 
 from consortium.framework.agents import (
     BaseAgentCapability,
-    BaseAgentType,
+    BaseAgentHandler,
     Failure,
     Success,
 )
@@ -74,16 +79,25 @@ class DownloadCapability(BaseAgentCapability):
         return Success(message="Download complete.")
 
 
-class AgentType(BaseAgentType):
-    name = "recon_agent"
-    agent_capabilities = {
+class AgentHandler(BaseAgentHandler):
+    label = "consortium.handlers.recon_agent"
+    name = "Recon Agent Handler"
+    description = "Runs the tasks of recon agents."
+    version = "0.1.0"
+    compatible_framework_version = ">=0.1.0a1"
+    authors = {"Your Name"}
+
+    agent_type = "recon_agent"
+    capabilities = {
         InfoCapability,
         ShellCapability,
         DownloadCapability,
     }
 ```
 
-## agent_generator.py
+## The agent profile
+
+`consortium/extensions/agents/recon_agent/agent_generator.py`:
 
 ```python
 from consortium.framework.agents import BaseAgentGenerator, BaseAgentGeneratorBuildStep
@@ -114,14 +128,13 @@ class AgentGenerator(BaseAgentGenerator):
     agent_generator_build_steps = [BuildScript]
 ```
 
-## agent_template.py
+`consortium/extensions/agents/recon_agent/agent_template.py`:
 
 ```python
 from consortium.framework.agents import BaseAgentTemplate
 from consortium.framework.options import ChoiceValueOption, SingleValueOption
 
 from .agent_generator import AgentGenerator
-from .agent_type import AgentType
 
 
 class AgentTemplate(BaseAgentTemplate):
@@ -136,7 +149,8 @@ class AgentTemplate(BaseAgentTemplate):
     authors = {"Your Name"}
 
     agent_generator = AgentGenerator
-    agent_type = AgentType
+    agent_type = "recon_agent"
+    extension_dependencies = {"consortium.handlers.recon_agent"}
     compatible_listener_types = {"tcp_json"}
 
     options = {
@@ -162,11 +176,13 @@ class AgentTemplate(BaseAgentTemplate):
 ## Further examples
 
 The bundled Eula agent profiles under `consortium/extensions/agents/consortium/eula/`
-(`python/` and `golang/`, sharing `eula/agent_type.py` and `eula/agent_capabilities/`)
-are the most complete reference implementations. Beyond the basic pattern above, they
-demonstrate:
+(`python/` and `golang/`) and their shared handler under
+`consortium/extensions/handlers/consortium/eula/` (`agent_handler.py` and
+`agent_capabilities/`) are the most complete reference implementations. Beyond the basic
+pattern above, they demonstrate:
 
-- A full suite of `BaseAgentCapability` subclasses in `eula/agent_capabilities/`, from
+- A full suite of `BaseAgentCapability` subclasses in
+  `handlers/consortium/eula/agent_capabilities/`, from
   simple request-response capabilities using the default `on_execute()` to capabilities
   with custom `on_launch()` and `on_execute()` hooks
 - `DownloadCapability` and `UploadCapability` streaming compressed binary payloads and
@@ -177,4 +193,4 @@ demonstrate:
 - `on_started()` in the generator to check for required external tools before the
   pipeline begins
 - `on_launch()` validating assets and stripping server-side arguments before they reach
-  the agent (for example in `eula/agent_capabilities/upload.py`)
+  the agent (for example in `handlers/consortium/eula/agent_capabilities/upload.py`)

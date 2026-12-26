@@ -8,74 +8,98 @@ from consortium.api.models.user_account_models import LiveUserAccountReferenceMo
 
 
 class RepositoryResourceModel(BaseModel):
+    """Metadata for a file or directory tracked by the repository.
+
+    `size` is measured in bytes and sums file sizes for directories.
+    A record can outlive its content. When `exists_on_disk` is false,
+    `size`, `datetime_modified` and `md5_checksum` can be `None`.
+    """
+
     resource_id: UUID4
     name: str
     description: str
     size: int | None
     exists_on_disk: bool
     datetime_created: datetime
-    # `datetime_modified` is read from the resource's mtime on disk, so it is null for
-    # exactly the same reason `size` is: the resource is tracked by the repository but
-    # its file or directory is not present on disk to stat.
     datetime_modified: datetime | None
     md5_checksum: str | None
     is_directory: bool
     data: dict[str, JsonValue]
 
 
-# The point-in-time references a repository resource records when it is created, as
-# served to clients. They mirror the server's on-disk reference formats
-# (`consortium.server.models.*.Persistent*ReferenceModel`), which stay with the server.
-
-
-# The account that uploaded an asset, and its username and the name of its role at upload.
 class RecordedUserAccountReferenceModel(BaseModel):
+    """Uploader's account ID, username and role name at the time of upload."""
+
     user_account_id: str
     username: str
     role: str
 
 
-# The agent that produced an artifact. The agent type is recorded by name only.
 class RecordedAgentReferenceModel(BaseModel):
+    """Originating agent's ID, name and type name when the artifact was recorded."""
+
     agent_id: str
     name: str
     agent_type: str
 
 
-# The agent template that generated a payload. `label` is its persistent identifier.
 class RecordedAgentTemplateReferenceModel(BaseModel):
+    """Template name and persistent label recorded when the payload was created."""
+
     label: str
     name: str
 
 
-# A resource's recorded reference (`user_account`, `agent`) is absent from resources
-# created without one (for example by a plugin) and from resources stored before
-# attribution existed, so it defaults to `None`. The `resolved_*` field is the live
-# resolution of that reference, always sent, and `None` when it cannot be resolved.
 class ResolvedAssetDataModel(BaseModel):
+    """Uploader information at upload time and at the time of the response.
+
+    Both fields are `None` if no uploader was recorded. If the account was
+    deleted, `user_account` retains the snapshot and `resolved_user_account`
+    is `None`.
+    """
+
     user_account: RecordedUserAccountReferenceModel | None = None
     resolved_user_account: LiveUserAccountReferenceModel | None
 
 
 class AssetModel(RepositoryResourceModel):
+    """Asset metadata with any available uploader information."""
+
     data: ResolvedAssetDataModel
 
 
 class ResolvedArtifactDataModel(BaseModel):
+    """Recorded origin of an artifact and the corresponding current agent.
+
+    `agent` is `None` if no origin was recorded. `resolved_agent` is `None`
+    when the server cannot match the record to a registered agent.
+    """
+
     agent: RecordedAgentReferenceModel | None = None
     resolved_agent: AgentModel | None
 
 
 class ArtifactModel(RepositoryResourceModel):
+    """Artifact metadata with any available information about its origin."""
+
     data: ResolvedArtifactDataModel
 
 
 class ResolvedPayloadDataModel(BaseModel):
+    """Recorded template, agent type and build metadata for a payload.
+
+    `resolved_agent_template` describes the currently loaded template with the
+    recorded label, or is `None` if no such template is loaded.
+    """
+
     agent_template: RecordedAgentTemplateReferenceModel
+    agent_type: str
     build_parameters: dict[str, JsonValue]
     payload_data: dict[str, JsonValue]
     resolved_agent_template: AgentTemplateModel | None
 
 
 class PayloadModel(RepositoryResourceModel):
+    """Payload metadata with its recorded template and build information."""
+
     data: ResolvedPayloadDataModel

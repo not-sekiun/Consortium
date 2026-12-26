@@ -5,7 +5,7 @@ from pydantic import SecretStr
 
 import consortium.client.client_singletons as client_singletons
 from consortium.api.exceptions import ConsortiumAPIError
-from consortium.client.client_config import CLIENT_CONFIG_JSON_FILE, load_client_config
+from consortium.client.client_config import CLIENT_CONFIG_YAML_FILE, load_client_config
 from consortium.client.client_session import ClientSession
 from consortium.client.exceptions.client_session_exceptions import (
     BaseClientSessionError,
@@ -31,6 +31,7 @@ from consortium.client.repl_interface.base_command import (
     BaseConnectedCommand,
     BaseDisconnectedCommand,
 )
+from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.client_session_command_utils import (
     describe_client_session,
     disconnect_client_session,
@@ -92,9 +93,10 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
                 """
                 Examples:
                   session connect  # Connect using the default filepath to the client configuration file.
-                  session connect -c path/to/client_config.json  # Connect using a custom configuration file.
+                  session connect -c path/to/client_config.yaml  # Connect using a custom configuration file.
                   session connect -u username  # Override the username from the default configuration file.
                   session connect -u username -p password -rh server.com -rp 1234  # Connect through manually provided connection details.
+                  session connect -u username -p password -rh server.com -rp 1234 --tls  # Connect to a server that uses TLS.
 
                 Connection flags override values from the configuration file. When all
                 four connection flags are supplied, the default configuration file is
@@ -107,7 +109,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             "--config",
             help=(
                 "Filepath of the client configuration file to use when connecting to a "
-                "server. If omitted, `data/client/client_config.json` fills in any "
+                "server. If omitted, `data/client/client_config.yaml` fills in any "
                 "missing connection details."
             ),
             default=None,
@@ -123,6 +125,19 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             "--remote-port",
             help="Remote port of the Consortium server to connect to.",
             type=int,
+        )
+        parser_connect.add_argument(
+            "--tls",
+            help="Connect over HTTPS and WSS.",
+            action="store_true",
+        )
+        parser_connect.add_argument(
+            "--tls-ca-file",
+            help=(
+                "PEM file of the certificates to trust, such as the server's own "
+                "self-signed one."
+            ),
+            metavar="PATH",
         )
         parser_connect.add_argument(
             "-u", "--username", help="Username of the account to login as."
@@ -183,7 +198,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             help="ID of the client session to interact with.",
         )
 
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help="List all client sessions along with their essential information.",
             formatter_class=RawDescriptionHelpFormatter,
@@ -194,6 +209,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
                 """,
             ),
         )
+        add_full_id_argument(parser=parser_list)
 
         parser_describe = subparsers.add_parser(
             "describe",
@@ -246,12 +262,16 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         password: SecretStr,
         remote_host: str,
         remote_port: int,
+        use_tls: bool,
+        tls_ca_file: str | None,
     ) -> ClientSession:
         return await client_sessions_service.create_client_session(
             username=username,
             password=password,
             remote_host=remote_host,
             remote_port=remote_port,
+            use_tls=use_tls,
+            tls_ca_file=tls_ca_file,
         )
 
     async def _handle_connect_sub_command(
@@ -268,13 +288,12 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         if config_path is None and any(
             value is None for value in connection_details.values()
         ):
-            config_path = CLIENT_CONFIG_JSON_FILE
+            config_path = CLIENT_CONFIG_YAML_FILE
 
         config_data = {}
         if config_path is not None:
             try:
-                client_config = load_client_config(config_path)
-                config_data = client_config.model_dump()
+                config_data = load_client_config(config_path).connection.model_dump()
             except ConfigLoadError as exc:
                 print_error(str(exc))
                 return ContinueSignal()
@@ -293,7 +312,11 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             return ContinueSignal()
 
         try:
-            client_session = await self._connect(**connection_details)
+            client_session = await self._connect(
+                **connection_details,
+                use_tls=parsed_args.tls or config_data.get("use_tls", False),
+                tls_ca_file=parsed_args.tls_ca_file or config_data.get("tls_ca_file"),
+            )
         except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(
                 f"Failed to login to server at "
@@ -371,8 +394,10 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
 
         return SwitchClientSessionSignal(client_session=client_session)
 
-    async def _handle_list_sub_command(self) -> InterpreterSignal:
-        display_all_client_sessions()
+    async def _handle_list_sub_command(
+        self, parsed_args: Namespace
+    ) -> InterpreterSignal:
+        display_all_client_sessions(full_id=parsed_args.full_id)
 
         return ContinueSignal()
 
@@ -433,7 +458,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
                     context=context,
                 )
             case "list":
-                return await self._handle_list_sub_command()
+                return await self._handle_list_sub_command(parsed_args=parsed_args)
             case "describe":
                 return await self._handle_describe_sub_command(
                     parsed_args=parsed_args,

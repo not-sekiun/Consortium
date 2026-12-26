@@ -10,7 +10,7 @@ Exception hierarchy:
         - [`UserAccountAuthenticationError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountAuthenticationError]
         - [`UserAccountManagementError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountManagementError]
             - [`UserAccountUsernameAlreadyExistsError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountUsernameAlreadyExistsError]
-            - [`EmptyUserAccountUsernameError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.EmptyUserAccountUsernameError]
+            - [`InvalidUserAccountUsernameError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.InvalidUserAccountUsernameError]
             - [`EmptyUserAccountPasswordError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.EmptyUserAccountPasswordError]
             - [`UserAccountPasswordTooLongError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.UserAccountPasswordTooLongError]
             - [`InvalidUserAccountRoleError`][consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions.InvalidUserAccountRoleError]
@@ -157,17 +157,20 @@ class UserAccountUsernameAlreadyExistsError(UserAccountManagementError):
         )
 
 
-class EmptyUserAccountUsernameError(UserAccountManagementError):
-    """Raised when attempting to create or modify a user account with an empty username."""
+class InvalidUserAccountUsernameError(UserAccountManagementError):
+    """Raised when attempting to create or modify a user account with a username that is
+    empty, starts or ends with a space, or contains anything but printable ASCII
+    characters."""
 
-    code = "EMPTY_USER_ACCOUNT_USERNAME_ERROR"
+    code = "INVALID_USER_ACCOUNT_USERNAME_ERROR"
 
     @classmethod
-    def _during_user_account_creation(cls) -> EmptyUserAccountUsernameError:
+    def _during_user_account_creation(cls) -> InvalidUserAccountUsernameError:
         return cls(
             message=(
-                "Failed to create the user account. The provided username "
-                "cannot be empty."
+                "Failed to create the user account. The username can only contain "
+                "printable ASCII characters, and cannot be empty or start or end with "
+                "a space."
             ),
         )
 
@@ -175,11 +178,12 @@ class EmptyUserAccountUsernameError(UserAccountManagementError):
     def _during_user_account_modification(
         cls,
         user_account_str: str,
-    ) -> EmptyUserAccountUsernameError:
+    ) -> InvalidUserAccountUsernameError:
         return cls(
             message=(
-                f"Failed to modify the user account {user_account_str}. The provided "
-                f"username cannot be empty."
+                f"Failed to modify the user account {user_account_str}. The username "
+                f"can only contain printable ASCII characters, and cannot be empty or "
+                f"start or end with a space."
             ),
         )
 

@@ -1,11 +1,12 @@
 """Typed client for the Consortium server's REST API (`/api`).
 
-Every method returns the wire model the matching route declares in
-`consortium.api.models`; a response that does not validate raises
-`RestAPIProtocolError`.
+Methods that return models validate the response against `consortium.api.models`
+and raise `RestAPIProtocolError` on a mismatch. Downloads return async generators
+of bytes. Methods with no result return `None`.
 """
 
 import functools
+import ssl
 import time
 import urllib.parse
 from collections.abc import AsyncGenerator
@@ -28,12 +29,17 @@ from consortium.api.exceptions import (
     RestAPINotLoggedInError,
     RestAPIOperationError,
     RestAPIProtocolError,
+    RestAPITLSError,
 )
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
+from consortium.api.models.remote_provider_models import (
+    RemoteProviderModel,
+    RemoteProviderSummaryModel,
+)
 from consortium.api.models.repository_models import (
     ArtifactModel,
     AssetModel,
@@ -53,6 +59,7 @@ _LISTENER_TEMPLATE_LIST = TypeAdapter(list[ListenerTemplateModel])
 _LISTENER_LIST = TypeAdapter(list[ListenerModel])
 _AGENT_TEMPLATE_LIST = TypeAdapter(list[AgentTemplateModel])
 _AGENT_GENERATOR_LIST = TypeAdapter(list[AgentGeneratorModel])
+_REMOTE_PROVIDER_LIST = TypeAdapter(list[RemoteProviderSummaryModel])
 _AGENT_LIST = TypeAdapter(list[AgentModel])
 _TASK_LIST = TypeAdapter(list[TaskModel])
 _USER_LIST = TypeAdapter(list[UserModel])
@@ -102,37 +109,45 @@ _RESOURCE_TRANSFER_TIMEOUT = aiohttp.ClientTimeout(
 class RestAPI:
     """Client for the Consortium server's REST API.
 
-    Each method makes one request as the logged-in session and returns the
-    matching model from `consortium.api.models`. Resource IDs are UUID strings.
+    Use `async with` to log in on entry and log out on exit, or call `connect()`
+    and `disconnect()` explicitly. Pass resource IDs as UUID strings.
+
+    A user is a live session with its own `user_id` and display name. A user
+    account is the stored identity that can have several sessions. A session
+    can also exist without an account.
 
     Args:
         username: Username of the user account to log in as.
         password: Password of that user account.
         remote_host: Host name or address of the server.
         remote_port: Port the server listens on.
+        use_tls: Whether to connect over HTTPS. Must match the server: nothing is
+            detected, and there is no fallback to HTTP.
+        tls_ca_file: Path to a PEM file of the certificates to trust in place of
+            the system's, for a server with a self-signed or private certificate.
+            Requires `use_tls`.
 
-    Use as an async context manager: entering calls `connect` (logs in), exiting
-    calls `disconnect` (logs out, then closes the local session). `logged_in` is
-    True while a session is open.
-
-    A "user" is a live login session (it has its own `user_id` and display name
-    and ends on logout). A "user account" is the stored credential record
-    (`user_account_id`, username, password, role) that sessions are created
-    from. A session can exist without a user account.
+    Attributes:
+        logged_in: Whether the client has a local session. This stays `True`
+            if the server expires or revokes the session. Call `disconnect()`
+            before logging in again.
+        json_web_token: Bearer token for the local session, or `None` before
+            login and after `disconnect()`.
 
     Raises:
         RestAPINotLoggedInError: The client is not logged in.
         InvalidRestAPIPathParameterError: A path parameter (such as a resource
             ID) is empty, `.`/`..`, or contains path-traversal or delimiter
             characters (`/`, `\\`, `?`, `#`, `%`).
-        RestAPIConnectionError: The transport failed or timed out.
+        RestAPIConnectionError: The transport failed or timed out. The subclass
+            `RestAPITLSError` covers TLS configuration and certificate errors.
         RestAPIProtocolError: The response was not valid for the call.
         RestAPIOperationError: The server answered with an error. It carries
             `status_code`, `code` (a stable error string), `message` and
             `detail`. Status 403 with code `FORBIDDEN_ERROR` means the role
             lacks the permission the call requires. Status 401 with code
-            `UNAUTHORIZED_ERROR` means the session was logged out. Status 422
-            also covers an ID that is not a valid UUID.
+            `UNAUTHORIZED_ERROR` means the server no longer accepts the session.
+            Request validation failures return 422, including malformed IDs.
     """
 
     def __init__(
@@ -141,17 +156,22 @@ class RestAPI:
         password: str,
         remote_host: str,
         remote_port: int,
+        use_tls: bool = False,
+        tls_ca_file: str | None = None,
     ):
         self.username = username
         self.password = SecretStr(password)
         self.remote_host = remote_host
         self.remote_port = remote_port
+        self.use_tls = use_tls
+        self.tls_ca_file = tls_ca_file
 
         self.logged_in = False
         self.json_web_token: str | None = None
 
         self._logger = logger.bind(logger_name=str(self), logger_type=_LOGGER_TYPE)
-        self._api_base_url = f"http://{self.remote_host}:{self.remote_port}/api"
+        scheme = "https" if self.use_tls else "http"
+        self._api_base_url = f"{scheme}://{self.remote_host}:{self.remote_port}/api"
         self._session: aiohttp.ClientSession | None = None
 
     def __str__(self) -> str:
@@ -163,7 +183,9 @@ class RestAPI:
             f"username={self.username!r}, "
             f"password={self.password!r}, "
             f"remote_host={self.remote_host!r}, "
-            f"remote_port={self.remote_port!r}"
+            f"remote_port={self.remote_port!r}, "
+            f"use_tls={self.use_tls!r}, "
+            f"tls_ca_file={self.tls_ca_file!r}"
             f")"
         )
 
@@ -190,12 +212,15 @@ class RestAPI:
 
         Raises:
             RestAPIAlreadyLoggedInError: If the client is already logged in.
-            InvalidRestAPICredentialsError: If the server rejects the login (it
-                answers every failed login, including rate limiting, with 401).
-            InvalidServerRestAPILoginResponseError: If the login response is not a
-                bearer token.
+            InvalidRestAPICredentialsError: If login returns HTTP 401, including
+                when the server rate limits login attempts.
+            RestAPIOperationError: If login returns another HTTP error status.
+            InvalidServerRestAPILoginResponseError: If a successful response
+                lacks a valid bearer token or has a status other than 200.
             RestAPIConnectionError: If the server cannot be reached or times out
                 (10 seconds).
+            RestAPITLSError: If the server's certificate is not trusted,
+                `tls_ca_file` cannot be loaded, or it is set without `use_tls`.
         """
         if self.logged_in:
             raise RestAPIAlreadyLoggedInError(
@@ -205,7 +230,7 @@ class RestAPI:
             )
 
         if self._session is None or getattr(self._session, "closed", False) is True:
-            self._session = aiohttp.ClientSession()
+            self._session = aiohttp.ClientSession(connector=self._create_connector())
 
         try:
             async with self._request(
@@ -222,6 +247,7 @@ class RestAPI:
                     response_json = await response.json()
                 except (aiohttp.ContentTypeError, ValueError) as exc:
                     raise InvalidServerRestAPILoginResponseError(
+                        url=f"{self._api_base_url}/login",
                         remote_host=self.remote_host,
                         remote_port=self.remote_port,
                         username=self.username,
@@ -235,6 +261,7 @@ class RestAPI:
                     or not response_json["access_token"]
                 ):
                     raise InvalidServerRestAPILoginResponseError(
+                        url=f"{self._api_base_url}/login",
                         remote_host=self.remote_host,
                         remote_port=self.remote_port,
                         username=self.username,
@@ -260,6 +287,28 @@ class RestAPI:
         self._session.headers.update({"Authorization": f"Bearer {self.json_web_token}"})
         self.logged_in = True
 
+    def _create_connector(self) -> aiohttp.TCPConnector | None:
+        login_url = f"{self._api_base_url}/login"
+        if not self.use_tls:
+            # Refused rather than ignored: the password would be sent unencrypted by a
+            # caller who expects TLS.
+            if self.tls_ca_file is not None:
+                raise RestAPITLSError(
+                    method="POST",
+                    url=login_url,
+                    reason="tls_ca_file is set but use_tls is not.",
+                )
+            return None
+        try:
+            ssl_context = ssl.create_default_context(cafile=self.tls_ca_file)
+        except OSError as exc:
+            raise RestAPITLSError(
+                method="POST",
+                url=login_url,
+                reason=f"could not load tls_ca_file '{self.tls_ca_file}': {exc}",
+            ) from exc
+        return aiohttp.TCPConnector(ssl=ssl_context)
+
     # Drops the local HTTP session and token without contacting the server. Private:
     # on its own it would leave the server-side session alive, so callers go through
     # `disconnect`, and `connect` uses it only before a session exists.
@@ -281,8 +330,10 @@ class RestAPI:
         ended is ignored.
 
         Raises:
-            RestAPIOperationError: If the server rejects the logout for any other
-                reason. The local session has been discarded regardless.
+            RestAPIOperationError: If the server rejects logout with an HTTP
+                error other than 401.
+            RestAPIProtocolError: If the logout response has an unexpected
+                status or a nonempty body that cannot be decoded as JSON.
         """
         try:
             if self.logged_in:
@@ -332,7 +383,7 @@ class RestAPI:
 
         Raises:
             RestAPIOperationError: 429 `TOO_MANY_REQUESTS_ERROR` if the rate limit
-                (20 per minute) is exceeded.
+                (20 per minute per remote address) is exceeded.
             RestAPIOperationError: 503 `SERVICE_UNAVAILABLE_ERROR` if the server is
                 holding too many unredeemed tickets; retry shortly.
         """
@@ -510,7 +561,7 @@ class RestAPI:
             RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
                 not exist.
             RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if `parameters`
-                is given while the listener is running.
+                is given while the listener is starting, running or stopping.
             RestAPIOperationError: 422 `INVALID_LISTENER_PARAMETER_NAME_ERROR` if a
                 parameter is not declared by the listener's template.
             RestAPIOperationError: 422 `INVALID_LISTENER_PARAMETER_VALUE_ERROR` if a
@@ -532,7 +583,7 @@ class RestAPI:
             RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
                 not exist.
             RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if the listener
-                is running.
+                is starting, running or stopping.
         """
         await self._delete(f"/listeners/{_path_segment(listener_id, 'listener_id')}")
 
@@ -555,7 +606,7 @@ class RestAPI:
             RestAPIOperationError: 409 `LISTENER_ALREADY_RUNNING_ERROR` if the listener
                 is already running.
             RestAPIOperationError: 409 `LISTENER_START_ERROR` if the listener refuses to
-                start.
+                start, or does not start within 30 seconds.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's startup
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -583,7 +634,7 @@ class RestAPI:
             RestAPIOperationError: 409 `LISTENER_NOT_RUNNING_ERROR` if the listener is
                 not running.
             RestAPIOperationError: 409 `LISTENER_STOP_ERROR` if the listener refuses to
-                stop.
+                stop, or does not stop within 30 seconds.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's stop
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -610,6 +661,8 @@ class RestAPI:
                 not exist.
             RestAPIOperationError: 409 `LISTENER_NOT_RUNNING_ERROR` if the listener is
                 not running.
+            RestAPIOperationError: 409 `LISTENER_STOP_ERROR` if the listener does not
+                end within 30 seconds of being cancelled.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the listener's cancel
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -771,7 +824,8 @@ class RestAPI:
             RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
                 generator does not exist.
             RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if
-                `parameters` is given while the agent generator is running.
+                `parameters` is given while the agent generator is starting, running or
+                stopping.
             RestAPIOperationError: 422 `INVALID_AGENT_GENERATOR_PARAMETER_NAME_ERROR` if
                 a parameter is not declared by the generator's template.
             RestAPIOperationError: 422 `INVALID_AGENT_GENERATOR_PARAMETER_VALUE_ERROR`
@@ -796,7 +850,7 @@ class RestAPI:
             RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
                 generator does not exist.
             RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if the
-                agent generator is running.
+                agent generator is starting, running or stopping.
         """
         await self._delete(
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}"
@@ -821,7 +875,7 @@ class RestAPI:
             RestAPIOperationError: 409 `AGENT_GENERATOR_ALREADY_RUNNING_ERROR` if the
                 agent generator is already running.
             RestAPIOperationError: 409 `AGENT_GENERATOR_START_ERROR` if the agent
-                generator refuses to start.
+                generator refuses to start, or does not start within 30 seconds.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's
                 startup hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -848,7 +902,7 @@ class RestAPI:
             RestAPIOperationError: 409 `AGENT_GENERATOR_NOT_RUNNING_ERROR` if the agent
                 generator is not running.
             RestAPIOperationError: 409 `AGENT_GENERATOR_STOP_ERROR` if the agent
-                generator refuses to stop.
+                generator refuses to stop, or does not stop within 30 seconds.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's stop
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
@@ -873,11 +927,43 @@ class RestAPI:
                 generator does not exist.
             RestAPIOperationError: 409 `AGENT_GENERATOR_NOT_RUNNING_ERROR` if the agent
                 generator is not running.
+            RestAPIOperationError: 409 `AGENT_GENERATOR_STOP_ERROR` if the agent
+                generator does not end within 30 seconds of being cancelled.
             RestAPIOperationError: 500 `INTERNAL_SERVER_ERROR` if the generator's cancel
                 hook fails unexpectedly, leaving it in the FATAL state.
         """
         await self._post(
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}/cancel"
+        )
+
+    async def get_all_remote_providers(self) -> list[RemoteProviderSummaryModel]:
+        """List the remote providers that are connected to the server.
+
+        Requires the `READ_ALL_REMOTE_PROVIDERS` permission.
+
+        Returns:
+            A summary of every connected provider. Empty if the server does not let
+            remote providers connect.
+        """
+        return await self._request_model(
+            "GET", "/remote-providers/all", _REMOTE_PROVIDER_LIST
+        )
+
+    async def get_remote_provider_by_provider_id(
+        self, provider_id: str
+    ) -> RemoteProviderModel:
+        """Return the specified remote provider with its registered templates.
+
+        Requires the `READ_REMOTE_PROVIDER_BY_PROVIDER_ID` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `REMOTE_PROVIDER_NOT_FOUND_ERROR` if no connected
+                provider has the given provider ID.
+        """
+        return await self._request_model(
+            "GET",
+            f"/remote-providers/{_path_segment(provider_id, 'provider_id')}",
+            RemoteProviderModel,
         )
 
     async def get_all_agents(self) -> list[AgentModel]:
@@ -958,7 +1044,7 @@ class RestAPI:
         Requires the `TASK_AGENT_BY_AGENT_ID` permission.
 
         Args:
-            command: Name of a command declared by the agent's type.
+            command: Name of a command in the agent's `capabilities`.
             arguments: Command options keyed by option name. Omitted optional options
                 take their declared defaults.
 
@@ -969,7 +1055,7 @@ class RestAPI:
             RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
                 given ID.
             RestAPIOperationError: 422 `AGENT_CAPABILITY_NOT_FOUND_ERROR` if `command`
-                is not a command of the agent's type.
+                is not in the agent's `capabilities`.
             RestAPIOperationError: 422 `MISSING_REQUIRED_AGENT_CAPABILITY_OPTION_ERROR`
                 if a required option is absent from `arguments`.
             RestAPIOperationError: 422 `AGENT_CAPABILITY_OPTION_NOT_FOUND_ERROR` if
@@ -1186,12 +1272,12 @@ class RestAPI:
         Raises:
             RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
                 if the username is taken.
-            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
-                username is empty.
+            RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is not valid.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 password is empty.
-            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
-                password exceeds the maximum length.
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the password
+                exceeds 1024 characters.
             RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_ROLE_ERROR` if no role
                 has `role_id`.
         """
@@ -1235,12 +1321,12 @@ class RestAPI:
                 has no user account or the account has been deleted.
             RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
                 if the username is taken.
-            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
-                username is empty.
+            RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is not valid.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 new password is empty.
-            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
-                new password exceeds the maximum length.
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if either
+                password exceeds 1024 characters.
         """
         if (old_password is None) != (new_password is None):
             raise ValueError(
@@ -1285,12 +1371,12 @@ class RestAPI:
                 account has that ID.
             RestAPIOperationError: 409 `USER_ACCOUNT_USERNAME_ALREADY_EXISTS_ERROR`
                 if the username is taken.
-            RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_USERNAME_ERROR` if the
-                username is empty.
+            RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_USERNAME_ERROR` if the
+                username is not valid.
             RestAPIOperationError: 422 `EMPTY_USER_ACCOUNT_PASSWORD_ERROR` if the
                 password is empty.
-            RestAPIOperationError: 422 `USER_ACCOUNT_PASSWORD_TOO_LONG_ERROR` if the
-                password exceeds the maximum length.
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the password
+                exceeds 1024 characters.
             RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_ROLE_ERROR` if no role
                 has `role_id`.
         """
@@ -1500,9 +1586,10 @@ class RestAPI:
     ) -> AsyncGenerator[bytes]:
         """Stream the content of the specified asset.
 
-        Not a coroutine: it returns an async generator at once, and the request is sent
-        when iteration starts, so errors are raised from the `async for`. A file is
-        streamed as is; a directory is streamed as a ZIP archive of its contents.
+        The client checks `resource_id` as a path segment immediately. The HTTP
+        request starts on the first iteration, so request and transfer errors
+        surface during `async for`. Files stream unchanged and directories
+        stream as ZIP archives.
 
         Requires the `DOWNLOAD_ASSETS` permission.
 
@@ -1568,7 +1655,8 @@ class RestAPI:
                 extension is not a supported archive format.
             RestAPIOperationError: 415
                 `INVALID_REPOSITORY_DIRECTORY_ARCHIVE_FILE_FORMAT_ERROR` if the archive
-                cannot be unpacked.
+                cannot be unpacked, or the server runs on Windows and cannot store the
+                names of all its members.
         """
         form_data: dict[str, Any] = {
             "file": file_object,
@@ -1666,9 +1754,10 @@ class RestAPI:
     ) -> AsyncGenerator[bytes]:
         """Stream the content of the specified artifact.
 
-        Not a coroutine: it returns an async generator at once, and the request is sent
-        when iteration starts, so errors are raised from the `async for`. A file is
-        streamed as is; a directory is streamed as a ZIP archive of its contents.
+        The client checks `resource_id` as a path segment immediately. The HTTP
+        request starts on the first iteration, so request and transfer errors
+        surface during `async for`. Files stream unchanged and directories
+        stream as ZIP archives.
 
         Requires the `DOWNLOAD_ARTIFACTS` permission.
 
@@ -1765,9 +1854,10 @@ class RestAPI:
     ) -> AsyncGenerator[bytes]:
         """Stream the content of the specified payload.
 
-        Not a coroutine: it returns an async generator at once, and the request is sent
-        when iteration starts, so errors are raised from the `async for`. A file is
-        streamed as is; a directory is streamed as a ZIP archive of its contents.
+        The client checks `resource_id` as a path segment immediately. The HTTP
+        request starts on the first iteration, so request and transfer errors
+        surface during `async for`. Files stream unchanged and directories
+        stream as ZIP archives.
 
         Requires the `DOWNLOAD_PAYLOADS` permission.
 
@@ -1827,11 +1917,10 @@ class RestAPI:
                         message="Unexpected HTTP status.",
                     )
                 yield response
-        except (
-            aiohttp.ClientConnectionError,
-            aiohttp.ClientPayloadError,
-            TimeoutError,
-        ) as exc:
+        except aiohttp.ClientSSLError as exc:
+            raise RestAPITLSError(method=method, url=url, reason=str(exc)) from exc
+        # The last two are about a host name or port that cannot exist.
+        except (aiohttp.ClientError, TimeoutError, UnicodeError, OverflowError) as exc:
             raise RestAPIConnectionError(method=method, url=url) from exc
         finally:
             self._log_request(

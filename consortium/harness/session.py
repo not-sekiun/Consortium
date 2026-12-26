@@ -178,6 +178,8 @@ class ServerSession:
             password=server.password.get_secret_value(),
             remote_host=server.remote_host,
             remote_port=server.remote_port,
+            use_tls=server.use_tls,
+            tls_ca_file=server.tls_ca_file,
         )
         self._events_stream: TaskEventsStream | None = None
         self._events_retry_after: float = 0.0
@@ -344,6 +346,8 @@ class ServerSession:
             events = WebsocketsEventsAPI(
                 remote_host=self.server.remote_host,
                 remote_port=self.server.remote_port,
+                use_tls=self.server.use_tls,
+                tls_ca_file=self.server.tls_ca_file,
             )
             stream = TaskEventsStream(events)
             ticket_source = _SessionTicketSource(self)

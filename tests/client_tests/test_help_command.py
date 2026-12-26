@@ -4,7 +4,7 @@ import pytest
 from rich.console import Console
 
 import consortium.client.commands.core_commands.help as help_module
-from consortium.api.models.c2_type_models import AgentCapabilityModel
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.client.commands.core_commands.help import HelpCommand
 from consortium.client.commands.interact_agent_interpreter_commands.agent_capability_command import (
     construct_agent_capability_command,
@@ -73,6 +73,19 @@ async def _run_help(help_command: HelpCommand, arguments: list[str]) -> Continue
     signal = await help_command.run(context)
     assert isinstance(signal, ContinueSignal)
     return signal
+
+
+@pytest.mark.parametrize(("typed", "suggested"), [("mnage", True), ("zzz", False)])
+async def test_help_for_an_unknown_command_suggests_only_a_similar_one(
+    monkeypatch, capsys, typed, suggested
+):
+    help_command, _ = _make_help_command(monkeypatch)
+
+    await _run_help(help_command, [typed])
+
+    shown = capsys.readouterr().out
+    assert typed in shown
+    assert ("'manage'" in shown) == suggested
 
 
 async def test_help_default_lists_commands_without_subcommand_summaries(

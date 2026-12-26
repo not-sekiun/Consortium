@@ -18,7 +18,7 @@ def _is_running_in_docker() -> bool:
     return value.strip().lower() not in _FALSE_ENVIRONMENT_VARIABLE_VALUES
 
 
-def _is_loopback_address(host: str) -> bool:
+def is_loopback_address(host: str) -> bool:
     try:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
@@ -68,7 +68,7 @@ async def get_container_networking_warnings(
 
     warnings = []
 
-    if _is_loopback_address(local_host):
+    if is_loopback_address(local_host):
         warnings.append(
             f"The server is bound to the loopback address '{local_host}' inside its "
             f"container, so it is unreachable from the host and from any other "

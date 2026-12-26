@@ -159,7 +159,13 @@ async def load_mock_listener_profiles(app, services: ServerServices):
 @pytest.fixture(scope="session")
 async def load_mock_agent_profiles(app, services: ServerServices):
     mock_root = pathlib.Path(__file__).parent / "mocks"
-    for folder in ("mock_agent_1", "mock_agent_2"):
+    # Each agent depends on the handler of its agent type, so the handlers load first.
+    for folder in (
+        "mock_handler_1",
+        "mock_handler_2",
+        "mock_agent_1",
+        "mock_agent_2",
+    ):
         await services.extensions_service.load_extension_from_directory(
             directory=mock_root / folder
         )

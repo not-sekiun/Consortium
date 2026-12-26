@@ -39,6 +39,13 @@ from consortium.framework.framework_exceptions.agent_generators_framework_except
     MissingAgentGeneratorConfigurationParameterError,
     RequiredAgentGeneratorBuildStepConfigurationParameterNotDeclaredError,
 )
+from consortium.framework.framework_exceptions.agent_handlers_framework_exceptions import (
+    AgentHandlersFrameworkError,
+    DuplicateAgentCapabilityNameError,
+    EmptyAgentTypeNameError,
+    InvalidCapabilityReferenceError,
+    UndeclaredCapabilityReferenceDependencyError,
+)
 from consortium.framework.framework_exceptions.agent_messages_framework_exceptions import (
     AgentIncomingMessageRejectedError,
     AgentMessagesFrameworkError,
@@ -55,20 +62,11 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
     AgentTemplatesFrameworkError,
     AgentTemplateValidatingFunctionError,
     DuplicateAgentTemplateOptionNameError,
+    EmptyTemplateAgentTypeNameError,
     MissingRequiredAgentTemplateOptionError,
 )
 from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
-)
-from consortium.framework.framework_exceptions.c2_types_framework_exceptions import (
-    AgentTypeConfigurationError,
-    AgentTypeConfigurationParameterTypeError,
-    C2TypesFrameworkError,
-    DuplicateAgentCapabilityNameError,
-    EmptyAgentTypeNameError,
-    EmptyListenerTypeNameError,
-    ListenerTypeConfigurationError,
-    ListenerTypeConfigurationParameterTypeError,
 )
 from consortium.framework.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
@@ -94,6 +92,7 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 )
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     DuplicateListenerTemplateOptionNameError,
+    EmptyListenerTypeNameError,
     ListenerTemplateOptionError,
     ListenerTemplateOptionNotFoundError,
     ListenerTemplateOptionValueValidationError,
@@ -180,6 +179,11 @@ __all__ = [
     "AgentGeneratorStateError",
     "AgentGeneratorNotRunningError",
     "AgentGeneratorAlreadyRunningError",
+    "AgentHandlersFrameworkError",
+    "EmptyAgentTypeNameError",
+    "DuplicateAgentCapabilityNameError",
+    "InvalidCapabilityReferenceError",
+    "UndeclaredCapabilityReferenceDependencyError",
     "AgentMessagesFrameworkError",
     "AgentIncomingMessageRejectedError",
     "MalformedAgentMessageError",
@@ -189,19 +193,12 @@ __all__ = [
     "UnresolvableAgentTypeError",
     "AgentTemplatesFrameworkError",
     "DuplicateAgentTemplateOptionNameError",
+    "EmptyTemplateAgentTypeNameError",
     "AgentTemplateOptionError",
     "AgentTemplateValidatingFunctionError",
     "AgentTemplateOptionNotFoundError",
     "AgentTemplateOptionValueValidationError",
     "MissingRequiredAgentTemplateOptionError",
-    "C2TypesFrameworkError",
-    "ListenerTypeConfigurationError",
-    "ListenerTypeConfigurationParameterTypeError",
-    "EmptyListenerTypeNameError",
-    "AgentTypeConfigurationError",
-    "AgentTypeConfigurationParameterTypeError",
-    "EmptyAgentTypeNameError",
-    "DuplicateAgentCapabilityNameError",
     "EventHooksFrameworkError",
     "ExtensionsFrameworkError",
     "ExtensionConfigurationError",
@@ -222,6 +219,7 @@ __all__ = [
     "RunnableAlreadyRunningError",
     "ListenerTemplatesFrameworkError",
     "DuplicateListenerTemplateOptionNameError",
+    "EmptyListenerTypeNameError",
     "ListenerTemplateOptionError",
     "ListenerTemplateValidatingFunctionError",
     "ListenerTemplateOptionNotFoundError",

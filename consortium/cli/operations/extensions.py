@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from consortium.cli.operations import manifests
+from consortium.cli.operations.bundles import find_bundle_directory, read_bundle
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.server.models.extension_models import ExtensionType
 from consortium.server.services.extensions.extension_discovery import (
@@ -28,6 +29,19 @@ class DiscoveredExtension:
     valid: bool
     error: str | None
     dependencies: list[str]
+    # The identifier of the bundle the extension is in.
+    bundle: str | None
+
+
+@dataclass
+class DiscoveredBundle:
+    identifier: str
+    directory: pathlib.Path
+    # `None` when the bundle file is invalid. The bundle is still one unit.
+    name: str | None
+    description: str | None
+    error: str | None
+    extensions: list[DiscoveredExtension]
 
 
 @dataclass
@@ -93,6 +107,9 @@ def discover_extensions(
                 dependencies = values
         except OSError, UnicodeError, ValueError, AttributeError:
             pass
+        bundle_directory = find_bundle_directory(
+            directory=manifest_path.parent, root=extensions_directory
+        )
         extension = DiscoveredExtension(
             identifier=manifest_path.parent.relative_to(
                 extensions_directory
@@ -105,6 +122,11 @@ def discover_extensions(
             valid=manifest is not None,
             error=error,
             dependencies=dependencies,
+            # The extensions directory itself is never a bundle: uninstalling it would
+            # remove every extension.
+            bundle=bundle_directory.relative_to(extensions_directory).as_posix()
+            if bundle_directory not in (None, extensions_directory)
+            else None,
         )
         if state == "invalid" and extension.valid:
             continue
@@ -116,33 +138,72 @@ def discover_extensions(
     return sorted(extensions, key=lambda extension: extension.identifier)
 
 
-def resolve_extension(
-    extensions_directory: pathlib.Path, selector: str
-) -> DiscoveredExtension:
+def discover_targets(
+    extensions_directory: pathlib.Path,
+) -> list[DiscoveredExtension | DiscoveredBundle]:
+    """Lists every extension under the extensions directory, then every bundle."""
     extensions = discover_extensions(extensions_directory=extensions_directory)
-    normalized = selector.replace("\\", "/").rstrip("/")
+    bundle_extensions: dict[str, list[DiscoveredExtension]] = {}
     for extension in extensions:
-        if extension.identifier == normalized:
-            return extension
-    matches = [
-        extension for extension in extensions if extension.directory.name == normalized
-    ]
+        if extension.bundle is not None:
+            bundle_extensions.setdefault(extension.bundle, []).append(extension)
+    bundles = []
+    for identifier, members in bundle_extensions.items():
+        directory = extensions_directory / identifier
+        name = description = error = None
+        try:
+            bundle = read_bundle(bundle_directory=directory)
+            name, description = bundle.name, bundle.description
+        except CLIOperationError as exc:
+            error = str(exc)
+        bundles.append(
+            DiscoveredBundle(
+                identifier=identifier,
+                directory=directory,
+                name=name,
+                description=description,
+                error=error,
+                extensions=members,
+            )
+        )
+    return [*extensions, *bundles]
+
+
+def resolve_target(
+    targets: list[DiscoveredExtension | DiscoveredBundle], selector: str
+) -> DiscoveredExtension | DiscoveredBundle:
+    """Finds the one extension or bundle that a path or a short name stands for."""
+    normalized = selector.replace("\\", "/").rstrip("/")
+    for target in targets:
+        if target.identifier == normalized:
+            return target
+    matches = [target for target in targets if target.directory.name == normalized]
     if len(matches) == 1:
         return matches[0]
     if matches:
         raise CLIUsageError(
             f"Ambiguous extension {selector!r}: "
-            + ", ".join(extension.identifier for extension in matches)
+            + ", ".join(target.identifier for target in matches)
         )
     raise CLIUsageError(f"Extension {selector!r} was not found.")
 
 
-def get_extension_details(
+def resolve_extension(
     extensions_directory: pathlib.Path, selector: str
-) -> ExtensionDetails:
-    extension = resolve_extension(
-        extensions_directory=extensions_directory, selector=selector
+) -> DiscoveredExtension:
+    target = resolve_target(
+        targets=discover_targets(extensions_directory=extensions_directory),
+        selector=selector,
     )
+    if isinstance(target, DiscoveredBundle):
+        raise CLIUsageError(
+            f"{target.identifier} is a bundle; name one of its extensions: "
+            + ", ".join(extension.identifier for extension in target.extensions)
+        )
+    return target
+
+
+def get_extension_details(extension: DiscoveredExtension) -> ExtensionDetails:
     try:
         data = json.loads(extension.manifest_path.read_text(encoding="utf-8"))
     except OSError, UnicodeError, ValueError:
@@ -202,12 +263,57 @@ def load_extension_metadata(
 def resolve_extensions(
     extensions_directory: pathlib.Path, selectors: list[str]
 ) -> list[DiscoveredExtension]:
+    """Finds the extensions the selectors stand for. A bundle stands for all of its own."""
+    targets = discover_targets(extensions_directory=extensions_directory)
     resolved = {}
     for selector in selectors:
-        extension = resolve_extension(
-            extensions_directory=extensions_directory, selector=selector
-        )
-        resolved.setdefault(extension.identifier, extension)
+        target = resolve_target(targets=targets, selector=selector)
+        for extension in (
+            target.extensions if isinstance(target, DiscoveredBundle) else [target]
+        ):
+            resolved.setdefault(extension.identifier, extension)
+    return list(resolved.values())
+
+
+def resolve_uninstall_targets(
+    extensions_directory: pathlib.Path, selectors: list[str]
+) -> list[DiscoveredExtension | DiscoveredBundle]:
+    """Finds what to remove for the selectors.
+
+    A bundle is removed as one folder, so it replaces any of its extensions that are
+    selected too. Selecting every extension of a bundle selects the bundle: nothing
+    would be left in it.
+
+    Raises:
+        CLIUsageError: If a selector matches nothing or several things, or a selected
+            bundle has another bundle in its folder.
+    """
+    targets = discover_targets(extensions_directory=extensions_directory)
+    resolved: dict[str, DiscoveredExtension | DiscoveredBundle] = {}
+    for selector in selectors:
+        target = resolve_target(targets=targets, selector=selector)
+        resolved.setdefault(target.identifier, target)
+    bundles = [target for target in targets if isinstance(target, DiscoveredBundle)]
+    for bundle in bundles:
+        # `install` refuses nested bundles, but one can be put there by hand. Its
+        # extensions are not the outer bundle's, so they must not go with its folder.
+        nested = [
+            other.identifier
+            for other in bundles
+            if bundle.directory in other.directory.parents
+        ]
+        if nested and bundle.identifier in resolved:
+            raise CLIUsageError(
+                f"{bundle.identifier} contains another bundle: {', '.join(nested)}. "
+                "Uninstall or move that one first."
+            )
+        identifiers = {extension.identifier for extension in bundle.extensions}
+        if bundle.identifier in resolved or (
+            not nested and identifiers <= resolved.keys()
+        ):
+            for identifier in identifiers:
+                resolved.pop(identifier, None)
+            resolved[bundle.identifier] = bundle
     return list(resolved.values())
 
 
@@ -242,22 +348,28 @@ def set_extensions_enabled(
     return result
 
 
-def uninstall_extensions(
-    extensions_directory: pathlib.Path, selectors: list[str], dry_run: bool = False
+def uninstall_targets(
+    targets: list[DiscoveredExtension | DiscoveredBundle], dry_run: bool = False
 ) -> BatchResult:
-    extensions = resolve_extensions(
-        extensions_directory=extensions_directory, selectors=selectors
-    )
+    """Removes the targets that `resolve_uninstall_targets` found.
+
+    It takes the targets, not the selectors, so that what is removed is what the user
+    confirmed, even if the extensions directory has changed since.
+    """
     result = BatchResult()
-    for extension in extensions:
+    for target in targets:
         try:
             if not dry_run:
-                rmtree_clearing_readonly(path=extension.directory)
-            result.successes.append(
-                ItemSuccess(identifier=extension.identifier, changed=True)
-            )
+                rmtree_clearing_readonly(path=target.directory)
         except OSError as error:
             result.failures.append(
-                ItemFailure(identifier=extension.identifier, error=str(error))
+                ItemFailure(identifier=target.identifier, error=str(error))
+            )
+            continue
+        result.successes.append(ItemSuccess(identifier=target.identifier, changed=True))
+        if isinstance(target, DiscoveredBundle):
+            result.successes.extend(
+                ItemSuccess(identifier=extension.identifier, changed=True)
+                for extension in target.extensions
             )
     return result

@@ -1,12 +1,14 @@
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 from consortium.server.models.config_path_types import ProjectPath
 
 
 class LoggingConfigModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
     level: Literal[
         "TRACE",
         "DEBUG",
@@ -24,6 +26,9 @@ class LoggingConfigModel(BaseModel):
     # session ids) are logged in the clear instead of masked. Passwords and password
     # hashes are never logged either way. Intended for local debugging only.
     log_secrets: bool = False
+    # When true, tracebacks in the logs show the values of the variables on each line,
+    # which can include passwords. Intended for local debugging only.
+    log_traceback_variables: bool = False
 
 
 # Provide a custom logger type to color mapping. So that we can specially highlight log

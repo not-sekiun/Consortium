@@ -17,6 +17,7 @@ from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
 )
+from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.repository_service import RepositoryService
@@ -51,14 +52,14 @@ class PayloadsService:
 
     @staticmethod
     def _build_payload_resource_data(
-        agent_template: BaseAgentTemplate,
+        agent_template: BaseAgentTemplate | RemoteAgentTemplate,
         build_parameters: dict[str, JsonValue],
         payload_data: dict[str, JsonValue] | None,
     ) -> dict[str, JsonValue]:
         # Each payload's metadata (an immutable point-in-time reference to the generating
-        # agent template, the build parameters and arbitrary payload data) is persisted in
-        # the `data` field of its repository resource in the SQL database, so no separate
-        # payloads metadata store is required. The agent template reference stores only
+        # agent template, its agent type, the build parameters and arbitrary payload data)
+        # is persisted in the `data` field of its repository resource in the SQL database,
+        # so no separate payloads metadata store is required. The template reference stores only
         # the template's label and name (not its ID, which is reissued across restarts);
         # the `Payload` wrapper resolves it to the live agent template read-time and the
         # `data` field is validated against `PayloadDataModel` at the API boundary.
@@ -68,6 +69,7 @@ class PayloadsService:
         )
         return {
             "agent_template": agent_template_reference.model_dump(mode="json"),
+            "agent_type": agent_template.agent_type,
             "build_parameters": build_parameters,
             "payload_data": payload_data if payload_data is not None else {},
         }
@@ -86,10 +88,13 @@ class PayloadsService:
                 agent_template_id=agent_template_id,
             )
         )
-        agent_template.create_agent_generator(parameters=build_parameters)
+        # Validates the parameters and fills in the defaults of those left out.
+        agent_generator = agent_template.create_agent_generator(
+            parameters=build_parameters
+        )
         data = self._build_payload_resource_data(
             agent_template=agent_template,
-            build_parameters=build_parameters,
+            build_parameters=agent_generator.parameters,
             payload_data=payload_data,
         )
         resource = await operation(data=data, **kwargs)
@@ -108,17 +113,12 @@ class PayloadsService:
         return payload
 
     @log_and_propagate_error_on_service_method
-    async def load_repository_metadata(self, reconcile: bool = True) -> None:
+    async def load_repository_metadata(self) -> None:
         """Reloads the payloads from the database, replacing those held in memory.
 
-        The server calls this when it starts. With `reconcile`, payloads whose files or
-        directories are missing from disk are warned about, dropped, and deleted from
-        the database. Without it the database is left untouched and those payloads stay
-        loaded with `exists_on_disk` false. If loading fails, the payloads already
-        held in memory are kept.
-
-        Args:
-            reconcile: Whether to drop and delete payloads that are missing from disk.
+        The server calls this when it starts. Payloads whose files or directories are
+        missing from disk are warned about and stay loaded with `exists_on_disk` false.
+        If loading fails, the payloads already held in memory are kept.
 
         Raises:
             RepositoryResourceDataSchemaError: If a stored payload's data fails
@@ -127,7 +127,7 @@ class PayloadsService:
                 inspected.
             RepositoryDatabaseError: If the database cannot be read.
         """
-        await self._repository_service.load_repository_metadata(reconcile=reconcile)
+        await self._repository_service.load_repository_metadata()
         self._logger.debug("Loaded payloads repository metadata")
 
     @log_and_propagate_error_on_service_method
@@ -484,14 +484,12 @@ class PayloadsService:
                     agent_template_id=agent_template_id,
                 )
             )
-            agent_template.create_agent_generator(
-                parameters=build_parameters if build_parameters is not None else {},
+            agent_generator = agent_template.create_agent_generator(
+                parameters=build_parameters
             )
             data = self._build_payload_resource_data(
                 agent_template=agent_template,
-                build_parameters=build_parameters
-                if build_parameters is not None
-                else {},
+                build_parameters=agent_generator.parameters,
                 payload_data=payload_data,
             )
 

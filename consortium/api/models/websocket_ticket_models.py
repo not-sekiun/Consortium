@@ -1,10 +1,12 @@
 from pydantic import BaseModel
 
 
-# The response body of the websocket ticket issuing endpoint (POST /api/ws/ticket). The
-# time to live travels with the ticket so a client is told how long the ticket stays
-# redeemable rather than hardcoding a window that the server is free to retune. The value
-# is always sourced from `TICKET_TIME_TO_LIVE_SECONDS` in the websocket tickets service.
 class WebsocketTicketModel(BaseModel):
+    """Single-use ticket for the events WebSocket.
+
+    `time_to_live_seconds` is the redemption window from issuance. It does
+    not limit the lifetime of an established connection.
+    """
+
     ticket: str
     time_to_live_seconds: int

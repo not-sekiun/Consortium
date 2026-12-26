@@ -7,6 +7,7 @@ from rich.text import Text
 
 from consortium.api.events import EventHandler
 from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.enums import TaskState
 from consortium.api.models.event_models import EventMessageModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.core_commands.agents import AgentsCommand
@@ -34,9 +35,11 @@ from consortium.client.utils.formatter_utils import (
 )
 from consortium.client.utils.printer_utils import (
     console,
+    print_error,
     print_info,
     print_warning,
 )
+from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -61,7 +64,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             prompt=HTML(
                 "<b>Consortium (<ansired>Agents</ansired>: "
                 "<ansired>'{name}' ({agent_id})</ansired>)\n> </b>",
-            ).format(name=agent.name, agent_id=agent.agent_id),
+            ).format(name=escape_text(agent.name), agent_id=agent.agent_id),
             commands=(
                 *(
                     command
@@ -92,7 +95,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         )
 
     async def _register_agent_capability_commands(self) -> None:
-        agent_capabilities = self.agent.agent_type.agent_capabilities
+        agent_capabilities = self.agent.capabilities
 
         for name in self._capability_command_names:
             self.unregister_command(name)
@@ -134,7 +137,10 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         task = TaskModel.model_validate(event.data["task"])
 
         if task.event_log.entries:
-            print_info(f"{message}")
+            if task.status.state in (TaskState.FAILED, TaskState.ERRORED):
+                print_error(message)
+            else:
+                print_info(message)
 
             events_summary_text = Text()
             for idx, entry in enumerate(task.event_log.entries):
@@ -162,7 +168,10 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             )
 
     def get_event_handlers(self) -> dict[str, EventHandler]:
-        return {"AGENT_TASK_COMPLETED": self._agent_task_completed_event_handler}
+        return {
+            **super().get_event_handlers(),
+            "AGENT_TASK_COMPLETED": self._agent_task_completed_event_handler,
+        }
 
     async def on_enter(self) -> None:
         await self._register_agent_capability_commands()

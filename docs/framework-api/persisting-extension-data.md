@@ -12,13 +12,15 @@ The objects an extension creates share its namespace, so they all see the same d
 
 | Extension      | Objects with `self.services.extension_database_service`                        |
 |----------------|--------------------------------------------------------------------------------|
-| Listener       | The listener template, its listener type and every listener created from it    |
-| Agent          | The agent template, its agent type, every agent generator and build step, and every capability the agent type runs |
+| Listener       | The listener template and every listener created from it                       |
+| Agent          | The agent template, every agent generator and build step                      |
+| Agent handler  | The agent handler and every capability it runs                                 |
 | Plugin         | The plugin                                                                     |
 | Event hook     | The event hook                                                                 |
 
-A capability always runs with the namespace of the agent profile that defines its agent
-type, even when another profile names that agent type by reference.
+A capability always runs with the namespace of its agent handler, whichever agent profile
+built the agent. For a reused capability, this is the namespace of the handler that
+owns the agent's type.
 
 ## Collections, keys and values
 

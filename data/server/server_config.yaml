@@ -1,0 +1,80 @@
+# Configuration of the Consortium server. Restart the server to apply changes.
+#
+# Every setting here has a command line flag that overrides it for one run:
+#   consortium server --help
+#
+# Relative file paths are resolved from the Consortium project root. Quote text that YAML
+# would read as something else, such as a password of only digits: "123456".
+
+server:
+  local_host: 0.0.0.0
+  local_port: 9999
+  # IP addresses or subnets, such as 10.0.0.0/8. When the whitelist is not empty, only
+  # the hosts on it can connect.
+  remote_host_whitelist: []
+  remote_host_blacklist: []
+  # Value of the Server response header. null sends none.
+  server_header: null
+  # Types of extension not to load: plugin, event-hook, listener, agent,
+  # agent-handler, or all.
+  disabled_extension_types: []
+
+  # Set both files to serve HTTPS and WSS.
+  ssl:
+    keyfile: null
+    certfile: null
+
+  sessions:
+    # Hours after a login that its session ends and the user has to log in again. Can be
+    # a fraction, such as 0.5.
+    lifetime_hours: 24
+
+  # Lets remote providers connect, which build agents outside the server. Needs the "grpc"
+  # extra: uv sync --all-packages --extra grpc
+  grpc:
+    enabled: false
+    # Has to be a loopback address while the auth mode is none.
+    local_host: 127.0.0.1
+    local_port: 50051
+    # Seconds without a message after which a provider is disconnected.
+    heartbeat_timeout_seconds: 30
+    # Largest payload that a provider can upload. 536870912 is 512 MiB.
+    max_payload_bytes: 536870912
+    # Set the key and certificate to use TLS, which the auth modes token and mtls need.
+    ssl:
+      keyfile: null
+      certfile: null
+      # The authority that signs the certificates of providers, for the auth mode mtls.
+      client_ca_file: null
+    auth:
+      # none, token (providers send the token below) or mtls (providers have a certificate
+      # signed by client_ca_file).
+      mode: none
+      token: null
+
+  database:
+    # SQLAlchemy async URL. null uses an in-memory database, whose data is lost when the
+    # server stops. The CONSORTIUM_DATABASE_URL environment variable overrides it.
+    # A relative SQLite path is resolved from the directory the server is started in.
+    url: sqlite+aiosqlite:///data/server/consortium.db
+    # The ADMIN account created in an in-memory database. Ignored otherwise.
+    in_memory_admin:
+      username: admin
+      password: admin
+
+logging:
+  # TRACE, DEBUG, INFO, SUCCESS, WARNING, ERROR or CRITICAL.
+  level: INFO
+  # null logs to the terminal only. {time} is replaced with the time the server started.
+  log_file: "data/server/logs/{time}.log"
+  # When to start a new file, such as "10 MB" or "1 day". null never does.
+  rotation: null
+  # How many old files to keep, or for how long, such as "7 days". null keeps them all.
+  retention: 1
+  # Color the terminal output.
+  colorize: true
+  # Log session identifiers unmasked. Only for debugging on your own machine.
+  log_secrets: false
+  # Show the values of variables in logged tracebacks, which can include passwords. Only
+  # for debugging on your own machine.
+  log_traceback_variables: false

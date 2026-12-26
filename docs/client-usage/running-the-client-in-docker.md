@@ -28,7 +28,7 @@ A container only sees the directories mounted into it. Two are mounted for the c
 | Host path     | Container path          | Contents                                                                          |
 |---------------|-------------------------|-----------------------------------------------------------------------------------|
 | `./workspace` | `/consortium/workspace` | The client's working directory. Files you upload from and download to.            |
-| `./data`      | `/consortium/data`      | Shared configuration and state: `client_config.json`, `aliases.json`, client logs |
+| `./data`      | `/consortium/data`      | Shared configuration and state: `client_config.yaml`, `aliases.json`, client logs |
 
 Everything else in the container is discarded when the client exits.
 
@@ -145,14 +145,14 @@ exec ls /home/operator          # not your host's home directory
 rc setup.rc
 ```
 
-Aliases are stored in `data/client/aliases.json`, which is mounted, so aliases created in
+Aliases set at the prompt are saved in `data/client/aliases.json`, which is mounted, so the ones set in
 a containerized client survive `--rm` and are shared with a client run on the host. See
 [Aliases and Resource Files](aliases-and-resource-files.md).
 
 ## Networking
 
 The client container shares the **server container's** network namespace. This is what
-lets one `data/client/client_config.json` serve both installs: `remote_host` of
+lets one `data/client/client_config.yaml` serve both installs: `remote_host` of
 `127.0.0.1` reaches the server in both cases.
 
 The consequence is that `127.0.0.1` inside the client always means the server container,

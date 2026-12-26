@@ -105,17 +105,12 @@ class AssetsService:
         )
 
     @log_and_propagate_error_on_service_method
-    async def load_repository_metadata(self, reconcile: bool = True) -> None:
+    async def load_repository_metadata(self) -> None:
         """Reloads the assets from the database, replacing those held in memory.
 
-        The server calls this when it starts. With `reconcile`, assets whose files or
-        directories are missing from disk are warned about, dropped, and deleted from
-        the database. Without it the database is left untouched and those assets stay
-        loaded with `exists_on_disk` false. If loading fails, the assets already
-        held in memory are kept.
-
-        Args:
-            reconcile: Whether to drop and delete assets that are missing from disk.
+        The server calls this when it starts. Assets whose files or directories are
+        missing from disk are warned about and stay loaded with `exists_on_disk` false.
+        If loading fails, the assets already held in memory are kept.
 
         Raises:
             RepositoryResourceDataSchemaError: If a stored asset's data fails
@@ -124,7 +119,7 @@ class AssetsService:
                 inspected.
             RepositoryDatabaseError: If the database cannot be read.
         """
-        await self._repository_service.load_repository_metadata(reconcile=reconcile)
+        await self._repository_service.load_repository_metadata()
         self._logger.debug("Loaded assets repository metadata")
 
     @log_and_propagate_error_on_service_method

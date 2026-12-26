@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from consortium.harness.config import load_config
+from consortium.harness.config import CONSORTIUM_ROOT, load_config
 from consortium.harness.exceptions import ModelConfigError
 from consortium.harness.permissions.policy import Mode, Risk
 from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
@@ -61,6 +61,88 @@ def test_server_fields_are_trimmed_but_the_password_is_kept_as_written(tmp_path)
     server = load_config(_write(tmp_path, text)).servers["lab"]
     assert (server.remote_host, server.username) == ("h", "u")
     assert server.password.get_secret_value() == " pass word "
+
+
+def test_relative_paths_are_found_from_the_project_root(tmp_path):
+    text = _servers(
+        "remote_host: h, remote_port: 9999, username: u, password: p, "
+        "use_tls: true, tls_ca_file: ca.pem"
+    )
+    text += (
+        "workspace: {root: ws}\n"
+        "permissions: {audit_log: audit}\n"
+        "logging: {log_file: harness.log}\n"
+    )
+    config = load_config(_write(tmp_path, text))
+    server = config.servers["lab"]
+    assert (server.use_tls, server.tls_ca_file) == (
+        True,
+        str(CONSORTIUM_ROOT / "ca.pem"),
+    )
+    assert config.workspace is not None
+    assert config.workspace.root == str(CONSORTIUM_ROOT / "ws")
+    assert config.permissions.audit_log == str(CONSORTIUM_ROOT / "audit")
+    assert config.logging.log_file == str(CONSORTIUM_ROOT / "harness.log")
+
+
+def test_overrides_replace_only_the_settings_they_name(tmp_path):
+    text = (
+        _LLM + "  options: {temperature: 0.5}\n"
+        "permissions:\n  mode: ask_all\n"
+        "  rules: [{tool: read_file, risk: risky}]\n"
+        "workspace: null\n"
+    )
+    config = load_config(
+        _write(tmp_path, text),
+        overrides={
+            "llm.model": "qwen3",
+            "permissions.max_tool_calls_per_turn": 7,
+            "workspace.root": str(tmp_path / "ws"),
+            "history.summarize_at_tokens": None,
+            "logging.level": "DEBUG",
+        },
+    )
+    assert (config.llm.provider, config.llm.model) == ("ollama", "qwen3")
+    assert config.llm.options == {"temperature": 0.5}
+    assert config.permissions.mode is Mode.ASK_ALL
+    assert config.permissions.rules[0].risk is Risk.RISKY
+    assert config.permissions.max_tool_calls_per_turn == 7
+    assert config.workspace is not None
+    assert config.workspace.root == str(tmp_path / "ws")
+    assert config.history.summarize_at_tokens is None
+    assert config.logging.level == "DEBUG"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"history.keep_tokens": 1_000_000},
+        # The file has no workspace section, so its folder is missing.
+        {"workspace.command_timeout_seconds": 5},
+    ],
+)
+def test_an_invalid_override_is_reported_as_one(tmp_path, overrides):
+    with pytest.raises(ModelConfigError, match="Invalid harness option"):
+        load_config(_write(tmp_path, _LLM), overrides=overrides)
+
+
+def test_an_override_does_not_hide_an_invalid_file(tmp_path):
+    path = _write(tmp_path, "llm: {provider: ollama, model: 1}\n")
+    with pytest.raises(ModelConfigError, match="Invalid model config"):
+        load_config(path, overrides={"llm.model": "qwen3"})
+
+
+@pytest.mark.parametrize(
+    "logging", ["{level: loud}", "{colorize: true}", "{log_file: ''}"]
+)
+def test_invalid_logging_is_refused(tmp_path, logging):
+    with pytest.raises(ModelConfigError, match="logging"):
+        load_config(_write(tmp_path, f"{_LLM}logging: {logging}\n"))
+
+
+def test_an_impossible_date_is_invalid_yaml(tmp_path):
+    with pytest.raises(ModelConfigError, match="Invalid YAML"):
+        load_config(_write(tmp_path, "llm: {model: 2026-13-01}\n"))
 
 
 def test_the_permissions_block_is_optional(tmp_path):

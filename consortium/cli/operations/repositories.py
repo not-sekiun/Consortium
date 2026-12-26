@@ -34,6 +34,7 @@ from consortium.server.utils.filesystem_utils import (
     rmtree_clearing_readonly,
     unlink_clearing_readonly,
 )
+from consortium.terminal.text import escape_text
 
 PROTECTED_NAMES = {".gitkeep"}
 type Resource = RepositoryFile | RepositoryDirectory
@@ -112,7 +113,7 @@ async def _loaded_repository(
             RepositoryName.ARTIFACTS: services.artifacts_repository_service,
             RepositoryName.PAYLOADS: services.payloads_repository_service,
         }[RepositoryName(repository)]
-        await service.load_repository_metadata(reconcile=False)
+        await service.load_repository_metadata()
         yield service
     except (
         PersistentDatabaseUnavailableError,
@@ -394,7 +395,8 @@ def safe_export_filename(name: str, resource_id: str) -> str:
     # Keep only the final path segment so names containing separators cannot write
     # outside the export directory or concatenate parent path segments.
     leaf = re.split(r"[/\\]", name)[-1]
-    sanitized = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", leaf).rstrip(" .")
+    # Escaped, since a character that reverses text can make an .exe look like a .pdf.
+    sanitized = re.sub(r'[<>:"/\\|?*\t\n]', "", escape_text(leaf)).rstrip(" .")
     if not sanitized or sanitized in (".", "..") or ntpath.isreserved(sanitized):
         return resource_id
     return sanitized

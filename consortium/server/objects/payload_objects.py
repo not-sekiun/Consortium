@@ -12,6 +12,7 @@ from consortium.server.objects.repository_objects import (
 )
 
 if TYPE_CHECKING:
+    from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
     from consortium.server.services.agent_templates_service import AgentTemplatesService
 
 
@@ -22,10 +23,10 @@ class Payload:
     templates service so that, on demand, the agent template that generated the payload
     can be resolved to its current live representation. The wrapped resource stores only
     an immutable point-in-time reference to the generating agent template (its label and
-    name at the moment of creation), alongside the build parameters and arbitrary payload
-    data; the referenced agent template may later be renamed or deleted. Resolution is
-    therefore always optional and additive: it never mutates the stored reference and a
-    missing agent template never invalidates the payload.
+    name at the moment of creation), alongside the agent type, build parameters and
+    arbitrary payload data. The referenced template may later be renamed or deleted.
+    Resolution is therefore always optional and additive: it never mutates the stored
+    reference and a missing agent template never invalidates the payload.
 
     Attribute access that is not defined on the payload itself is delegated to the wrapped
     repository resource, so a payload can be treated like the file or directory it wraps.
@@ -63,7 +64,12 @@ class Payload:
         )
 
     @property
-    def resolved_agent_template(self) -> BaseAgentTemplate | None:
+    def agent_type(self) -> str:
+        """The name of the agent type recorded when the payload was created."""
+        return self._resource.data["agent_type"]
+
+    @property
+    def resolved_agent_template(self) -> BaseAgentTemplate | RemoteAgentTemplate | None:
         """The live agent template that generated this payload, or `None` if it cannot
         be resolved.
 

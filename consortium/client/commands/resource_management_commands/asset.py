@@ -30,7 +30,7 @@ from consortium.client.utils.repository_resource_command_utils import (
     archive_directory_to_file,
     report_resource_upload_progress,
 )
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import add_table_row, shorten_id
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI
@@ -57,7 +57,6 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
     )
     resource_plural = "assets"
     resource_article = "an"
-    resource_id_column = "Resource ID"
     resource_list_extra_column = "Uploaded By"
     autocompletes = {
         "list": None,
@@ -131,7 +130,8 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
         if user_account is None:
             return "N/A"
         elif resolved_user_account is not None:
-            return f"{user_account.username} ({resolved_user_account.user_account_id})"
+            owner_id = shorten_id(resolved_user_account.user_account_id)
+            return f"{user_account.username} ({owner_id})"
         else:
             return f"{user_account.username} [account no longer exists]"
 

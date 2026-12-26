@@ -1,6 +1,7 @@
 """E2E tests for the WebSocket events API (/api/ws/events) and ticket endpoint (/api/ws/ticket)."""
 
 import asyncio
+import datetime
 import json
 import threading
 import uuid
@@ -13,24 +14,25 @@ from consortium.api.models.enums import EventType, State
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
+from consortium.framework._core.utils import utc_now
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
     BaseAgentTemplate,
-    BaseAgentType,
 )
 from consortium.framework.listeners import (
     BaseListener,
     BaseListenerTemplate,
-    BaseListenerType,
 )
 from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
     ListenerRuntimeError as SignalListenerRuntimeError,
 )
+from consortium.server.objects import user_objects
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
 )
+from tests.api_tests.conftest import login_as
 from tests.api_tests.utils import validate_response
 from tests.api_tests.websocket_helpers import (
     TICKET_PATH as _TICKET_PATH,
@@ -244,6 +246,41 @@ async def test_ticket_expiry_enforced_at_handshake(
     expired_ws = ws_factory()
     assert not await expired_ws.open(query_params={"ticket": expired_ticket})
     assert expired_ws.close_code == 1008
+
+
+async def test_expired_session_loses_http_open_sockets_and_tickets(
+    app, ws_factory, services, monkeypatch
+):
+    # A login from long enough ago that its session has two seconds left.
+    lifetime = datetime.timedelta(
+        hours=services.server_config_service.server_config.sessions.lifetime_hours
+    )
+    monkeypatch.setattr(
+        user_objects,
+        "utc_now",
+        lambda: utc_now() - lifetime + datetime.timedelta(seconds=2),
+    )
+    async with login_as(app, "operator", "operator") as client:
+        user_id = _user_id_of(client, services)
+        open_ws = ws_factory()
+        assert await _open_with_ticket(open_ws, client)
+        unused_ticket = await _issue_ticket_over_http(client)
+
+        async with asyncio.timeout(5):
+            while services.users_service.has_active_session(user_id=user_id):
+                await asyncio.sleep(0.05)
+
+        response = await client.get("/api/users/me")
+        assert response.status_code == 401
+        assert response.content == b""
+
+    await open_ws.send_json({"action": "get_all_events"})
+    with pytest.raises(ConnectionError, match="code=1008"):
+        await open_ws.receive_json()
+
+    late_ws = ws_factory()
+    assert not await late_ws.open(query_params={"ticket": unused_ticket})
+    assert late_ws.close_code == 1008
 
 
 async def test_ticket_is_redeemed_on_the_event_loop(
@@ -484,6 +521,26 @@ async def test_event_delivery_filtering_and_unsubscribe(ws, admin_client, servic
     assert not ws.has_pending_messages()
 
 
+# UTF-8 has no encoding for half of a surrogate pair, which a name can have. A frame with
+# one used to end the connection of every subscriber.
+async def test_an_event_with_unencodable_text_is_delivered_readable(
+    ws, admin_client, services
+):
+    await _open_with_ticket(ws, admin_client)
+    await _subscribe(ws, EventType.ARTIFACT_CREATED)
+
+    await services.events_service.trigger_event(
+        event_type=EventType.ARTIFACT_CREATED,
+        message="Created \ud800",
+        data={"name": "caf\udce9 \u00e9"},
+    )
+
+    event = await ws.receive_json()
+    # Escaped, as the test runner cannot report a text that has no encoding either.
+    assert ascii(event["message"]) == "'Created ?'"
+    assert event["data"] == {"name": "caf? \u00e9"}
+
+
 async def test_a_login_is_delivered_as_a_user_logged_in_event(app, ws, admin_client):
     await _open_with_ticket(ws, admin_client)
     await _subscribe(ws, EventType.USER_LOGGED_IN)
@@ -542,9 +599,6 @@ async def test_disconnect_deregisters_event_handlers(ws, admin_client, services)
 async def test_listener_runtime_error_is_delivered_over_events_websocket(
     ws, admin_client, services
 ):
-    class _ErrListenerType(BaseListenerType):
-        name = f"ws_err_listener_type_{uuid.uuid4().hex[:8]}"
-
     class _ErrListener(BaseListener):
         async def on_running(self) -> None:
             raise SignalListenerRuntimeError("listener boom", detail={"reason": "test"})
@@ -557,7 +611,7 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
         compatible_framework_version = ">=0.1.0a1"
         authors = {"test"}
         listener = _ErrListener
-        listener_type = _ErrListenerType
+        listener_type = "ws_err_listener_type"
         options = set()
 
         def resolve_listener_endpoint(self, parameters: dict) -> str:
@@ -565,8 +619,6 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
 
     template = _ErrListenerTemplate()
     extension_services = services.to_extension_services(extension_label=template.label)
-    template.listener_type = template.listener_type()
-    template.listener_type._services = extension_services
     template._services = extension_services
     listener = template.create_listener(name="ws-err-listener", parameters={})
     services.listeners_service.add_listener(listener)
@@ -603,10 +655,6 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
         async def build(self, parameters: dict) -> None:
             raise SignalBuildStepRuntimeError("build step boom")
 
-    class _ErrAgentType(BaseAgentType):
-        name = f"ws_err_agent_type_{uuid.uuid4().hex[:8]}"
-        agent_capabilities = set()
-
     class _ErrAgentGenerator(BaseAgentGenerator):
         agent_generator_build_steps = [_ErrBuildStep]
 
@@ -618,12 +666,11 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
         compatible_framework_version = ">=0.1.0a1"
         authors = {"test"}
         agent_generator = _ErrAgentGenerator
-        agent_type = _ErrAgentType
+        agent_type = "ws_err_agent_type"
         compatible_listener_types = set()
         options = set()
 
     template = _ErrAgentTemplate()
-    template.agent_type = template.agent_type()
     template._services = services.to_extension_services(extension_label=template.label)
     generator = template.create_agent_generator(name="ws-err-generator", parameters={})
     services.agent_generators_service.add_agent_generator(generator)

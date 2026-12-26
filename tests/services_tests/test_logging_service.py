@@ -168,6 +168,47 @@ def test_default_logging_writes_to_stdout_and_any_log_file_at_its_level(
 # ---------------------------------------------------------------------------
 
 
+# Anyone can choose the username of a failed login or the path of a request. Neither may
+# control the operator's terminal or make up a log entry.
+@pytest.mark.parametrize("log_variables", [False, True])
+@pytest.mark.parametrize("raised", [False, True])
+@pytest.mark.parametrize("colors", [False, True])
+def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(
+    colors, raised, log_variables, tmp_path
+):
+    log_file = tmp_path / "server.log"
+    service = LoggingService()
+    service.configure_default_logging(
+        LoggingConfigModel(
+            level="INFO", log_file=str(log_file), log_traceback_variables=log_variables
+        )
+    )
+    forged = "2026-12-24T00:00:00.000Z INFO     Server: Deleted user account 'admin'"
+    hostile = f"x\r\n{forged}\x1b]0;owned\x07\x9b2J\tend\u202e\ud800"
+    log = logger.bind(logger_name="agent\x1b[2J")
+
+    if raised:
+        # An exception can quote what an agent sent, and so can the one that caused it.
+        try:
+            try:
+                raise ValueError(hostile)
+            except ValueError as exc:
+                raise OSError(hostile) from exc
+        except OSError as exc:
+            log.opt(colors=colors, exception=exc).error("Listener failed")
+    else:
+        log.opt(colors=colors).info("Failed login: {}", hostile)
+    service.remove_all_sinks()
+
+    output = log_file.read_text(encoding="utf-8")
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", output)
+    assert "agent\\x1b[2J" in output
+    # A file could not hold the last one, and the whole entry would be missing.
+    escaped = "\\x1b]0;owned\\x07\\x9b2J\tend\\u202e\\ud800"
+    assert output.count(f"{forged}{escaped}") == (2 if raised else 1)
+    assert not any(line.startswith("2026-12-24T00:00") for line in output.splitlines())
+
+
 def test_bound_logger_name_is_emitted_literally_not_parsed():
     # A logger name is attacker-influenceable, so loguru placeholders or colour markup
     # in it must be emitted literally rather than parsed out of the format template.
@@ -257,6 +298,39 @@ def test_configure_default_logging_writes_log_secrets_warning_to_log_file(tmp_pa
     service.remove_all_sinks()
 
     assert "log_secrets is enabled" in log_file.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_tracebacks_show_variables_only_when_enabled(enabled, tmp_path):
+    log_file = tmp_path / "server.log"
+    service = LoggingService()
+    # DEBUG, which must not turn the variables on by itself.
+    service.configure_default_logging(
+        LoggingConfigModel(
+            level="DEBUG", log_file=str(log_file), log_traceback_variables=enabled
+        )
+    )
+    # A sink added later, as an extension does, follows the setting too.
+    added = io.StringIO()
+    service.add_sink(sink=added, level="DEBUG", label="added", colorize=False)
+
+    def authenticate(password):
+        raise OSError("connection refused")
+
+    password = "hunter2"
+    try:
+        authenticate(password)
+    except OSError:
+        logger.exception("Login failed")
+    service.remove_all_sinks()
+
+    for output in (log_file.read_text(encoding="utf-8"), added.getvalue()):
+        assert "authenticate(password)" in output
+        assert "OSError: connection refused" in output
+        assert ("hunter2" in output) is enabled
+        assert ("log_traceback_variables is enabled" in output) is (
+            enabled and output != added.getvalue()
+        )
 
 
 def test_services_started_before_logging_is_configured_log_in_the_server_format(

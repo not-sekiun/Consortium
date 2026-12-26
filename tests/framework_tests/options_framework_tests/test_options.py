@@ -302,14 +302,80 @@ def test_single_value_option_rejects_values_outside_constraints(option, value):
         option.validate_value(value)
 
 
-def test_single_value_option_wraps_any_validating_function_failure():
-    def _crashes(_value):
-        raise RuntimeError("bug in validator")
+_RATIO = SingleValueOption(name="ratio", value_type=float, default_value=1)
+_RATIOS = ListValueOption(name="ratios", value_type=float)
+_COUNT = SingleValueOption(name="count", value_type=int)
+_COUNTS = ListValueOption(name="counts", value_type=int)
+_RATIO_BY_NAME = DictionaryValueOption(name="by_name", value_type=float)
+_COUNT_BY_NAME = DictionaryValueOption(name="by_name", value_type=int)
 
-    option = SingleValueOption(name="opt", value_type=str, validating_function=_crashes)
 
+# JSON has one number type, in which 5 and 5.0 are the same, and booleans are no numbers.
+@pytest.mark.parametrize(
+    ("option", "value"), [(_RATIO, 5), (_RATIOS, [5, 0.5]), (_RATIO_BY_NAME, {"a": 5})]
+)
+def test_a_float_option_accepts_a_whole_number(option, value):
+    option.validate_value(value)
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        (_RATIO, True),
+        (_COUNT, True),
+        (_COUNT, 5.0),
+        (_COUNTS, [1, True]),
+        (_COUNT_BY_NAME, {"a": True}),
+        (ChoiceValueOption(name="level", available_values={1, 2}), True),
+    ],
+)
+def test_a_number_option_rejects_a_boolean_or_a_fraction(option, value):
     with pytest.raises(OptionValueValidationError):
-        option.validate_value("value")
+        option.validate_value(value)
+
+
+# They cannot be written as JSON, and no comparison with NaN ever fails a range.
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+def test_an_option_rejects_a_number_that_is_not_finite(value):
+    for option, candidate in (
+        (_RATIO, value),
+        (_RATIOS, [value]),
+        (_RATIO_BY_NAME, {"a": value}),
+        (_UNTYPED, value),
+    ):
+        with pytest.raises(OptionValueValidationError):
+            option.validate_value(candidate)
+
+
+def _crashes(_value):
+    raise RuntimeError("bug in validator")
+
+
+def _rejects_with_detail(_value):
+    raise OptionValueValidationSignal("no", detail={"why": "because"})
+
+
+@pytest.mark.parametrize("function", [_crashes, _rejects_with_detail])
+@pytest.mark.parametrize(
+    ("option_cls", "parameter", "value"),
+    [
+        (SingleValueOption, "validating_function", "a"),
+        (ListValueOption, "validating_function", ["a"]),
+        (DictionaryValueOption, "key_validating_function", {"a": "b"}),
+        (DictionaryValueOption, "value_validating_function", {"a": "b"}),
+        (DictionaryValueOption, "validating_function", {"a": "b"}),
+    ],
+)
+def test_every_option_reports_a_failing_validating_function(
+    option_cls, parameter, value, function
+):
+    option = option_cls(name="opt", **{parameter: function})
+
+    with pytest.raises(OptionValueValidationError) as error:
+        option.validate_value(value)
+
+    if function is _rejects_with_detail:
+        assert error.value.detail == {"why": "because"}
 
 
 _TAGS = ListValueOption(
@@ -450,3 +516,20 @@ def test_toggleable_choices_option_accepts_known_keys_mapped_to_booleans(value):
 def test_toggleable_choices_option_rejects_invalid_mappings(value):
     with pytest.raises(OptionValueValidationError):
         _FEATURES.validate_value(value)
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        ListValueOption(name="opt", value_type=str, default_value=["a"]),
+        DictionaryValueOption(name="opt", value_type=str, default_value={"a": "b"}),
+        ToggleableChoicesValueOption(
+            name="opt", available_values={"a"}, default_value={"a": True}
+        ),
+    ],
+    ids=["list", "dictionary", "toggleable-choices"],
+)
+def test_changing_a_serialized_option_does_not_change_the_option(option):
+    option.to_json()["default_value"].clear()
+
+    assert option.default_value

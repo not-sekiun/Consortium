@@ -22,6 +22,7 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.repl_interface.parser import ParsedCommand
+from consortium.terminal.text import escape_text
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
@@ -40,7 +41,7 @@ class UseAgentTemplateInterpreter(BaseConnectedInterpreter):
                 "<b>Consortium (<ansigreen>Generators</ansigreen>: "
                 "<ansigreen>'{name}' ({agent_template_id})</ansigreen>)\n> </b>",
             ).format(
-                name=agent_template.name,
+                name=escape_text(agent_template.name),
                 agent_template_id=agent_template.agent_template_id,
             ),
             commands=(

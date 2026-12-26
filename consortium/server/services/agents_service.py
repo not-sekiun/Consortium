@@ -19,7 +19,7 @@ from consortium.server.exceptions.service_exceptions.agents_service_exceptions i
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.task_objects import Task
-from consortium.server.services.c2_types_service import C2TypesService
+from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
@@ -40,14 +40,14 @@ class AgentsService:
         task_runtime_service: TaskRuntimeService,
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
-        c2_types_service: C2TypesService,
+        agent_handlers_service: AgentHandlersService,
     ) -> None:
         self._events_service = events_service
         self._tasks_service = tasks_service
         self._task_runtime_service = task_runtime_service
         self._listeners_service = listeners_service
         self._payloads_service = payloads_service
-        self._c2_types_service = c2_types_service
+        self._agent_handlers_service = agent_handlers_service
         self._agents = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -94,8 +94,8 @@ class AgentsService:
                 server, so treat the contents as claims rather than as facts.
             payload_id: The ID of the payload that generated this agent. When `None`, the
                 agent is not attributed to any payload.
-            agent_type: The agent type name. When `None`, the agent has no associated
-                type.
+            agent_type: The agent type name. When `None`, the server uses the type
+                recorded on the payload identified by `payload_id`.
             name: A human-readable display name for the agent. When `None`,
                 a name is derived from the agent's identity later.
             description: A short human-readable description of the agent. Defaults
@@ -130,13 +130,13 @@ class AgentsService:
 
         Raises:
             AgentCreationParameterTypeError: If any of the provided parameters is not of
-                the type the agent expects.
+                the type the agent expects, or holds text that UTF-8 cannot encode.
             ListenerNotFoundError: If no listener with the given `listener_id` is
                 registered.
             AgentTypeResolutionError: If the agent's type cannot be resolved, either
                 because neither `payload_id` nor `agent_type` was provided, because
                 `payload_id` does not correspond to a known payload, or because
-                `agent_type` does not name a known agent type.
+                no loaded agent handler owns the agent type.
         """
         # A whole message wins over the individual fields rather than merging with them:
         # the two describe the same agent, and a merge would silently mix a validated
@@ -163,7 +163,7 @@ class AgentsService:
             task_runtime_service=self._task_runtime_service,
             listeners_service=self._listeners_service,
             payloads_service=self._payloads_service,
-            c2_types_service=self._c2_types_service,
+            agent_handlers_service=self._agent_handlers_service,
             listener_id=listener_id,
             payload_id=payload_id,
             agent_type=agent_type,
@@ -480,14 +480,10 @@ class AgentsService:
 
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
-                and `success` were given, so there is no result to dispatch.
+                and `success` were given, or if a field is invalid, for example a
+                `task_id` that is not a valid UUID or `data` that is not JSON.
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found.
-            ValidationError: Raised if the arguments provided fail validation of the
-                task output message they are assembled into, for example a `task_id`
-                that is not a valid UUID or `data` that is not JSON serializable. Left
-                unwrapped as it describes the arguments the caller supplied rather than
-                a failure of the agent or its task.
 
         Note:
             A task output message whose task ID does not correspond to a running task
@@ -503,11 +499,13 @@ class AgentsService:
                     "dispatch_task_output_message requires either a "
                     "'task_output_message', or both a 'task_id' and a 'success'."
                 )
-            task_output_message = TaskOutputMessageModel(
-                task_id=task_id,
-                success=success,
-                message=message,
-                data=data if data is not None else {},
+            task_output_message = TaskOutputMessageModel.from_json(
+                message_json={
+                    "task_id": str(task_id),
+                    "success": success,
+                    "message": message,
+                    "data": data if data is not None else {},
+                },
                 payload=payload,
             )
 
@@ -583,7 +581,7 @@ class AgentsService:
         Raises:
             AgentNotFoundError: If no agent with the given ID is registered.
             AgentCapabilityNotFoundError: If command does not name a capability of the
-                agent's type.
+                agent's handler.
             MissingRequiredAgentCapabilityOptionError: If a required option is absent
                 from arguments.
             AgentCapabilityOptionNotFoundError: If arguments contains an unknown option

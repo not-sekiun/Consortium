@@ -1,5 +1,3 @@
-from math import floor
-
 from rich.table import Table
 from rich.text import Text
 
@@ -8,77 +6,66 @@ from consortium.client.utils.formatter_utils import (
     format_agent_generator_state_string_with_color,
 )
 from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
+from consortium.terminal.support import supports_unicode
+
+_PROGRESS_BAR_LENGTH = 10
+
+
+# A line, heavy as far as the build got, and the number of completed steps.
+def _create_build_progress(state: str, completed: int, total: int) -> Text:
+    match state:
+        case "COMPLETED":
+            color = "green"
+        case "ERRORED" | "FATAL":
+            color = "red"
+        case _:
+            color = "yellow"
+    done_chr, rest_chr = ("━", "─") if supports_unicode() else ("=", "-")
+    filled = _PROGRESS_BAR_LENGTH * completed // total if total else 0
+    return Text.assemble(
+        (done_chr * filled, f"bold {color}"),
+        (rest_chr * (_PROGRESS_BAR_LENGTH - filled), "dim"),
+        f" {completed}/{total}",
+    )
 
 
 def display_all_agent_generators(
     all_agent_generators: list[AgentGeneratorModel],
+    full_id: bool,
 ) -> None:
     table = Table(title="Agent Generators", highlight=True)
-    table.add_column("Agent Generator ID")
-    table.add_column("Agent Type")
+    add_id_column(table=table)
     table.add_column("Name")
+    table.add_column("Agent Type")
     table.add_column("Build Progress")
+    table.add_column("Current Step")
     table.add_column("Status")
 
-    progress_bar_length = 10
-    empty_chr = "░"
-    full_chr = "█"
-
     for agent_generator in all_agent_generators:
-        total_build_steps = len(agent_generator.agent_generator_build_steps)
-
-        # Handle agent generator having an empty list of build steps edge case
-        if total_build_steps == 0:
-            add_table_row(
-                table,
-                agent_generator.agent_generator_id,
-                agent_generator.agent_type.name,
-                agent_generator.name,
-                f"[{progress_bar_length * empty_chr}] 0/0: N/A (N/A)",
-                Text.from_markup(
-                    format_agent_generator_state_string_with_color(
-                        agent_generator.status.state
-                    ),
-                    emoji=False,
-                ),
-            )
-            continue
-
-        completed_build_steps = 0
-        current_build_step = agent_generator.agent_generator_build_steps[0]
-        for build_step in agent_generator.agent_generator_build_steps:
-            current_build_step = build_step
-            if build_step.status.state == "COMPLETED":
-                completed_build_steps += 1
-            else:
-                break  # Stop counting at the first non-completed step
-        filled = floor(completed_build_steps / total_build_steps * progress_bar_length)
-        progress_bar_str = (
-            "[" + (full_chr * filled + empty_chr * (progress_bar_length - filled)) + "]"
-        )
-        # Cap at total so the last completed step shows N/N, not (N+1)/N
-        current_step_display = min(completed_build_steps + 1, total_build_steps)
-        build_progress_text = Text(
-            f"{progress_bar_str} "
-            f"{current_step_display}/{total_build_steps}: "
-            f"{current_build_step.name} ("
-        )
-        build_progress_text.append_text(
-            Text.from_markup(
-                format_agent_generator_state_string_with_color(
-                    current_build_step.status.state
-                ),
-                emoji=False,
-            )
-        )
-        build_progress_text.append(")")
+        build_steps = agent_generator.agent_generator_build_steps
+        completed = 0
+        for build_step in build_steps:
+            if build_step.status.state != "COMPLETED":
+                break
+            completed += 1
         add_table_row(
             table,
-            agent_generator.agent_generator_id,
-            agent_generator.agent_type.name,
+            create_id_cell(
+                resource_id=agent_generator.agent_generator_id, full_id=full_id
+            ),
             agent_generator.name,
-            build_progress_text,
+            agent_generator.agent_type,
+            _create_build_progress(
+                state=agent_generator.status.state,
+                completed=completed,
+                total=len(build_steps),
+            ),
+            build_steps[completed].name if completed < len(build_steps) else "",
             Text.from_markup(
                 format_agent_generator_state_string_with_color(
                     agent_generator.status.state,

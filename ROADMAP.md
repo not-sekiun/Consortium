@@ -84,6 +84,54 @@ Support live unloading, loading, and reloading of HTTP-owning extensions without
 6. **Transactional Rollback on Reload Failure**
    * If a reloaded plugin fails `on_setup()`, route/namespace validation, or mount lifespan startup, roll back cleanly without leaving partial registrations or broken middleware state.
 
+### Stopping Everything at the Same Time at Shutdown
+
+**Status:** something to consider, not decided.
+
+**Touches:** `consortium/server` (`Server._server_shutdown_procedure`, `ExtensionsService.shutdown_framework_extensions`); `docker-compose.yml` (`stop_grace_period`).
+
+#### Current State & Limitations
+
+At shutdown, listeners, agent generators and plugins are stopped one after another. A listener or agent generator has 10 seconds to stop, and 10 more to end once it is cancelled. A plugin has 5 and 5. The limits add up, so a few that are stuck can use up the 60 seconds that Docker Compose allows. The server is then killed before its extensions are torn down.
+
+#### Goal
+
+Have the time a shutdown takes depend on the slowest item, not on how many are stuck.
+
+#### What It Will Take
+
+1. **Listeners and Agent Generators**
+   * Stop them all at the same time. They declare no dependencies on each other, but all of them have to end before the first plugin is stopped, because they can use plugins.
+2. **Plugins**
+   * Keep the dependency order: a plugin is stopped only once every plugin that depends on it has ended. Those that do not depend on each other can be stopped at the same time.
+3. **Teardown**
+   * Decide whether `on_teardown()` runs at the same time too. It has to follow the dependency order across all kinds of extension, and event hooks still have to receive the events that plugins emit while they tear down.
+
+### Custom Events
+
+**Touches:** `consortium/server` (`EventsService`, `EventsWebsocketService`); `consortium/framework` (`Event`, `BaseEventHook`); `consortium/api` (the event WebSocket models, `WebsocketsEventsAPI`).
+
+#### Current State & Limitations
+
+Only the events in the `EventType` enum exist. An extension cannot announce something of its own, such as a plugin finishing a scan, for event hooks and WebSocket clients to react to:
+
+* **Subscribing is refused:** `EventsService`, `BaseEventHook.subscribe_to_event_type()` and the events WebSocket reject any name that is not an `EventType` member.
+* **Triggering does nothing:** `trigger_event()` does not check the name, so a custom event is dropped without an error because nothing can be subscribed to it.
+* **Clients cannot read one:** The WebSocket models type event names as `EventType`, so a custom name fails validation.
+
+#### Goal
+
+Let extensions trigger, and anyone subscribe to, events of their own. A custom event is any string that is not already an `EventType` value, with a dictionary as its data.
+
+#### What It Will Take
+
+1. **Accept Any Event Name**
+   * Widen the event type from `EventType` to `EventType | str` in the events service, event hooks and WebSocket models. `EventsService` already stores handlers by string.
+2. **Protect the Standard Events**
+   * Refuse a custom event whose name is an `EventType` value, so that an extension cannot pass one off as a standard event.
+3. **Decide How Names Are Discovered**
+   * If any string is accepted, a misspelled event name is no longer reported when subscribing, and `get_all_events` cannot list custom events. Having extensions declare their custom events would keep both, at the cost of an extra step.
+
 ### Terminal Task Event-Log Immutability
 
 **Touches:** `consortium/server` (`TasksDatabase`, `TaskExecution`, the tasks service); `consortium/framework` (`EventLogger` / `EventLogStore`).
@@ -108,6 +156,72 @@ Guarantee that once a task is terminal, nothing can mutate its event log or prog
 ---
 
 ## Framework & Extensions
+
+### Creating Agent Generators From a Listener
+
+**Touches:** `consortium/framework` (`BaseListenerTemplate`); `consortium/server` (the agent generators service and API); `consortium/api`; `consortium/client`.
+
+#### Current State & Limitations
+
+An agent template names the listener types it works with (`compatible_listener_types`), but nothing carries a listener's settings over to an agent. The operator has to enter values the listener already has, such as its host and port, again when creating an agent generator, and a mistake produces an agent that cannot connect.
+
+#### Goal
+
+Let an operator pick a listener and create an agent generator for it with the connection parameters filled in.
+
+#### What It Will Take
+
+1. **Listener Template Hook**
+   * Add an optional method to `BaseListenerTemplate`, for example `resolve_agent_parameters_from_listener_parameters(agent_type, parameters)`, that returns the agent parameters for a listener's parameters. A template that does not override it does not support this.
+2. **API and Client**
+   * Expose creating an agent generator from a listener, limited to agent templates that are compatible with the listener's type, and let the operator override the resolved parameters.
+
+### Optional Agent Generator Build Steps
+
+**Touches:** `consortium/framework` (`BaseAgentGenerator`, `BaseAgentGeneratorBuildStep`); `consortium/api` (the agent generator models).
+
+#### Current State & Limitations
+
+A build step that ends as `ERRORED` or `FATAL` always fails the agent generator, and the steps after it do not run. A step that is only nice to have, such as compressing the payload, cannot fail without losing the whole build.
+
+#### Goal
+
+Let a build step declare that the build can go on without it.
+
+#### What It Will Take
+
+1. **Opt-Out Flag**
+   * Add an `exit_on_fail` boolean to `BaseAgentGeneratorBuildStep`, `True` by default. When it is `False`, the generator records the failure and runs the next step.
+2. **Reporting**
+   * Show in the event log and the final status which steps failed, so that a build that completed without one is not mistaken for a clean build. Today it would report "All build steps completed successfully".
+
+### Time Limits an Extension Can Set for Its Own Start, Stop and Cancel
+
+**Touches:** `consortium/framework` (`RunnableLifeCycle`, `BaseListener`, `BasePlugin`, `BaseAgentGenerator`, `BaseAgentGeneratorBuildStep`); `consortium/server` (the listeners, agent generators, plugins and extensions services); the runnable lifecycle docs.
+
+#### Current State & Limitations
+
+A start, stop or cancel that an operator asks for has 30 seconds. The limit is a constant that only the services apply, through `_start_within_time_limit()`, `_stop_within_time_limit()` and `_cancel_within_time_limit()`:
+
+* **No choice for the extension:** A listener that needs two minutes to start cannot say so.
+* **No limit for other callers:** A plain `start()`, `stop()` or `cancel()`, such as a plugin that starts a listener or restarts itself, can wait forever.
+* **Autostart has a limit of its own:** The start of a plugin that starts when it is loaded is limited by the `timeout` of the load, which is applied separately.
+
+#### Goal
+
+One limit for each operation, applied for every caller, that the framework sets and an extension can change.
+
+#### What It Will Take
+
+1. **Class Attributes**
+   * Add `start_timeout`, `stop_timeout` and `cancel_timeout` to `RunnableLifeCycle`, 30 seconds by default and `None` for no limit. They are attributes, as `autostart` is, and not parameters: the server makes the call, so a parameter would not let the extension choose.
+   * Apply them in `start()`, `stop()` and `cancel()`, and remove the three `_within_time_limit()` methods. A build step has no limit of its own, because its generator's limit covers it.
+2. **Autostart**
+   * Use the plugin's `start_timeout` instead of the `timeout` of the load. Plugins start one after another, so one that hangs with a limit of `None` keeps the server from starting.
+3. **Limits That Stay With the Server**
+   * Keep the limits of a shutdown and an unload, so that no extension can keep the server from stopping.
+4. **Documentation**
+   * Say what `None` costs: `cancel()` waits for a start or stop under way, so an operator cannot end a run whose `on_stopped()` hangs.
 
 ### Extension Label Length Limit
 
@@ -137,6 +251,98 @@ Have the framework own the rule for labels and the database follow it, so that e
 #### Decide at the Same Time
 
 * Whether to keep `delete_namespace` and `list_namespaces` on `ExtensionStoreService`. Only tests call them today, but an administrator could use `delete_namespace` to remove an extension's stored data.
+
+### Idempotent Subclassing of Normalized Extension Metadata
+
+**Status:** known pre-existing issue, not decided. Surfaced again by the `feature/decouple-agent-handlers` review, December 2026.
+
+**Touches:** `consortium/framework` (`ExtensionMetadata._validate_metadata` / `_as_declared_value`, `BaseAgentHandler`, `BaseAgentTemplate`, `BaseListenerTemplate`, `BaseAgentCapability`).
+
+#### Current State & Limitations
+
+The cause is shared by every kind of extension: the class attribute an author declares and the value the framework uses at runtime are the same attribute. Defining a class overwrites the declaration with the runtime form, so a subclass inherits the runtime form and cannot tell it from something its author wrote. The type coercion gaps in the next item come from the same design, so fix the two together.
+
+An extension base class validates its declared metadata in `__init_subclass__`, then normalizes some attributes into a more convenient runtime form and leaves that form on the class. When a concrete extension is itself subclassed, `__init_subclass__` runs again, re-reads the inherited (already-normalized) value, and re-validates it against the originally declared type. `_as_declared_value` exists to make this round-trip idempotent, but it only reverses the normalizations it knows about — a `version` string coerced to `Version`, a framework specifier to `SpecifierSet`, a dependency entry to `Requirement`, and it recurses into sets — so those fields, and the event hook's `frozenset`, subclass cleanly.
+
+The normalizations that run *after* `_validate_metadata`, turning a declared `set` into a different type, are not reversed, so subclassing a concrete extension that declared any of them fails with `InvalidExtensionConfigurationParameterTypeError`:
+
+* `BaseAgentHandler.capabilities` becomes a dict keyed by the names of its own capability classes. `CapabilityReference` entries go into a separate `capability_references` frozenset. If the parent declares only references, subclassing silently drops them instead of raising the error. The empty dict becomes an empty set and the subclass rebuilds `capability_references` from it.
+* `BaseAgentTemplate.options`: `set → dict` keyed by option name.
+* `BaseListenerTemplate.options`: `set → dict` keyed by option name.
+* `BaseAgentCapability.options`: `set → dict` keyed by option name.
+* `BaseAgentCapability.mitre_attack_techniques`: `set[str] → list` of resolved `MitreAttackTechnique` objects.
+
+Two problems affect every kind, including `BasePlugin` and `BaseEventHook`, which otherwise subclass cleanly:
+
+* **The default `name` is inherited as if it were declared.** `name` defaults to `label`, and the default is written to the class. A subclass that sets only a new `label` keeps the parent's label as its `name`.
+* **A shared base class cannot be partial.** Every subclass is validated as a complete extension, so a class that holds common code or metadata without a `label` (or a capability without a `name`) raises a missing-parameter error. Only a mixin that does not inherit from the `Base*` class works.
+
+The impact is low: bundled extensions subclass the `Base*` classes directly, not each other, so the broken paths are only reached by subclassing an already-concrete extension (for example to reuse one with a different label) or by sharing a base class between extensions.
+
+#### Goal
+
+Make re-validation on subclass idempotent for every declared attribute, so subclassing a concrete extension works the same as subclassing its base. Decide separately whether a partial base class should be allowed, and how one is marked.
+
+#### Options
+
+1. **Validate against the declared form (preferred so far):** snapshot each attribute's declared value before normalizing it, and have validation read the snapshot, so the value validation sees never changes type. `BaseAgentCapability` validates inline rather than through `_validate_metadata`, so it needs the same treatment. A throwaway prototype used one helper that restores the declared values at the start of each `__init_subclass__`, which replaces `_as_declared_value`. It fixed every case above except the partial base class. The framework, extension, service, server, API and CLI tests passed apart from `test_metadata_validation_survives_revalidation_and_inheritance`, which calls `_validate_metadata` directly and so skips the restore.
+2. **Reverse the remaps in `_as_declared_value`:** map a `dict` back to `set(values())` (and the resolved-technique list back to IDs) during validation. Smaller, but fragile, and does not help `BaseAgentCapability`, which bypasses `_as_declared_value`, or the inherited default `name`.
+
+Either way the public attribute must keep its normalized form: the dict shape of `options` / `capabilities` is documented and relied on by task dispatch and `to_json`, so the fix changes how validation reads the attribute, not what consumers see.
+
+### Stricter Extension Metadata Declaration Validation
+
+**Status:** known pre-existing issue, low priority. Surfaced by the `feature/decouple-agent-handlers` review, December 2026.
+
+**Touches:** `consortium/framework` (`ExtensionMetadata._validate_metadata`; the `or set()` normalizations in each kind's `__init_subclass__`).
+
+#### Current State & Limitations
+
+Two gaps let a mis-typed declaration slip past the validation meant to catch it. Both are author mistakes in fully-trusted extension code, so the impact is low, but they defeat the check's purpose:
+
+* **Falsy declarations collapse to empty.** The `cls.<attr> = cls.<attr> or set()` idiom — used for `capabilities`, `options`, `authors`, `extension_dependencies`, `mitre_attack_techniques`, `compatible_listener_types`, `supported_oses` — treats any falsy value like `None`. A declaration of `False`, `0` or `""` silently becomes an empty set instead of being rejected as the wrong type.
+* **Coerced values are discarded.** `_validate_metadata` validates with Pydantic, which converts compatible types, but the converted result is not assigned back. The declaration passes while the class attribute keeps its original type. For example, `agent_type = b"abc"` stays `bytes`, `authors = ["x"]` stays a `list`, and a plugin's `autostart = "yes"` stays a `str`.
+
+#### Options
+
+1. Default only `None` to an empty set (`if cls.<attr> is None: cls.<attr> = set()`), so a wrong-typed declaration reaches validation and is rejected.
+2. Make the metadata models strict (Pydantic `strict=True`) or assign the validated values back, so the public attributes match their declared types. This is every field, not just the `str` ones.
+
+Apply either consistently across the affected base classes rather than one spot at a time; it shares a file and a mechanism with the normalization/subclassing item above.
+
+### Agent Handler Public Surface
+
+**Status:** deferred, not decided. Surfaced by the `feature/decouple-agent-handlers` review, December 2026.
+
+**Touches:** `consortium/framework` (`BaseAgentHandler`); `consortium/server` (`AgentHandlersService`); `docs/reference` (the agent-handlers service-error reference).
+
+#### Current State & Limitations
+
+* **No `to_json()` / `is_agent_type_registered()`.** Unlike the listener and agent templates, `BaseAgentHandler` has no `to_json()` and `AgentHandlersService` has no `is_agent_type_registered()`. Neither has a caller today: handlers are not serialized over any API route (templates are, which is why they carry `to_json`), and agent-type uniqueness and ownership are checked inline in the registration hooks (`agent_handler_kind`, `agent_template_kind`) and in `agent_objects`. Adding either now would be dead code, which `AGENTS.md` forbids.
+* **Registration errors in a service reference.** `DuplicateAgentTypeNameError` and `UndeclaredAgentHandlerError` appear in the agent-handlers service-error reference, but both are raised only in the loader's `on_register` hooks, never by a public service method. Whether a load-time registration error belongs in a *service* reference, per the public-surface rule in `writing-documentation.md`, is unresolved — the same question applies to the other kinds' registration errors.
+
+#### What It Will Take
+
+1. Add `to_json()` / `is_agent_type_registered()` only if and when a caller appears (for example an API surface that lists handlers), matching the template conventions.
+2. Decide repo-wide whether registration-time errors are documented in service-error references or only in the framework/loader references, and apply that consistently across kinds.
+
+### Extension Test Seams & Call-Convention Consistency
+
+**Status:** hygiene, not decided. Surfaced by the `feature/decouple-agent-handlers` review, December 2026.
+
+**Touches:** `tests/` (extension loader and service tests); `consortium/server` and `consortium/framework` (the `get_extensions` call sites).
+
+#### Current State & Limitations
+
+Three small consistency questions that are only worth acting on repo-wide, not on the newest call sites alone:
+
+* **Hierarchy assertion over behavior.** `test_a_metadata_error_passes_through_the_loader_for_every_kind` asserts only `issubclass(InvalidExtensionLabelError, kind.framework_error)` — a class-hierarchy check, not observable loader behavior. Its behavioral counterpart (a bad-label extension reported as such, not as an internal error) covers only plugin and event hook; agent profile, listener profile and agent handler have no behavioral case. `writing-tests.md` prefers behavior over hierarchy.
+* **Private service-injection seam.** Unit tests inject services by assigning the private `_services` attribute directly (20+ sites, an established seam). `writing-tests.md` prefers public construction: decide whether to keep the seam (and document why it is unavoidable) or route through a public construction path.
+* **Positional `get_extensions`.** `get_extensions(kind)` is called positionally at every call site, which conflicts with the `AGENTS.md` keyword-argument rule but matches its "match sibling conventions" rule. Pick one and apply it to all call sites rather than per call.
+
+#### Goal
+
+Settle a convention for each and apply it across the suite and call sites, rather than diverging on the newest code.
 
 ### Stable Server Contract for Extensions
 

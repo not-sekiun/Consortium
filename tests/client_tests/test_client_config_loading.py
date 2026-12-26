@@ -1,6 +1,10 @@
 import asyncio
 import io
 import json
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -10,29 +14,20 @@ from pydantic import ValidationError
 import consortium.client.client_config as client_config_module
 import consortium.client.start_client as start_client_module
 from consortium.cli.main import run
-from consortium.client.client import Client
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
-from consortium.client.models.client_models import ClientConfig
-from tests.client_tests.conftest import typed_input
+from tests.client_tests.conftest import (
+    CONNECTION_DETAILS,
+    build_client,
+    typed_input,
+    write_client_config,
+)
 
 
 @pytest.fixture
 def startup(tmp_path, monkeypatch):
-    config_path = tmp_path / "client.json"
-    config_path.write_text(
-        json.dumps(
-            {
-                "username": "user",
-                "password": "secret",
-                "remote_host": "localhost",
-                "remote_port": 9999,
-            }
-        ),
-        encoding="utf-8",
-    )
-    logging_path = tmp_path / "logging.json"
-    logging_path.write_text("{}", encoding="utf-8")
+    config_path = tmp_path / "client.yaml"
+    write_client_config(path=config_path)
     # The client is started through `consortium client`. The REPL it would run is
     # replaced, and so is the logger, whose setup would remove the test run's sinks.
     client = Mock()
@@ -43,76 +38,139 @@ def startup(tmp_path, monkeypatch):
     monkeypatch.setattr(start_client_module, "logger", logger)
 
     def start(*options: str) -> None:
-        run(
-            argv=[
-                "client",
-                "-c",
-                str(config_path),
-                "-l",
-                str(logging_path),
-                *options,
-            ]
-        )
+        run(argv=["client", "-c", str(config_path), *options])
 
     return SimpleNamespace(
-        client_config=config_path,
-        logging_config=logging_path,
+        config_path=config_path,
         start=start,
         client_factory=client_factory,
         logger=logger,
     )
 
 
-@pytest.mark.parametrize("config_kind", ["client", "logging"])
-@pytest.mark.parametrize("contents", ["invalid JSON", "[]", "null", '"text"'])
-def test_startup_reports_invalid_config(startup, config_kind, contents, capsys):
-    config_path = getattr(startup, f"{config_kind}_config")
-    config_path.write_text(contents, encoding="utf-8")
+@pytest.mark.parametrize(
+    ("contents", "error"),
+    [
+        ("connection: {", "is not valid YAML (line 1)"),
+        ("connection: {username: 2026-13-01}", "is not valid YAML"),
+        ("", "(model)"),
+        ("[]", "(model)"),
+        ("text", "(model)"),
+        ("logging: {}", "connection: Field required"),
+        ("connection:", "connection: "),
+    ],
+)
+def test_startup_reports_invalid_config(startup, contents, error, capsys):
+    startup.config_path.write_text(contents, encoding="utf-8")
 
     startup.start()
 
     startup.client_factory.assert_not_called()
     startup.logger.remove.assert_not_called()
     output = capsys.readouterr().out
-    assert f"'{config_path}'" in output
+    assert f"'{startup.config_path}'" in output
     assert "Failed to start client" in output
+    assert error in output
 
 
-@pytest.mark.parametrize("invalid_fields", [{"remote_port": "9999"}, {"extra": 1}])
-def test_startup_uses_the_connection_config_contract(startup, invalid_fields, capsys):
-    config = json.loads(startup.client_config.read_text(encoding="utf-8"))
-    startup.client_config.write_text(
-        json.dumps(config | invalid_fields), encoding="utf-8"
-    )
+@pytest.mark.parametrize(
+    ("sections", "error"),
+    [
+        ({"connection": CONNECTION_DETAILS | {"remote_port": "9999"}}, "remote_port"),
+        ({"connection": CONNECTION_DETAILS | {"extra": 1}}, "connection.extra"),
+        ({"connection": CONNECTION_DETAILS | {"password": ["secret"]}}, "password"),
+        ({"logging": {"level": "loud"}}, "logging.level"),
+        ({"logging": {"levle": "INFO"}}, "logging.levle"),
+        ({"aliases": {"local": {"x": 1}}}, "aliases.local.x"),
+        ({"aliases": {"globl": {}}}, "aliases.globl"),
+        ({"extra": {}}, "extra"),
+    ],
+)
+def test_startup_reports_invalid_settings(startup, sections, error, capsys):
+    write_client_config(startup.config_path, **sections)
 
-    startup.start()
+    # An option for the same setting does not hide the mistake in the file.
+    startup.start("--port", "1", "--password", "other", "--log-level", "INFO")
 
     startup.client_factory.assert_not_called()
     output = capsys.readouterr().out
     assert "expected client configuration format" in output
+    assert f"  - {error}" in output.replace("connection.remote", "remote").replace(
+        "connection.password", "password"
+    )
+    assert "secret" not in output
+
+
+def test_a_yaml_error_does_not_reveal_the_password(startup, capsys):
+    startup.config_path.write_text("connection: {password: *secret}", encoding="utf-8")
+
+    startup.start()
+
+    output = capsys.readouterr().out
+    assert "is not valid YAML (line 1)" in output
     assert "secret" not in output
 
 
 @pytest.mark.parametrize("debug", [False, True])
 def test_startup_preserves_logging_defaults_and_debug_override(startup, debug):
-    startup.logging_config.write_text(
-        json.dumps({"log_file": "client.log", "level": "ERROR"}), encoding="utf-8"
+    write_client_config(
+        startup.config_path, logging={"log_file": "client.log", "level": "ERROR"}
     )
 
     startup.start(*(["--debug"] if debug else []))
 
-    config = startup.client_factory.call_args.kwargs["client_config"]
-    assert config.remote_port == 9999
+    config = startup.client_factory.call_args.kwargs["config"]
+    assert config.connection.remote_port == 9999
     startup.client_factory.return_value.run.assert_awaited_once()
     logger = startup.logger
     file_logging = logger.add.call_args_list[1].kwargs
     assert file_logging["sink"] == str(
-        start_client_module.CONSORTIUM_ROOT / "client.log"
+        client_config_module.CONSORTIUM_ROOT / "client.log"
     )
     assert file_logging["retention"] == 1
     assert file_logging["rotation"] is None
     assert file_logging["level"] == ("DEBUG" if debug else "ERROR")
     assert logger.add.call_args_list[0].kwargs["colorize"] is True
+
+
+def test_startup_applies_logging_options_without_a_logging_section(startup, tmp_path):
+    startup.start(
+        "--log-file",
+        str(tmp_path / "flag.log"),
+        "--log-rotation",
+        "10 MB",
+        "--log-retention",
+        "none",
+        "--no-log-colorize",
+    )
+
+    terminal, file = startup.logger.add.call_args_list
+    assert terminal.kwargs["colorize"] is False
+    assert file.kwargs["sink"] == str(tmp_path / "flag.log")
+    assert (file.kwargs["rotation"], file.kwargs["retention"]) == ("10 MB", None)
+
+
+@pytest.mark.parametrize(
+    ("setting", "options", "shown"),
+    [
+        (None, (), False),
+        (None, ("--debug",), False),
+        (None, ("--log-traceback-variables",), True),
+        (True, (), True),
+        (True, ("--no-log-traceback-variables",), False),
+    ],
+)
+def test_tracebacks_show_variables_only_when_enabled(startup, setting, options, shown):
+    logging = {"log_file": "client.log"}
+    if setting is not None:
+        logging["log_traceback_variables"] = setting
+    write_client_config(startup.config_path, logging=logging)
+
+    startup.start(*options)
+
+    sinks = startup.logger.add.call_args_list
+    assert [sink.kwargs["diagnose"] for sink in sinks] == [shown, shown]
+    assert startup.logger.warning.called is shown
 
 
 def test_startup_enables_api_logging(startup):
@@ -135,9 +193,9 @@ def test_alias_config_preserves_scopes_and_global_precedence(alias_file):
     aliases = client_config_module.load_aliases(alias_file)
 
     assert aliases == {
-        "local": Alias(command="help", is_global=False),
-        "global": Alias(command="home", is_global=True),
-        "shared": Alias(command="global command", is_global=True),
+        "local": Alias(command="help", is_global=False, source=alias_file),
+        "global": Alias(command="home", is_global=True, source=alias_file),
+        "shared": Alias(command="global command", is_global=True, source=alias_file),
     }
 
 
@@ -178,14 +236,7 @@ async def test_client_continues_without_aliases_when_loading_fails(
     alias_file, client_sessions, fake_server, capsys
 ):
     alias_file.write_text("invalid JSON", encoding="utf-8")
-    client = Client(
-        ClientConfig(
-            username="user",
-            password="secret",
-            remote_host="localhost",
-            remote_port=9999,
-        )
-    )
+    client = build_client(username="user", password="secret")
     assert "Failed to load client aliases" in capsys.readouterr().out
 
     # The client still connects, runs its prompt and exits normally.
@@ -243,15 +294,47 @@ def test_startup_applies_command_line_overrides(startup):
         "10.0.0.5",
         "--port",
         "1234",
+        "--tls",
+        "--tls-ca-file",
+        "ca.pem",
     )
 
-    config = startup.client_factory.call_args.kwargs["client_config"]
+    config = startup.client_factory.call_args.kwargs["config"].connection
     assert (config.username, config.remote_host, config.remote_port) == (
         "alice",
         "10.0.0.5",
         1234,
     )
+    assert (config.use_tls, config.tls_ca_file) == (True, str(Path("ca.pem").resolve()))
     assert config.password.get_secret_value() == "alice-secret"
+
+
+def test_options_can_turn_tls_settings_off(startup):
+    write_client_config(
+        startup.config_path,
+        connection=CONNECTION_DETAILS | {"use_tls": True, "tls_ca_file": "ca.pem"},
+    )
+
+    startup.start("--no-tls", "--tls-ca-file", "none")
+
+    connection = startup.client_factory.call_args.kwargs["config"].connection
+    assert (connection.use_tls, connection.tls_ca_file) == (False, None)
+
+
+def test_a_relative_ca_file_in_the_config_is_found_from_the_project_root(startup):
+    write_client_config(
+        startup.config_path,
+        connection=CONNECTION_DETAILS
+        | {"use_tls": True, "tls_ca_file": "data/client/ca.pem"},
+    )
+
+    startup.start()
+
+    connection = startup.client_factory.call_args.kwargs["config"].connection
+    assert connection.use_tls
+    assert connection.tls_ca_file == str(
+        client_config_module.CONSORTIUM_ROOT / "data" / "client" / "ca.pem"
+    )
 
 
 def test_client_command_reads_a_bare_password_from_stdin(monkeypatch):
@@ -261,7 +344,8 @@ def test_client_command_reads_a_bare_password_from_stdin(monkeypatch):
 
     run(argv=["client", "--username", "alice", "--password"])
 
-    assert started.call_args.kwargs["arguments"].password == "piped-secret"
+    arguments = vars(started.call_args.kwargs["arguments"])
+    assert arguments["connection.password"] == "piped-secret"
 
 
 @pytest.mark.parametrize(
@@ -307,3 +391,78 @@ def test_load_aliases_wraps_content_errors(
     assert str(path) in str(caught.value)
     assert isinstance(caught.value.__cause__, cause_type)
     assert capsys.readouterr().out == ""
+
+
+def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(tmp_path):
+    # In a process of its own, since starting the client replaces the log sinks.
+    config_path, log_file = tmp_path / "client.yaml", tmp_path / "client.log"
+    write_client_config(path=config_path)
+    forged = "2026-12-24T00:00:00.000+0000 INFO     Deleted"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+from loguru import logger
+from consortium.cli.main import run
+from consortium.client import start_client
+
+class Client:
+    def __init__(self, config, config_path): pass
+    async def run(self):
+        logger.error("Callback failed: {{}}", {f"x\n{forged}\x1b[2J\x9b2J\u202e"!r})
+
+start_client.Client = Client
+run(argv=["client", "-c", {str(config_path)!r}, "--log-file", {str(log_file)!r}])
+""",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    output = log_file.read_text(encoding="utf-8")
+    assert rf"{forged}\x1b[2J\x9b2J\u202e" in output
+    assert not any(line.startswith("2026-12-24T00:00") for line in output.splitlines())
+
+
+def test_the_client_can_print_to_an_output_that_only_takes_ascii(tmp_path):
+    # In a process of its own, for a real stdout with that encoding.
+    config_path = tmp_path / "client.yaml"
+    write_client_config(path=config_path)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+import random
+from consortium.cli.main import main
+from consortium.client import start_client
+from consortium.client.utils.banner_command_utils import display_banner
+from consortium.client.utils.formatter_utils import format_list_as_multi_line_bulleted_string
+
+class Client:
+    def __init__(self, config, config_path): pass
+    async def run(self):
+        await display_banner()
+        start_client.print_info(format_list_as_multi_line_bulleted_string(["item"]))
+        start_client.print_info("agent \U0001f600")
+        raise RuntimeError("outer") from ValueError("inner")
+
+random.choice = lambda banners: banners[-1]
+start_client.Client = Client
+main(argv=["client", "-c", {str(config_path)!r}])
+""",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "PYTHONIOENCODING": "ascii"},
+        capture_output=True,
+        timeout=60,
+    )
+    output = result.stdout.decode("ascii")
+    assert "CONSORTIUM" in output
+    assert "* item" in output
+    assert "`- ValueError: inner" in output
+    # Only the name is spelled out: the client has ASCII symbols of its own.
+    assert "agent \\U0001f600" in output
+    assert output.replace("\\U0001f600", "").count("\\u") == 0

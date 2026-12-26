@@ -11,6 +11,7 @@ from consortium.harness.permissions.tagging import risk
 from consortium.harness.servers import Servers
 from consortium.harness.tools._consortium_helpers import (
     EventLogLimit,
+    EventLogOffset,
     LifecycleAction,
     ServerArgument,
     build_patch_payload,
@@ -49,10 +50,10 @@ def build_listener_tools(servers: Servers) -> list[BaseTool]:
     async def get_listener(
         server: ServerArgument,
         listener_id: str,
-        limit: EventLogLimit | None = None,
-        offset: int | None = None,
+        limit: EventLogLimit = None,
+        offset: EventLogOffset = None,
     ) -> str:
-        """Return full details, parameters, connected agents, and event log for one listener."""
+        """Return details, parameters, agents, and recent event log for one listener."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             listener = await rest_api.get_listener_by_listener_id(

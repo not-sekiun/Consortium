@@ -78,11 +78,15 @@ cancel <listener_id>                             # forcefully cancel a running l
 delete <listener_id>                             # delete a non-running listener
 ```
 
+When a listener completes or fails by itself, the client announces it at any connected
+prompt. Every connected operator sees this for every listener, whoever started it. Run
+`info <listener_id>` for the details.
+
 Stop a listener before updating or deleting it. Parameter values use the same typing
 rules as template options: annotate an individual value (for example `8443:int`) or use
 `-t/--value-type` for every value. Run `update --help-full` for detailed examples.
 
-A listener's compatible agent types determine which agents can connect through it. When
+A listener's compatible agent templates produce the agents that can connect through it. When
 you move on to producing agents, the agent template you use must declare a compatible
 listener type.
 See [Using Agent Templates](../agent-generators/using-agent-templates.md).

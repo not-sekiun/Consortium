@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from consortium.server.models.server_models import ServerConfigModel
     from consortium.server.server_services import ServerServices
+    from consortium.server.services.logging_service import LoggingService
     from consortium.server.services.paths_service import PathsService
 
 
@@ -15,8 +16,8 @@ class CLIContext:
     """Lazy services for a CLI process that owns its Loguru configuration.
 
     Service construction replaces process log sinks with optional stderr debug
-    logging. The database is opened only by `open_database`, which refuses to fall back
-    to a throwaway in-memory database. Database use must happen inside one event loop
+    logging. The database is opened only by `open_database`, which refuses a
+    throwaway in-memory database. Database use must happen inside one event loop
     that also calls `aclose()` (for example through `async with context`), so the
     engine is disposed on the loop that created it.
     """
@@ -52,6 +53,7 @@ class CLIContext:
     @property
     def paths_service(self) -> PathsService:
         if self._paths_service is None:
+            from consortium.server.services.logging_service import LoggingService
             from consortium.server.services.paths_service import PathsService
 
             self._configure_logging()
@@ -60,7 +62,7 @@ class CLIContext:
             )
             # Added after construction so --verbose shows what the command does, not
             # the "Started Paths Service" startup line.
-            self._add_verbose_sink()
+            self._add_verbose_sink(logging_service=LoggingService())
         return self._paths_service
 
     def load_server_config(self) -> ServerConfigModel:
@@ -94,7 +96,7 @@ class CLIContext:
                 self._server_config_path
                 or server_data_directory / SERVER_CONFIG_FILE_NAME,
                 missing_ok=self._server_config_path is None,
-            )
+            ).server
         except ServerConfigLoadError as exc:
             raise CLIUsageError(exc.message) from None
 
@@ -119,19 +121,19 @@ class CLIContext:
             # services' "Started ... Service" lines were logged before this point and
             # so stay out of --verbose output, which is intended: it shows what the
             # command does, not startup chatter.
-            self._add_verbose_sink()
+            self._add_verbose_sink(logging_service=services.logging_service)
             self._server_services = services
         return self._server_services
 
     async def open_database(self) -> ServerServices:
-        """Starts the database strictly (no in-memory fallback) and returns services.
+        """Starts the database, refusing an in-memory one, and returns services.
 
         Raises:
             PersistentDatabaseUnavailableError: If no persistent database is usable.
         """
         services = self.get_server_services()
         if not self._database_open:
-            await services.database_service.start(allow_in_memory_fallback=False)
+            await services.database_service.start(require_persistent=True)
             self._database_open = True
         return services
 
@@ -170,12 +172,12 @@ class CLIContext:
         logger.remove()
         self._logging_configured = True
 
-    def _add_verbose_sink(self) -> None:
+    def _add_verbose_sink(self, logging_service: LoggingService) -> None:
         if not self._verbose:
             return
-        from loguru import logger
-
-        logger.add(sys.stderr, level="DEBUG")
+        # Not `logger.add`: the service escapes what others wrote, and keeps the values of
+        # variables, such as the password of an account being created, out of tracebacks.
+        logging_service.add_sink(sink=sys.stderr, level="DEBUG", label="verbose")
 
     def _close_logging(self) -> None:
         if self._logging_configured:

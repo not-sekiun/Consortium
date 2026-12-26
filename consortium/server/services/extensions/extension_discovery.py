@@ -18,6 +18,7 @@ EXTENSION_DIRECTORIES: dict[ExtensionType, str] = {
     "event-hook": "event_hooks",
     "listener": "listeners",
     "agent": "agents",
+    "agent-handler": "handlers",
 }
 
 

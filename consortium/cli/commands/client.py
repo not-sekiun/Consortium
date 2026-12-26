@@ -1,8 +1,19 @@
 import argparse
 
-from consortium.cli.commands.common import add_password_option, read_password_option
+from consortium.cli.commands.common import (
+    add_config_section,
+    add_log_colorize_option,
+    add_log_traceback_variables_option,
+    add_logging_options,
+    add_password_option,
+    or_none,
+    path_option,
+    read_password_option,
+)
 from consortium.cli.main import format_argparse_epilog
 from consortium.cli.output import EXIT_OK
+
+_PASSWORD_SETTING = "connection.password"
 
 
 def register_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -25,58 +36,72 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         help=(
             "Filepath of the client configuration file to use when starting the "
             "client. By default the configuration file from "
-            "`data/client/client_config.json` is used."
+            "`data/client/client_config.yaml` is used."
         ),
         nargs="?",
         default=None,
     )
-    client_parser.add_argument(
-        "-l",
-        "--logging-config",
-        help=(
-            "Filepath of the logging configuration file to use when starting the "
-            "client. By default the configuration file from "
-            "`data/client/logging_config.json` is used. A relative log file path "
-            "set within the logging configuration file is resolved against the "
-            "Consortium project root rather than the current working directory."
-        ),
-        nargs="?",
-        default=None,
-    )
-    client_parser.add_argument(
-        "-d",
-        "--debug",
-        help="Start the Consortium client in debug mode",
-        action="store_true",
-    )
-    overrides = client_parser.add_argument_group(
-        title="client configuration overrides",
-        description="Each option replaces the matching field of the client configuration file.",
-    )
-    overrides.add_argument(
-        "--username", default=None, help="Username to log in as (username)."
-    )
-    add_password_option(
-        parser=overrides, flag="--password", help="Password to log in with (password)."
-    )
-    overrides.add_argument(
-        "--host", default=None, help="Server address to connect to (remote_host)."
-    )
-    overrides.add_argument(
-        "--port",
-        type=int,
-        default=None,
-        help="Server port to connect to (remote_port).",
-    )
+    _add_config_options(parser=client_parser)
 
     client_parser.set_defaults(handler=handle)
+
+
+def _add_config_options(parser: argparse.ArgumentParser) -> None:
+    connection = add_config_section(parser=parser, section="connection")
+    connection.add_argument(
+        "--username",
+        dest="connection.username",
+        metavar="USERNAME",
+        help="Username to log in as.",
+    )
+    add_password_option(
+        parser=connection,
+        flag="--password",
+        help="Password to log in with.",
+        dest=_PASSWORD_SETTING,
+    )
+    connection.add_argument(
+        "--host",
+        dest="connection.remote_host",
+        metavar="HOST",
+        help="Server address to connect to.",
+    )
+    connection.add_argument(
+        "--port",
+        dest="connection.remote_port",
+        type=int,
+        metavar="PORT",
+        help="Server port to connect to.",
+    )
+    connection.add_argument(
+        "--tls",
+        dest="connection.use_tls",
+        action=argparse.BooleanOptionalAction,
+        help="Connect over HTTPS and WSS.",
+    )
+    connection.add_argument(
+        "--tls-ca-file",
+        dest="connection.tls_ca_file",
+        type=or_none(path_option),
+        metavar="PATH",
+        help=(
+            "PEM file of the certificates to trust, such as the server's own "
+            "self-signed one, or `none` for the system's."
+        ),
+    )
+
+    logging = add_logging_options(parser=parser)
+    add_log_colorize_option(logging=logging)
+    add_log_traceback_variables_option(logging=logging)
 
 
 def handle(arguments: argparse.Namespace) -> int:
     from consortium.client import start_client
 
-    arguments.password = read_password_option(
-        value=arguments.password, confirm_password=False
-    )
+    if hasattr(arguments, _PASSWORD_SETTING):
+        password = read_password_option(
+            value=getattr(arguments, _PASSWORD_SETTING), confirm_password=False
+        )
+        setattr(arguments, _PASSWORD_SETTING, password)
     start_client.main(arguments=arguments)
     return EXIT_OK

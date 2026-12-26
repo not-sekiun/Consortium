@@ -1,7 +1,0 @@
-{
-    "local_aliases": {
-        "?": "help",
-        "!": "exec"
-    },
-    "global_aliases": {}
-}

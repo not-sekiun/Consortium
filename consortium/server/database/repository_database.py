@@ -1,7 +1,6 @@
 import copy
 import json
 import uuid
-from collections.abc import Iterable
 from typing import Any, cast
 
 from pydantic import JsonValue
@@ -108,23 +107,3 @@ class RepositoryDatabase(BaseDatabase):
                 ),
             )
             return bool(result.rowcount)
-
-    async def delete_resources_by_resource_ids(
-        self, repository: RepositoryName, resource_ids: Iterable[uuid.UUID]
-    ) -> int:
-        ids = list(resource_ids)
-        if not ids:
-            return 0
-        async with self._session(
-            action="delete reconciled repository resources"
-        ) as session:
-            result = cast(
-                CursorResult[Any],
-                await session.execute(
-                    delete(RepositoryResourceDBModel).where(
-                        RepositoryResourceDBModel.repository == repository,
-                        RepositoryResourceDBModel.resource_id.in_(ids),
-                    )
-                ),
-            )
-            return int(result.rowcount or 0)

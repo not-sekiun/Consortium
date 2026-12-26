@@ -17,6 +17,7 @@ from consortium.cli.output import (
     extension_status,
     print_error,
     print_fields,
+    print_line,
     stdout_console,
 )
 from consortium.cli.ui import widgets
@@ -24,24 +25,25 @@ from consortium.server.models.extension_models import ExtensionType
 
 
 def _tip(arguments: list[str]) -> None:
-    print("Tip: " + shlex.join(["consortium", "extension", *arguments]))
+    print_line("Tip: " + shlex.join(["consortium", "extension", *arguments]))
 
 
 def _mutate(context: CLIContext, action: str, targets: list[str]) -> None:
     directory = context.paths_service.extensions_directory
     if action == "uninstall":
+        uninstall_targets = extensions.resolve_uninstall_targets(
+            extensions_directory=directory, selectors=targets
+        )
         if (
             widgets.confirm(
-                message="Uninstall " + ", ".join(targets) + "?",
+                message=command.uninstall_prompt(targets=uninstall_targets),
                 default=False,
                 danger=True,
             )
             is not True
         ):
             return
-        result = extensions.uninstall_extensions(
-            extensions_directory=directory, selectors=targets
-        )
+        result = extensions.uninstall_targets(targets=uninstall_targets)
     else:
         result = extensions.set_extensions_enabled(
             extensions_directory=directory,
@@ -63,9 +65,9 @@ def _wizard(context: CLIContext, action: str) -> None:
     if result is None:
         return
     if action == "create":
-        print(f"Created {result.identifier} at {result.destination}.")
+        print_line(f"Created {result.identifier} at {result.destination}.")
         if result.outside_category:
-            print(
+            print_line(
                 outside_category_note(
                     identifier=result.identifier, extension_type=arguments.type
                 )
@@ -112,11 +114,10 @@ def _wizard(context: CLIContext, action: str) -> None:
 
 
 def _open_extension(context: CLIContext, identifier: str) -> None:
-    details = extensions.get_extension_details(
+    item = extensions.resolve_extension(
         extensions_directory=context.paths_service.extensions_directory,
         selector=identifier,
     )
-    item = details.extension
     fields = {
         "Identifier": item.identifier,
         "Type": item.extension_type or "unknown",
@@ -125,6 +126,8 @@ def _open_extension(context: CLIContext, identifier: str) -> None:
         "Location": str(item.directory),
         "Dependencies": ", ".join(item.dependencies) or "none",
     }
+    if item.bundle:
+        fields["Bundle"] = item.bundle
     if item.error:
         fields["Validation error"] = item.error
     print_fields(fields, title="Extension details")
@@ -138,15 +141,18 @@ def _open_extension(context: CLIContext, identifier: str) -> None:
                 else ("enable", "Enable in manifest"),
             ]
         )
-    options.extend([("uninstall", "Uninstall"), ("back", "Back")])
+    options.append(("uninstall", "Uninstall"))
+    if item.bundle:
+        options.append(("uninstall-bundle", "Uninstall whole bundle"))
+    options.append(("back", "Back"))
     action = widgets.select_one(message=item.identifier, options=options)
     if action == "load":
-        fresh = extensions.get_extension_details(
+        fresh = extensions.resolve_extension(
             extensions_directory=context.paths_service.extensions_directory,
             selector=identifier,
         )
         metadata = extensions.load_extension_metadata(
-            extension=fresh.extension,
+            extension=fresh,
             consortium_root=context.paths_service.consortium_root,
         )
         stdout_console.print(
@@ -157,6 +163,8 @@ def _open_extension(context: CLIContext, identifier: str) -> None:
         )
     elif action in ("enable", "disable", "uninstall"):
         _mutate(context=context, action=action, targets=[identifier])
+    elif action == "uninstall-bundle" and item.bundle is not None:
+        _mutate(context=context, action="uninstall", targets=[item.bundle])
 
 
 def _actions(context: CLIContext, targets: list[str]) -> None:

@@ -27,6 +27,7 @@ REPO_ROOT=""
 NEEDS_CLONE=0
 CLONED_REPO=0
 SYNC_DONE=0
+ORIGINAL_PATH="$PATH"
 PLATFORM=""
 PACKAGE_MANAGER=""
 SUDO=""
@@ -85,13 +86,6 @@ die() {
     exit 1
 }
 
-is_truthy() {
-    case "${1:-}" in
-        1 | true | TRUE | True | yes | YES | Yes) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
 confirm() {
     if [ "$ASSUME_YES" -eq 1 ]; then
         printf '%s [Y/n] y (assumed)\n' "$1"
@@ -140,7 +134,7 @@ Options:
   -y, --yes           Answer yes to every prompt (unattended run).
   -c, --check-only    Only report what is found and missing, then exit.
       --with-postgres Also install PostgreSQL, create the 'consortium' role/database,
-                      and configure data/server/server_config.json to use it.
+                      and configure data/server/server_config.yaml to use it.
       --skip-docker   Skip checking and installing Docker (only needed for agent
                       generators that compile payloads in containers).
       --skip-sync     Do not offer to run 'uv sync --all-packages' afterwards.
@@ -149,12 +143,6 @@ Options:
   -h, --help          Show this help and exit.
 
 Environment overrides:
-  CONSORTIUM_YES=1           Same as --yes
-  CONSORTIUM_CHECK_ONLY=1    Same as --check-only
-  CONSORTIUM_WITH_POSTGRES=1 Same as --with-postgres
-  CONSORTIUM_SKIP_DOCKER=1   Same as --skip-docker
-  CONSORTIUM_SKIP_SYNC=1     Same as --skip-sync
-  CONSORTIUM_INSTALL_DIR     Same as --dir
   CONSORTIUM_REPO_URL        Override the Git clone URL
   CONSORTIUM_BRANCH          Clone a specific Git branch or tag
 EOF
@@ -433,12 +421,24 @@ detect_python() {
     fi
 }
 
+# debian packages the psql client on its own, and keeps the server's binaries off PATH. A
+# server that answers counts as well, however it was installed
+has_postgres_server() {
+    command -v postgres >/dev/null 2>&1 && return 0
+    for candidate in /usr/lib/postgresql/*/bin/postgres; do
+        [ -x "$candidate" ] && return 0
+    done
+    pg_isready -h 127.0.0.1 -p 5432 >/dev/null 2>&1
+}
+
 detect_postgres() {
     load_postgres_path >/dev/null 2>&1 || true
-    if command -v psql >/dev/null 2>&1; then
-        set_state postgres ok "$(first_line psql --version)"
-    else
+    if ! command -v psql >/dev/null 2>&1; then
         set_state postgres missing "not found"
+    elif [ "$PLATFORM" = "linux" ] && ! has_postgres_server; then
+        set_state postgres missing "found the psql client, but not the server"
+    else
+        set_state postgres ok "$(first_line psql --version)"
     fi
 }
 
@@ -618,7 +618,9 @@ run_action() {
             DEBIAN_FRONTEND=noninteractive $SUDO apt-get install -y $APT_PACKAGES
             ;;
         uv-install)
-            curl -LsSf https://astral.sh/uv/install.sh | sh && load_uv_path
+            # the installer only adds uv to the shell profiles when its directory is not on
+            # PATH yet, so it must not see the one load_uv_path added
+            curl -LsSf https://astral.sh/uv/install.sh | PATH="$ORIGINAL_PATH" sh && load_uv_path
             ;;
         uv-python)
             load_uv_path
@@ -734,12 +736,13 @@ wait_for_postgres() {
 run_psql_admin() {
     if [ "$PLATFORM" = "linux" ]; then
         require_root
+        # from /, because psql warns when the postgres user cannot enter the directory
         if [ -n "$SUDO" ]; then
-            $SUDO -u postgres psql -v ON_ERROR_STOP=1 -tAc "$1"
+            (cd / && $SUDO -u postgres psql -v ON_ERROR_STOP=1 -tAc "$1")
         elif command -v runuser >/dev/null 2>&1; then
-            runuser -u postgres -- psql -v ON_ERROR_STOP=1 -tAc "$1"
+            (cd / && runuser -u postgres -- psql -v ON_ERROR_STOP=1 -tAc "$1")
         else
-            su -s /bin/sh postgres -c 'psql -v ON_ERROR_STOP=1 -tAc "$1"' -- _ "$1"
+            (cd / && su -s /bin/sh postgres -c 'psql -v ON_ERROR_STOP=1 -tAc "$1"' -- _ "$1")
         fi
     else
         load_postgres_path >/dev/null 2>&1 || true
@@ -749,19 +752,14 @@ run_psql_admin() {
 
 configure_server_postgres() {
     load_uv_path
-    run_echo "set database in data/server/server_config.json to $POSTGRES_DATABASE_URL"
-    if (cd "$REPO_ROOT" && CONSORTIUM_DB_URL="$POSTGRES_DATABASE_URL" uv run --no-project python -c '
-import json, os, pathlib
-path = pathlib.Path("data/server/server_config.json")
-config = json.loads(path.read_text(encoding="utf-8"))
-config["database"] = os.environ["CONSORTIUM_DB_URL"]
-path.write_text(json.dumps(config, indent=4) + "\n", encoding="utf-8")
-'); then
-        ok "configured data/server/server_config.json to use PostgreSQL"
+    run_echo "set database in data/server/server_config.yaml to $POSTGRES_DATABASE_URL"
+    if (cd "$REPO_ROOT" && CONSORTIUM_DB_URL="$POSTGRES_DATABASE_URL" uv run --no-project --with ruamel.yaml \
+        python scripts/set_config_values.py data/server/server_config.yaml server.database.url=CONSORTIUM_DB_URL); then
+        ok "configured data/server/server_config.yaml to use PostgreSQL"
         return 0
     fi
-    fail "could not update data/server/server_config.json"
-    note "Set \"database\" to \"$POSTGRES_DATABASE_URL\" in data/server/server_config.json manually."
+    fail "could not update data/server/server_config.yaml"
+    note "Set \"server.database.url\" to \"$POSTGRES_DATABASE_URL\" in data/server/server_config.yaml manually."
     return 1
 }
 
@@ -811,6 +809,11 @@ setup_admin_account() {
         fail 'uv is not available on PATH, skipping account creation'
         return 1
     fi
+    if (cd "$REPO_ROOT" && uv run consortium.py account show admin >/dev/null 2>&1); then
+        ok "the account 'admin' already exists, nothing was changed"
+        note 'To set a new password: uv run consortium.py account passwd admin'
+        return 0
+    fi
     if ! password=$(cd "$REPO_ROOT" && uv run python -c 'import secrets; print(secrets.token_urlsafe(18))') || [ -z "$password" ]; then
         fail 'could not generate a password'
         return 1
@@ -818,23 +821,18 @@ setup_admin_account() {
     run_echo 'uv run consortium.py account create admin --role ADMIN --password'
     if ! (cd "$REPO_ROOT" && printf '%s\n' "$password" | uv run consortium.py account create admin --role ADMIN --password); then
         fail "could not create the account 'admin'"
-        note 'If it already exists, set its password in data/client/client_config.json.'
         return 1
     fi
-    run_echo 'save the credentials in data/client/client_config.json'
-    if ! (cd "$REPO_ROOT" && CONSORTIUM_ADMIN_PASSWORD="$password" uv run python -c '
-import json, os, pathlib
-path = pathlib.Path("data/client/client_config.json")
-config = json.loads(path.read_text(encoding="utf-8"))
-config.update(username="admin", password=os.environ["CONSORTIUM_ADMIN_PASSWORD"])
-path.write_text(json.dumps(config, indent=4) + "\n", encoding="utf-8")
-'); then
-        fail 'could not save the credentials in data/client/client_config.json'
+    run_echo 'save the credentials in data/client/client_config.yaml'
+    if ! (cd "$REPO_ROOT" && CONSORTIUM_ADMIN_USERNAME=admin CONSORTIUM_ADMIN_PASSWORD="$password" uv run --no-project --with ruamel.yaml \
+        python scripts/set_config_values.py data/client/client_config.yaml \
+        connection.username=CONSORTIUM_ADMIN_USERNAME connection.password=CONSORTIUM_ADMIN_PASSWORD); then
+        fail 'could not save the credentials in data/client/client_config.yaml'
         note 'The account was created; its password could not be saved. Reset it with:'
         note 'uv run consortium.py account passwd admin'
         return 1
     fi
-    ok "created ADMIN account 'admin'; its password is saved in data/client/client_config.json"
+    ok "created ADMIN account 'admin'; its password is saved in data/client/client_config.yaml"
     return 0
 }
 
@@ -860,13 +858,6 @@ sync_dependencies() {
 # ---------------------------------------------------------------------------
 
 main() {
-    is_truthy "${CONSORTIUM_YES:-}" && ASSUME_YES=1
-    is_truthy "${CONSORTIUM_CHECK_ONLY:-}" && CHECK_ONLY=1
-    is_truthy "${CONSORTIUM_WITH_POSTGRES:-}" && WITH_POSTGRES=1
-    is_truthy "${CONSORTIUM_SKIP_DOCKER:-}" && SKIP_DOCKER=1
-    is_truthy "${CONSORTIUM_SKIP_SYNC:-}" && SKIP_SYNC=1
-    [ -n "${CONSORTIUM_INSTALL_DIR:-}" ] && INSTALL_DIR="$CONSORTIUM_INSTALL_DIR"
-
     while [ "$#" -gt 0 ]; do
         case "$1" in
             -y | --yes) ASSUME_YES=1 ;;
@@ -1008,23 +999,28 @@ main() {
     if [ "$WITH_POSTGRES" -eq 1 ]; then
         if [ "$(status_of postgresd)" = "ok" ]; then
             printf '\n'
-            if confirm "Create PostgreSQL role/database 'consortium' and configure data/server/server_config.json?"; then
-                if setup_postgres_database; then
-                    DATABASE_READY=1
-                else
-                    note "skipped PostgreSQL setup; create role/database 'consortium' manually or update data/server/server_config.json"
+            if confirm "Create PostgreSQL role/database 'consortium' and configure data/server/server_config.yaml?"; then
+                if ! setup_postgres_database; then
+                    note 'The server is not set up to use PostgreSQL. Fix this, then run this script again.'
+                    exit 1
                 fi
+                DATABASE_READY=1
             else
-                note "skipped, create PostgreSQL role/database 'consortium' and update data/server/server_config.json before starting the server"
+                note "skipped, create PostgreSQL role/database 'consortium' and update data/server/server_config.yaml before starting the server"
             fi
         fi
     else
         DATABASE_READY=1
     fi
 
-    if [ "$DATABASE_READY" -eq 1 ] && { [ "$SYNC_DONE" -eq 1 ] || [ -d "$REPO_ROOT/.venv" ]; }; then
+    if [ "$DATABASE_READY" -eq 1 ] && [ "$SYNC_DONE" -eq 0 ] && [ ! -d "$REPO_ROOT/.venv" ]; then
         printf '\n'
-        if confirm "Create an ADMIN account 'admin' and save its credentials in data/client/client_config.json?"; then
+        note 'No ADMIN account was created, because the dependencies are not installed yet.'
+        note "Run 'uv sync --all-packages', then create one with:"
+        note 'uv run consortium.py account create <username> --role ADMIN'
+    elif [ "$DATABASE_READY" -eq 1 ]; then
+        printf '\n'
+        if confirm "Create an ADMIN account 'admin' and save its credentials in data/client/client_config.yaml?"; then
             setup_admin_account || true
         else
             note "skipped, create an account with: uv run consortium.py account create <username> --role ADMIN"
@@ -1032,7 +1028,7 @@ main() {
     fi
 
     heading 'Result'
-    ok 'all prerequisites are present'
+    ok 'all prerequisites are installed'
     if [ "$WITH_POSTGRES" -eq 1 ] && [ "$(status_of postgresd)" != "ok" ]; then
         miss "the PostgreSQL service is $(detail_of postgresd)"
         if [ "$PLATFORM" = "macos" ]; then
@@ -1041,7 +1037,7 @@ main() {
             note 'Start it with: sudo systemctl start postgresql'
         fi
         note 'Re-run this script with --with-postgres once PostgreSQL is running to provision'
-        note 'the database, configure data/server/server_config.json, and create an admin account.'
+        note 'the database, configure data/server/server_config.yaml, and create an admin account.'
     fi
     if [ "$SKIP_DOCKER" -eq 0 ] && [ "$(status_of dockerd)" != "ok" ]; then
         miss "the Docker engine is $(detail_of dockerd)"
@@ -1050,10 +1046,17 @@ main() {
             note 'compiles its payload in a container. Everything else runs without it.'
         else
             note 'Start it with: sudo systemctl start docker'
-            note "To use Docker without sudo: sudo usermod -aG docker ${USER:-$(id -un)}, then log out and"
-            note 'back in. Only agent generators that compile their payload in a container need'
-            note 'the engine, everything else runs without it.'
+            if [ "$(id -u)" -ne 0 ]; then
+                note "To use Docker without sudo: sudo usermod -aG docker ${USER:-$(id -un)}, then log out and"
+                note 'back in.'
+            fi
+            note 'Only agent generators that compile their payload in a container need the engine,'
+            note 'everything else runs without it.'
         fi
+    fi
+    if ! PATH="$ORIGINAL_PATH" command -v uv >/dev/null 2>&1; then
+        note 'uv is not on the PATH of this shell yet. Open a new shell, or run:'
+        note "export PATH=\"$(dirname "$(command -v uv)"):\$PATH\""
     fi
     if [ "$REPO_ROOT" != "$PWD" ]; then
         note "Enter the repository with: cd \"$REPO_ROOT\""

@@ -1,9 +1,5 @@
 # Listeners & Agents Models
 
-::: consortium.api.models.c2_type_models
-    options:
-        inherited_members: false
-
 ::: consortium.api.models.listener_template_models
     options:
         inherited_members: false
@@ -17,6 +13,14 @@
         inherited_members: false
 
 ::: consortium.api.models.agent_generator_models
+    options:
+        inherited_members: false
+
+::: consortium.api.models.remote_provider_models
+    options:
+        inherited_members: false
+
+::: consortium.api.models.agent_capability_models
     options:
         inherited_members: false
 

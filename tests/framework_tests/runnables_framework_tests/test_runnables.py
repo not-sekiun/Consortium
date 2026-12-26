@@ -1,6 +1,8 @@
 import asyncio
+import contextlib
 import inspect
 from collections.abc import Callable
+from unittest.mock import AsyncMock
 
 import pytest
 from packaging import requirements, specifiers, version
@@ -74,6 +76,10 @@ def _raises(exc: BaseException) -> Callable[[], None]:
         raise exc
 
     return _behaviour
+
+
+async def _hang() -> None:
+    await asyncio.Event().wait()
 
 
 # Yield control to the event loop enough times for a pending runtime loop task to make
@@ -207,6 +213,20 @@ async def test_status_to_json_serializes_the_error_a_runnable_ended_with(
         if error is None
         else {"code": error.code, "message": error.message, "detail": error.detail},
     }
+
+
+async def test_changing_a_serialized_status_does_not_change_the_status(
+    runnable: _RecordingRunnable,
+):
+    runnable.behaviours["on_running"] = _raises(
+        sig_excs.RunnableRuntimeError(message="lost", detail={"hosts": ["a"]})
+    )
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+
+    runnable.status.to_json()["error"]["detail"]["hosts"].append("b")
+
+    assert runnable.status.to_json()["error"]["detail"] == {"hosts": ["a"]}
 
 
 def test_status_to_json_ignores_a_foreign_error_object():
@@ -816,6 +836,87 @@ async def test_a_run_still_draining_after_its_stop_can_be_cancelled(
     assert runnable.status.state is State.STOPPED
     # Nothing left to cancel, and a RUNNING runnable is cancel()'s, not this.
     assert not await runnable._cancel_run_still_draining()
+
+
+# A run that has ended its work but not returned would hold up the next start forever, so
+# cancel() ends it in every state it can be in, and leaves that state as it is.
+@pytest.mark.parametrize(
+    ("behaviours", "stopped", "state"),
+    [
+        ({"on_running": _hang}, True, State.STOPPED),
+        (
+            {"on_running": _hang, "on_stopped": _raises(OSError("closed"))},
+            True,
+            State.FATAL,
+        ),
+        ({"on_completed": _hang}, False, State.COMPLETED),
+        (
+            {
+                "on_running": _raises(sig_excs.RunnableRuntimeError(message="failed")),
+                "on_errored": _hang,
+            },
+            False,
+            State.ERRORED,
+        ),
+        (
+            {"on_running": _raises(OSError("closed")), "on_fatal": _hang},
+            False,
+            State.FATAL,
+        ),
+    ],
+)
+async def test_a_run_that_goes_on_after_its_end_can_be_cancelled(
+    runnable: _RecordingRunnable, behaviours, stopped, state
+):
+    runnable.behaviours.update(behaviours)
+    await runnable.start()
+    await _settle()
+    if stopped:
+        with contextlib.suppress(frmwrk_excs.RunnableFatalError):
+            await runnable.stop()
+    assert runnable.status.state is state
+    with pytest.raises(frmwrk_excs.RunnableAlreadyRunningError):
+        runnable.reset()
+
+    await asyncio.wait_for(runnable.cancel(), timeout=_TIMEOUT)
+
+    assert runnable.status.state is state
+    runnable.behaviours.clear()
+    await asyncio.wait_for(runnable.start(), timeout=_TIMEOUT)
+
+
+# A hook at the end of a run cannot cancel that run, which would wait for itself.
+async def test_a_run_cannot_be_cancelled_from_its_own_last_hook(
+    runnable: _RecordingRunnable,
+):
+    refused = []
+
+    async def _cancel_itself() -> None:
+        try:
+            await runnable.cancel()
+        except frmwrk_excs.RunnableNotRunningError as exc:
+            refused.append(exc)
+
+    runnable.behaviours["on_completed"] = _cancel_itself
+    await runnable.start()
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    assert refused
+    assert runnable.status.state is State.COMPLETED
+
+
+# What the stopped run still has going, such as a build step, is wound down even if the
+# time limit of the stop ends it in on_fatal().
+async def test_a_stop_that_times_out_in_on_fatal_is_wound_down(
+    blocking_runnable: _RecordingRunnable, monkeypatch
+):
+    wind_down = AsyncMock()
+    monkeypatch.setattr(blocking_runnable, "_on_stop_committed", wind_down)
+    await _bring_to_running(blocking_runnable)
+    blocking_runnable.behaviours["on_stopped"] = _raises(OSError("closed"))
+    blocking_runnable.behaviours["on_fatal"] = _hang
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(blocking_runnable.stop(), timeout=0.05)
+    wind_down.assert_awaited_once()
 
 
 # A cancel() called from a task that is itself being cancelled (from its `except
@@ -1599,99 +1700,394 @@ async def test_partial_exception_set_falls_back_to_the_generic_errors():
 
 
 # ---------------------------------------------------------------------------
-# Runtime error observer callbacks
+# Runs that fail while or after they are stopped
 # ---------------------------------------------------------------------------
 
 
-async def test_runtime_errored_callback_runs_after_on_errored_with_errored_status(
+_RUN_FAILURES = pytest.mark.parametrize(
+    ("failure", "expected_state", "hook"),
+    [
+        (ValueError("socket closed"), State.FATAL, "on_fatal"),
+        (sig_excs.RunnableRuntimeError(message="lost"), State.ERRORED, "on_errored"),
+    ],
+    ids=["unhandled", "signalled"],
+)
+
+
+@_RUN_FAILURES
+async def test_a_run_that_fails_while_on_stopped_works_does_not_fail_the_stop(
+    runnable: _RecordingRunnable, failure, expected_state, hook
+):
+    closing = asyncio.Event()
+
+    async def _run() -> None:
+        await closing.wait()
+        raise failure
+
+    async def _on_stopped() -> None:
+        closing.set()
+        await runnable.wait_until_stopped()
+
+    runnable.behaviours["on_running"] = _run
+    runnable.behaviours["on_stopped"] = _on_stopped
+    await _bring_to_running(runnable)
+
+    await asyncio.wait_for(runnable.stop(), timeout=_TIMEOUT)
+
+    assert runnable.status.state is expected_state
+    assert runnable.calls.count(hook) == 1
+
+
+async def test_a_stop_that_fails_after_the_run_did_is_reported(
     runnable: _RecordingRunnable,
 ):
-    observed: list[tuple[State, frmwrk_excs.RunnableRuntimeError, list[str]]] = []
+    closing = asyncio.Event()
 
-    def _callback(error: frmwrk_excs.RunnableRuntimeError) -> None:
-        observed.append((runnable.status.state, error, list(runnable.calls)))
+    async def _run() -> None:
+        await closing.wait()
+        raise ValueError("socket closed")
 
-    runnable._add_on_runtime_errored_callback(_callback)
-    runnable.behaviours["on_running"] = _raises(
-        sig_excs.RunnableRuntimeError(message="lost connection", detail={"code": 7}),
-    )
+    async def _on_stopped() -> None:
+        closing.set()
+        await runnable.wait_until_stopped()
+        raise OSError("close failed")
 
-    await runnable.start()
+    runnable.behaviours["on_running"] = _run
+    runnable.behaviours["on_stopped"] = _on_stopped
+    await _bring_to_running(runnable)
+
+    with pytest.raises(frmwrk_excs.RunnableFatalError) as exc_info:
+        await asyncio.wait_for(runnable.stop(), timeout=_TIMEOUT)
+
+    assert isinstance(exc_info.value.__cause__, OSError)
+    assert runnable.status.error is exc_info.value
+
+
+@_RUN_FAILURES
+@pytest.mark.parametrize("stop_fails", [False, True])
+async def test_a_run_that_fails_after_its_stop_reports_the_failure(
+    runnable: _RecordingRunnable, stop_fails, failure, expected_state, hook
+):
+    async def _run() -> None:
+        await runnable.stop_event.wait()
+        raise failure
+
+    runnable.behaviours["on_running"] = _run
+    if stop_fails:
+        runnable.behaviours["on_stopped"] = _raises(OSError("close failed"))
+    await _bring_to_running(runnable)
+
+    if stop_fails:
+        with pytest.raises(frmwrk_excs.RunnableFatalError):
+            await runnable.stop()
+    else:
+        await runnable.stop()
     await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
 
-    assert len(observed) == 1
-    state, error, calls_seen = observed[0]
-    assert state is State.ERRORED
-    assert error is runnable.status.error
-    assert calls_seen == ["on_started", "on_running", "on_errored"]
+    assert runnable.status.state is expected_state
+    assert hook in runnable.calls
 
 
-async def test_runtime_errored_callback_runs_before_fatal_when_on_errored_raises(
-    runnable: _RecordingRunnable,
-):
-    observed: list[tuple[State, frmwrk_excs.RunnableRuntimeError]] = []
-
-    def _callback(error: frmwrk_excs.RunnableRuntimeError) -> None:
-        observed.append((runnable.status.state, error))
-
-    runnable._add_on_runtime_errored_callback(_callback)
-    runnable.behaviours["on_running"] = _raises(
-        sig_excs.RunnableRuntimeError(message="lost connection"),
-    )
-    runnable.behaviours["on_errored"] = _raises(RuntimeError("hook exploded"))
-
-    await runnable.start()
-    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
-
-    assert len(observed) == 1
-    state, error = observed[0]
-    assert state is State.ERRORED
-    assert isinstance(error, frmwrk_excs.RunnableRuntimeError)
-    assert "lost connection" in error.message
-    assert runnable.status.state is State.FATAL
-
-
-async def test_runtime_errored_callback_failure_is_isolated(
-    runnable: _RecordingRunnable,
-):
-    received: list[frmwrk_excs.RunnableRuntimeError] = []
-
-    def _bad_callback(_error: frmwrk_excs.RunnableRuntimeError) -> None:
-        raise RuntimeError("observer exploded")
-
-    runnable._add_on_runtime_errored_callback(_bad_callback)
-    runnable._add_on_runtime_errored_callback(received.append)
-    runnable.behaviours["on_running"] = _raises(
-        sig_excs.RunnableRuntimeError(message="lost connection"),
+async def test_on_completed_can_signal_a_runtime_error(runnable: _RecordingRunnable):
+    runnable.behaviours["on_completed"] = _raises(
+        sig_excs.RunnableRuntimeError(message="upload failed")
     )
 
     await runnable.start()
     await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
 
     assert runnable.status.state is State.ERRORED
-    assert runnable.fatal_calls == []
-    assert received == [runnable.status.error]
+    assert [error.detail for error in runnable.errored_with] == [{}]
 
 
-async def test_removed_and_fatal_runnables_do_not_invoke_runtime_errored_callbacks(
+# ---------------------------------------------------------------------------
+# Cancellations
+# ---------------------------------------------------------------------------
+
+
+# The common mistake: cancel a worker and await it without catching its CancelledError.
+async def _await_a_cancelled_worker() -> None:
+    worker = asyncio.create_task(asyncio.sleep(60))
+    await asyncio.sleep(0)
+    worker.cancel()
+    await worker
+
+
+# A hook that ends with a CancelledError nobody aimed at its runnable has failed like one
+# that raises anything else.
+@pytest.mark.parametrize(
+    ("hook", "operation"),
+    [
+        ("on_started", "start"),
+        ("on_running", None),
+        ("on_completed", None),
+        ("on_errored", None),
+        ("on_stopped", "stop"),
+        ("on_cancelled", "cancel"),
+    ],
+)
+async def test_a_hook_that_awaits_a_cancelled_task_goes_fatal(
+    runnable: _RecordingRunnable, hook, operation
+):
+    if operation in ("stop", "cancel"):
+        runnable.behaviours["on_running"] = runnable.stop_event.wait
+        await _bring_to_running(runnable)
+    if hook == "on_errored":
+        runnable.behaviours["on_running"] = _raises(
+            sig_excs.RunnableRuntimeError(message="lost connection")
+        )
+    runnable.behaviours[hook] = _await_a_cancelled_worker
+
+    if operation is None:
+        await runnable.start()
+        await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    else:
+        with pytest.raises(frmwrk_excs.RunnableFatalError):
+            await getattr(runnable, operation)()
+
+    assert runnable.status.state is State.FATAL
+    assert runnable.calls.count("on_fatal") == 1
+
+
+async def test_on_fatal_awaiting_a_cancelled_task_keeps_the_original_error(
     runnable: _RecordingRunnable,
 ):
-    received: list[frmwrk_excs.RunnableRuntimeError] = []
-    runnable._add_on_runtime_errored_callback(received.append)
-    runnable._remove_on_runtime_errored_callback(received.append)
-    runnable.behaviours["on_running"] = _raises(
-        sig_excs.RunnableRuntimeError(message="lost connection"),
+    boom = ValueError("boom")
+    runnable.behaviours["on_started"] = _raises(boom)
+    runnable.behaviours["on_fatal"] = _await_a_cancelled_worker
+
+    with pytest.raises(frmwrk_excs.RunnableFatalError) as exc_info:
+        await runnable.start()
+
+    assert exc_info.value.__cause__ is boom
+
+
+# on_stopped() cancelling the worker that on_running() awaits is a way to end the run.
+async def test_a_stop_can_end_the_run_by_cancelling_its_worker(
+    runnable: _RecordingRunnable,
+):
+    worker = asyncio.create_task(asyncio.sleep(60))
+
+    async def _run() -> None:
+        await worker
+
+    async def _on_stopped() -> None:
+        worker.cancel()
+        await runnable.wait_until_stopped()
+
+    runnable.behaviours["on_running"] = _run
+    runnable.behaviours["on_stopped"] = _on_stopped
+    await _bring_to_running(runnable)
+
+    await asyncio.wait_for(runnable.stop(), timeout=_TIMEOUT)
+
+    assert runnable.status.state is State.STOPPED
+    assert runnable.fatal_calls == []
+
+
+async def test_a_cancelled_run_that_catches_the_cancellation_is_cancelled(
+    runnable: _RecordingRunnable,
+):
+    async def _run() -> None:
+        try:
+            await runnable.stop_event.wait()
+        except asyncio.CancelledError:
+            pass
+
+    runnable.behaviours["on_running"] = _run
+    await _bring_to_running(runnable)
+
+    await asyncio.wait_for(runnable.cancel(), timeout=_TIMEOUT)
+
+    assert runnable.status.state is State.CANCELLED
+    assert runnable.calls == ["on_started", "on_running", "on_cancelled"]
+
+
+# ---------------------------------------------------------------------------
+# Lifecycle calls from within a hook
+# ---------------------------------------------------------------------------
+
+
+# These hooks run while the runnable is being started, stopped or cancelled, so another
+# such call from them could only wait for itself.
+@pytest.mark.parametrize("call", ["start", "stop", "cancel"])
+@pytest.mark.parametrize(
+    ("hook", "operation"),
+    [("on_started", "start"), ("on_stopped", "stop"), ("on_cancelled", "cancel")],
+)
+async def test_a_hook_that_calls_its_own_runnable_fails_instead_of_hanging(
+    blocking_runnable: _RecordingRunnable, hook, operation, call
+):
+    if operation != "start":
+        await _bring_to_running(blocking_runnable)
+    blocking_runnable.behaviours[hook] = getattr(blocking_runnable, call)
+
+    with pytest.raises(frmwrk_excs.RunnableFatalError) as exc_info:
+        await asyncio.wait_for(getattr(blocking_runnable, operation)(), _TIMEOUT)
+    assert isinstance(exc_info.value.__cause__, RuntimeError)
+
+    del blocking_runnable.behaviours[hook]
+    await asyncio.wait_for(blocking_runnable.wait_until_stopped(), timeout=_TIMEOUT)
+    await asyncio.wait_for(_bring_to_running(blocking_runnable), timeout=_TIMEOUT)
+    await blocking_runnable.stop()
+
+
+# As the documentation shows: a task of its own waits for the failed run or start to end.
+@pytest.mark.parametrize("failing_hook", ["on_started", "on_running"])
+async def test_on_fatal_can_restart_the_runnable_from_another_task(
+    blocking_runnable: _RecordingRunnable, failing_hook
+):
+    restarts = []
+
+    def _on_fatal() -> None:
+        if failing_hook == "on_started":
+            del blocking_runnable.behaviours["on_started"]
+        else:
+            blocking_runnable.behaviours["on_running"] = (
+                blocking_runnable.stop_event.wait
+            )
+        restarts.append(asyncio.create_task(blocking_runnable.start()))
+
+    blocking_runnable.behaviours[failing_hook] = _raises(ValueError("boom"))
+    blocking_runnable.behaviours["on_fatal"] = _on_fatal
+    try:
+        await blocking_runnable.start()
+    except frmwrk_excs.RunnableFatalError:
+        assert failing_hook == "on_started"
+    await _settle()
+
+    assert len(restarts) == 1
+    await asyncio.wait_for(restarts[0], timeout=_TIMEOUT)
+    await _settle()
+    assert blocking_runnable.status.state is State.RUNNING
+    await blocking_runnable.stop()
+
+
+# ---------------------------------------------------------------------------
+# Observers of runs that end on their own
+# ---------------------------------------------------------------------------
+
+
+# CONTRACT: observers are called when a run ends on its own, after the hook for the state
+# it ends in, so that they see what the hook logged.
+@pytest.mark.parametrize(
+    ("behaviours", "expected_states"),
+    [
+        ({}, [State.COMPLETED]),
+        (
+            {"on_running": _raises(sig_excs.RunnableRuntimeError(message="lost"))},
+            [State.ERRORED],
+        ),
+        ({"on_running": _raises(ValueError("boom"))}, [State.FATAL]),
+        (
+            {
+                "on_running": _raises(sig_excs.RunnableRuntimeError(message="lost")),
+                "on_errored": _raises(ValueError("boom")),
+            },
+            [State.ERRORED, State.FATAL],
+        ),
+        (
+            {"on_completed": _raises(ValueError("boom"))},
+            [State.FATAL],
+        ),
+        # Failures of a requested operation, which its caller is told about.
+        ({"on_started": _raises(ValueError("boom"))}, []),
+    ],
+    ids=["completes", "errors", "crashes", "error-hook", "complete-hook", "start"],
+)
+async def test_observers_see_every_state_a_run_ends_in_on_its_own(
+    runnable: _RecordingRunnable, behaviours, expected_states
+):
+    seen = []
+    runnable._add_on_run_ended_callback(
+        lambda state, error: seen.append((state, error, runnable.calls[-1]))
+    )
+    runnable.behaviours |= behaviours
+
+    try:
+        await runnable.start()
+    except frmwrk_excs.RunnableFatalError:
+        assert "on_started" in behaviours
+    await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
+
+    hooks = {
+        State.COMPLETED: "on_completed",
+        State.ERRORED: "on_errored",
+        State.FATAL: "on_fatal",
+    }
+    assert [state for state, _, _ in seen] == expected_states
+    assert [hook for _, _, hook in seen] == [hooks[state] for state in expected_states]
+    if seen:
+        assert seen[-1][1] is runnable.status.error
+
+
+async def test_an_observer_is_told_of_the_run_that_ended_not_the_next_one(
+    blocking_runnable: _RecordingRunnable,
+):
+    seen = []
+    blocking_runnable._add_on_run_ended_callback(
+        lambda state, error: seen.append((state, error))
     )
 
+    async def _restart() -> None:
+        blocking_runnable.behaviours["on_running"] = blocking_runnable.stop_event.wait
+        await blocking_runnable.start()
+
+    blocking_runnable.behaviours["on_running"] = _raises(
+        sig_excs.RunnableRuntimeError(message="lost")
+    )
+    blocking_runnable.behaviours["on_errored"] = _restart
+    await blocking_runnable.start()
+    await _settle()
+
+    assert blocking_runnable.status.state is State.RUNNING
+    assert seen == [(State.ERRORED, blocking_runnable.errored_with[0])]
+    await blocking_runnable.stop()
+
+
+async def test_observers_are_not_called_for_a_stop_or_a_cancel(
+    blocking_runnable: _RecordingRunnable,
+):
+    calls = []
+    blocking_runnable._add_on_run_ended_callback(lambda state, error: calls.append(1))
+
+    for end in (blocking_runnable.stop, blocking_runnable.cancel):
+        await _bring_to_running(blocking_runnable)
+        await end()
+        await asyncio.wait_for(blocking_runnable.wait_until_stopped(), _TIMEOUT)
+
+    assert calls == []
+
+
+async def test_a_failing_observer_affects_neither_the_runnable_nor_the_others(
+    runnable: _RecordingRunnable,
+):
+    calls = []
+
+    def _failing_observer(state, error) -> None:
+        raise RuntimeError("observer exploded")
+
+    runnable._add_on_run_ended_callback(_failing_observer)
+    runnable._add_on_run_ended_callback(lambda state, error: calls.append(1))
+
     await runnable.start()
     await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
-    assert received == []
 
-    # Re-registering and raising an unhandled exception goes FATAL, not ERRORED.
-    runnable._add_on_runtime_errored_callback(received.append)
-    runnable.behaviours["on_running"] = _raises(ValueError("unhandled"))
+    assert runnable.status.state is State.COMPLETED
+    assert runnable.fatal_calls == []
+    assert calls == [1]
+
+
+async def test_a_removed_observer_is_not_called(runnable: _RecordingRunnable):
+    calls = []
+
+    def _observe(state, error) -> None:
+        calls.append(1)
+
+    runnable._add_on_run_ended_callback(_observe)
+    runnable._remove_on_run_ended_callback(_observe)
 
     await runnable.start()
     await asyncio.wait_for(runnable.wait_until_stopped(), timeout=_TIMEOUT)
-    assert runnable.status.state is State.FATAL
-    assert received == []
+
+    assert calls == []

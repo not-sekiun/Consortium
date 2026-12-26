@@ -17,11 +17,11 @@ from enum import StrEnum
 from typing import Any
 
 from consortium.api.exceptions import ConsortiumAPIError, RestAPIOperationError
-from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.c2_type_models import (
+from consortium.api.models.agent_capability_models import (
     AgentCapabilityModel,
     MitreAttackTechniqueModel,
 )
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.enums import OpSecLevel
 from consortium.harness.exceptions import HarnessError, ServerNotConnectedError
 from consortium.harness.servers import Servers
@@ -411,11 +411,11 @@ class CapabilityResolver:
     ) -> dict[str, CapabilityMetadata | None]:
         capabilities: dict[str, CapabilityMetadata | None] = {
             name: CapabilityMetadata.from_model(
-                agent_type=agent.agent_type.name,
+                agent_type=agent.agent_type,
                 command=name,
                 capability=capability,
             )
-            for name, capability in agent.agent_type.agent_capabilities.items()
+            for name, capability in agent.capabilities.items()
         }
         now = self._clock()
         entry = _CachedAgent(

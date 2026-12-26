@@ -2,9 +2,8 @@
 
 ``detect_terminal`` runs once, before the UI takes over stdout, and everything the UI
 draws adapts to what it finds. Colour support comes from rich, which reads NO_COLOR,
-FORCE_COLOR, COLORTERM, TERM and the Windows console. Unicode support is judged from the
-terminal in use as well as the output encoding: the encoding alone does not say whether
-the console's font can draw the glyphs, and the legacy Windows console's cannot.
+FORCE_COLOR, COLORTERM, TERM and the Windows console. Unicode support is judged as the
+client judges it, by ``consortium.terminal.support``.
 
 Where the terminal has 256 colours or more, its colour theme is asked for too (OSC 10,
 11 and 4), so what the UI draws in shades can be blended from the theme's own colours
@@ -15,11 +14,13 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from prompt_toolkit.output import ColorDepth
 from rich.console import Console
+
+from consortium.terminal.support import supports_unicode
 
 
 @dataclass(frozen=True)
@@ -116,50 +117,6 @@ class TerminalSupport:
             "standard": ColorDepth.DEPTH_4_BIT,
             "windows": ColorDepth.DEPTH_4_BIT,
         }.get(self.colour_system or "", ColorDepth.DEPTH_1_BIT)
-
-
-# Terminals known to render Unicode well, by environment variable or by TERM_PROGRAM.
-_MODERN_TERMINAL_VARIABLES = (
-    "WT_SESSION",
-    "KITTY_WINDOW_ID",
-    "WEZTERM_EXECUTABLE",
-    "ALACRITTY_SOCKET",
-    "ALACRITTY_LOG",
-    "KONSOLE_VERSION",
-    "VTE_VERSION",
-)
-_MODERN_TERMINAL_PROGRAMS = frozenset(
-    {
-        "vscode",
-        "iterm.app",
-        "wezterm",
-        "ghostty",
-        "alacritty",
-        "hyper",
-        "tabby",
-        "warpterminal",
-    }
-)
-
-
-def _supports_unicode(env: Mapping[str, str], windows: bool, encoding: str) -> bool:
-    term = env.get("TERM", "").lower()
-    if term in ("dumb", "vt100", "vt220", "linux"):
-        return False
-    if windows:
-        # The legacy console's fonts lack most symbols whatever the stream's encoding,
-        # so trust only terminals that announce themselves. Any TERM at all means a
-        # terminal emulator (mintty, MSYS2, Cygwin) rather than the legacy console.
-        return bool(
-            any(env.get(name) for name in _MODERN_TERMINAL_VARIABLES)
-            or env.get("TERM_PROGRAM", "").lower() in _MODERN_TERMINAL_PROGRAMS
-            or env.get("ConEmuPID")
-            or env.get("ANSICON")
-            or env.get("MSYSTEM")
-            or term
-        )
-    locale = (env.get("LC_ALL") or env.get("LC_CTYPE") or env.get("LANG") or "").lower()
-    return any("utf-8" in text or "utf8" in text for text in (encoding.lower(), locale))
 
 
 # The theme's colours, asked for as the default foreground (OSC 10), the background
@@ -309,9 +266,6 @@ def query_terminal_theme(timeout: float = 0.25) -> TerminalTheme | None:
 
 def detect_terminal(
     *,
-    env: Mapping[str, str] | None = None,
-    is_windows: bool | None = None,
-    stdout_encoding: str | None = None,
     console: Console | None = None,
     query_theme: Callable[[], TerminalTheme | None] = query_terminal_theme,
 ) -> TerminalSupport:
@@ -319,13 +273,9 @@ def detect_terminal(
 
     Call it before the UI takes over stdout and stdin.
     """
-    environ = os.environ if env is None else env
-    windows = os.name == "nt" if is_windows is None else is_windows
-    if stdout_encoding is None:
-        stdout_encoding = getattr(sys.stdout, "encoding", None) or ""
     colour_system = (Console() if console is None else console).color_system
     return TerminalSupport(
         colour_system=colour_system,
-        unicode=_supports_unicode(environ, windows, stdout_encoding),
+        unicode=supports_unicode(),
         theme=query_theme() if colour_system in _RGB_COLOUR_SYSTEMS else None,
     )

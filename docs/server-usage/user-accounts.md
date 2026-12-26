@@ -2,10 +2,10 @@
 
 User accounts are persisted in the configured SQL database: persistent SQLite at
 `data/server/consortium.db` by default (or PostgreSQL under Docker Compose). Set the
-connection URL in `data/server/server_config.json` or override it with
+connection URL in `data/server/server_config.yaml` or override it with
 `CONSORTIUM_DATABASE_URL` or `-db`/`--database` (see
 [Server Configuration](server-configuration.md)). Accounts hold the credentials and roles
-used to connect over the REST API and Events WebSockets API.
+used to connect over the REST API and Events WebSocket API.
 
 ## Creating the first account
 
@@ -44,18 +44,18 @@ For example, `user_account create alice secretpass OPERATOR` creates an `OPERATO
 for full details.
 
 !!! note
-    An in-memory database (whether selected with `-db`/`--database` or entered by fallback;
-    see [Server Configuration](server-configuration.md#database)) starts empty every time
+    An in-memory database (used with `-db`/`--database`, or when none is configured; see
+    [Server Configuration](server-configuration.md#database)) starts empty every time
     and cannot be reached by `consortium account`, so the server creates an `ADMIN` account
-    in it at startup: `admin` with password `admin`, or the credentials given with
-    `--admin-username` and `--admin-password`. Its data is discarded when the server stops.
+    in it at startup. The [in-memory account settings](server-usage-overview.md#in-memory-database-account)
+    control its username and password. The database is discarded when the server stops.
 
 ## Account fields
 
 | Field      | Description                                           | Restrictions                                                                                                                                                                            |
 |------------|-------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `username` | The username of the user.                             | - Cannot contain leading or trailing whitespace characters.<br>- Cannot be an empty string.<br>- Can only contain printable ASCII characters.<br>- Must be unique across user accounts. |
-| `password` | The password of the user.                             | - Cannot be an empty string.<br>- At most 1024 characters.<br>- Can only contain printable ASCII characters.                                                                            |
+| `password` | The password of the user.                             | - Cannot be an empty string.<br>- At most 1024 characters.                                                                            |
 | `role`     | The role controlling the user's access to the server. | - Must be a role stored in the database. Commands accept the role's name or ID.                                                                                                        |
 
 The `role` field determines the permissions a user has when connecting to the server. A new
@@ -73,8 +73,7 @@ successful login.
 
 !!! important "Upgrading from a pre-hashing database"
     Databases created by an earlier version that stored a plaintext `password` column are
-    rejected at startup with `IncompatibleDatabaseSchemaError`. Neither the server nor
-    `consortium account` falls back to an in-memory database for this error. Point the
+    rejected by both the server and `consortium account`. Point the
     server at a new database, or drop the `user_accounts` table and recreate accounts with
     `consortium account create`.
 
@@ -95,19 +94,33 @@ applied. The client warns when this happens during a password change.
 
 ## Session revocation
 
-Deleting a user account through the API immediately revokes all of its active sessions.
-Changing its role does the same, including promotions and the requesting session if it
-belongs to that account. This also applies when the update changes both role and password.
-After a role change, the user must log in again to continue.
+Each login creates a separate session. The interactive client uses the REST API,
+so both have the same effect on live sessions. The local
+[account](../cli-usage/managing-accounts.md#running-servers-and-sessions) and
+[role](../cli-usage/managing-roles.md#running-servers) commands write directly to
+the database.
 
-Changing a password without changing the role revokes all other active sessions for that
-account while keeping the requesting session active. If the request changes another
-account's password, all sessions for that account are revoked.
+| Change | Interactive client or REST API | Local CLI |
+|---|---|---|
+| Rename an account or leave all values unchanged | All sessions stay active. | All sessions stay active. |
+| Change your own password | Only the session that made the change stays active for that account. | All sessions stay active. |
+| Reset another account's password | All sessions for that account end. | All sessions stay active. |
+| Assign a different role, including a promotion | All sessions for that account end, even if the password changes in the same request. | Existing sessions keep their previous role. |
+| Delete an account | All sessions for that account end. | Existing sessions stay active. |
+| Edit a role's permissions | Sessions stay active. The new permissions apply at the next check. | The running server keeps its cached permissions until restart. |
+| Rename a role | Sessions keep the old display name until the next login. Permissions stay the same. | Existing sessions keep the old name and permissions. |
+| Delete a role | Sessions still using that role lose its permissions at the next check. | The running server keeps its cached permissions until restart. |
 
-Username-only updates and updates that leave the account's values unchanged leave
-existing sessions active. Revoked access tokens are rejected with `401`.
+You can delete a role only after moving all accounts that hold it to other roles.
+Sessions without an associated account can still hold the deleted role.
 
-Existing events WebSocket connections detect revocation on their next send or receive
-and close with code `1008`. See
+To revoke access immediately, use the interactive client or REST API. Logging out
+a single user ends just that session. Logging out an account ends all its sessions.
+Revoked tokens receive HTTP `401`. A session that remains active but lacks a required
+permission receives HTTP `403` for that operation.
+
+An events WebSocket closes with code `1008` on its next send or receive if the
+session ends or its role loses `USE_EVENTS_WEBSOCKET`. An idle connection can
+remain open until then. See
 [Session and permission revocation](../server-api/events-websockets-api/authentication.md#session-and-permission-revocation)
 for the connection lifecycle.

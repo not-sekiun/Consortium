@@ -38,7 +38,6 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
     )
     resource_plural = "artifacts"
     resource_article = "an"
-    resource_id_column = "Artifact ID"
     resource_list_extra_column = "Produced By"
     info_verbose_help = (
         "Display verbose information about the agent that uploaded the artifact."

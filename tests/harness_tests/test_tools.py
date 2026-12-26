@@ -43,31 +43,27 @@ _PAYLOAD_ID = str(uuid.uuid4())
 _ARTIFACT_ID = str(uuid.uuid4())
 _ASSET_ID = str(uuid.uuid4())
 
-_AGENT_TYPE: dict[str, Any] = {
-    "name": "consortium/eula/python",
-    "agent_capabilities": {
-        "shell": {
-            "name": "shell",
-            "description": "Run a shell command.",
-            "authors": ["Sekiun"],
-            "requires_admin": False,
-            "supported_oses": ["linux", "windows"],
-            "mitre_attack_techniques": [],
-            "opsec_level": {
-                "level": "HIGH",
-                "description": "Spawns a child process.",
-                "reason": None,
-            },
-            "options": {},
-            "validating_function": None,
-        }
-    },
+_AGENT_TYPE = "consortium/eula/python"
+
+_CAPABILITIES: dict[str, Any] = {
+    "shell": {
+        "name": "shell",
+        "description": "Run a shell command.",
+        "authors": ["Sekiun"],
+        "requires_admin": False,
+        "supported_oses": ["linux", "windows"],
+        "mitre_attack_techniques": [],
+        "opsec_level": {
+            "level": "HIGH",
+            "description": "Spawns a child process.",
+            "reason": None,
+        },
+        "options": {},
+        "validating_function": None,
+    }
 }
 
-_LISTENER_TYPE: dict[str, Any] = {
-    "name": "consortium/http",
-    "registered_compatible_agent_types": ["consortium/eula/python"],
-}
+_LISTENER_TYPE = "consortium/http"
 
 _EVENT_LOG: dict[str, Any] = {
     "current_progress": None,
@@ -98,6 +94,7 @@ def _sample_agent() -> dict[str, Any]:
         "description": "Finance laptop",
         "endpoint": "10.0.0.5:443",
         "agent_type": _AGENT_TYPE,
+        "capabilities": _CAPABILITIES,
         "user": "alice",
         "is_admin": False,
         "os": "linux",
@@ -141,6 +138,7 @@ def _sample_listener() -> dict[str, Any]:
         "description": "Primary HTTP listener",
         "endpoint": "0.0.0.0:8080",
         "listener_type": _LISTENER_TYPE,
+        "compatible_agent_templates": [],
         "parameters": {"local_host": "0.0.0.0", "local_port": 8080},
         "status": {"state": "RUNNING", "error": None},
         "event_log": _EVENT_LOG,
@@ -170,6 +168,7 @@ def _sample_listener_template() -> dict[str, Any]:
         "compatible_framework_version": ">=0.1.0a1",
         "authors": ["Sekiun"],
         "listener_type": _LISTENER_TYPE,
+        "compatible_agent_templates": [],
         "options": {},
         "validating_function": None,
     }
@@ -236,6 +235,7 @@ def _sample_payload() -> dict[str, Any]:
                 "label": "consortium.agents.eula.python",
                 "name": "EULA Python Agent",
             },
+            "agent_type": "consortium/eula/python",
             "build_parameters": {"callback_host": "10.0.0.1"},
             "payload_data": {},
             "resolved_agent_template": None,
@@ -495,7 +495,7 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
             )
             assert agent["agent_id"] == _AGENT_ID
             assert agent["agent_data"] == {"beacon_interval": 5}
-            assert "shell" in agent["agent_type"]["agent_capabilities"]
+            assert "shell" in agent["capabilities"]
 
             tasks = json.loads(
                 await by_name["list_agent_tasks"].ainvoke(
@@ -563,7 +563,7 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
                     {"server": "lab", "agent_template_id": _AGENT_TEMPLATE_ID}
                 )
             )
-            assert "shell" in a_template["agent_type"]["agent_capabilities"]
+            assert a_template["agent_type"] == "consortium/eula/python"
 
             generators = json.loads(
                 await by_name["list_generators"].ainvoke({"server": "lab"})

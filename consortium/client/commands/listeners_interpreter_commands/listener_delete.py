@@ -1,7 +1,6 @@
-import textwrap
 from argparse import ArgumentParser
 
-from prompt_toolkit import HTML, PromptSession
+from prompt_toolkit import HTML
 
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -16,7 +15,11 @@ from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_list_as_multi_line_bulleted_string,
 )
-from consortium.client.utils.printer_utils import print_success, print_warning
+from consortium.client.utils.printer_utils import (
+    print_success,
+    print_warning,
+)
+from consortium.client.utils.ui_utils import confirm_yes_no
 
 
 class ListenerDeleteCommand(BaseConnectedCommand):
@@ -52,28 +55,23 @@ class ListenerDeleteCommand(BaseConnectedCommand):
             listener.connected_agents and listener.status.state != "RUNNING"
         ):  # You can't delete a running listener
             print_warning(
-                f"Listener '{listener.name}' ({listener.listener_id}) has the following connected agents:",
-            )
-            print(
-                textwrap.indent(
-                    format_list_as_multi_line_bulleted_string(
-                        [
-                            f"'{agent.name}' ({agent.agent_id})"
-                            for agent in listener.connected_agents
-                        ],
-                    ),
-                    "    ",
+                f"Listener '{listener.name}' ({listener.listener_id}) has the following connected agents:\n"
+                + format_list_as_multi_line_bulleted_string(
+                    [
+                        f"'{agent.name}' ({agent.agent_id})"
+                        for agent in listener.connected_agents
+                    ],
                 )
                 + "\n"
             )
-            confirmation = await PromptSession().prompt_async(
+            confirmed = await confirm_yes_no(
                 HTML(
                     "Are you sure you want to delete this listener? This will cause "
                     "those agents to be <b><ansired>permanently "
                     "unreachable</ansired></b> (y/N): ",
                 )
             )
-            if confirmation.lower() != "y":
+            if not confirmed:
                 return ContinueSignal()
 
         _ = await rest_api.delete_listener_by_listener_id(

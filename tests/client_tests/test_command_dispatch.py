@@ -1,10 +1,12 @@
 import asyncio
+import signal as signals
 from argparse import ArgumentParser
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from consortium.api.models.c2_type_models import AgentCapabilityModel
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
     DisconnectedSessionCommand,
@@ -72,6 +74,16 @@ class _TextCommand(_InspectCommand):
         parser.add_argument("values", nargs="*")
 
 
+class _InterruptedCommand(BaseCommand[AnyContext]):
+    name = "wait"
+
+    async def run(self, context: AnyContext) -> InterpreterSignal:
+        # Ctrl+C, while the command waits for something that does not come.
+        asyncio.get_running_loop().call_soon(signals.raise_signal, signals.SIGINT)
+        await asyncio.Event().wait()
+        return SwitchHomeInterpreterSignal()
+
+
 async def _interpreter(command: BaseCommand, client_sessions=None):
     commands = [command, ExitCommand]
     if client_sessions is not None:
@@ -91,6 +103,21 @@ async def _interpreter(command: BaseCommand, client_sessions=None):
 async def _type(interpreter, line: str) -> InterpreterSignal:
     with typed_input(line, "exit"):
         return await asyncio.wait_for(interpreter.run(), 5)
+
+
+@pytest.mark.parametrize("connected", [False, True])
+async def test_ctrl_c_ends_only_the_running_command(connected, client_sessions, capsys):
+    interpreter = await _interpreter(
+        _InterruptedCommand(), client_sessions if connected else None
+    )
+    handler = signals.getsignal(signals.SIGINT)
+
+    # The prompt is back: it reads `exit`.
+    assert isinstance(await _type(interpreter, "wait"), ExitClientSignal)
+
+    assert "interrupted" in capsys.readouterr().out
+    assert len(client_sessions.get_all_client_sessions()) == connected
+    assert signals.getsignal(signals.SIGINT) is handler
 
 
 @pytest.mark.parametrize("connected", [False, True])
@@ -125,7 +152,9 @@ async def test_alias_input_is_tokenized_parsed_and_dispatched(
     command = _InspectCommand()
     command.run = AsyncMock(return_value=SwitchHomeInterpreterSignal())
     interpreter = await _interpreter(command, client_sessions if connected else None)
-    interpreter.repl_state.aliases["short"] = Alias(command="inspect", is_global=False)
+    interpreter.repl_state.aliases["short"] = Alias(
+        command="inspect", is_global=False, source=Path("aliases.json")
+    )
     raw_input = "short '42'"
 
     signal = await _type(interpreter, raw_input)
@@ -178,7 +207,9 @@ async def test_argument_content_survives_alias_expansion_and_dispatch(
     command = _TextCommand()
     command.run = AsyncMock(return_value=ContinueSignal())
     interpreter = await _interpreter(command)
-    interpreter.repl_state.aliases["short"] = Alias(command="text", is_global=False)
+    interpreter.repl_state.aliases["short"] = Alias(
+        command="text", is_global=False, source=Path("aliases.json")
+    )
 
     await _type(interpreter, raw_input)
 
@@ -186,6 +217,34 @@ async def test_argument_content_survives_alias_expansion_and_dispatch(
     assert context.arguments == expected
     assert context.parsed_args.values == expected
     assert context.raw_input == raw_input
+
+
+@pytest.mark.parametrize(
+    ("line", "suggested"), [("inpsect 42", True), ("whoami", False)]
+)
+async def test_unknown_command_suggests_only_a_similar_one(line, suggested, capsys):
+    command = _InspectCommand()
+    command.run = AsyncMock()
+    interpreter = await _interpreter(command)
+
+    assert isinstance(await _type(interpreter, line), ExitClientSignal)
+    command.run.assert_not_awaited()
+    shown = capsys.readouterr().out
+    assert f"'{line.split()[0]}' not found" in shown
+    assert ("'inspect'" in shown) == suggested
+
+
+@pytest.mark.parametrize(("typed", "suggested"), [("conect", True), ("zzz", False)])
+async def test_unknown_sub_command_suggests_only_a_similar_one(
+    typed, suggested, capsys
+):
+    interpreter = await _interpreter(DisconnectedSessionCommand())
+
+    assert isinstance(await _type(interpreter, f"session {typed}"), ExitClientSignal)
+    shown = capsys.readouterr().err
+    assert f"'{typed}'" in shown
+    # The list of every sub-command follows, and names it too.
+    assert ("'connect'" in shown.partition("(choose from")[0]) == suggested
 
 
 async def test_dispatch_does_not_swallow_an_exit_from_execution():

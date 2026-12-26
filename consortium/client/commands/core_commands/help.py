@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
+from difflib import get_close_matches
 from typing import TYPE_CHECKING, Self
 
 from rich.table import Table
@@ -229,11 +230,17 @@ class HelpCommand(BaseCommand[AnyContext]):
         if parsed_args.command_name:
             command = commands.get(parsed_args.command_name)
             if command is None:
-                print_error(f"Invalid command: {parsed_args.command_name}")
+                message = f"Invalid command: {parsed_args.command_name}"
+                matches = get_close_matches(parsed_args.command_name, commands, n=1)
+                if matches:
+                    message += f". Did you mean '{matches[0]}'?"
+                print_error(message)
+            # argparse colors both, and the console would escape the colors. The text is the
+            # client's own or that of an installed agent.
             elif not verbose:
-                print(command.summary)
+                print(command.summary)  # noqa: T201
             else:
-                print(command.parser.format_help().rstrip())
+                print(command.parser.format_help().rstrip())  # noqa: T201
         else:
             self._print_summarized_help_menu(commands, verbose=verbose)
 

@@ -28,14 +28,16 @@ TEMPLATES = pathlib.Path(__file__).resolve().parent.parent / "templates"
 TYPE_FILES = {
     "plugin": ["plugin.py"],
     "event-hook": ["event_hook.py"],
-    "listener": ["listener_template.py", "listener_type.py", "listener.py"],
-    "agent": ["agent_template.py", "agent_type.py", "agent_generator.py"],
+    "listener": ["listener_template.py", "listener.py"],
+    "agent": ["agent_template.py", "agent_generator.py"],
+    "agent-handler": ["agent_handler.py"],
 }
 ENTRY_POINTS = {
     "plugin": "plugin:Plugin",
     "event-hook": "event_hook:EventHook",
     "listener": "listener_template:ListenerTemplate",
     "agent": "agent_template:AgentTemplate",
+    "agent-handler": "agent_handler:AgentHandler",
 }
 
 
@@ -133,7 +135,7 @@ def create_extension(
         )
     destination, outside_category = resolve_destination(
         extensions_directory=extensions_directory,
-        extension_type=extension_type,
+        category=category,
         folder=folder,
         destination=destination_override,
     )
@@ -150,6 +152,9 @@ def create_extension(
         "VERSION": version,
         "COMPAT": compatible_framework_version,
         "TYPE_NAME": folder,
+        # What `create agent-handler` labels a handler of the same name, so an agent and
+        # a handler created with one name go together.
+        "HANDLER_LABEL": f"consortium.{EXTENSION_DIRECTORIES['agent-handler']}.{folder}",
     }
     tokens = {key: repr(value) for key, value in values.items()}
     tokens.update(

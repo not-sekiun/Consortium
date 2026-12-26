@@ -5,6 +5,7 @@ from consortium.api.models.enums import UserPermissions
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.request_body_models import UpdateListenerRequestBodyModel
 from consortium.framework.framework_exceptions import (
+    listener_templates_framework_exceptions,
     listeners_framework_exceptions,
 )
 from consortium.server.exceptions.api_exceptions import (
@@ -14,6 +15,10 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
     InternalServerError,
     MethodNotAllowedError,
+)
+from consortium.server.exceptions.api_exceptions.listener_templates_api_exceptions import (
+    ListenerTemplateValidatingFunctionError,
+    MissingRequiredListenerTemplateOptionError,
 )
 from consortium.server.exceptions.service_exceptions import (
     listeners_service_exceptions as consortium_exceptions,
@@ -47,13 +52,6 @@ _listener_not_found_error = api_excs.ListenerNotFoundError.from_consortium_excep
 _listener_already_running_error = (
     api_excs.ListenerAlreadyRunningError.from_consortium_exception(
         consortium_exception=listeners_framework_exceptions.ListenerAlreadyRunningError(
-            runnable_str="<listener_string>",
-        ),
-    )
-)
-_listener_not_running_error = (
-    api_excs.ListenerNotRunningError.from_consortium_exception(
-        consortium_exception=listeners_framework_exceptions.ListenerNotRunningError(
             runnable_str="<listener_string>",
         ),
     )
@@ -211,9 +209,7 @@ async def stop_listener_by_listener_id(
         404: {
             "model": _listener_not_found_error.to_pydantic_model(),
         },
-        409: {
-            "model": _listener_not_running_error.to_pydantic_model(),
-        },
+        409: {"model": ListenerStopConflictErrorResponse},
         422: {"model": RequestValidationErrorResponse},
     },
     summary="Cancel Listener",
@@ -227,6 +223,10 @@ async def cancel_listener_by_listener_id(
         listener = await services.listeners_service.cancel_listener_by_listener_id(
             listener_id=listener_id
         )
+    except listeners_framework_exceptions.ListenerStopError as exc:
+        raise api_excs.ListenerStopError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
     except consortium_exceptions.ListenerNotFoundError as exc:
         raise api_excs.ListenerNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -288,6 +288,16 @@ async def update_listener_by_listener_id(
         ) from None
     except consortium_exceptions.InvalidListenerParameterValueError as exc:
         raise api_excs.InvalidListenerParameterValueError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except listener_templates_framework_exceptions.MissingRequiredListenerTemplateOptionError as exc:
+        raise MissingRequiredListenerTemplateOptionError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except (
+        listener_templates_framework_exceptions.ListenerTemplateValidatingFunctionError
+    ) as exc:
+        raise ListenerTemplateValidatingFunctionError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
 

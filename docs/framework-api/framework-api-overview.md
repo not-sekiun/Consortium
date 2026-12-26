@@ -12,36 +12,42 @@ information on each type of extension, check the following pages:
 
 - [Listeners Overview](listeners/listeners-overview.md)
 - [Agents Overview](agents/agents-overview.md)
+- [AgentHandler](agents/building-an-agent-profile/agent-handler.md)
 - [Plugins Overview](plugins/plugins-overview.md)
 - [Event Hooks Overview](event-hooks/event-hooks-overview.md)
+
+The [runnable lifecycle](runnable-lifecycle.md) describes the states and hooks
+shared by plugins, listeners and agent generators.
 
 !!! tip "Scaffold an extension instead of writing it by hand"
 
     `consortium extension create` (see
     [Managing Extensions](../cli-usage/managing-extensions.md#creating-an-extension))
-    generates a ready-to-edit project for any of the four extension types, with the
+    generates a ready-to-edit project for any of the five extension types, with the
     directory, `manifest.json`, and commented reference stubs already in place. The
     concepts below still apply, and understanding them makes the generated files much
     easier to work with.
 
-## The four extension types
+## The five extension types
 
 | Type       | Directory                   | Entry point                          | What it does                                                    |
 |------------|-----------------------------|--------------------------------------|-----------------------------------------------------------------|
 | Listener   | `extensions/listeners/`     | `listener_template:ListenerTemplate` | Runs a network server that agents connect through               |
-| Agent      | `extensions/agents/`        | `agent_template:AgentTemplate`       | Builds agent payloads and handles their tasks and results       |
+| Agent      | `extensions/agents/`        | `agent_template:AgentTemplate`       | Builds agent payloads                                           |
+| Agent handler | `extensions/handlers/`   | `agent_handler:AgentHandler`         | Provides capabilities for one agent type or shares them with other handlers |
 | Plugin     | `extensions/plugins/`       | `plugin:Plugin`                      | Runs a persistent background loop alongside the server          |
 | Event hook | `extensions/event_hooks/`   | `event_hook:EventHook`               | Reacts to discrete framework events as they fire                |
 
 Listeners and agents are **profiles**: several cooperating classes spread across a few
-files. Plugins and event hooks are a single class in a single file. Regardless of type,
+files. Agent handlers, plugins and event hooks have a single entry class. Regardless of type,
 every extension follows the same discovery and identity rules described below.
 
 ## Extension project structure
 
 Each extension is a directory under `consortium/extensions/`, by convention in its type's
-folder. Every extension directory contains a `manifest.json`, plus the module file(s) that
-hold the entry point class:
+folder. Extensions installed as a [bundle](../cli-usage/managing-extensions.md#extension-bundles)
+stay together under `consortium/extensions/bundles/<name>/` by default. Every extension
+directory contains a `manifest.json`, plus the module file(s) that hold the entry point class.
 
 ```
 consortium/extensions/plugins/my_plugin/
@@ -67,7 +73,7 @@ type of extension it is:
 - `enabled` controls whether the loader picks the extension up. Set it to `false` to
   leave an extension in place but unloaded. The server configuration can also
   [disable whole types of extension](../server-usage/server-configuration.md#disabling-extensions).
-- `type` is required: `plugin`, `event-hook`, `listener` or `agent`. It, not the folder,
+- `type` is required: `plugin`, `event-hook`, `listener`, `agent` or `agent-handler`. It, not the folder,
   decides what kind of extension the loader treats it as. A manifest without a `type`, or
   with an unknown one, is not loaded.
 
@@ -117,7 +123,8 @@ acme.agents.recon_agent
 - `<namespace>` is a vendor or author namespace (the built-in extensions use
   `consortium`). Pick your own for extensions you publish, so your labels never collide
   with anyone else's.
-- `<extension-type>` is one of `listeners`, `agents`, `plugins`, or `event_hooks`.
+- `<extension-type>` is one of `listeners`, `agents`, `handlers`, `plugins`, or
+  `event_hooks`.
 - `<extension-name>` is a `snake_case` name for the specific extension.
 
 The label is deliberately **not** derived from the directory path or the file name, so
@@ -130,7 +137,7 @@ The `name` is the human-readable display text shown in the client and logs. It i
 free-form and can be changed at any time without consequence, because nothing references
 an extension by its name.
 
-- For plugins and event hooks, `name` is a class attribute the author sets.
+- For plugins, event hooks and agent handlers, `name` is a class attribute the author sets.
 - Listener and agent profiles also have a class-level `name`, but that is the name of
   the profile. Each running listener or agent has its own separate instance name,
   supplied when it is created or registered and editable by the operator. A single
@@ -141,9 +148,10 @@ name.
 
 ### ID
 
-An **ID** identifies a single running instance, not the extension definition. Each running
-plugin, listener, agent, or event hook is assigned a `uuid.UUID` (`self.plugin_id`,
-`self.listener_id`, `self.agent_id`, `self.event_hook_id`) when it is instantiated. IDs
+An **ID** identifies a single running instance, not the extension definition. Each
+plugin, listener, agent, agent handler, or event hook is assigned a `uuid.UUID`
+(`self.plugin_id`, `self.listener_id`, `self.agent_id`, `self.agent_handler_id`,
+`self.event_hook_id`) when it is instantiated. IDs
 are generated fresh every time and are **not** stable across restarts, so they are only
 useful for addressing a live instance during the current server session, never for
 durable references.
@@ -157,13 +165,14 @@ durable references.
 
 !!! note "Type names are a different thing"
 
-    `ListenerType.name` and `AgentType.name` (for example `tcp_json` or `recon_agent`)
-    are not extension labels. They name a transport or agent *family* and are used to
-    match agents to the listeners they may connect through (an agent template lists
-    `compatible_listener_types = {"tcp_json"}`). A type name identifies a family across
-    profiles; a label identifies a single extension project. See
-    [ListenerType](listeners/building-a-listener-profile/listener-type.md) and
-    [AgentType](agents/building-an-agent-profile/agent-type.md).
+    A `listener_type` or `agent_type` (for example `tcp_json` or `recon_agent`) is not an
+    extension label. A listener type names a transport, and matches agents to the listeners
+    they may connect through (an agent template lists
+    `compatible_listener_types = {"tcp_json"}`). An agent type names a family of agents,
+    and matches them to the agent handler that owns it. Several profiles can share a type
+    name; a label identifies a single extension project. See
+    [The listener type](listeners/building-a-listener-profile/listener-template.md#the-listener-type)
+    and [AgentHandler](agents/building-an-agent-profile/agent-handler.md).
 
 ## Shared metadata
 
@@ -283,8 +292,8 @@ graph. Each skipped extension is logged with the reason.
 
 An extension can depend on an extension of any type: an event hook on a plugin, a plugin
 on an agent profile, a listener profile on an event hook, and so on. Extensions that do
-not depend on each other load in the order listener profiles, agent profiles, event
-hooks, plugins.
+not depend on each other load in the order listener profiles, agent handlers, agent
+profiles, event hooks, plugins.
 
 ## How the server loads and shuts down extensions
 
@@ -299,21 +308,28 @@ order, then loads them in two stages:
    is always started after the plugins it depends on. A plugin that fails to start stays
    registered, and so do the extensions that depend on it.
 
+`on_setup()` has 60 seconds to finish. After that it is cancelled, and the extension fails to
+load. A plugin has 30 seconds to start. After that its start is cancelled, and it stays
+registered without running.
+
 An extension that cannot be discovered, resolved or registered is logged and skipped,
 together with what depends on it; the others still load. The `__init__()` of an extension
 skipped for a dependency or label conflict never runs. Any HTTP routes an extension
 registered before it failed to load are removed.
 
 At shutdown the server first emits `STOP_SERVER` and stops the running listeners and
-agent generators, then shuts the extensions down:
+agent generators. One that does not stop within 10 seconds, or refuses to, is cancelled.
+Then it shuts the extensions down:
 
 1. Every running plugin is stopped, last loaded first, so a plugin never sees one it
    depends on stop before it. A plugin that does not stop within the shutdown timeout
    (5 seconds by default), or refuses to, is cancelled.
 2. Every extension is torn down (`on_teardown()` for plugins and event hooks), one at a time and never before an
    extension that depends on it, whatever their types. Otherwise plugins go first, then
-   event hooks, agent profiles and listener profiles, last loaded first. So an event
-   hook still receives the events plugins emit while they tear down. See
+   event hooks, agent profiles, agent handlers and listener profiles, last loaded first. So
+   an event hook still receives the events plugins emit while they tear down.
+   `on_teardown()` has 10 seconds to finish. After that it is cancelled and the shutdown
+   goes on. See
    [Event Hook Teardown](event-hooks/building-an-event-hook/event-hook-teardown.md) for
    what happens to a hook's running handlers.
 
@@ -325,7 +341,8 @@ file under `consortium/extensions/` changes.
 ## Where to go next
 
 - Build one end to end: [Listeners](listeners/listeners-overview.md),
-  [Agents](agents/agents-overview.md), [Plugins](plugins/plugins-overview.md),
+  [Agents](agents/agents-overview.md),
+  [Agent handlers](agents/building-an-agent-profile/agent-handler.md), [Plugins](plugins/plugins-overview.md),
   [Event Hooks](event-hooks/event-hooks-overview.md).
 - Store data that survives restarts:
   [Persisting Extension Data](persisting-extension-data.md).

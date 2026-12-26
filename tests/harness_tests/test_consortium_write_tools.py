@@ -57,15 +57,9 @@ _PAYLOAD_ID = str(uuid.uuid4())
 _ARTIFACT_ID = str(uuid.uuid4())
 _ASSET_ID = str(uuid.uuid4())
 
-_AGENT_TYPE: dict[str, Any] = {
-    "name": "consortium/eula/python",
-    "agent_capabilities": {},
-}
+_AGENT_TYPE = "consortium/eula/python"
 
-_LISTENER_TYPE: dict[str, Any] = {
-    "name": "consortium/http",
-    "registered_compatible_agent_types": ["consortium/eula/python"],
-}
+_LISTENER_TYPE = "consortium/http"
 
 _EVENT_LOG: dict[str, Any] = {
     "current_progress": None,
@@ -94,6 +88,7 @@ def _sample_agent(**overrides: Any) -> dict[str, Any]:
         "description": "Finance laptop",
         "endpoint": "10.0.0.5:443",
         "agent_type": _AGENT_TYPE,
+        "capabilities": {},
         "user": "alice",
         "is_admin": False,
         "os": "linux",
@@ -121,6 +116,7 @@ def _sample_listener(**overrides: Any) -> dict[str, Any]:
         "description": "Primary HTTP listener",
         "endpoint": "0.0.0.0:8080",
         "listener_type": _LISTENER_TYPE,
+        "compatible_agent_templates": [],
         "parameters": {"local_host": "0.0.0.0", "local_port": 8080},
         "status": {"state": "INITIALIZED", "error": None},
         "event_log": _EVENT_LOG,
@@ -174,6 +170,7 @@ def _sample_payload(**overrides: Any) -> dict[str, Any]:
                 "label": "consortium.agents.eula.python",
                 "name": "EULA Python Agent",
             },
+            "agent_type": "consortium/eula/python",
             "build_parameters": {"callback_host": "10.0.0.1"},
             "payload_data": {},
             "resolved_agent_template": None,
@@ -1231,7 +1228,7 @@ async def test_engine_wires_workspace_into_consortium_tools_and_enforces_review(
             "  mode: ask_risky\n"
             "  audit_log: null\n"
             "workspace:\n"
-            "  root: ws\n",
+            f"  root: '{tmp_path / 'ws'}'\n",
             encoding="utf-8",
         )
         model = ScriptedModel.replying(
@@ -1915,14 +1912,14 @@ def test_audit_redacts_nested_option_keys_and_bearer_values(tmp_path: Path) -> N
         assert opts[secret_field] == "[redacted]", secret_field
     assert opts["custom_headers"] == [
         "X-Normal: ok",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
-        "[redacted]",
+        "Authorization: [redacted]",
+        "Proxy-Authorization: [redacted]",
+        "X-Api-Key: [redacted]",
+        "X-Auth-Token: [redacted]",
+        "Cookie: [redacted]",
+        "Set-Cookie: [redacted]",
+        "X-First: ok\nAuthorization: [redacted]",
+        "Bearer [redacted]",
     ]
     assert opts["note"] == "Basic HTTP listener"
     assert opts["author"] == "ada"
@@ -2914,6 +2911,37 @@ async def test_session_close_is_bounded_with_slow_ws_close_and_slow_logout() -> 
             assert "error" in res
 
 
+@pytest.mark.parametrize("name", ["get_task", "wait_for_task"])
+async def test_a_very_long_event_log_entry_is_cut(name: str) -> None:
+    fake = _EventsConsortiumServer()
+    fake.task_responses = [
+        _sample_task(
+            status={"state": "SUCCEEDED", "error": None},
+            event_log={
+                "current_progress": None,
+                "total_count": 1,
+                "entries": [
+                    {
+                        "sequence": 1,
+                        "event_type": "SUCCESS",
+                        "message": "x" * 1_000_000,
+                        "datetime_reported": _NOW,
+                        "data": {},
+                    }
+                ],
+            },
+        )
+    ]
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            text = await by_name[name].ainvoke({"server": "lab", "task_id": _TASK_ID})
+    assert len(text) < 50_000
+    # What is needed to ask for the rest is not cut.
+    assert _TASK_ID in text
+    assert "`limit`" in text
+
+
 async def test_wait_for_task_401_on_ticket_and_mid_wait_recovers_on_next_call() -> None:
     fake = _EventsConsortiumServer()
     unauth = (
@@ -3026,7 +3054,12 @@ async def test_wait_for_task_bounds_silent_ws_that_ignores_close_frames() -> Non
                 by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
                 orig_ws_cls = harness_session.WebsocketsEventsAPI
 
-                def _ws_to_blackhole(remote_host: str, remote_port: int) -> Any:
+                def _ws_to_blackhole(
+                    remote_host: str,
+                    remote_port: int,
+                    use_tls: bool,
+                    tls_ca_file: str | None,
+                ) -> Any:
                     return orig_ws_cls(remote_host="127.0.0.1", remote_port=ws_port)
 
                 with (

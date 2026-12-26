@@ -1,7 +1,7 @@
 # Managing Accounts
 
 `consortium account` manages the server's user accounts in the configured database: the same
-accounts clients log in with over the REST API and Events WebSockets API.
+accounts clients log in with over the REST API and Events WebSocket API.
 
 ```shell
 uv run consortium.py account                   # interactive browser
@@ -11,14 +11,13 @@ uv run consortium.py account list --json       # direct command
 ## Which database is used
 
 `account` finds the database the same way `consortium server` does: from
-`data/server/server_config.json`, or the file passed with `-s`/`--server-config`, with
+`data/server/server_config.yaml`, or the file passed with `-s`/`--server-config`, with
 `CONSORTIUM_DATABASE_URL` taking precedence over both. See
 [Server Configuration](../server-usage/server-configuration.md).
 
-Unlike the server, `account` never falls back to a temporary in-memory database. If the
-configured database cannot be reached or uses an incompatible pre-hashing schema, the
-command fails instead of appearing to succeed against a database that is thrown away when
-it exits.
+Unlike the server, `account` refuses an in-memory database, which would be thrown away
+when the command exits. Like the server, it fails if the configured database cannot be
+reached or uses an incompatible pre-hashing schema.
 
 A new database has no user accounts. Create the first one with `account create` (see
 [User Accounts](../server-usage/user-accounts.md#creating-the-first-account)).
@@ -61,8 +60,8 @@ takes a role's name or ID, and the role must exist in the database (see
 | `--password <value>`   | Takes the password as an argument.                                                                     |
 
 `create` and `passwd` prompt in a terminal even without `--password`. `update` only changes
-the password when `--password` is given. Passwords must be non-empty printable ASCII and
-at most 1024 characters long.
+the password when `--password` is given. Passwords cannot be empty and can be at most 1024
+characters long.
 
 !!! warning
     `--password <value>` exposes the password through shell history and process listings,

@@ -92,3 +92,23 @@ async def test_authorization_scheme_is_case_insensitive(admin_client, scheme):
         "/api/users/me", headers={"Authorization": f"{scheme} {token}"}
     )
     assert response.status_code == 200, response.text
+
+
+# A form can name its own encoding, and UTF-7 can encode half of a surrogate pair, which
+# the database cannot. Any answer but an empty 401 would tell what server this is.
+async def test_a_username_that_utf_8_cannot_encode_returns_an_empty_401(app):
+    fields = {"username": "+2AA-", "password": "x"}
+    parts = "".join(
+        f'--b\r\nContent-Disposition: form-data; name="{name}"\r\n\r\n{value}\r\n'
+        for name, value in fields.items()
+    )
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.post(
+            "/api/login",
+            content=f"{parts}--b--\r\n",
+            headers={"Content-Type": "multipart/form-data; boundary=b; charset=utf-7"},
+        )
+    assert response.status_code == 401
+    assert not response.content

@@ -19,6 +19,8 @@ async def on_triggered(self, event) -> None:
 | `event.message`    | `str`       | Human-readable description of what happened           |
 | `event.data`       | `dict`      | Structured data payload (contents vary by event type) |
 
+Every hook receives the same `Event`. Copy `event.data` before you change it.
+
 `event.to_json()` returns `{"event_type": str, "message": str, "data": dict}`.
 
 ## Branching on event type
@@ -55,7 +57,7 @@ async def on_triggered(self, event) -> None:
 ## Concurrency and re-entrancy
 
 Every handler subscribed to an event runs concurrently, so a slow `on_triggered()` no
-longer delays delivery to other hooks or to connected websocket clients. Routine network
+longer delays delivery to other hooks or to connected WebSocket clients. Routine network
 I/O inside `on_triggered()` is fine and does not need to be offloaded just to keep the
 event pipeline moving.
 

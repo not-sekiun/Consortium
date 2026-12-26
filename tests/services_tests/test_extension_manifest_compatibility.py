@@ -17,12 +17,15 @@ from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,
 )
-from consortium.server.services.extensions.kinds.agent_profile_kind import (
-    AgentProfileKind,
+from consortium.server.services.extensions.kinds.agent_handler_kind import (
+    AgentHandlerKind,
+)
+from consortium.server.services.extensions.kinds.agent_template_kind import (
+    AgentTemplateKind,
 )
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
+from consortium.server.services.extensions.kinds.listener_template_kind import (
+    ListenerTemplateKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
@@ -50,7 +53,7 @@ _EXTENSION_CASES = [
         (
             "listeners",
             "listener",
-            ListenerProfileKind,
+            ListenerTemplateKind,
             InvalidExtensionManifestFileSchemaError,
         ),
         id="listener",
@@ -59,13 +62,22 @@ _EXTENSION_CASES = [
         (
             "agents",
             "agent",
-            AgentProfileKind,
+            AgentTemplateKind,
             InvalidExtensionManifestFileSchemaError,
         ),
         id="agent",
     ),
+    pytest.param(
+        (
+            "handlers",
+            "agent-handler",
+            AgentHandlerKind,
+            InvalidExtensionManifestFileSchemaError,
+        ),
+        id="agent-handler",
+    ),
 ]
-_PUBLIC_TYPES = ["plugin", "event-hook", "listener", "agent"]
+_PUBLIC_TYPES = ["plugin", "event-hook", "listener", "agent", "agent-handler"]
 _INVALID_MANIFEST_FIELDS = [
     pytest.param({"type": "generator"}, id="unknown-type"),
     pytest.param({"type": "invalid"}, id="invalid-type"),
@@ -93,6 +105,10 @@ def _make_loader(kind_class, tmp_path):
         kind = PluginKind()
     elif kind_class is EventHookKind:
         kind = EventHookKind(events_service=MagicMock())
+    elif kind_class is AgentTemplateKind:
+        kind = AgentTemplateKind(
+            extension_registry=MagicMock(), agent_handler_kind=MagicMock()
+        )
     else:
         kind = kind_class()
     return ExtensionLoaderService(

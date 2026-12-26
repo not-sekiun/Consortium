@@ -2,71 +2,17 @@ import os
 import pathlib
 from typing import Any
 
-from pydantic import BaseModel, ValidationError
+import yaml
+from pydantic import ValidationError
 
 from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
-    BaseConfigLoadError,
-    LoggingConfigLoadError,
     ServerConfigLoadError,
 )
-from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import ServerConfigFileModel
 from consortium.server.utils.error_utils import format_validation_error
 
-# Config loading is split in two layers so every config file is read the same way:
-# - `_load_json_config` is the only place that reads a file, validates it and turns
-#   failures into a typed error. Fix a read or validation edge case here once.
-# - The public `load_*_config` functions hold only what is special about one config
-#   (environment overrides, the debug flag, whether a missing file is allowed).
-# The loaders take a path and never work out default paths themselves: callers get those
-# from `consortium.server.services.paths_service`, which holds every server path. The
-# client follows the same pattern in `consortium/client/client_config.py`.
-
-
-def _load_json_config[T: BaseModel](
-    path: pathlib.Path,
-    model: type[T],
-    error_type: type[BaseConfigLoadError],
-    description: str,
-    *,
-    missing_ok: bool = False,
-) -> T:
-    # With missing_ok, a file that does not exist yields the model's defaults; a file
-    # that exists but cannot be read or validated is always an error.
-    detail = {"path": str(path)}
-    try:
-        with open(path, encoding="utf-8") as file:
-            raw_text = file.read()
-    except FileNotFoundError:
-        if missing_ok:
-            return model()
-        raise error_type(
-            message=f"{description.capitalize()} file '{path}' does not exist.",
-            detail=detail,
-        ) from None
-    except PermissionError:
-        raise error_type(
-            message=f"Permission denied when attempting to read {description} file '{path}'.",
-            detail=detail,
-        ) from None
-    except UnicodeDecodeError:
-        raise error_type(
-            message=f"{description.capitalize()} file '{path}' does not contain valid UTF-8 text.",
-            detail=detail,
-        ) from None
-    except OSError as exc:
-        raise error_type(
-            message=f"Could not read {description} file '{path}': {exc}",
-            detail=detail,
-        ) from None
-
-    try:
-        return model.model_validate_json(raw_text)
-    except ValidationError as exc:
-        raise error_type(
-            message=f"{description.capitalize()} file '{path}' is invalid:\n{format_validation_error(exc=exc)}",
-            detail=detail,
-        ) from None
+# The client and the harness read their own YAML files the same way, in
+# `consortium/client/client_config.py` and `consortium/harness/config.py`.
 
 
 def load_server_config(
@@ -74,45 +20,80 @@ def load_server_config(
     *,
     missing_ok: bool = False,
     overrides: dict[str, Any] | None = None,
-) -> ServerConfigModel:
+) -> ServerConfigFileModel:
     # Raises ServerConfigLoadError. missing_ok lets a missing file fall back to model
     # defaults; callers pass it only for the default path, never for one the user named.
-    # overrides (the server command's flags) take precedence over the environment, which
+    # The path is always given: callers get the default one from
+    # `consortium.server.services.paths_service`, which holds every server path.
+    # overrides maps the path of a setting, such as `server.ssl.keyfile`, to its value.
+    # They (the server command's flags) take precedence over the environment, which
     # takes precedence over the file.
-    config = _load_json_config(
-        pathlib.Path(path),
-        ServerConfigModel,
-        ServerConfigLoadError,
-        "server configuration",
-        missing_ok=missing_ok,
-    )
+    path = pathlib.Path(path)
+    data = _read_yaml_file(path=path, missing_ok=missing_ok)
+    try:
+        config = ServerConfigFileModel.model_validate(data)
+    except ValidationError as exc:
+        raise ServerConfigLoadError(
+            message=f"Server configuration file '{path}' is invalid:\n{format_validation_error(exc=exc)}",
+            detail={"path": str(path)},
+        ) from None
+
+    overrides = dict(overrides or {})
     # Container deployments can select a database without editing the config file.
     if database_url := os.environ.get("CONSORTIUM_DATABASE_URL"):
-        config = config.model_copy(update={"database": database_url})
-    if overrides:
-        try:
-            config = ServerConfigModel.model_validate(
-                {**config.model_dump(), **overrides}
-            )
-        except ValidationError as exc:
-            raise ServerConfigLoadError(
-                message=f"Invalid server option:\n{format_validation_error(exc=exc)}",
-                detail={"overrides": sorted(overrides)},
-            ) from None
-    return config
+        overrides = {"server.database.url": database_url} | overrides
+    if not overrides:
+        return config
+
+    # Applied after the file is validated, so an error here is about an override.
+    for setting, value in overrides.items():
+        *sections, field = setting.split(".")
+        section = data
+        for name in sections:
+            section = section.setdefault(name, {})
+        section[field] = value
+    try:
+        return ServerConfigFileModel.model_validate(data)
+    except ValidationError as exc:
+        raise ServerConfigLoadError(
+            message=f"Invalid server option:\n{format_validation_error(exc=exc)}",
+            detail={"overrides": sorted(overrides)},
+        ) from None
 
 
-def load_logging_config(
-    path: pathlib.Path | str, *, debug: bool = False
-) -> LoggingConfigModel:
-    # Raises LoggingConfigLoadError. debug forces level DEBUG, after validation, so an
-    # invalid configured level is still reported.
-    config = _load_json_config(
-        pathlib.Path(path),
-        LoggingConfigModel,
-        LoggingConfigLoadError,
-        "logging configuration",
-    )
-    if debug:
-        config = config.model_copy(update={"level": "DEBUG"})
-    return config
+def _read_yaml_file(path: pathlib.Path, missing_ok: bool) -> Any:
+    detail = {"path": str(path)}
+    try:
+        with open(path, encoding="utf-8") as file:
+            return yaml.safe_load(file)
+    except FileNotFoundError:
+        if missing_ok:
+            return {}
+        raise ServerConfigLoadError(
+            message=f"Server configuration file '{path}' does not exist.",
+            detail=detail,
+        ) from None
+    except PermissionError:
+        raise ServerConfigLoadError(
+            message=f"Permission denied when attempting to read server configuration file '{path}'.",
+            detail=detail,
+        ) from None
+    except UnicodeDecodeError:
+        raise ServerConfigLoadError(
+            message=f"Server configuration file '{path}' does not contain valid UTF-8 text.",
+            detail=detail,
+        ) from None
+    except OSError as exc:
+        raise ServerConfigLoadError(
+            message=f"Could not read server configuration file '{path}': {exc}",
+            detail=detail,
+        ) from None
+    # PyYAML raises a plain ValueError for an impossible date, such as 2026-13-01. Its
+    # messages can quote the file, which holds passwords, so only the place is reported.
+    except (yaml.YAMLError, ValueError) as exc:
+        mark = getattr(exc, "problem_mark", None)
+        place = "" if mark is None else f" (line {mark.line + 1})"
+        raise ServerConfigLoadError(
+            message=f"Server configuration file '{path}' is not valid YAML{place}.",
+            detail=detail,
+        ) from None

@@ -1,10 +1,13 @@
 import asyncio
 import os
 import pathlib
+import re
 import shutil
 import stat
 import tempfile
 import zipfile
+
+from consortium.terminal.text import escape_text
 
 
 class UnsafeArchiveError(ValueError):
@@ -14,7 +17,11 @@ class UnsafeArchiveError(ValueError):
 def sanitize_default_resource_filename(resource_name: str, resource_id: str) -> str:
     if "\x00" in resource_name:
         return resource_id
-    candidate = pathlib.PureWindowsPath(resource_name).name
+    # Windows allows none of these in a file name, and writes a name with `:` to a
+    # hidden stream of another file. Escaped, since a character that reverses text can make
+    # an .exe look like a .pdf.
+    leaf = re.split(r"[\\/]", resource_name)[-1]
+    candidate = re.sub(r'[<>:"|?*\\\t\n]', "_", escape_text(leaf))
     if candidate in ("", ".", ".."):
         return resource_id
     return candidate

@@ -1,7 +1,6 @@
 import uuid
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
-from typing import cast
 
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
@@ -11,18 +10,22 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
 )
 from consortium.server.models.extension_models import ExtensionType
 
+# How long an extension can take to set up. Setting up can be slow for a good reason.
+SETUP_TIMEOUT_SECONDS = 60.0
+# How long an extension can take to tear down.
+TEARDOWN_TIMEOUT_SECONDS = 10.0
 
-# What differs between kinds of extension (plugins, event hooks, listener profiles, agent
-# profiles), and nothing else. The loader and the registry are the same for every kind:
-# they are built with a kind and read these from it. `EntryT` is the class an extension
-# author writes (what the manifest entry point names) and `LoadedT` is what the server
-# keeps once it is assembled: the same object for plugins and event hooks, a profile
-# wrapping the template for listeners and agents.
-class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
+
+# What differs between kinds of extension (plugins, event hooks, listener templates, agent
+# handlers, agent templates), and nothing else. The loader and the registry are the same
+# for every kind: they are built with a kind and read these from it. `ExtensionT` is the
+# class an extension author writes (what the manifest entry point names). The server keeps
+# the instance of it as it is.
+class ExtensionKind[ExtensionT: ExtensionMetadata](ABC):
     # The `type` a manifest of this kind declares.
     manifest_type: ExtensionType
     # The base class an entry point must subclass.
-    entry_point_type: type[EntryT]
+    entry_point_type: type[ExtensionT]
     # Domain-specific framework error(s) that can surface during import or
     # instantiation of an extension. These are distinct from Extension*Error, which
     # describes failures in the loader infrastructure itself (missing manifest,
@@ -41,36 +44,25 @@ class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     # TODO: Consider maybe standardizing the extension ID attribute name across
     #  all extensions. If so, remove this method.
     @abstractmethod
-    def get_id(self, loaded: LoadedT) -> uuid.UUID: ...
-
-    # Assembles the loaded object once validation is done: profile kinds link and wrap
-    # it. This does not validate.
-    @abstractmethod
-    def assemble(self, entry: EntryT) -> LoadedT: ...
-
-    # The object the author wrote, inside what the server keeps: the template a profile
-    # wraps, or the extension itself. Services are bound to it.
-    def get_entry(self, loaded: LoadedT) -> EntryT:
-        # Plugins and event hooks keep the object as it was written.
-        return cast(EntryT, loaded)
+    def get_id(self, loaded: ExtensionT) -> uuid.UUID: ...
 
     # Runs after the registration checks and before the extension is committed to the
     # registry, so an extension it raises for is never left registered. `registered` is
     # the committed extensions of this kind.
     async def on_register(
         self,
-        loaded: LoadedT,
+        loaded: ExtensionT,
         context: dict,
-        registered: Sequence[LoadedT],
-    ) -> LoadedT:
+        registered: Sequence[ExtensionT],
+    ) -> ExtensionT:
         return loaded
 
     # Runs before an extension is deregistered.
     async def on_unregister(
         self,
-        loaded: LoadedT,
+        loaded: ExtensionT,
         context: dict,
-    ) -> LoadedT:
+    ) -> ExtensionT:
         return loaded
 
     # Tears the extension down when the server shuts down. Unlike `on_unregister` it
@@ -78,5 +70,5 @@ class ExtensionKind[EntryT: ExtensionMetadata, LoadedT](ABC):
     # shutdown has to finish: it never raises, it logs what fails and goes on. The
     # context carries `timeout`, the seconds it may wait for the extension to settle
     # (an event hook's running handlers) before tearing it down regardless.
-    async def on_shutdown(self, loaded: LoadedT, context: dict) -> None:
+    async def on_shutdown(self, loaded: ExtensionT, context: dict) -> None:
         return None

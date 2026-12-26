@@ -97,8 +97,12 @@ def validate_is_url(value: str):
 def validate_is_http_url(value: str):
     """Validate that the value is a valid HTTP or HTTPS URL."""
 
-    parsed = urlparse(value)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    try:
+        parsed = urlparse(value)
+        is_http_url = parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    except ValueError:
+        is_http_url = False
+    if not is_http_url:
         raise OptionValueValidationError(
             "The provided value is not a valid http or https URL with a valid host."
         )

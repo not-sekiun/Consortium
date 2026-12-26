@@ -1,3 +1,5 @@
+import copy
+
 from pydantic import JsonValue
 
 from consortium.api.models.enums import EventType
@@ -30,5 +32,5 @@ class Event:
         return {
             "event_type": str(self.event_type),
             "message": self.message,
-            "data": self.data,
+            "data": copy.deepcopy(self.data),
         }

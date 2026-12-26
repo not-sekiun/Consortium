@@ -1,8 +1,10 @@
 import argparse
 import dataclasses
 import enum
+import functools
 import pathlib
 import sys
+from collections.abc import Callable
 from typing import Any
 
 from consortium.cli.output import CLIUsageError
@@ -44,8 +46,104 @@ def add_interactive_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def add_config_section(
+    parser: argparse.ArgumentParser, section: str
+) -> argparse._ArgumentGroup:
+    # A group for the options that override one section of a config file. Each option's
+    # `dest` is the path of its setting in the file, such as `server.ssl.keyfile`. An
+    # option that is not given is left out of the parsed arguments, so the ones with a
+    # dotted name are the overrides.
+    return parser.add_argument_group(
+        title=f"{section} settings",
+        description=f"Override `{section}` in the configuration file for this run.",
+        argument_default=argparse.SUPPRESS,
+    )
+
+
+# An option type that reads `none` as no value, like `null` in a config file.
+def or_none(convert: Callable[[str], Any]) -> Callable[[str], Any]:
+    # `wraps` because argparse names the type in its error messages.
+    @functools.wraps(convert)
+    def convert_or_none(text: str) -> Any:
+        return None if text.lower() == "none" else convert(text)
+
+    return convert_or_none
+
+
+def path_option(text: str) -> str:
+    # A path on the command line is relative to the working directory, while one in a
+    # config file is relative to the project root.
+    return str(pathlib.Path.cwd() / text)
+
+
+def _count_or_text(text: str) -> int | str:
+    return int(text) if text.isdecimal() else text
+
+
+def add_logging_options(parser: argparse.ArgumentParser) -> argparse._ArgumentGroup:
+    logging = add_config_section(parser=parser, section="logging")
+    logging.add_argument(
+        "--log-level",
+        dest="logging.level",
+        type=str.upper,
+        choices=("TRACE", "DEBUG", "INFO", "SUCCESS", "WARNING", "ERROR", "CRITICAL"),
+        help="Lowest severity to log.",
+    )
+    logging.add_argument(
+        "-d",
+        "--debug",
+        dest="logging.level",
+        action="store_const",
+        const="DEBUG",
+        help="Same as --log-level DEBUG.",
+    )
+    logging.add_argument(
+        "--log-file",
+        dest="logging.log_file",
+        type=or_none(path_option),
+        metavar="PATH",
+        help="File to log to. `none` turns file logging off.",
+    )
+    logging.add_argument(
+        "--log-rotation",
+        dest="logging.rotation",
+        type=or_none(_count_or_text),
+        metavar="WHEN",
+        help="When to start a new file, such as `10 MB` or `1 day`, or `none`.",
+    )
+    logging.add_argument(
+        "--log-retention",
+        dest="logging.retention",
+        type=or_none(_count_or_text),
+        metavar="KEEP",
+        help="How many old files to keep, or for how long, such as `7 days`, or `none`.",
+    )
+    return logging
+
+
+def add_log_colorize_option(logging: argparse._ArgumentGroup) -> None:
+    logging.add_argument(
+        "--log-colorize",
+        dest="logging.colorize",
+        action=argparse.BooleanOptionalAction,
+        help="Color the terminal output.",
+    )
+
+
+def add_log_traceback_variables_option(logging: argparse._ArgumentGroup) -> None:
+    logging.add_argument(
+        "--log-traceback-variables",
+        dest="logging.log_traceback_variables",
+        action=argparse.BooleanOptionalAction,
+        help=(
+            "Show the values of variables in logged tracebacks, which can include "
+            "passwords. Only for local debugging."
+        ),
+    )
+
+
 def add_password_option(
-    parser: argparse._ActionsContainer, flag: str, help: str
+    parser: argparse._ActionsContainer, flag: str, help: str, **kwargs: Any
 ) -> None:
     # A bare flag must not be followed by a positional argument, which argparse would
     # take as the password.
@@ -53,9 +151,9 @@ def add_password_option(
         flag,
         nargs="?",
         const=PASSWORD_FROM_INPUT,
-        default=None,
         metavar="PASSWORD",
         help=f"{help} {PASSWORD_HELP}",
+        **kwargs,
     )
 
 

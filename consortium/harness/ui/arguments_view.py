@@ -14,6 +14,8 @@ from prompt_toolkit.utils import get_cwidth
 _INDENT = "  "
 # Room for the text where the terminal is narrow or the values are deeply nested.
 _MIN_TEXT_WIDTH = 20
+# A longer name has its value under it, so that it does not push the others aside.
+_MAX_LABEL_WIDTH = 30
 
 
 def format_arguments(
@@ -24,10 +26,12 @@ def format_arguments(
     The values inside an object or a list are indented under its name. Text that could
     be taken for another kind of value, such as `"5"`, is quoted.
 
-    Nothing is left out, however long, and no two values look the same. A line with
-    characters that do not print is quoted, with those escaped; text that ends with a
-    newline ends with an empty line. Long lines are wrapped inside their value, so an
-    argument cannot pass for something the UI wrote.
+    Nothing is left out, however long, and no two values look the same, except where a
+    letter looks like another one or like a space. A line with characters that do not
+    print is quoted, with those escaped; text that ends with a newline ends with an empty
+    line. Long names and lines are wrapped inside their own column, and values nested too
+    deeply to indent are shown as JSON, so an argument cannot pass for something the UI
+    wrote.
     """
     if not args:
         return [("class:hint", f"{_INDENT}No arguments.")]
@@ -49,29 +53,41 @@ def format_arguments(
 def _format_items(
     items: list[tuple[str, Any]], indent: str, columns: int, gutter: str
 ) -> Iterator[StyleAndTextTuples]:
+    inner = indent + _INDENT
+    # Whether the items of a value fit under it, with the marks of their own text.
+    can_nest = columns - len(inner) >= _MIN_TEXT_WIDTH + 4
+    label_limit = min(_MAX_LABEL_WIDTH, columns - len(indent) - 2 - _MIN_TEXT_WIDTH)
     # Only the names with a value beside them are lined up.
     label_width = max(
-        (get_cwidth(label) for label, value in items if not _is_block(value)),
+        (
+            get_cwidth(label)
+            for label, value in items
+            if not _is_block(value, can_nest) and get_cwidth(label) <= label_limit
+        ),
         default=0,
     )
     for label, value in items:
-        name = ("class:argument", f"{indent}{label}")
-        if not _is_block(value):
+        is_block = _is_block(value, can_nest)
+        if not is_block and get_cwidth(label) <= label_limit:
             margin = len(indent) + label_width + 2
             padding = " " * (label_width - get_cwidth(label) + 2)
-            text = _line(value) if isinstance(value, str) else _literal(value)
-            first, *rest = _wrap(line=text, width=columns - margin)
-            yield [name, ("", f"{padding}{first}")]
+            first, *rest = _wrap(line=_text(value), width=columns - margin)
+            yield [("class:argument", f"{indent}{label}"), ("", f"{padding}{first}")]
             for part in rest:
                 yield [("", f"{' ' * margin}{part}")]
             continue
-        yield [name]
-        inner = indent + _INDENT
-        if isinstance(value, str):
-            for line in value.split("\n"):
-                parts = _wrap(
-                    line=_line(line, alone=False), width=columns - len(inner) - 2
-                )
+        first, *rest = _wrap(line=label, width=columns - len(inner))
+        yield [("class:argument", f"{indent}{first}")]
+        for part in rest:
+            yield [("class:argument", f"{inner}{part}")]
+        if isinstance(value, str) or not is_block:
+            lines = (
+                [_line(line, alone=False) for line in value.split("\n")]
+                if is_block
+                else [_text(value)]
+            )
+            for line in lines:
+                parts = _wrap(line=line, width=columns - len(inner) - 2)
                 # Only the start of a line is marked, to tell it from a wrapped one.
                 for mark, part in zip(_marks(gutter), parts, strict=False):
                     yield [("class:hint", f"{inner}{mark} "), ("", part)]
@@ -93,13 +109,15 @@ def _marks(gutter: str) -> Iterator[str]:
 
 
 # Whether a value goes under its name rather than beside it.
-def _is_block(value: Any) -> bool:
+def _is_block(value: Any, can_nest: bool) -> bool:
     if isinstance(value, str):
         return "\n" in value
-    return isinstance(value, Mapping | list | tuple) and bool(value)
+    return can_nest and isinstance(value, Mapping | list | tuple) and bool(value)
 
 
-def _literal(value: Any) -> str:
+def _text(value: Any) -> str:
+    if isinstance(value, str):
+        return _line(value)
     return escape_unprintable(json.dumps(value, default=str, ensure_ascii=False))
 
 

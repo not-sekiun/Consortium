@@ -32,7 +32,9 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 | `LISTENER_STARTED`         | A listener transitions to the RUNNING state                 |
 | `LISTENER_STOPPED`         | A listener transitions to the STOPPED state                 |
 | `LISTENER_CANCELLED`       | A listener's run is cancelled                               |
+| `LISTENER_COMPLETED`       | A listener's `on_running()` returns without a stop          |
 | `LISTENER_RUNTIME_ERRORED` | A listener raises a `ListenerRuntimeError` during execution |
+| `LISTENER_FATAL`           | A listener's run ends with an unhandled exception           |
 
 ## Agent generator events
 
@@ -45,7 +47,9 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 | `AGENT_GENERATOR_STARTED`         | An agent generator transitions to the RUNNING state        |
 | `AGENT_GENERATOR_STOPPED`         | An agent generator transitions to the STOPPED state        |
 | `AGENT_GENERATOR_CANCELLED`       | An agent generator's run is cancelled                      |
+| `AGENT_GENERATOR_COMPLETED`       | An agent generator finishes its build steps                |
 | `AGENT_GENERATOR_RUNTIME_ERRORED` | An agent generator raises a runtime error during execution |
+| `AGENT_GENERATOR_FATAL`           | An agent generator's run ends with an unhandled exception  |
 
 ## Agent events
 

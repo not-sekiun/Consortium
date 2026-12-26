@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import json
 import uuid
 from types import SimpleNamespace
@@ -56,8 +57,8 @@ class FakeWebSocket:
             raise KeyError("text")
         return json.loads(text)
 
-    async def send_json(self, data: Any) -> None:
-        self.sent_json.append(data)
+    async def send_text(self, data: str) -> None:
+        self.sent_json.append(json.loads(data))
         self._sent_event.set()
 
     async def wait_for_sent_count(self, count: int, timeout: float = 2.0) -> None:
@@ -132,6 +133,7 @@ async def stack():
     users_service = UsersService(
         events_service=events_service,
         logging_service=logging_service,
+        session_lifetime=datetime.timedelta(hours=24),
     )
     events_websocket_service = EventsWebsocketService(
         events_service=events_service,

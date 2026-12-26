@@ -121,7 +121,11 @@ class ChoiceValueOption(BaseOption[Primitive]):
             OptionValueValidationError: If the value is not one of the available values.
         """
         validate_value_data_type(self.name, value, str, int, float, bool)
-        if value not in self.available_values:
+        # `True == 1` in Python, but they are different choices.
+        if not any(
+            value == choice and isinstance(value, bool) == isinstance(choice, bool)
+            for choice in self.available_values
+        ):
             raise OptionValueValidationFrameworkError(
                 f"Value `{value}` for option `{self.name}` is not one of its available "
                 f"choice values {self.available_values}.",

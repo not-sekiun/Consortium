@@ -1,16 +1,66 @@
+from collections.abc import Iterable
+
 from rich.columns import Columns
-from rich.console import Console
+from rich.console import (
+    Console,
+    ConsoleOptions,
+    ConsoleRenderable,
+    RenderableType,
+    RichCast,
+)
 from rich.panel import Panel
 from rich.pretty import Pretty
+from rich.segment import Segment
 from rich.text import Text
 
+from consortium.terminal.support import supports_unicode
+from consortium.terminal.text import escape_message, escape_text
+
+# The symbols that Rich draws whatever the encoding: the end of text it cuts off, and in a
+# traceback the line that raised and the position of a syntax error.
+_ASCII_SYMBOLS = str.maketrans({"…": "~", "❱": ">", "▲": "^"})
+
+
+# Escapes text as it is rendered, so that no table, panel or message is forgotten. Rich
+# keeps its own control sequences apart from text.
+class ClientConsole(Console):
+    # Rich draws tables, panels and progress bars with ASCII for an encoding that is not
+    # UTF-8. It does not look at whether the terminal can show more.
+    @property
+    def encoding(self) -> str:
+        return super().encoding if supports_unicode() else "ascii"
+
+    def render(
+        self, renderable: RenderableType, options: ConsoleOptions | None = None
+    ) -> Iterable[Segment]:
+        unicode = supports_unicode()
+        for segment in super().render(renderable, options):
+            if segment.control:
+                yield segment
+                continue
+            text = escape_text(segment.text)
+            yield Segment(
+                text if unicode else text.translate(_ASCII_SYMBOLS), segment.style
+            )
+
+
 # Global Rich console instance for the client to use for printing.
-console = Console(emoji=False)
+console = ClientConsole(emoji=False)
+
+
+def _print_message(prefix: Text, *args, **kwargs):
+    parts = (
+        arg
+        if isinstance(arg, (ConsoleRenderable, RichCast))
+        else escape_message(str(arg))
+        for arg in args
+    )
+    console.print(prefix, *parts, **kwargs)
 
 
 def print_success(*args, markup: bool = False, emoji: bool = False, **kwargs):
     status_prefix = Text("[+]", style="bold green", end="")
-    console.print(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
+    _print_message(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
 
 
 def print_error(
@@ -22,18 +72,18 @@ def print_error(
     **kwargs,
 ):
     status_prefix = Text("[-]", style="bold red", end="")
-    console.print(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
+    _print_message(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
 
     if exc is not None:
         depth = 0
 
         while exc is not None and depth < exc_cause_depth:
             line = Text(f"    {'   ' * depth}")
-            line.append("╰─", style="red")
+            line.append("╰─" if supports_unicode() else "`-", style="red")
             line.append(" ")
             line.append(type(exc).__name__, style="red")
             if str(exc):
-                line.append(f": {exc}")
+                line.append(f": {escape_message(str(exc))}")
             console.print(line)
             exc = exc.__cause__
             depth += 1
@@ -54,7 +104,7 @@ def print_error_detail(detail: object) -> None:
     console.print(
         Columns(
             [
-                Text("╰─", style="bold cyan"),
+                Text("╰─" if supports_unicode() else "`-", style="bold cyan"),
                 Panel(
                     Pretty(detail),
                     title="Error Detail",
@@ -71,9 +121,9 @@ def print_error_detail(detail: object) -> None:
 
 def print_info(*args, markup: bool = False, emoji: bool = False, **kwargs):
     status_prefix = Text("[*]", style="bold blue", end="")
-    console.print(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
+    _print_message(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
 
 
 def print_warning(*args, markup: bool = False, emoji: bool = False, **kwargs):
     status_prefix = Text("[!]", style="bold yellow", end="")
-    console.print(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)
+    _print_message(status_prefix, *args, markup=markup, emoji=emoji, **kwargs)

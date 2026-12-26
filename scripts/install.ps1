@@ -15,7 +15,7 @@
     Consortium checkout, asks for permission before cloning the repository into
     .\Consortium (or -InstallDir). Once prerequisites and the repository are in place,
     offers to run 'uv sync --all-packages' and create an ADMIN account 'admin' with its
-    credentials saved in data\client\client_config.json.
+    credentials saved in data\client\client_config.yaml.
 
 .PARAMETER Yes
     Answer yes to every prompt. Intended for unattended runs.
@@ -25,7 +25,7 @@
 
 .PARAMETER WithPostgres
     Also install PostgreSQL, create the 'consortium' role/database, and configure
-    data\server\server_config.json to use it.
+    data\server\server_config.yaml to use it.
 
 .PARAMETER SkipDocker
     Skip checking and installing Docker Desktop (only needed for agent generators that
@@ -89,19 +89,6 @@ function Invoke-ConsortiumInstall {
     # set on first use by Test-StorePythonInstalled
     $script:StorePythonInstalled = $null
 
-    function Test-EnvTruthy {
-        param([string]$Value)
-        if (-not $Value) { return $false }
-        return ($Value.Trim().ToLowerInvariant() -in @('1', 'true', 'yes'))
-    }
-
-    if (-not $Yes -and (Test-EnvTruthy $env:CONSORTIUM_YES)) { $Yes = $true }
-    if (-not $CheckOnly -and (Test-EnvTruthy $env:CONSORTIUM_CHECK_ONLY)) { $CheckOnly = $true }
-    if (-not $WithPostgres -and (Test-EnvTruthy $env:CONSORTIUM_WITH_POSTGRES)) { $WithPostgres = $true }
-    if (-not $SkipDocker -and (Test-EnvTruthy $env:CONSORTIUM_SKIP_DOCKER)) { $SkipDocker = $true }
-    if (-not $SkipSync -and (Test-EnvTruthy $env:CONSORTIUM_SKIP_SYNC)) { $SkipSync = $true }
-    if (-not $InstallDir -and $env:CONSORTIUM_INSTALL_DIR) { $InstallDir = $env:CONSORTIUM_INSTALL_DIR }
-
     function Write-Usage {
         $text = @'
 Usage:
@@ -120,7 +107,7 @@ Options:
   -Yes               Answer yes to every prompt (unattended run).
   -CheckOnly         Only report what is found and missing, then exit.
   -WithPostgres      Also install PostgreSQL, create the 'consortium' role/database,
-                     and configure data\server\server_config.json to use it.
+                     and configure data\server\server_config.yaml to use it.
   -SkipDocker        Skip checking and installing Docker Desktop (only needed for
                      agent generators that compile payloads in containers).
   -SkipSync          Do not offer to run 'uv sync --all-packages' afterwards.
@@ -128,13 +115,7 @@ Options:
                      (default: .\Consortium).
   -Help, -h          Show this help and exit.
 
-Environment overrides (useful with `irm ... | iex`):
-  $env:CONSORTIUM_YES = '1'           Same as -Yes
-  $env:CONSORTIUM_CHECK_ONLY = '1'    Same as -CheckOnly
-  $env:CONSORTIUM_WITH_POSTGRES = '1' Same as -WithPostgres
-  $env:CONSORTIUM_SKIP_DOCKER = '1'   Same as -SkipDocker
-  $env:CONSORTIUM_SKIP_SYNC = '1'     Same as -SkipSync
-  $env:CONSORTIUM_INSTALL_DIR = '...' Same as -InstallDir
+Environment overrides:
   $env:CONSORTIUM_REPO_URL = '...'    Override the Git clone URL
   $env:CONSORTIUM_BRANCH = '...'      Clone a specific Git branch or tag
 '@
@@ -245,12 +226,18 @@ Environment overrides (useful with `irm ... | iex`):
             Write-Host "$Question [Y/n] y (assumed)"
             return $true
         }
-        if (-not [Environment]::UserInteractive) {
-            Write-Host "$Question [Y/n] n (not interactive, re-run with -Yes to proceed)"
-            return $false
-        }
         while ($true) {
-            $answer = Read-Host "$Question [Y/n]"
+            # Read-Host returns $null when no input is left and '' when enter is pressed. It
+            # throws under -NonInteractive
+            try {
+                $answer = Read-Host "$Question [Y/n]"
+            } catch {
+                $answer = $null
+            }
+            if ($null -eq $answer) {
+                Write-Host "$Question [Y/n] n (not interactive, re-run with -Yes to proceed)"
+                return $false
+            }
             if ([string]::IsNullOrWhiteSpace($answer)) { return $true }
             switch ($answer.Trim().ToLowerInvariant()) {
                 'y' { return $true }
@@ -269,8 +256,22 @@ Environment overrides (useful with `irm ... | iex`):
         )
 
         Write-Host "  > $File $($Arguments -join ' ')" -ForegroundColor DarkGray
-        & $File @Arguments
+        # shown rather than returned, so that the exit code is the only thing returned
+        & $File @Arguments | Out-Host
         return $LASTEXITCODE
+    }
+
+    # runs a command only for its exit code. Windows PowerShell turns redirected native
+    # stderr into terminating errors under 'Stop'
+    function Test-NativeSuccess {
+        param(
+            [string]$File,
+            [string[]]$Arguments
+        )
+
+        $ErrorActionPreference = 'Continue'
+        & $File @Arguments > $null 2>&1
+        return ($LASTEXITCODE -eq 0)
     }
 
     # ---------------------------------------------------------------------------
@@ -419,6 +420,14 @@ Environment overrides (useful with `irm ... | iex`):
             Select-Object -First 1)
     }
 
+    function Test-PostgresReady {
+        $binDir = Get-PostgresBinPath
+        if (-not $binDir) { return $false }
+        $pgIsReady = Join-Path $binDir 'pg_isready.exe'
+        if (-not (Test-Path -LiteralPath $pgIsReady)) { return $false }
+        return (Test-NativeSuccess -File $pgIsReady -Arguments @('-h', '127.0.0.1', '-p', '5432'))
+    }
+
     function New-Requirements {
         $items = [System.Collections.Generic.List[object]]::new()
         $items.Add([pscustomobject]@{
@@ -526,32 +535,24 @@ Environment overrides (useful with `irm ... | iex`):
                             $requirement.Detail = 'not found'
                         }
                     }
+                    # the client can be installed on its own. A server that answers counts as
+                    # well, however it was installed
+                    if ($requirement.Found -and -not (Get-PostgresService) -and -not (Test-PostgresReady)) {
+                        $requirement.Found = $false
+                        $requirement.Detail = 'found the psql client, but not the server'
+                    }
                 }
                 'postgres-service' {
                     $service = Get-PostgresService
-                    $binDir = Get-PostgresBinPath
-                    if (-not $service -and -not $binDir) {
+                    if (-not $service -and -not (Get-PostgresBinPath)) {
                         $requirement.Found = $false
                         $requirement.Detail = 'not running (PostgreSQL is not installed)'
                     } elseif ($service -and $service.Status -eq 'Running') {
                         $requirement.Found = $true
                         $requirement.Detail = "running ($($service.Name))"
-                    } elseif ($binDir -and (Test-Path -LiteralPath (Join-Path $binDir 'pg_isready.exe'))) {
-                        $previousErrorAction = $ErrorActionPreference
-                        $ErrorActionPreference = 'Continue'
-                        try {
-                            & (Join-Path $binDir 'pg_isready.exe') -h 127.0.0.1 -p 5432 > $null 2>&1
-                            $pgReadyExit = $LASTEXITCODE
-                        } finally {
-                            $ErrorActionPreference = $previousErrorAction
-                        }
-                        if ($pgReadyExit -eq 0) {
-                            $requirement.Found = $true
-                            $requirement.Detail = 'running'
-                        } else {
-                            $requirement.Found = $false
-                            $requirement.Detail = 'not running'
-                        }
+                    } elseif (Test-PostgresReady) {
+                        $requirement.Found = $true
+                        $requirement.Detail = 'running'
                     } else {
                         $requirement.Found = $false
                         $requirement.Detail = 'not running'
@@ -576,8 +577,7 @@ Environment overrides (useful with `irm ... | iex`):
                         $requirement.Detail = 'not running (Docker Desktop is not installed)'
                     } else {
                         # docker info only succeeds when the client can reach a running engine
-                        & docker info --format '{{.ServerVersion}}' > $null 2>&1
-                        if ($LASTEXITCODE -eq 0) {
+                        if (Test-NativeSuccess -File 'docker' -Arguments @('info', '--format', '{{.ServerVersion}}')) {
                             $requirement.Found = $true
                             $requirement.Detail = 'running'
                         } else {
@@ -715,7 +715,8 @@ Environment overrides (useful with `irm ... | iex`):
         param(
             [string]$PsqlPath,
             [string]$Sql,
-            [string]$Password = $null
+            # untyped, because [string] turns $null into '' and that would replace PGPASSWORD
+            $Password = $null
         )
 
         $hadPassword = Test-Path Env:PGPASSWORD
@@ -740,16 +741,13 @@ Environment overrides (useful with `irm ... | iex`):
     }
 
     function Set-ServerPostgresConfig {
-        Write-Host "  > set database in data\server\server_config.json to $($script:PostgresDatabaseUrl)" -ForegroundColor DarkGray
+        Write-Host "  > set database in data\server\server_config.yaml to $($script:PostgresDatabaseUrl)" -ForegroundColor DarkGray
         Push-Location -LiteralPath $script:RepoRoot
         try {
-            $saveCode = "import json, os, pathlib; path = pathlib.Path('data/server/server_config.json'); " +
-                "config = json.loads(path.read_text(encoding='utf-8')); " +
-                "config['database'] = os.environ['CONSORTIUM_DB_URL']; " +
-                "path.write_text(json.dumps(config, indent=4) + chr(10), encoding='utf-8')"
             $env:CONSORTIUM_DB_URL = $script:PostgresDatabaseUrl
             try {
-                & uv run --no-project python -c $saveCode | Out-Host
+                & uv run --no-project --with ruamel.yaml python scripts/set_config_values.py `
+                    data/server/server_config.yaml server.database.url=CONSORTIUM_DB_URL | Out-Host
                 $exitCode = $LASTEXITCODE
             } finally {
                 Remove-Item Env:\CONSORTIUM_DB_URL -ErrorAction SilentlyContinue
@@ -758,11 +756,11 @@ Environment overrides (useful with `irm ... | iex`):
             Pop-Location
         }
         if ($exitCode -eq 0) {
-            Write-Ok 'configured data\server\server_config.json to use PostgreSQL'
+            Write-Ok 'configured data\server\server_config.yaml to use PostgreSQL'
             return $true
         }
-        Write-Fail 'could not update data\server\server_config.json'
-        Write-Note "Set `"database`" to `"$($script:PostgresDatabaseUrl)`" in data\server\server_config.json manually."
+        Write-Fail 'could not update data\server\server_config.yaml'
+        Write-Note "Set `"server.database.url`" to `"$($script:PostgresDatabaseUrl)`" in data\server\server_config.yaml manually."
         return $false
     }
 
@@ -777,6 +775,11 @@ Environment overrides (useful with `irm ... | iex`):
         $password = $null
 
         $probe = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql 'SELECT 1'
+        if ($probe.ExitCode -ne 0) {
+            # the password the winget package sets
+            $password = 'postgres'
+            $probe = Invoke-PsqlAdmin -PsqlPath $psqlPath -Sql 'SELECT 1' -Password $password
+        }
         if ($probe.ExitCode -ne 0) {
             if (-not $Yes -and [Environment]::UserInteractive) {
                 $secure = Read-Host -AsSecureString "Enter PostgreSQL 'postgres' superuser password"
@@ -839,6 +842,12 @@ Environment overrides (useful with `irm ... | iex`):
 
         Push-Location -LiteralPath $script:RepoRoot
         try {
+            if (Test-NativeSuccess -File 'uv' -Arguments @('run', 'consortium.py', 'account', 'show', 'admin')) {
+                Write-Ok "the account 'admin' already exists, nothing was changed"
+                Write-Note 'To set a new password: uv run consortium.py account passwd admin'
+                return $true
+            }
+
             $password = (& uv run python -c 'import secrets; print(secrets.token_urlsafe(18))' | Select-Object -Last 1)
             if ($LASTEXITCODE -ne 0 -or -not $password) {
                 Write-Fail 'could not generate a password'
@@ -850,25 +859,21 @@ Environment overrides (useful with `irm ... | iex`):
             $password | & uv run consortium.py account create admin --role ADMIN --password | Out-Host
             if ($LASTEXITCODE -ne 0) {
                 Write-Fail "could not create the account 'admin'"
-                Write-Note 'If it already exists, set its password in data\client\client_config.json.'
                 return $false
             }
 
-            Write-Host '  > save the credentials in data\client\client_config.json' -ForegroundColor DarkGray
-            # windows powershell mangles double quotes in native arguments, so the code uses
-            # single quotes only
-            $saveCode = "import json, os, pathlib; path = pathlib.Path('data/client/client_config.json'); " +
-                "config = json.loads(path.read_text(encoding='utf-8')); " +
-                "config.update(username='admin', password=os.environ['CONSORTIUM_ADMIN_PASSWORD']); " +
-                "path.write_text(json.dumps(config, indent=4) + chr(10), encoding='utf-8')"
+            Write-Host '  > save the credentials in data\client\client_config.yaml' -ForegroundColor DarkGray
+            $env:CONSORTIUM_ADMIN_USERNAME = 'admin'
             $env:CONSORTIUM_ADMIN_PASSWORD = $password
             try {
-                & uv run python -c $saveCode | Out-Host
+                & uv run --no-project --with ruamel.yaml python scripts/set_config_values.py `
+                    data/client/client_config.yaml connection.username=CONSORTIUM_ADMIN_USERNAME `
+                    connection.password=CONSORTIUM_ADMIN_PASSWORD | Out-Host
             } finally {
-                Remove-Item Env:\CONSORTIUM_ADMIN_PASSWORD -ErrorAction SilentlyContinue
+                Remove-Item Env:\CONSORTIUM_ADMIN_USERNAME, Env:\CONSORTIUM_ADMIN_PASSWORD -ErrorAction SilentlyContinue
             }
             if ($LASTEXITCODE -ne 0) {
-                Write-Fail 'could not save the credentials in data\client\client_config.json'
+                Write-Fail 'could not save the credentials in data\client\client_config.yaml'
                 Write-Note 'The account was created; its password could not be saved. Reset it with:'
                 Write-Note 'uv run consortium.py account passwd admin'
                 return $false
@@ -877,7 +882,7 @@ Environment overrides (useful with `irm ... | iex`):
             Pop-Location
         }
 
-        Write-Ok "created ADMIN account 'admin'; its password is saved in data\client\client_config.json"
+        Write-Ok "created ADMIN account 'admin'; its password is saved in data\client\client_config.yaml"
         return $true
     }
 
@@ -1055,10 +1060,14 @@ Environment overrides (useful with `irm ... | iex`):
     if ($WithPostgres) {
         if (-not $postgresDown) {
             Write-Host ''
-            if (Confirm-Action "Create PostgreSQL role/database 'consortium' and configure data\server\server_config.json?") {
-                $databaseReady = Initialize-PostgresDatabase
+            if (Confirm-Action "Create PostgreSQL role/database 'consortium' and configure data\server\server_config.yaml?") {
+                if (-not (Initialize-PostgresDatabase)) {
+                    Write-Note 'The server is not set up to use PostgreSQL. Fix this, then run this script again.'
+                    return 1
+                }
+                $databaseReady = $true
             } else {
-                Write-Note "skipped, create PostgreSQL role/database 'consortium' and update data\server\server_config.json before starting the server"
+                Write-Note "skipped, create PostgreSQL role/database 'consortium' and update data\server\server_config.yaml before starting the server"
             }
         }
     } else {
@@ -1066,9 +1075,14 @@ Environment overrides (useful with `irm ... | iex`):
     }
 
     $venvExists = Test-Path -LiteralPath (Join-Path $script:RepoRoot '.venv') -PathType Container
-    if ($databaseReady -and ($script:SyncDone -or $venvExists)) {
+    if ($databaseReady -and -not $script:SyncDone -and -not $venvExists) {
         Write-Host ''
-        if (Confirm-Action "Create an ADMIN account 'admin' and save its credentials in data\client\client_config.json?") {
+        Write-Note 'No ADMIN account was created, because the dependencies are not installed yet.'
+        Write-Note "Run 'uv sync --all-packages', then create one with:"
+        Write-Note 'uv run consortium.py account create <username> --role ADMIN'
+    } elseif ($databaseReady) {
+        Write-Host ''
+        if (Confirm-Action "Create an ADMIN account 'admin' and save its credentials in data\client\client_config.yaml?") {
             Initialize-AdminAccount | Out-Null
         } else {
             Write-Note 'skipped, create an account with: uv run consortium.py account create <username> --role ADMIN'
@@ -1076,12 +1090,12 @@ Environment overrides (useful with `irm ... | iex`):
     }
 
     Write-Heading 'Result'
-    Write-Ok 'all prerequisites are present'
+    Write-Ok 'all prerequisites are installed'
     if ($WithPostgres -and $postgresDown) {
         Write-Miss 'the PostgreSQL service is not running'
         Write-Note 'Start the PostgreSQL Windows service (for example via services.msc), then'
         Write-Note 're-run this script with -WithPostgres to provision the database, configure'
-        Write-Note 'data\server\server_config.json, and create an administrator account.'
+        Write-Note 'data\server\server_config.yaml, and create an administrator account.'
     }
     if (-not $SkipDocker -and $engineDown) {
         Write-Miss 'the Docker engine is not running'

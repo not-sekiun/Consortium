@@ -41,7 +41,7 @@ class AgentTaskingError(AgentsObjectError):
 
 class AgentCapabilityNotFoundError(AgentTaskingError):
     """Raised when the agent tasking references a command that does not match any
-    capability of the agent's type.
+    capability of the agent's handler.
     """
 
     code = "AGENT_CAPABILITY_NOT_FOUND_ERROR"
@@ -133,6 +133,7 @@ class AgentCapabilityOptionValueValidationError(AgentTaskingError):
         option_name: str,
         option_value: Any,
         error_message: str,
+        detail: dict[str, Any] | None = None,
     ):
         super().__init__(
             message=(
@@ -140,6 +141,7 @@ class AgentCapabilityOptionValueValidationError(AgentTaskingError):
                 f"'{option_value}' for the option '{option_name}' is invalid. "
                 f"{error_message}"
             ),
+            detail=detail,
         )
 
 
@@ -193,7 +195,8 @@ class AgentTypeResolutionError(AgentCreationError):
         return cls(
             message=(
                 f"Failed to create the agent. Could not resolve the agent type "
-                f"because no agent type with the name '{agent_type_name}' was found."
+                f"because no loaded agent handler owns the agent type "
+                f"'{agent_type_name}'."
             ),
             detail={
                 "agent_type_name": agent_type_name,

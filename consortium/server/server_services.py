@@ -1,3 +1,4 @@
+import datetime
 import pathlib
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any
@@ -17,7 +18,7 @@ from consortium.server.services.agent_file_manager_service import (
     AgentFileManagerService,
 )
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
-from consortium.server.services.agent_profiles_service import AgentProfilesService
+from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.agent_templates_payloads_service import (
     AgentTemplatesPayloadsService,
 )
@@ -27,7 +28,6 @@ from consortium.server.services.app_service import AppService
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
-from consortium.server.services.c2_types_service import C2TypesService
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
@@ -42,15 +42,17 @@ from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.extensions_service import ExtensionsService
-from consortium.server.services.extensions.kinds.agent_profile_kind import (
-    AgentProfileKind,
+from consortium.server.services.extensions.kinds.agent_handler_kind import (
+    AgentHandlerKind,
+)
+from consortium.server.services.extensions.kinds.agent_template_kind import (
+    AgentTemplateKind,
 )
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
+from consortium.server.services.extensions.kinds.listener_template_kind import (
+    ListenerTemplateKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
-from consortium.server.services.listener_profiles_service import ListenerProfilesService
 from consortium.server.services.listener_templates_service import (
     ListenerTemplatesService,
 )
@@ -60,6 +62,7 @@ from consortium.server.services.paths_service import PathsService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.services.remote_providers_service import RemoteProvidersService
 from consortium.server.services.repository_service import RepositoryService
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.services.task_runtime_service import TaskRuntimeService
@@ -85,13 +88,11 @@ class ExtensionServices:
     release_service: ReleaseService
     events_service: EventsService
     event_hooks_service: EventHooksService
-    agent_profiles_service: AgentProfilesService
+    agent_handlers_service: AgentHandlersService
     agent_templates_service: AgentTemplatesService
     agent_generators_service: AgentGeneratorsService
-    listener_profiles_service: ListenerProfilesService
     listener_templates_service: ListenerTemplatesService
     listeners_service: ListenersService
-    c2_types_service: C2TypesService
     tasks_service: TasksService
     agents_service: AgentsService
     payloads_service: PayloadsService
@@ -180,13 +181,11 @@ class ServerServices:
     events_websocket_service: EventsWebsocketService
     websocket_tickets_service: WebsocketTicketsService
     event_hooks_service: EventHooksService
-    agent_profiles_service: AgentProfilesService
+    agent_handlers_service: AgentHandlersService
     agent_templates_service: AgentTemplatesService
     agent_generators_service: AgentGeneratorsService
-    listener_profiles_service: ListenerProfilesService
     listener_templates_service: ListenerTemplatesService
     listeners_service: ListenersService
-    c2_types_service: C2TypesService
     task_runtime_service: TaskRuntimeService
     tasks_service: TasksService
     payloads_service: PayloadsService
@@ -197,14 +196,17 @@ class ServerServices:
     assets_repository_service: RepositoryService
     artifacts_repository_service: RepositoryService
     plugins_service: PluginsService
+    # Only here, not in `ExtensionServices`: the gRPC server is what calls it.
+    remote_providers_service: RemoteProvidersService
     # Only here, not in `ExtensionServices`: an extension must not load or unload others.
     extensions_service: ExtensionsService
     # The kinds `extensions_service` was built with, for its calls that take the kind of
     # what they load (`load_extension` of an already-instantiated extension).
     plugin_kind: PluginKind
     event_hook_kind: EventHookKind
-    agent_profile_kind: AgentProfileKind
-    listener_profile_kind: ListenerProfileKind
+    agent_handler_kind: AgentHandlerKind
+    agent_template_kind: AgentTemplateKind
+    listener_template_kind: ListenerTemplateKind
 
     def to_extension_services(self, extension_label: str) -> ExtensionServices:
         return ExtensionServices(
@@ -215,13 +217,11 @@ class ServerServices:
             release_service=self.release_service,
             events_service=self.events_service,
             event_hooks_service=self.event_hooks_service,
-            agent_profiles_service=self.agent_profiles_service,
+            agent_handlers_service=self.agent_handlers_service,
             agent_templates_service=self.agent_templates_service,
             agent_generators_service=self.agent_generators_service,
-            listener_profiles_service=self.listener_profiles_service,
             listener_templates_service=self.listener_templates_service,
             listeners_service=self.listeners_service,
-            c2_types_service=self.c2_types_service,
             tasks_service=self.tasks_service,
             agents_service=self.agents_service,
             payloads_service=self.payloads_service,
@@ -299,6 +299,9 @@ def build_server_services(
     users_service = UsersService(
         events_service=events_service,
         logging_service=logging_service,
+        session_lifetime=datetime.timedelta(
+            hours=server_config.sessions.lifetime_hours
+        ),
     )
     user_accounts_service = UserAccountsService(
         users_service=users_service,
@@ -313,8 +316,8 @@ def build_server_services(
     websocket_tickets_service = WebsocketTicketsService()
     app_service = AppService()
     event_hook_kind = EventHookKind(events_service=events_service)
-    agent_profile_kind = AgentProfileKind()
-    listener_profile_kind = ListenerProfileKind()
+    agent_handler_kind = AgentHandlerKind()
+    listener_template_kind = ListenerTemplateKind()
     plugin_kind = PluginKind()
     # One registry holds every kind of extension, and the extensions service is the one
     # place that loads and unloads them. The per-kind services below are views over the
@@ -323,8 +326,18 @@ def build_server_services(
     # hooks come before plugins so a hook is subscribed before a plugin emits events
     # from its setup, and are torn down after the plugins that emit them.
     extension_registry = ExtensionRegistry()
+    agent_template_kind = AgentTemplateKind(
+        extension_registry=extension_registry,
+        agent_handler_kind=agent_handler_kind,
+    )
     extensions_service = ExtensionsService(
-        kinds=[listener_profile_kind, agent_profile_kind, event_hook_kind, plugin_kind],
+        kinds=[
+            listener_template_kind,
+            agent_handler_kind,
+            agent_template_kind,
+            event_hook_kind,
+            plugin_kind,
+        ],
         registry=extension_registry,
         release_service=release_service,
         paths_service=paths_service,
@@ -338,28 +351,21 @@ def build_server_services(
         event_hook_kind=event_hook_kind,
     )
 
-    c2_types_service = C2TypesService(
+    agent_handlers_service = AgentHandlersService(
         extension_registry=extension_registry,
-        listener_profile_kind=listener_profile_kind,
-        agent_profile_kind=agent_profile_kind,
-    )
-    agent_profiles_service = AgentProfilesService(
-        extension_registry=extension_registry,
-        agent_profile_kind=agent_profile_kind,
+        agent_handler_kind=agent_handler_kind,
     )
     agent_templates_service = AgentTemplatesService(
-        agent_profiles_service=agent_profiles_service,
+        extension_registry=extension_registry,
+        agent_template_kind=agent_template_kind,
     )
     agent_generators_service = AgentGeneratorsService(
         agent_templates_service=agent_templates_service,
         events_service=events_service,
     )
-    listener_profiles_service = ListenerProfilesService(
-        extension_registry=extension_registry,
-        listener_profile_kind=listener_profile_kind,
-    )
     listener_templates_service = ListenerTemplatesService(
-        listener_profiles_service=listener_profiles_service,
+        extension_registry=extension_registry,
+        listener_template_kind=listener_template_kind,
     )
     listeners_service = ListenersService(
         listener_templates_service=listener_templates_service,
@@ -385,13 +391,21 @@ def build_server_services(
         repository_service=payloads_repository_service,
         agent_templates_service=agent_templates_service,
     )
+    remote_providers_service = RemoteProvidersService(
+        release_service=release_service,
+        agent_handlers_service=agent_handlers_service,
+        agent_templates_service=agent_templates_service,
+        listener_templates_service=listener_templates_service,
+        payloads_service=payloads_service,
+        get_extension_services=get_extension_services,
+    )
     agents_service = AgentsService(
         events_service=events_service,
         tasks_service=tasks_service,
         task_runtime_service=task_runtime_service,
         listeners_service=listeners_service,
         payloads_service=payloads_service,
-        c2_types_service=c2_types_service,
+        agent_handlers_service=agent_handlers_service,
     )
     assets_repository_service = RepositoryService(
         repository_directory_path=paths_service.assets_directory,
@@ -435,13 +449,11 @@ def build_server_services(
         events_websocket_service=events_websocket_service,
         websocket_tickets_service=websocket_tickets_service,
         event_hooks_service=event_hooks_service,
-        agent_profiles_service=agent_profiles_service,
+        agent_handlers_service=agent_handlers_service,
         agent_templates_service=agent_templates_service,
         agent_generators_service=agent_generators_service,
-        listener_profiles_service=listener_profiles_service,
         listener_templates_service=listener_templates_service,
         listeners_service=listeners_service,
-        c2_types_service=c2_types_service,
         task_runtime_service=task_runtime_service,
         tasks_service=tasks_service,
         payloads_service=payloads_service,
@@ -452,10 +464,12 @@ def build_server_services(
         assets_repository_service=assets_repository_service,
         artifacts_repository_service=artifacts_repository_service,
         plugins_service=plugins_service,
+        remote_providers_service=remote_providers_service,
         extensions_service=extensions_service,
         plugin_kind=plugin_kind,
         event_hook_kind=event_hook_kind,
-        agent_profile_kind=agent_profile_kind,
-        listener_profile_kind=listener_profile_kind,
+        agent_handler_kind=agent_handler_kind,
+        agent_template_kind=agent_template_kind,
+        listener_template_kind=listener_template_kind,
     )
     return server_services

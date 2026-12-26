@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import pathlib
 import types
 import uuid
@@ -52,8 +53,6 @@ from consortium.framework.signal_exceptions import (
 from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
-    from consortium.framework.agents.base_agent_type import BaseAgentType
-
     # Used by the quoted services type argument in the class bases, which ruff does
     # not read.
     from consortium.server.server_services import AgentGeneratorServices  # noqa: F401
@@ -392,7 +391,8 @@ class BaseAgentGenerator(
             optionally mirrored to the relevant system logger.
         root_directory: Directory containing the concrete generator's source file.
         services: Server services exposed to the concrete generator.
-        agent_type: Agent type of this instance, derived from its creating template.
+        agent_type: Name of the agent type of the agents it generates, derived from its
+            creating template.
         compatible_listener_types: Listener types that can create this generator's
             agents, derived from its creating template.
         creating_agent_template: Agent template that created this generator, set per
@@ -551,7 +551,7 @@ class BaseAgentGenerator(
         )
 
     @property
-    def agent_type(self) -> BaseAgentType | str:
+    def agent_type(self) -> str:
         # Derived from the creating template so instances that share a generator
         # class each report their own template's type.
         return self.creating_agent_template.agent_type
@@ -621,10 +621,15 @@ class BaseAgentGenerator(
                 # cancel it here, before the generator settles on CANCELLED and runs
                 # on_cancelled(), so the step never outlives the generator's run.
                 await self._end_build_step(agent_generator_build_step, cancel=True)
-                # The step may have left RUNNING on its own and still be unwinding (in
-                # an async on_fatal(), say), so join it whichever way it ended.
+                # The step may have ended on its own just before, so join it whichever
+                # way it ended.
                 await agent_generator_build_step.wait_until_stopped()
                 raise
+
+            # Before looking at the step: one that fails after the stop is not a failure
+            # of the generator.
+            if self.stop_event.is_set():
+                break
 
             # Since we are in the agent generator's on_running() method to communicate
             # upwards that the agent generator failed we must throw a
@@ -632,9 +637,6 @@ class BaseAgentGenerator(
             # module. We can throw the generic RunnableRuntimeError because it will be
             # caught and translated by the _construct_runnable_runtime_error_* methods
             # in this class to the appropriate AgentGeneratorRuntimeError.
-            # TODO: Allow a build step to error but not cut the pipeline out early with
-            #  an exit_on_fail boolean on agent generator build steps, default to true
-            #  and have it be opt in false
             if agent_generator_build_step.status.state in (State.ERRORED, State.FATAL):
                 raise sig_excs.RunnableRuntimeError(
                     message=f"The following agent generator build step(s) failed: {agent_generator_build_step}",
@@ -644,9 +646,6 @@ class BaseAgentGenerator(
                         ],
                     },
                 )
-
-            if self.stop_event.is_set():
-                break
         else:
             # Every build step ran without the pipeline being stopped early.
             self.event_logger.update_progress(
@@ -818,7 +817,7 @@ class BaseAgentGenerator(
             "agent_generator_id": str(self.agent_generator_id),
             "name": self.name,
             "description": self.description,
-            "parameters": self.parameters,
+            "parameters": copy.deepcopy(self.parameters),
             "status": self.status.to_json(),
             "event_log": self.event_logger.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries
@@ -828,7 +827,7 @@ class BaseAgentGenerator(
                 agent_generator_build_step.to_json()
                 for agent_generator_build_step in self.agent_generator_build_steps
             ],
-            "agent_type": self.agent_type.to_json(),
+            "agent_type": self.agent_type,
             # Agent type and compatible listener types are derived from the creating
             # template, which is bound per instance at creation time.
             "compatible_listener_types": list(self.compatible_listener_types),
@@ -846,5 +845,5 @@ class BaseAgentGenerator(
         return {
             "agent_generator_id": str(self.agent_generator_id),
             "name": self.name,
-            "agent_type": self.agent_type.name,
+            "agent_type": self.agent_type,
         }

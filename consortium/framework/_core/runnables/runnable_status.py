@@ -1,3 +1,5 @@
+import copy
+
 from consortium.api.models.enums import State
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     RunnableFatalError,
@@ -9,6 +11,10 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 # unhandled exception that escaped a life cycle hook), so the stored error's type
 # identifies which of the two terminal failure states the runnable is in.
 RunnableStatusError = RunnableRuntimeError | RunnableFatalError
+
+
+# The states in which a runnable is starting, running or stopping.
+LIVE_STATES = frozenset({State.STARTED, State.RUNNING, State.STOPPING})
 
 
 class Status:
@@ -34,10 +40,14 @@ class Status:
         State.COMPLETED: {
             State.INITIALIZED,
             State.STARTED,
+            # `on_completed()` failed.
+            State.ERRORED,
             State.FATAL,
         },
         State.STOPPING: {
             State.STOPPED,
+            # The run failed while `on_stopped()` was working.
+            State.ERRORED,
             State.FATAL,
             # A stop that is refused by a signalling `on_stopped()`, or cancelled while
             # it runs, rolls back to RUNNING, mirroring how a refused or cancelled
@@ -47,6 +57,8 @@ class Status:
         State.STOPPED: {
             State.INITIALIZED,
             State.STARTED,
+            # The run failed while it was finishing.
+            State.ERRORED,
             State.FATAL,
         },
         State.CANCELLED: {
@@ -62,6 +74,9 @@ class Status:
         State.FATAL: {
             State.INITIALIZED,
             State.STARTED,
+            # Both `on_stopped()` and the run it was stopping failed.
+            State.ERRORED,
+            State.FATAL,
         },
     }
 
@@ -81,7 +96,7 @@ class Status:
             "error": {
                 "code": self.error.code,
                 "message": self.error.message,
-                "detail": self.error.detail,
+                "detail": copy.deepcopy(self.error.detail),
             }
             if isinstance(self.error, (RunnableRuntimeError, RunnableFatalError))
             else None,

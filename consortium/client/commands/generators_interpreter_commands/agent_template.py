@@ -27,9 +27,10 @@ class AgentTemplateCommand[TContext: ConnectedContext = ConnectedContext](
     template_article = "an"
     template_id_arg = "agent_template_id"
 
-    async def _display_all_templates(self, rest_api: RestAPI) -> None:
+    async def _display_all_templates(self, rest_api: RestAPI, full_id: bool) -> None:
         display_all_agent_templates(
             all_agent_templates=await rest_api.get_all_agent_templates(),
+            full_id=full_id,
         )
 
     async def _display_template_info(

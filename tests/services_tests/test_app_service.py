@@ -1,6 +1,6 @@
 import asyncio
 import uuid
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from types import SimpleNamespace
 from typing import Annotated
 from unittest.mock import MagicMock
@@ -10,7 +10,8 @@ import httpx2
 import jwt
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from loguru import logger
 from pydantic import ValidationError
 from starlette.staticfiles import StaticFiles
 from starlette.testclient import TestClient
@@ -40,6 +41,7 @@ from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_SECRET_KEY,
 )
 from consortium.server.server_services import build_server_services
+from consortium.server.services import app_service as app_service_module
 from consortium.server.services.app_service import AppService
 from consortium.server.services.extension_app_service import (
     ExtensionAppService,
@@ -288,6 +290,7 @@ def test_required_auth_needs_a_ticket_for_a_websocket(app_service, owner, kind):
     def get_user_by_user_id(user_id):
         if user_id != live_user_id:
             raise UserIDNotFoundError(user_id=user_id)
+        return SimpleNamespace(user_id=user_id)
 
     services.users_service.get_user_by_user_id.side_effect = get_user_by_user_id
     issue_ticket = services.websocket_tickets_service.issue_ticket
@@ -353,6 +356,90 @@ async def test_an_unhandled_router_error_is_a_standard_500(app_service, owner):
     assert response.status_code == 500
     assert response.json()["error"]["code"] == "INTERNAL_SERVER_ERROR"
     assert "internal secret detail" not in response.text
+
+
+# Collects what the request log writes while it is entered.
+@contextmanager
+def _request_log():
+    lines = []
+    sink_id = logger.add(
+        lambda message: lines.append(message.record),
+        filter=lambda record: record["extra"].get("logger_name") == "REST API",
+        format="{message}",
+    )
+    try:
+        yield lines
+    finally:
+        logger.remove(sink_id)
+
+
+# Ended normally, the client would take what it got for the whole response.
+@pytest.mark.anyio
+async def test_a_stream_that_fails_half_way_is_logged_and_not_completed(
+    app_service, owner
+):
+    child = FastAPI()
+
+    @child.get("/export")
+    async def export():
+        async def chunks():
+            yield b"first half,"
+            raise RuntimeError("source failed")
+
+        return StreamingResponse(chunks())
+
+    app_service.mount(
+        path="/plugin", app=child, extension_label=owner.label, auth="public"
+    )
+    app_service.freeze()
+    app = app_service.get_app()
+    messages = []
+
+    async def recording_app(scope, receive, send):
+        async def record(message):
+            messages.append(message)
+            await send(message)
+
+        await app(scope, receive, record)
+
+    with _request_log() as log:
+        async with make_client(app=recording_app) as client:
+            with pytest.raises(RuntimeError, match="source failed"):
+                await client.get("/plugin/export")
+
+    assert [message["type"] for message in messages] == [
+        "http.response.start",
+        "http.response.body",
+    ]
+    assert messages[-1]["more_body"] is True
+    assert "/plugin/export - 200 OK" in log[0]["message"]
+    assert log[-1]["level"].name == "ERROR"
+    assert str(log[-1]["exception"].value) == "source failed"
+
+
+# Codes that Python's list of status codes does not have, as proxies use.
+@pytest.mark.anyio
+@pytest.mark.parametrize("status_code", [299, 499, 520, 600])
+async def test_a_response_with_an_unlisted_status_code_is_passed_on(
+    app_service, owner, status_code
+):
+    child = FastAPI()
+
+    @child.get("/")
+    async def respond():
+        return Response(content="from upstream", status_code=status_code)
+
+    app_service.mount(
+        path="/plugin", app=child, extension_label=owner.label, auth="public"
+    )
+    app_service.freeze()
+
+    with _request_log() as log:
+        async with make_client(app=app_service.get_app()) as client:
+            response = await client.get("/plugin/")
+
+    assert (response.status_code, response.text) == (status_code, "from upstream")
+    assert [f"/plugin/ - {status_code}" in line["message"] for line in log] == [True]
 
 
 @pytest.mark.anyio
@@ -423,8 +510,14 @@ async def test_mount_auth_does_not_skip_host_or_shutdown_guards(
     [
         ({"remote_host_whitelist": ("192.0.2.1",)}, "192.0.2.1", "192.0.2.2"),
         ({"remote_host_blacklist": ("192.0.2.1",)}, "192.0.2.2", "192.0.2.1"),
+        ({"remote_host_whitelist": ("10.0.0.0/8",)}, "10.1.2.3", "11.0.0.1"),
+        (
+            {"remote_host_blacklist": ("10.0.0.0/8", "2001:DB8::1")},
+            "2001:db8::2",
+            "2001:db8::1",
+        ),
     ],
-    ids=["whitelist", "blacklist"],
+    ids=["whitelist", "blacklist", "subnet", "other spelling"],
 )
 def test_host_lists_apply_to_websockets(
     server_config, owner, restriction, allowed_host, refused_host
@@ -490,10 +583,66 @@ async def test_explicit_mounted_lifespans_order_and_arguments(app_service, owner
     assert events == ["enter 0", "enter 1", "exit 1", "exit 0"]
 
 
+# As Starlette does for the lifespan of the app that it runs.
+def test_requests_and_websockets_get_the_state_of_their_mounts_lifespan(
+    app_service, owner
+):
+    def make_child(name):
+        child = FastAPI()
+
+        @child.get("/")
+        async def read(request: Request):
+            request.state.seen = True
+            return getattr(request.state, "pool", None)
+
+        @child.websocket("/ws")
+        async def read_from_websocket(websocket: WebSocket):
+            await websocket.accept()
+            await websocket.send_json(websocket.state.pool)
+            await websocket.close()
+
+        @asynccontextmanager
+        async def lifespan(app):
+            yield {"pool": name}
+
+        return child, lifespan
+
+    for name in ("one", "two"):
+        child, lifespan = make_child(name)
+        app_service.mount(
+            path=f"/{name}",
+            app=child,
+            extension_label=owner.label,
+            auth="public",
+            lifespan=lifespan,
+        )
+    app_service.mount(
+        path="/without",
+        app=make_child("unused")[0],
+        extension_label=owner.label,
+        auth="public",
+    )
+    app_service.freeze()
+
+    with TestClient(app_service.get_app(), client=("127.0.0.1", 50000)) as client:
+        assert client.get("/one/").json() == "one"
+        assert client.get("/two/").json() == "two"
+        assert client.get("/without/").json() is None
+        with client.websocket_connect("/one/ws") as websocket:
+            assert websocket.receive_json() == "one"
+
+
 # Mounts, in order: one lifespan that works, one that fails at `point`, and one that works.
 @pytest.mark.anyio
-@pytest.mark.parametrize("point", ["entering", "serving", "exiting"])
-async def test_a_failing_lifespan_affects_only_its_own_mount(app_service, owner, point):
+@pytest.mark.parametrize(
+    "point", ["entering", "serving", "exiting", "stuck entering", "stuck exiting"]
+)
+async def test_a_failing_lifespan_affects_only_its_own_mount(
+    app_service, owner, point, monkeypatch
+):
+    # The limits have no public setting; shortened so the test does not take a minute.
+    monkeypatch.setattr(app_service_module, "_LIFESPAN_STARTUP_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(app_service_module, "_LIFESPAN_SHUTDOWN_TIMEOUT_SECONDS", 0.2)
     events = []
     fail = asyncio.Event()
 
@@ -514,12 +663,21 @@ async def test_a_failing_lifespan_affects_only_its_own_mount(app_service, owner,
     async def failing(app):
         if point == "entering":
             raise RuntimeError("lifespan boom")
+        if point == "stuck entering":
+            await asyncio.Event().wait()
         # A task group cancels the task that entered it when one of its tasks fails, as
         # the session managers of some ASGI apps do.
         async with anyio.create_task_group() as task_group:
             if point == "serving":
                 task_group.start_soon(crash)
             yield
+            if point == "stuck exiting":
+                try:
+                    await asyncio.Event().wait()
+                finally:
+                    # Cancelling it is waited for as well.
+                    await asyncio.sleep(0.01)
+                    events.append("cancelled failing")
         raise RuntimeError("lifespan boom")
 
     for name, lifespan in (
@@ -546,17 +704,24 @@ async def test_a_failing_lifespan_affects_only_its_own_mount(app_service, owner,
         ]
 
     async with app.router.lifespan_context(app), make_client(app=app) as client:
-        if point != "entering":
+        if point not in ("entering", "stuck entering"):
             assert await statuses(client) == [200, 200, 200]
         if point == "serving":
             fail.set()
             async with asyncio.timeout(2):
                 while (await client.get("/failing/hello")).status_code != 503:
                     await asyncio.sleep(0)
-        if point != "exiting":
+        if point not in ("exiting", "stuck exiting"):
             assert await statuses(client) == [200, 503, 200]
 
-    assert events == ["enter first", "enter last", "exit last", "exit first"]
+    cancelled = ["cancelled failing"] if point == "stuck exiting" else []
+    assert events == [
+        "enter first",
+        "enter last",
+        "exit last",
+        *cancelled,
+        "exit first",
+    ]
 
 
 @pytest.mark.anyio
@@ -1305,7 +1470,7 @@ async def test_a_listener_template_serves_http_registered_in_its_init(server_ser
         return_value=DiscoveryResult(
             found=[
                 DiscoveredExtension(
-                    kind=server_services.listener_profile_kind,
+                    kind=server_services.listener_template_kind,
                     extension_class=_HttpListenerTemplate,
                     directory=_HttpListenerTemplate.root_directory,
                 )

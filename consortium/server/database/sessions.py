@@ -39,8 +39,9 @@ class BaseDatabase:
 
         `StaleDataError` passes through untouched: it means the row was deleted
         concurrently, which callers report as not found rather than as a database
-        failure. Every other SQLAlchemy error is raised as a `BaseDatabaseError`
-        naming `action`, or as a `DatabaseIntegrityError` for a violated constraint.
+        failure. Every other SQLAlchemy error, and a failure to connect, is raised as a
+        `BaseDatabaseError` naming `action`, or as a `DatabaseIntegrityError` for a
+        violated constraint.
         """
         try:
             async with self._session_factory.begin() as session:
@@ -51,5 +52,6 @@ class BaseDatabase:
             raise DatabaseIntegrityError(
                 message=f"Failed to {action}. A database constraint was violated."
             ) from exc
-        except SQLAlchemyError as exc:
+        # SQLAlchemy does not wrap the OSError of a server that cannot be reached.
+        except (SQLAlchemyError, OSError) as exc:
             raise BaseDatabaseError(message=f"Failed to {action}.") from exc

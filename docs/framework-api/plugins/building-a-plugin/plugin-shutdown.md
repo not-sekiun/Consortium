@@ -1,11 +1,9 @@
 # Plugin Shutdown
 
-`stop()` transitions a running plugin to `STOPPING` and awaits `on_stopped()`.
-Only after the hook succeeds does the framework set `stop_event` and transition to
-`STOPPED`. The running loop may still be waiting on the event while the hook runs.
-Use `on_stopped()` for cleanup such as flushing buffers or writing state. Do not wait
-for the main loop or other work that needs `stop_event` to be set: that would deadlock
-the stop operation.
+Use `on_stopped()` to flush buffers or save the plugin's state. The framework
+awaits this hook before setting `stop_event`, so waiting for the event here would
+deadlock the stop. See [Stopping and cancelling](../../runnable-lifecycle.md#stopping-and-cancelling)
+for the order of callbacks and what happens if the stop is refused.
 
 ```python
 async def on_stopped(self) -> None:
@@ -36,13 +34,17 @@ again, as after a refusal. A plain unload is then refused; a forced unload, and 
 cancel the plugin instead (`on_cancelled()` runs) before tearing it down. The same
 happens to a plugin that refuses to stop.
 
+The same timeout covers what `on_running()` still does after `stop_event` is set, and
+`on_teardown()` does not run until `on_running()` has returned. If it is still running when
+the timeout ends, a plain unload is refused and the plugin stays loaded but `STOPPED`. A
+forced unload, and shutdown, cancel `on_running()`, without calling `on_cancelled()`.
+
 ## on_completed
 
-`on_completed()` fires when `on_running()` returns normally without `stop()` having been
-called. This is the "ran to completion" path, as opposed to the "was stopped externally"
-path. Most persistent background plugins never hit `on_completed()` because their loop
-runs until `stop()` is called. A plugin like `auto_updater`, which performs a single
-check and exits, uses `on_completed()` to handle the post-run cleanup.
+`on_completed()` fires when `on_running()` returns normally while the plugin is still
+in `RUNNING`. For example, `auto_updater` finishes after a single check and inherits
+the default no-op `on_completed()`. A loop that exits because `stop_event` was set
+skips this hook.
 
 For a plugin whose loop is guarded by `stop_event`, leave `on_completed()` as a no-op:
 

@@ -3,13 +3,13 @@
 `consortium repo` inspects and maintains the server's resource repositories, `assets`,
 `artifacts` and `payloads`, under `data/server/`. Resource bytes are stored on disk under
 each repository directory (alongside a `.gitkeep` placeholder that keeps the directory
-tracked in git), while repository metadata is stored in the server's SQL database.
+tracked in Git), while repository metadata is stored in the server's SQL database.
 
 ```shell
 uv run consortium.py repo                      # interactive browser
 uv run consortium.py repo browse assets        # browser opened on one repository
 uv run consortium.py repo list assets --json   # direct command
-uv run consortium.py repo list -s server.json  # explicit server configuration
+uv run consortium.py repo list -s server.yaml  # explicit server configuration
 ```
 
 Pass an optional repository name (`assets`, `artifacts` or `payloads`) to `repo browse` to
@@ -32,10 +32,11 @@ Every file or directory in a repository has one of three statuses:
 | `missing`   | Recorded in the SQL database, but its file is gone from disk.        |
 | `untracked` | Present on disk, but not recorded in the SQL database.               |
 
-`repo list` and `repo show` leave missing entries intact. At startup the server
-logs a warning for each missing entry, drops it from the index and attempts to
-delete its SQL record. When restoring a backup, restore both the database and
-the repository directories before starting the server.
+A missing entry stays in the repository until you delete it. The server logs a warning
+for each one when it starts, and downloading one fails. If the file comes back, for
+example because its drive is mounted again, the entry is `tracked` again. To remove
+missing entries, find them with `repo list <repository> --status missing` and pass their
+IDs to `repo delete`.
 
 Resources are stored on disk under their bare resource ID, with no extension. A resource's
 name, extension included, lives only in its metadata, and is the name it is served,
@@ -76,7 +77,8 @@ Both accept `--untracked <path>` in place of an ID.
 file it would have downloaded as. It refuses to replace an existing file unless you pass
 `--overwrite`. Only the last part of a name is used, and a name with no usable last part
 falls back to the resource ID, so a name containing path separators or `..` cannot write
-outside `<directory>`.
+outside `<directory>`. Characters that cannot be in a file name are left out, and ones that
+do not show are spelled out: one that reverses the text after it becomes `u202e`.
 
 `repo open` exports the entry to a new temporary directory and opens that copy in the
 platform's default application (`os.startfile` on Windows, `open` on macOS, `xdg-open` on

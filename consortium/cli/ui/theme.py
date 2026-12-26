@@ -4,6 +4,7 @@ from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.styles import Style
 
 from consortium.cli.output import STATUS_COLORS
+from consortium.terminal.text import escape_message
 
 POINTER = ">"
 CHECKED = "[x]"
@@ -45,14 +46,17 @@ PLAIN_STYLE = Style.from_dict({"selected": "reverse", "destructive": "reverse"})
 
 
 def menu_style() -> Style:
-    return PLAIN_STYLE if "NO_COLOR" in os.environ else MENU_STYLE
+    return PLAIN_STYLE if os.environ.get("NO_COLOR") else MENU_STYLE
 
 
 def question(message: str, *, danger: bool = False) -> FormattedText:
     return FormattedText(
         [
             ("class:danger" if danger else "class:accent", "! " if danger else "? "),
-            ("class:danger" if danger else "class:question", message + " "),
+            (
+                "class:danger" if danger else "class:question",
+                escape_message(message) + " ",
+            ),
         ]
     )
 

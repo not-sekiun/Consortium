@@ -4,8 +4,10 @@ from types import SimpleNamespace
 
 import pytest
 from prompt_toolkit.application import create_app_session
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.output.vt100 import Vt100_Output
 from rich.console import Console
 from rich.text import Text
 
@@ -39,6 +41,7 @@ def render_extensions():
                 valid=True,
                 enabled=True,
                 error=None,
+                bundle=None,
             ),
             SimpleNamespace(
                 identifier="other/example",
@@ -46,6 +49,7 @@ def render_extensions():
                 valid=False,
                 enabled=False,
                 error="Bad [type]",
+                bundle=None,
             ),
         ],
     )
@@ -72,3 +76,25 @@ def test_danger_confirmation_defaults_to_no(monkeypatch, keys, expected):
         pipe.send_text(keys)
         answer = widgets.confirm(message="Delete file?", default=False, danger=True)
     assert answer is expected
+
+
+@pytest.mark.parametrize("menu", ["confirm", "select", "browse"])
+def test_menus_show_the_text_of_others_escaped(monkeypatch, menu):
+    monkeypatch.setattr(widgets, "is_interactive_tty", lambda: True)
+    hostile = "annual\u202efdp.exe\nsecond"
+    stream = io.StringIO()
+    screen = Vt100_Output(stream, lambda: Size(rows=40, columns=100), term="xterm")
+    with create_pipe_input() as pipe, create_app_session(input=pipe, output=screen):
+        pipe.send_text("\x03")
+        if menu == "confirm":
+            widgets.confirm(message=f"Delete '{hostile}'?")
+        elif menu == "select":
+            widgets.select_one(message=hostile, options=[(1, hostile)])
+        else:
+            items = [widgets.BrowserItem(id="a", label=hostile, detail=hostile)]
+            widgets.run_list_browser(
+                message=hostile, items=items, state=widgets.BrowserState()
+            )
+
+    assert "\u202e" not in stream.getvalue()
+    assert r"annual\u202efdp.exe" in stream.getvalue()

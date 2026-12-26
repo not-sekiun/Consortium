@@ -20,11 +20,13 @@ class Autocomplete(Enum):
     # Every agent generator ID carrying the parameter names of that specific generator
     AGENT_GENERATOR_ID_WITH_PARAMETERS = auto()
     AGENT_TEMPLATE_ID = auto()
+    REMOTE_PROVIDER_ID = auto()
     ASSET_ID = auto()
     ARTIFACT_ID = auto()
     PAYLOAD_ID = auto()
     USER_ID = auto()
     USER_ACCOUNT_ID = auto()
+    ROLE_ID = auto()
     # The options of whichever template the current interpreter is scoped to
     TEMPLATE_OPTION = auto()
 

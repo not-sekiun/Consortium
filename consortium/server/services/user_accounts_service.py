@@ -1,10 +1,14 @@
 import asyncio
+import re
 import uuid
 from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
+from consortium.api.models.user_account_models import (
+    MAX_PASSWORD_LENGTH,
+    USERNAME_PATTERN,
+)
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
@@ -13,8 +17,8 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
-    EmptyUserAccountUsernameError,
     InvalidUserAccountRoleError,
+    InvalidUserAccountUsernameError,
     UserAccountAuthenticationError,
     UserAccountIDNotFoundError,
     UserAccountPasswordTooLongError,
@@ -167,8 +171,8 @@ class UserAccountsService:
         """Creates a new user account and persists it in the database.
 
         Args:
-            username: The username for the new account. Must be non-empty and
-                unique.
+            username: The username for the new account. Must be unique and contain only
+                printable ASCII characters, without a space at either end.
             password: The plaintext password for the new account. Must be non-empty and
                 at most `MAX_PASSWORD_LENGTH` characters. Only its Argon2id hash is
                 stored.
@@ -178,7 +182,8 @@ class UserAccountsService:
             The newly created user account.
 
         Raises:
-            EmptyUserAccountUsernameError: If `username` is empty.
+            InvalidUserAccountUsernameError: If `username` is empty, starts or ends with a
+                space, or contains anything but printable ASCII characters.
             EmptyUserAccountPasswordError: If `password` is empty.
             UserAccountPasswordTooLongError: If `password` is longer than
                 `MAX_PASSWORD_LENGTH`.
@@ -187,8 +192,8 @@ class UserAccountsService:
                 already exists.
             UserAccountsDatabaseError: If creating the account in the database fails.
         """
-        if not username:
-            raise EmptyUserAccountUsernameError._during_user_account_creation()
+        if not re.fullmatch(USERNAME_PATTERN, username):
+            raise InvalidUserAccountUsernameError._during_user_account_creation()
         if not password:
             raise EmptyUserAccountPasswordError._during_user_account_creation()
         # Login refuses longer passwords, so an account with one could never log in.
@@ -269,7 +274,8 @@ class UserAccountsService:
             UserAccountAuthenticationError: If `current_password` is given and does not
                 match the account's password. Nothing is changed.
             UserAccountIDNotFoundError: If no user account with the given ID exists.
-            EmptyUserAccountUsernameError: If `username` is an empty string.
+            InvalidUserAccountUsernameError: If `username` is empty, starts or ends with a
+                space, or contains anything but printable ASCII characters.
             EmptyUserAccountPasswordError: If `password` is an empty string.
             UserAccountPasswordTooLongError: If `password` is longer than
                 `MAX_PASSWORD_LENGTH`.
@@ -301,8 +307,8 @@ class UserAccountsService:
             # Validate every supplied field before changing the account so a failed
             # update cannot leave an earlier field mutated.
             if username is not None:
-                if not username:
-                    raise EmptyUserAccountUsernameError._during_user_account_modification(
+                if not re.fullmatch(USERNAME_PATTERN, username):
+                    raise InvalidUserAccountUsernameError._during_user_account_modification(
                         user_account_str=str(user_account),
                     )
                 if username != user_account.username:
@@ -478,6 +484,10 @@ class UserAccountsService:
         # The slow hash verification runs outside the account lock so logins do not
         # queue behind one another.
         try:
+            # No account can have another username, and the database refuses text that
+            # UTF-8 cannot encode with an error of its own.
+            if not re.fullmatch(USERNAME_PATTERN, username):
+                raise UserAccountUsernameNotFoundError(username=username)
             user_account = await self.get_user_account_by_username(username=username)
         except UserAccountUsernameNotFoundError:
             # Spend the same time as a real verify so unknown usernames are not

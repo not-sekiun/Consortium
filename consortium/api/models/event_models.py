@@ -1,9 +1,9 @@
-"""Wire models for the events websocket (`/api/ws/events`).
+"""Messages exchanged over the events WebSocket (`/api/ws/events`).
 
-Client to server: action messages, discriminated on `action`. Server to client: event
-frames (`type: "event"`) and response frames (`type: "response"`), the latter
-discriminated on `success`. Every response answers the client's most recent action
-message; event frames may arrive at any time.
+`ClientActionMessageModel` selects a request model by `action`.
+`ServerMessageModel` distinguishes notifications from responses by `type`.
+For responses, `success` selects the result or error model. Notifications
+can arrive while the client is waiting for a response.
 """
 
 from enum import StrEnum
@@ -17,20 +17,25 @@ from consortium.api.models.enums import EventType
 # Client -> server action messages
 
 
-# Unknown fields are forbidden so actions that take no `events` field reject unexpected
-# payload keys.
 class BaseClientActionMessageModel(BaseModel):
+    """Base for client actions. Each action rejects undeclared fields."""
+
     model_config = ConfigDict(extra="forbid")
 
 
-# Event strings stay unvalidated here so unknown event types return per-event errors
-# (`EventsWebsocketErrorCode.INVALID_EVENT_TYPE_ERROR`) rather than a format error.
 class EventsActionMessageModel(BaseClientActionMessageModel):
+    """Subscription change for a list of distinct event names.
+
+    The model rejects duplicate names. The server reports unknown names
+    individually with `INVALID_EVENT_TYPE_ERROR`.
+    """
+
     events: list[str]
 
     @field_validator("events")
     @classmethod
     def validate_unique_events(cls, events: list[str]) -> list[str]:
+        """Return event names in order or raise `PydanticCustomError` for duplicates."""
         if len(events) != len(set(events)):
             raise PydanticCustomError(
                 "duplicate_event_types",
@@ -40,22 +45,32 @@ class EventsActionMessageModel(BaseClientActionMessageModel):
 
 
 class SubscribeActionMessageModel(EventsActionMessageModel):
+    """Request delivery of the listed event types on this connection."""
+
     action: Literal["subscribe"]
 
 
 class UnsubscribeActionMessageModel(EventsActionMessageModel):
+    """Unsubscribe this connection from the listed event types."""
+
     action: Literal["unsubscribe"]
 
 
 class GetSubscribedEventsActionMessageModel(BaseClientActionMessageModel):
+    """Request the event types this connection currently receives."""
+
     action: Literal["get_subscribed_events"]
 
 
 class GetUnsubscribedEventsActionMessageModel(BaseClientActionMessageModel):
+    """Request the event types this connection does not currently receive."""
+
     action: Literal["get_unsubscribed_events"]
 
 
 class GetAllEventsActionMessageModel(BaseClientActionMessageModel):
+    """Request all event types supported by the server."""
+
     action: Literal["get_all_events"]
 
 
@@ -73,26 +88,36 @@ ClientActionMessageModel = Annotated[
 
 
 class EventsWebsocketErrorCode(StrEnum):
+    """Reason the server rejected a WebSocket action."""
+
     INVALID_MESSAGE_FORMAT_ERROR = "INVALID_MESSAGE_FORMAT_ERROR"
     INVALID_EVENT_TYPE_ERROR = "INVALID_EVENT_TYPE_ERROR"
 
 
 class EventsWebsocketErrorModel(BaseModel):
+    """One error in a rejected action. For unknown events, `detail` names the event."""
+
     code: EventsWebsocketErrorCode
     message: str
     detail: dict[str, JsonValue] | None
 
 
 class SuccessResponseMessageModel(BaseModel):
+    """Acknowledgement of a successful action.
+
+    `data` contains the requested event types for a query and is `None` for
+    subscription changes.
+    """
+
     type: Literal["response"]
     success: Literal[True]
     message: str
-    # The event types for the `get_*_events` actions; `null` for subscribe and
-    # unsubscribe.
     data: list[EventType] | None
 
 
 class ErrorResponseMessageModel(BaseModel):
+    """Response listing one or more errors for a rejected action."""
+
     type: Literal["response"]
     success: Literal[False]
     errors: list[EventsWebsocketErrorModel] = Field(min_length=1)
@@ -105,10 +130,15 @@ ResponseMessageModel = Annotated[
 
 
 class EventMessageModel(BaseModel):
+    """Notification delivered to subscribed handlers.
+
+    `event_type` identifies the event and determines the contents of `data`.
+    `message` is a human-readable description.
+    """
+
     type: Literal["event"]
     event_type: EventType
     message: str
-    # Free-form per event type; see `consortium.framework.event_hooks`.
     data: dict[str, JsonValue]
 
 

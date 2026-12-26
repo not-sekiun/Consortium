@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 import uvicorn
+from fastapi import FastAPI
 
 from consortium.api.rest import RestAPI
 from tests.api_tests.conftest import (  # noqa: F401 (fixtures)
@@ -22,11 +23,21 @@ from tests.api_tests.conftest import (  # noqa: F401 (fixtures)
 )
 
 
-@pytest.fixture(scope="session")
-async def server_port(app) -> AsyncIterator[int]:  # noqa: F811
+@contextlib.asynccontextmanager
+async def serve_app(
+    app: FastAPI,  # noqa: F811
+    ssl_keyfile: str | None = None,
+    ssl_certfile: str | None = None,
+) -> AsyncIterator[int]:
     # The app's lifespan already ran in the `app` fixture.
     config = uvicorn.Config(
-        app, host="127.0.0.1", port=0, lifespan="off", log_level="warning"
+        app,
+        host="127.0.0.1",
+        port=0,
+        lifespan="off",
+        log_level="warning",
+        ssl_keyfile=ssl_keyfile,
+        ssl_certfile=ssl_certfile,
     )
     server = uvicorn.Server(config)
     serve = asyncio.create_task(server.serve())
@@ -38,6 +49,12 @@ async def server_port(app) -> AsyncIterator[int]:  # noqa: F811
     finally:
         server.should_exit = True
         await serve
+
+
+@pytest.fixture(scope="session")
+async def server_port(app) -> AsyncIterator[int]:  # noqa: F811
+    async with serve_app(app=app) as port:
+        yield port
 
 
 @contextlib.asynccontextmanager

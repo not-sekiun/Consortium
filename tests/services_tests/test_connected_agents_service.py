@@ -170,3 +170,23 @@ async def test_task_output_can_be_given_as_fields(service, agents_service, liste
 
     with pytest.raises(ValueError):
         await service.dispatch_task_output_message(agent_id=agent.agent_id)
+
+
+async def test_a_result_given_as_fields_is_cleaned_like_a_whole_message(
+    service, agents_service, listener_id
+):
+    agents_service.get_agent_by_agent_id.return_value = _agent(listener_id)
+
+    await service.dispatch_task_output_message(
+        agent_id=uuid.uuid4(),
+        task_id=_TASK_ID,
+        success=True,
+        data={"name": "caf\udce9.txt"},
+        payload=b"content",
+    )
+
+    [call] = agents_service.dispatch_task_output_message.call_args_list
+    output = call.kwargs["task_output_message"]
+    assert output.task_id == _TASK_ID
+    assert output.data == {"name": "caf?.txt"}
+    assert await output.payload.read() == b"content"

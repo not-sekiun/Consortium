@@ -10,6 +10,9 @@ from loguru import logger
 
 from consortium.api.models.enums import State
 from consortium.framework.event_hooks import EventType
+from consortium.framework.framework_exceptions.plugins_framework_exceptions import (
+    PluginStartError,
+)
 from consortium.framework.plugins import BasePlugin
 from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
     EventHookTeardownError,
@@ -47,15 +50,24 @@ from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.extensions_service import ExtensionsService
-from consortium.server.services.extensions.kinds.agent_profile_kind import (
-    AgentProfileKind,
+from consortium.server.services.extensions.kinds import (
+    event_hook_kind,
+    plugin_kind as plugin_kind_module,
+)
+from consortium.server.services.extensions.kinds.agent_handler_kind import (
+    AgentHandlerKind,
+)
+from consortium.server.services.extensions.kinds.agent_template_kind import (
+    AgentTemplateKind,
 )
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
-from consortium.server.services.extensions.kinds.listener_profile_kind import (
-    ListenerProfileKind,
+from consortium.server.services.extensions.kinds.listener_template_kind import (
+    ListenerTemplateKind,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
+from consortium.server.services.plugins_service import PluginsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.utils import background_task_utils
 from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import make_app_service
 from tests.services_tests.mocks import extension_recorder as recorder
@@ -68,6 +80,7 @@ pytestmark = pytest.mark.anyio
 _CONSORTIUM_ROOT = pathlib.Path(__file__).parents[2]
 
 LISTENER = "fake.listener"
+HANDLER = "fake.handler"
 AGENT = "fake.agent"
 PLUGIN = "fake.plugin"
 HOOK = "fake.hook"
@@ -90,20 +103,31 @@ def log_messages():
 
 @pytest.fixture
 def env(extension_directory):
-    """An ExtensionsService over the four real kinds, loading from a temporary root."""
+    """An ExtensionsService over the five real kinds, loading from a temporary root."""
     app_service = make_app_service()
     events_service = EventsService()
+    registry = ExtensionRegistry()
+    agent_handler_kind = AgentHandlerKind()
     kinds = SimpleNamespace(
         plugin=PluginKind(),
         event_hook=EventHookKind(events_service=events_service),
-        listener=ListenerProfileKind(),
-        agent=AgentProfileKind(),
+        listener=ListenerTemplateKind(),
+        agent_handler=agent_handler_kind,
+        agent=AgentTemplateKind(
+            extension_registry=registry, agent_handler_kind=agent_handler_kind
+        ),
     )
     service = ExtensionsService(
         # In priority order: independent extensions load in it and shut down in the
         # reverse of it.
-        kinds=[kinds.listener, kinds.agent, kinds.event_hook, kinds.plugin],
-        registry=ExtensionRegistry(),
+        kinds=[
+            kinds.listener,
+            kinds.agent_handler,
+            kinds.agent,
+            kinds.event_hook,
+            kinds.plugin,
+        ],
+        registry=registry,
         release_service=ReleaseService(
             release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
         ),
@@ -124,6 +148,7 @@ def env(extension_directory):
     )
     return SimpleNamespace(
         service=service,
+        registry=registry,
         root=extension_directory,
         kinds=kinds,
         events=events_service,
@@ -146,8 +171,18 @@ def write_chain(env) -> dict[str, pathlib.Path]:
         PLUGIN: write(
             env, "b_plugin", "plugin", PLUGIN, dependencies={AGENT}, autostart=True
         ),
-        AGENT: write(env, "c_agent", "agent", AGENT, dependencies={LISTENER}),
-        LISTENER: write(env, "d_listener", "listener", LISTENER),
+        AGENT: write(
+            env, "c_agent", "agent", AGENT, dependencies={HANDLER}, agent_type="type"
+        ),
+        HANDLER: write(
+            env,
+            "d_handler",
+            "agent-handler",
+            HANDLER,
+            dependencies={LISTENER},
+            agent_type="type",
+        ),
+        LISTENER: write(env, "e_listener", "listener", LISTENER),
     }
 
 
@@ -187,21 +222,85 @@ def labels(env, kind=None) -> list[str]:
     return [extension.label for extension in env.service.get_extensions(kind)]
 
 
-async def test_dependent_extensions_of_all_four_kinds_load_in_dependency_order(env):
+async def test_dependent_extensions_of_every_kind_load_in_dependency_order(env):
     write_chain(env)
 
     await env.service.load_framework_extensions()
 
-    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
+    assert labels(env) == [LISTENER, HANDLER, AGENT, PLUGIN, HOOK]
     plugin = env.service.get_extension_by_label(PLUGIN)
     assert isinstance(plugin, BasePlugin)
     await running(plugin)
     assert labels(env, env.kinds.listener) == [LISTENER]
+    assert labels(env, env.kinds.agent_handler) == [HANDLER]
     assert labels(env, env.kinds.agent) == [AGENT]
     assert labels(env, env.kinds.plugin) == [PLUGIN]
     assert labels(env, env.kinds.event_hook) == [HOOK]
     assert [d.label for d in env.service.get_dependents(PLUGIN)] == [HOOK]
     await env.service.shutdown_framework_extensions()
+
+
+async def test_the_extensions_of_a_bundle_load_and_can_share_code(env):
+    # A bundle is a folder of extensions, which `consortium extension install` places
+    # whole, so its extensions can import from each other.
+    write(env, "bundles/acme/a_hook", "event-hook", HOOK, dependencies={PLUGIN})
+    write(env, "bundles/acme/b_plugin", "plugin", PLUGIN)
+    bundle = env.root / "bundles" / "acme"
+    (bundle / "bundle.json").write_text('{"name": "acme"}', encoding="utf-8")
+    (bundle / "b_plugin" / "shared.py").write_text("NAME = 'x'\n", encoding="utf-8")
+    hook_module = bundle / "a_hook" / "event_hook.py"
+    hook_module.write_text(
+        "from ..b_plugin.shared import NAME\n"
+        + hook_module.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+
+    await env.service.load_framework_extensions()
+
+    assert labels(env) == [PLUGIN, HOOK]
+    await env.service.shutdown_framework_extensions()
+
+
+@pytest.mark.parametrize("folder", ["a_hook", "z_hook"])
+async def test_extensions_that_share_a_class_get_the_same_one_whatever_their_folders(
+    env, folder
+):
+    # Extensions are imported in the order of their folders, so the hook is imported
+    # before the plugin it imports from ("b_plugin") or after it.
+    plugin_directory = write(env, "b_plugin", "plugin", PLUGIN)
+    hook_directory = write(env, folder, "event-hook", HOOK, dependencies={PLUGIN})
+    (plugin_directory / "shared.py").write_text(
+        "class Shared:\n    pass\n", encoding="utf-8"
+    )
+    for module, shared in (
+        (plugin_directory / "plugin.py", ".shared"),
+        (hook_directory / "event_hook.py", "..b_plugin.shared"),
+    ):
+        with module.open("a", encoding="utf-8") as file:
+            file.write(f"\n    from {shared} import Shared as shared_class\n")
+
+    await env.service.load_framework_extensions()
+
+    plugin = env.service.get_extension_by_label(PLUGIN)
+    hook = env.service.get_extension_by_label(HOOK)
+    assert hook.shared_class is plugin.shared_class
+
+
+async def test_an_extension_that_failed_to_load_is_loaded_from_its_changed_files(env):
+    directory = write(env, "plugin", "plugin", PLUGIN)
+    helper = directory / "helper.py"
+    helper.write_text("VALUE = 'broken'\n", encoding="utf-8")
+    with (directory / "plugin.py").open("a", encoding="utf-8") as file:
+        file.write("\n    from .helper import VALUE as helper_value\n")
+    recorder.failures[("setup", PLUGIN)] = RuntimeError("broken")
+    await env.service.load_framework_extensions()
+    assert labels(env) == []
+
+    recorder.failures.clear()
+    helper.write_text("VALUE = 'the fixed version'\n", encoding="utf-8")
+    plugin = await env.service.load_extension_from_directory(directory)
+
+    assert plugin.helper_value == "the fixed version"
 
 
 async def test_the_same_extensions_load_one_by_one_in_dependency_order(env):
@@ -214,15 +313,18 @@ async def test_the_same_extensions_load_one_by_one_in_dependency_order(env):
     assert labels(env) == []
 
     listener = await service.load_extension_from_directory(directories[LISTENER])
+    handler = await service.load_extension_from_directory(directories[HANDLER])
     agent = await service.load_extension_from_directory(
         directories[AGENT], kind=env.kinds.agent
     )
     plugin = await service.load_extension_from_directory(directories[PLUGIN])
     hook = await service.load_extension_from_directory(directories[HOOK])
 
-    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
+    assert labels(env) == [LISTENER, HANDLER, AGENT, PLUGIN, HOOK]
     for label, extension in zip(
-        [LISTENER, AGENT, PLUGIN, HOOK], [listener, agent, plugin, hook], strict=True
+        [LISTENER, HANDLER, AGENT, PLUGIN, HOOK],
+        [listener, handler, agent, plugin, hook],
+        strict=True,
     ):
         assert service.get_extension_by_label(label) is extension
     assert service.get_extensions(env.kinds.agent) == [agent]
@@ -233,33 +335,25 @@ async def test_the_same_extensions_load_one_by_one_in_dependency_order(env):
 
 @pytest.mark.parametrize(
     ("dependent_kind", "dependency_kind"),
-    [("listener", "plugin"), ("agent", "agent"), ("plugin", "event-hook")],
+    [("listener", "plugin"), ("agent", "agent-handler"), ("plugin", "event-hook")],
 )
 async def test_an_extension_loads_after_the_extension_of_another_kind_it_depends_on(
     env, dependent_kind, dependency_kind
 ):
     # The dependent's directory sorts first, so directory order is the wrong order.
-    extra = {}
-    if dependent_kind == "agent":
-        # The agent type is named, not declared, and resolves to the other agent's.
-        extra["agent_type_reference"] = "type_of_fake.base"
     write(
         env,
         "a_dependent",
         dependent_kind,
         "fake.dependent",
         dependencies={"fake.base"},
-        **extra,
+        agent_type="type",
     )
-    write(env, "b_base", dependency_kind, "fake.base")
+    write(env, "b_base", dependency_kind, "fake.base", agent_type="type")
 
     await env.service.load_framework_extensions()
 
     assert labels(env) == ["fake.base", "fake.dependent"]
-    if dependent_kind == "agent":
-        base = env.service.get_extension_by_label("fake.base")
-        dependent = env.service.get_extension_by_label("fake.dependent")
-        assert dependent.agent_type is base.agent_type
 
 
 @pytest.mark.parametrize("ignore_enabled", [False, True])
@@ -492,26 +586,20 @@ async def test_loading_an_instance_binds_the_server_services(env):
     assert Plugin._services is None
 
 
-# A profile is a wrapper: the services go to the template inside it, which the
-# listeners and agent generators it creates take theirs from.
-@pytest.mark.parametrize(
-    "kind,label,template",
-    [
-        ("listener", LISTENER, "listener_template"),
-        ("agent", AGENT, "agent_template"),
-    ],
-)
-async def test_loading_a_profile_binds_the_services_to_its_template(
-    env, kind, label, template
-):
-    path = write(env, kind, kind, label)
-    profile = await env.service.load_extension_from_directory(path)
+# The listeners and agent generators a template creates take their services from it.
+@pytest.mark.parametrize("kind,label", [("listener", LISTENER), ("agent", AGENT)])
+async def test_loading_a_template_instance_binds_its_services(env, kind, label):
+    # An agent only loads if it depends on the handler of its agent type.
+    handler = write(env, "handler", "agent-handler", HANDLER, agent_type="type")
+    await env.service.load_extension_from_directory(handler)
+    path = write(env, kind, kind, label, dependencies={HANDLER}, agent_type="type")
+    template = await env.service.load_extension_from_directory(path)
     await env.service.unload_extension(label)
-    getattr(profile, template)._services = None
+    template._services = None
 
-    await env.service.load_extension(loaded=profile, kind=getattr(env.kinds, kind))
+    await env.service.load_extension(loaded=template, kind=getattr(env.kinds, kind))
 
-    assert getattr(profile, template).services.events_service is env.events
+    assert template.services.events_service is env.events
 
 
 async def test_loading_an_instance_keeps_services_already_bound(env):
@@ -692,13 +780,11 @@ async def test_an_extension_that_is_still_loading_counts_as_a_dependent(env):
 async def test_an_event_hook_is_unsubscribed_when_it_is_unloaded(env):
     directory = write(env, "hook", "event-hook", "fake.hook")
     hook = await env.service.load_extension_from_directory(directory)
-    assert env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
+    assert hook.subscribed_event_types
 
     await env.service.unload_extension("fake.hook")
 
-    assert not env.events.get_event_types_from_registered_event_handler(
-        hook.on_triggered
-    )
+    assert not hook.subscribed_event_types
     assert recorder.labels_of("teardown") == ["fake.hook"]
 
 
@@ -857,6 +943,18 @@ async def test_a_plugin_that_fails_to_start_stays_loaded_and_the_error_is_raised
     await env.service.unload_extension("fake.plugin", force=True)
 
 
+async def test_a_plugin_that_does_not_start_in_time_at_startup_is_logged_with_the_reason(
+    env, log_messages
+):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    recorder.callbacks[("start", "fake.plugin")] = asyncio.Event().wait
+
+    await env.service.load_framework_extensions(timeout=0.05)
+
+    assert labels(env) == ["fake.plugin"]
+    assert any("0.05 seconds" in message for message in log_messages)
+
+
 async def test_a_plugin_that_fails_to_start_at_startup_stays_loaded_with_its_dependents(
     env,
 ):
@@ -1007,18 +1105,29 @@ async def test_an_extension_refused_its_label_is_never_created(env):
 
 
 @pytest.mark.parametrize("force", [False, True])
-@pytest.mark.parametrize("kind", ["plugin", "event-hook", "listener", "agent"])
+@pytest.mark.parametrize(
+    "kind", ["plugin", "event-hook", "listener", "agent", "agent-handler"]
+)
 async def test_an_extension_of_any_kind_with_http_routes_cannot_be_unloaded(
     env, kind, force
 ):
-    write(env, "extension", kind, "fake.extension")
+    # An agent only loads if it depends on the handler of its agent type.
+    write(env, "handler", "agent-handler", HANDLER, agent_type="type")
+    write(
+        env,
+        "extension",
+        kind,
+        "fake.extension",
+        dependencies={HANDLER},
+        agent_type="type" if kind == "agent" else None,
+    )
     await env.service.load_framework_extensions()
     _register_routes(env, label="fake.extension")
 
     with pytest.raises(ExtensionRequiresServerRestartError):
         await env.service.unload_extension(label="fake.extension", force=force)
 
-    assert labels(env) == ["fake.extension"]
+    assert "fake.extension" in labels(env)
     assert recorder.labels_of("teardown") == []
     assert registry_is_idle(env)
 
@@ -1072,9 +1181,7 @@ async def test_shutdown_stops_everything_before_tearing_down_in_reverse_order(en
     subscribed_during_teardown = []
 
     async def record_subscriptions():
-        subscribed_during_teardown.append(
-            env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
-        )
+        subscribed_during_teardown.append(hook.subscribed_event_types)
 
     async def before_teardown():
         recorder.calls.append(("before_teardown", ""))
@@ -1085,7 +1192,7 @@ async def test_shutdown_stops_everything_before_tearing_down_in_reverse_order(en
 
     assert recorder.calls == _SHUTDOWN_CALLS
     # The hook was unsubscribed before its own teardown ran.
-    assert subscribed_during_teardown == [[]]
+    assert subscribed_during_teardown == [frozenset()]
     assert labels(env) == []
     assert registry_is_idle(env)
 
@@ -1108,9 +1215,7 @@ async def test_errors_during_shutdown_do_not_stop_it(env):
     assert recorder.calls == _SHUTDOWN_CALLS
     assert labels(env) == []
     # The hook is unsubscribed whatever its teardown does.
-    assert not env.events.get_event_types_from_registered_event_handler(
-        hook.on_triggered
-    )
+    assert not hook.subscribed_event_types
     assert registry_is_idle(env)
 
 
@@ -1128,6 +1233,23 @@ async def test_shutdown_waits_for_a_plugin_that_is_still_starting(env):
     await loading
 
     assert recorder.labels_of("stop") == ["fake.plugin"]
+    assert labels(env) == []
+
+
+async def test_shutdown_cancels_the_start_of_a_plugin_that_hangs(env):
+    write(env, "plugin", "plugin", "fake.plugin", autostart=True)
+    gate = Gate("start", "fake.plugin")
+
+    loading = asyncio.create_task(env.service.load_framework_extensions(timeout=None))
+    await gate.entered()
+    plugin = env.service.get_extension_by_label("fake.plugin")
+    async with asyncio.timeout(5):
+        await env.service.shutdown_framework_extensions(timeout=0.05)
+        # A plugin that fails to start does not fail the batch.
+        await asyncio.gather(loading, return_exceptions=True)
+
+    assert plugin.status.state is State.INITIALIZED
+    assert recorder.labels_of("teardown") == ["fake.plugin"]
     assert labels(env) == []
 
 
@@ -1168,6 +1290,110 @@ async def test_shutdown_gives_up_on_a_plugin_that_never_finishes_starting(env):
     await loading
 
 
+async def _load_draining_plugin(env):
+    """A running plugin that goes on working for a moment after it is stopped."""
+    directory = write(env, "plugin", "plugin", PLUGIN, autostart=True)
+    with (directory / "plugin.py").open("a", encoding="utf-8") as file:
+        file.write(
+            "\n    async def on_running(self):\n"
+            "        await self.stop_event.wait()\n"
+            '        await recorder.run("drain", self.label)\n'
+            '        recorder.calls.append(("drained", self.label))\n'
+        )
+    plugin = await env.service.load_extension_from_directory(directory)
+    await running(plugin)
+    recorder.calls.clear()
+    return plugin
+
+
+def _take_down(env, path, **options):
+    if path == "shutdown":
+        return env.service.shutdown_framework_extensions(**options)
+    return env.service.unload_extension(PLUGIN, **options)
+
+
+@pytest.mark.parametrize("path", ["shutdown", "unload"])
+@pytest.mark.parametrize("already_stopped", [False, True])
+async def test_a_plugin_is_not_torn_down_until_its_run_has_finished(
+    env, path, already_stopped
+):
+    plugin = await _load_draining_plugin(env)
+    gate = Gate("drain", PLUGIN)
+    if already_stopped:
+        await plugin.stop()
+        await gate.entered()
+
+    taking_down = asyncio.create_task(_take_down(env, path))
+    await gate.entered()
+    await asyncio.sleep(0.05)
+    assert "teardown" not in [call for call, _ in recorder.calls]
+    gate.open()
+    await taking_down
+
+    assert recorder.calls[-2:] == [("drained", PLUGIN), ("teardown", PLUGIN)]
+
+
+@pytest.mark.parametrize(
+    ("path", "options"), [("shutdown", {}), ("unload", {"force": True})]
+)
+async def test_a_stopped_plugin_that_works_past_the_timeout_is_cancelled(
+    env, path, options
+):
+    plugin = await _load_draining_plugin(env)
+    Gate("drain", PLUGIN)
+
+    await _take_down(env, path, timeout=0.05, **options)
+
+    # Its run is over: this returns at once.
+    async with asyncio.timeout(1):
+        await plugin.wait_until_stopped()
+    assert recorder.calls[-1] == ("teardown", PLUGIN)
+    assert "drained" not in [call for call, _ in recorder.calls]
+    assert labels(env) == []
+
+
+async def test_an_unload_is_refused_while_a_stopped_plugin_works_past_the_timeout(env):
+    await _load_draining_plugin(env)
+    gate = Gate("drain", PLUGIN)
+
+    with pytest.raises(PluginStopTimeoutError):
+        await env.service.unload_extension(PLUGIN, timeout=0.05)
+    assert labels(env) == [PLUGIN]
+    assert "teardown" not in [call for call, _ in recorder.calls]
+
+    # Once it is done, it unloads.
+    gate.open()
+    await env.service.unload_extension(PLUGIN)
+    assert recorder.calls[-2:] == [("drained", PLUGIN), ("teardown", PLUGIN)]
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["start", "restart"])
+async def test_a_plugin_cannot_be_started_once_shutdown_has_begun(env, restart):
+    plugins = PluginsService(
+        extension_registry=env.registry, plugin_kind=env.kinds.plugin
+    )
+    plugin = await _load_draining_plugin(env)
+    gate = Gate("drain", PLUGIN)
+    if restart:
+        # In the background: it starts the plugin again once it has stopped.
+        await plugins.restart_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
+    else:
+        await plugin.stop()
+    await gate.entered()
+
+    shutting_down = asyncio.create_task(env.service.shutdown_framework_extensions())
+    await asyncio.sleep(0.05)
+    if not restart:
+        with pytest.raises(ExtensionsServiceShuttingDownError):
+            await plugins.start_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
+    gate.open()
+    await shutting_down
+    await asyncio.sleep(0.05)
+
+    assert plugin.status.state is State.STOPPED
+    assert recorder.labels_of("start") == []
+
+
 async def test_shutdown_with_nothing_loaded_does_nothing(env):
     await env.service.shutdown_framework_extensions()
     assert labels(env) == []
@@ -1180,8 +1406,8 @@ async def test_reads_cover_every_kind_in_load_order(env):
     write_chain(env)
     await env.service.load_framework_extensions()
 
-    assert labels(env) == [LISTENER, AGENT, PLUGIN, HOOK]
-    assert [e.label for e in env.service.get_dependents(LISTENER)] == [AGENT]
+    assert labels(env) == [LISTENER, HANDLER, AGENT, PLUGIN, HOOK]
+    assert [e.label for e in env.service.get_dependents(LISTENER)] == [HANDLER]
     assert env.service.get_dependents(HOOK) == []
     with pytest.raises(ValueError, match="not one of this service's"):
         env.service.get_extensions(PluginKind())
@@ -1196,13 +1422,22 @@ async def test_independent_extensions_load_in_the_order_of_the_kinds_not_of_labe
     # event hook is set up (subscribed) first and does not miss what the plugin emits.
     write(env, "plugin", "plugin", "fake.a_plugin")
     write(env, "hook", "event-hook", "fake.z_hook")
-    write(env, "agent", "agent", "fake.m_agent")
+    write(env, "handler", "agent-handler", "fake.n_handler", agent_type="type")
+    write(
+        env,
+        "agent",
+        "agent",
+        "fake.m_agent",
+        dependencies={"fake.n_handler"},
+        agent_type="type",
+    )
     write(env, "listener", "listener", "fake.y_listener")
 
     await env.service.load_framework_extensions()
 
     assert labels(env) == [
         "fake.y_listener",
+        "fake.n_handler",
         "fake.m_agent",
         "fake.z_hook",
         "fake.a_plugin",
@@ -1246,29 +1481,27 @@ def test_without_a_priority_the_load_order_breaks_ties_by_label_alone():
 # --- Shutdown: no event reaches an event hook once its teardown has begun ---
 
 
-async def test_a_queued_event_emitted_by_a_hooks_teardown_does_not_reach_a_hook_once_its_teardown_begins(
-    env,
-):
+async def test_a_queued_event_does_not_reach_a_hook_once_its_teardown_begins(env):
     write(env, "first", "event-hook", "fake.a_hook")
     write(env, "second", "event-hook", "fake.b_hook")
     await env.service.load_framework_extensions()
     emitted: list[asyncio.Task] = []
 
-    async def emit_and_let_the_handlers_be_queued():
-        # What a hook's teardown that emits an event amounts to: the handlers of the
-        # event are picked and queued, and only run once the teardown has returned.
-        emitted.append(
-            asyncio.create_task(env.events.trigger_event(EventType.AGENT_REGISTERED))
-        )
-        await asyncio.sleep(0)
+    # The other hook is torn down first. This one is then still subscribed, so its handler
+    # is picked for the event and queued, and its teardown begins before the handler runs.
+    async def emit_and_let_the_handler_be_queued():
+        if recorder.labels_of("teardown") == ["fake.b_hook"]:
+            emitted.append(
+                asyncio.create_task(
+                    env.events.trigger_event(EventType.AGENT_REGISTERED)
+                )
+            )
+            await asyncio.sleep(0)
 
-    # Torn down in reverse load order, so this hook goes first, and the other is
-    # subscribed when its handler is queued.
-    recorder.callbacks[("teardown", "fake.b_hook")] = (
-        emit_and_let_the_handlers_be_queued
+    await env.service.shutdown_framework_extensions(
+        before_teardown=emit_and_let_the_handler_be_queued
     )
-
-    await env.service.shutdown_framework_extensions()
+    assert len(emitted) == 1
     await asyncio.gather(*emitted)
 
     assert recorder.labels_of("teardown") == ["fake.b_hook", "fake.a_hook"]
@@ -1365,9 +1598,7 @@ async def test_an_unload_is_refused_if_the_plugin_is_still_starting_after_the_ti
     assert labels(env) == []
 
 
-async def test_a_forced_unload_tears_down_a_plugin_that_is_still_starting(
-    env, log_messages
-):
+async def test_a_forced_unload_cancels_the_start_of_a_plugin_and_tears_it_down(env):
     gate, loading, plugin = await _hold_a_plugin_while_it_starts(env)
 
     assert (
@@ -1377,17 +1608,11 @@ async def test_a_forced_unload_tears_down_a_plugin_that_is_still_starting(
 
     assert labels(env) == []
     assert recorder.labels_of("teardown") == ["fake.plugin"]
-    assert any(
-        "was still starting after 0.01 seconds and is unloaded regardless" in message
-        for message in log_messages
-    )
     assert registry_is_idle(env)
-    # The start was not interrupted, so it still finishes. Stop what is left running.
-    gate.open()
-    await loading
-    await running(plugin)
-    await plugin.stop()
-    await plugin.wait_until_stopped()
+    # Its start was cancelled, so it does not run once it is torn down.
+    with pytest.raises(PluginStartError):
+        await loading
+    assert plugin.status.state is State.INITIALIZED
 
 
 # --- Shutting down while extensions load or unload ---
@@ -1737,10 +1962,7 @@ async def test_an_event_hook_unload_left_to_itself_that_is_refused_shuts_the_hoo
         async with asyncio.timeout(2):
             await asyncio.gather(trigger, return_exceptions=True)
     assert recorder.labels_of("teardown") == ["fake.hook"]
-    assert (
-        env.events.get_event_types_from_registered_event_handler(hook.on_triggered)
-        == []
-    )
+    assert not hook.subscribed_event_types
     assert labels(env) == []
     assert registry_is_idle(env)
 
@@ -1871,6 +2093,178 @@ async def test_a_rollback_that_raises_does_not_replace_the_original_exception(
 
     assert raised.value is original
     assert recorder.labels_of("teardown") == ["fake.plugin"]
+
+
+# --- Hooks that hang or let a cancellation out ---
+
+
+@pytest.fixture
+def short_hook_limits(monkeypatch):
+    for module in (plugin_kind_module, event_hook_kind):
+        monkeypatch.setattr(module, "SETUP_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(module, "TEARDOWN_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(background_task_utils, "_CANCEL_TIMEOUT_SECONDS", 0.05)
+
+
+# What a hook can do instead of returning, each with what the log says about it.
+def _misbehave(hook, label, problem) -> str:
+    if problem == "cancellation":
+        # What awaiting a task that it has cancelled raises. Nothing cancelled the server.
+        recorder.failures[(hook, label)] = asyncio.CancelledError()
+        return "A task that it was waiting for was cancelled."
+    if problem == "hang":
+        Gate(hook, label)
+        return "It did not finish within 0.05 seconds and was cancelled."
+
+    async def ignore_its_cancellation():
+        # Ends in the end, so that it does not outlive the test.
+        async with asyncio.timeout(1):
+            while True:
+                try:
+                    await asyncio.sleep(0.2)
+                    return
+                except asyncio.CancelledError:
+                    continue
+
+    recorder.callbacks[(hook, label)] = ignore_its_cancellation
+    return "It was still running 0.05 seconds later."
+
+
+_PROBLEMS = pytest.mark.parametrize(
+    "problem", ["cancellation", "hang", "hang-and-ignore-the-cancellation"]
+)
+
+
+@pytest.mark.parametrize("kind", ["plugin", "event-hook"])
+@_PROBLEMS
+async def test_a_setup_that_does_not_finish_fails_only_its_own_extension(
+    env, short_hook_limits, log_messages, kind, problem
+):
+    write(env, "bad", kind, "fake.a_bad")
+    write(env, "good", kind, "fake.b_good")
+    logged = _misbehave("setup", "fake.a_bad", problem)
+
+    async with asyncio.timeout(2):
+        await env.service.load_framework_extensions()
+
+    assert labels(env) == ["fake.b_good"]
+    assert any(logged in message for message in log_messages)
+    # What it acquired until then is released, where a cancelled setup does that.
+    assert recorder.labels_of("teardown") == (
+        ["fake.a_bad"] if kind == "plugin" else []
+    )
+    assert registry_is_idle(env)
+
+
+@pytest.mark.parametrize("kind", ["plugin", "event-hook"])
+@_PROBLEMS
+async def test_a_teardown_that_does_not_finish_does_not_stop_the_shutdown(
+    env, short_hook_limits, log_messages, kind, problem
+):
+    write(env, "good", kind, "fake.a_good")
+    write(env, "bad", kind, "fake.b_bad")
+    await env.service.load_framework_extensions()
+    logged = _misbehave("teardown", "fake.b_bad", problem)
+
+    async with asyncio.timeout(2):
+        await env.service.shutdown_framework_extensions()
+
+    assert recorder.labels_of("teardown") == ["fake.b_bad", "fake.a_good"]
+    assert labels(env) == []
+    assert any(logged in message for message in log_messages)
+
+
+@pytest.mark.parametrize("kind", ["plugin", "event-hook"])
+@pytest.mark.parametrize("force", [False, True])
+@_PROBLEMS
+async def test_a_teardown_that_does_not_finish_refuses_an_unload_unless_forced(
+    env, short_hook_limits, kind, force, problem
+):
+    await env.service.load_extension_from_directory(write(env, "bad", kind, "fake.bad"))
+    message = _misbehave("teardown", "fake.bad", problem)
+
+    async with asyncio.timeout(2):
+        if force:
+            await env.service.unload_extension("fake.bad", force=True)
+        else:
+            with pytest.raises(
+                (PluginTeardownError, EventHookTeardownError), match=message
+            ):
+                await env.service.unload_extension("fake.bad")
+
+    assert labels(env) == ([] if force else ["fake.bad"])
+    assert registry_is_idle(env)
+
+
+async def test_a_cancelled_shutdown_is_not_taken_for_a_cancellation_of_a_hook(env):
+    write(env, "plugin", "plugin", "fake.plugin")
+    await env.service.load_framework_extensions()
+    gate = Gate("teardown", "fake.plugin")
+
+    shutting_down = asyncio.create_task(env.service.shutdown_framework_extensions())
+    await gate.entered()
+    shutting_down.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await shutting_down
+
+
+# --- Starting a plugin that is being unloaded ---
+
+
+def _plugins_service(env) -> PluginsService:
+    return PluginsService(extension_registry=env.registry, plugin_kind=env.kinds.plugin)
+
+
+async def test_a_plugin_that_is_being_unloaded_cannot_be_started(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+    plugin = await env.service.load_extension_from_directory(directory)
+    gate = Gate("teardown", "fake.plugin")
+    unloading = asyncio.create_task(env.service.unload_extension("fake.plugin"))
+    await gate.entered()
+
+    with pytest.raises(PluginStartError, match="being unloaded"):
+        await _plugins_service(env).start_plugin_by_plugin_id(plugin.plugin_id)
+    gate.open()
+    await unloading
+
+    # Nor by whoever still holds it once it is unloaded.
+    with pytest.raises(PluginStartError, match="being unloaded"):
+        await plugin.start()
+    assert recorder.labels_of("start") == []
+
+
+# A start waits for the last run to end, so one from before the unload can still be waiting.
+async def test_a_start_that_waited_since_before_the_unload_is_refused(env):
+    plugin = await _load_draining_plugin(env)
+    draining = Gate("drain", plugin.label)
+    await plugin.stop()
+    starting = asyncio.create_task(plugin.start())
+    await draining.entered()
+    unloading = asyncio.create_task(env.service.unload_extension(plugin.label))
+    # Long enough for both to wait for the run to end.
+    await asyncio.sleep(0.01)
+    draining.open()
+
+    with pytest.raises(PluginStartError, match="being unloaded"):
+        await starting
+    await unloading
+    assert recorder.labels_of("start") == []
+    assert labels(env) == []
+
+
+async def test_a_plugin_whose_unload_failed_can_be_started(env):
+    directory = write(env, "plugin", "plugin", "fake.plugin")
+    plugin = await env.service.load_extension_from_directory(directory)
+    recorder.failures[("teardown", "fake.plugin")] = RuntimeError("not yet")
+    with pytest.raises(PluginTeardownError):
+        await env.service.unload_extension("fake.plugin")
+
+    await _plugins_service(env).start_plugin_by_plugin_id(plugin.plugin_id)
+    await running(plugin)
+
+    recorder.failures.clear()
+    await env.service.unload_extension("fake.plugin")
 
 
 # --- Cancelling a start ---

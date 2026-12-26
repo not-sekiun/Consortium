@@ -18,12 +18,12 @@ from consortium.framework._core.utils import (
     resolve_extension_filepath,
 )
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
-from consortium.framework.agents.base_agent_type import BaseAgentType
 from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplateOptionNotFoundError,
     AgentTemplateOptionValueValidationError,
     AgentTemplateValidatingFunctionError,
     DuplicateAgentTemplateOptionNameError,
+    EmptyTemplateAgentTypeNameError,
     MissingRequiredAgentTemplateOptionError,
 )
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
@@ -56,16 +56,63 @@ type Options = (
 )
 
 
+# Checks the parameters against the options and fills in the defaults of those left out.
+# Shared with the agent templates of remote providers.
+def resolve_agent_generator_parameters(
+    agent_template_str: str,
+    options: dict[str, Options],
+    parameters: dict[str, Primitive | PrimitiveCollection] | None,
+) -> dict[str, Primitive | PrimitiveCollection]:
+    # Copied: the defaults are filled in below, and the caller may use its own again.
+    parameters = copy.deepcopy(parameters) if parameters is not None else {}
+
+    # Check for missing required options before filling in defaults, so that
+    # a required option with default_value=None is caught rather than silently
+    # accepted.
+    for option_name, option in options.items():
+        if option.required and option_name not in parameters:
+            raise MissingRequiredAgentTemplateOptionError(
+                agent_template_str=agent_template_str,
+                option_name=option_name,
+            )
+
+    # Fill in default option values for options that were not provided in the
+    # parameters dictionary. For options that do not have a default value
+    # they fill in as `None`
+    for option_name, option in options.items():
+        if option_name not in parameters:
+            parameters[option_name] = copy.deepcopy(option.default_value)
+
+    # Validate entire constructed parameter set before creating the agent generator.
+    for option_name, value in parameters.items():
+        if option_name not in options:
+            raise AgentTemplateOptionNotFoundError(
+                agent_template_str=agent_template_str,
+                option_name=option_name,
+            )
+        try:
+            option = options[option_name]
+            # Allow `None` only for optional options without a concrete default
+            if value is None and not option.required and option.default_value is None:
+                continue
+            option.validate_value(value)
+        except OptionValueValidationFrameworkError as exc:
+            raise AgentTemplateOptionValueValidationError(
+                option_name=option_name,
+                option_value=value,
+                agent_template_str=agent_template_str,
+                error_message=str(exc),
+                detail=exc.detail,
+            ) from None
+
+    return parameters
+
+
 class _AgentTemplateMetadataModel(ExtensionMetadataModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     agent_generator: type[BaseAgentGenerator]
-    # A `str` is an agent type reference: the name of an agent type declared by another
-    # agent profile, which must be one of this profile's `extension_dependencies`. It is
-    # resolved to that profile's agent type instance when this profile loads. Declaring
-    # the type as a class only would reject the reference here, at class definition
-    # time, long before there is anything to resolve it against.
-    agent_type: type[BaseAgentType] | str
+    agent_type: str
     compatible_listener_types: set[str]
     options: set[Options]
     validating_function: (
@@ -85,12 +132,9 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
     Attributes:
         agent_generator: The generator class that this template instantiates when
             creating a new agent generator.
-        agent_type: The agent type that identifies which capabilities the generated
-            agent supports. Either the agent type class, or the name of an agent type
-            declared by another agent profile as a string reference to it. That profile
-            must be listed in `extension_dependencies`. Both forms are resolved to an
-            agent type instance when the profile loads, so this always reads back as a
-            `BaseAgentType` instance on a loaded profile.
+        agent_type: Non-empty string naming the type of the generated agents. The
+            handler that owns it runs their tasks and must be listed in
+            `extension_dependencies` or the template does not load.
         compatible_listener_types: Names of listener types that agents generated from
             this template can connect through.
         options: Configuration options accepted when creating a generator from this
@@ -102,7 +146,7 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
     _extension_metadata_model = _AgentTemplateMetadataModel
 
     agent_generator: type[BaseAgentGenerator]
-    agent_type: type[BaseAgentType] | str
+    agent_type: str
     compatible_listener_types: set[str] | None = None
     options: set[Options] | None = None
     validating_function: Callable[[dict[str, Options]], None] | None = None
@@ -115,6 +159,9 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
         cls.compatible_listener_types = cls.compatible_listener_types or set()
 
         cls._validate_metadata()
+
+        if not cls.agent_type:
+            raise EmptyTemplateAgentTypeNameError(agent_template_str=cls.name)
 
         # Check that options do not have duplicate names.
         option_names = []
@@ -202,46 +249,11 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
             AgentTemplateValidatingFunctionError: If the template validating function
                 rejects the resolved options.
         """
-        if parameters is None:
-            parameters = {}
-
-        # Check for missing required options before filling in defaults, so that
-        # a required option with default_value=None is caught rather than silently
-        # accepted.
-        for option_name, option in self.options.items():
-            if option.required and option_name not in parameters:
-                raise MissingRequiredAgentTemplateOptionError(
-                    agent_template_str=str(self),
-                    option_name=option_name,
-                )
-
-        # Fill in default option values for options that were not provided in the
-        # parameters dictionary. For options that do not have a default value
-        # they fill in as `None`
-        for option_name, option in self.options.items():
-            if option_name not in parameters:
-                parameters[option_name] = copy.deepcopy(option.default_value)
-
-        # Validate entire constructed parameter set before creating the agent generator.
-        for option_name, value in parameters.items():
-            if option_name not in self.options:
-                raise AgentTemplateOptionNotFoundError(
-                    agent_template_str=str(self),
-                    option_name=option_name,
-                )
-            try:
-                option = self.options[option_name]
-                # Allow `None` for non-required options
-                if value is None and not option.required:
-                    continue
-                option.validate_value(value)
-            except OptionValueValidationFrameworkError as exc:
-                raise AgentTemplateOptionValueValidationError(
-                    option_name=option_name,
-                    option_value=value,
-                    agent_template_str=str(self),
-                    error_message=str(exc),
-                ) from None
+        parameters = resolve_agent_generator_parameters(
+            agent_template_str=str(self),
+            options=self.options,
+            parameters=parameters,
+        )
 
         # Run validation function on the entire set of parameters if one was provided.
         if self.validating_function:
@@ -290,7 +302,7 @@ class BaseAgentTemplate(ExtensionServicesMixin, ExtensionMetadata):
             "authors": list(self.authors),
             "extension_dependencies": list(map(str, self.extension_dependencies)),
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
-            "agent_type": self.agent_type.to_json(),
+            "agent_type": self.agent_type,
             "compatible_listener_types": list(self.compatible_listener_types),
             "options": {
                 name: option.to_json() for name, option in self.options.items()

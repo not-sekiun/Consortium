@@ -2,7 +2,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
-from consortium.api.models.c2_type_models import AgentTypeModel
+from consortium.api.models.agent_capability_models import AgentCapabilityModel
 from consortium.api.models.enums import AgentStatus
 from consortium.api.models.listener_and_agent_reference_models import (
     ListenerReferenceModel,
@@ -10,11 +10,19 @@ from consortium.api.models.listener_and_agent_reference_models import (
 
 
 class AgentModel(BaseModel):
+    """Agent record at the time of the response.
+
+    `capabilities` holds what the agent can be tasked with, keyed by name.
+    `connected_listener` is `None` when the listener is no longer available.
+    Host information fields can be `None` even for an active agent.
+    """
+
     agent_id: str
     name: str
     description: str
     endpoint: str
-    agent_type: AgentTypeModel
+    agent_type: str
+    capabilities: dict[str, AgentCapabilityModel]
     user: str | None
     is_admin: bool | None
     os: str | None

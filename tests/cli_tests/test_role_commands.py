@@ -16,7 +16,7 @@ from tests.database_helpers import create_test_accounts
 def role_env(server_data_directory):
     """The default server configuration names a SQLite file holding test accounts."""
     write_server_config(
-        server_data_directory / "server_config.json",
+        server_data_directory / "server_config.yaml",
         server_data_directory.parent / "consortium.db",
     )
 

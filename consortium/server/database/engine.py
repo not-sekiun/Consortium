@@ -1,3 +1,4 @@
+import sqlite3
 import uuid
 from typing import Any
 
@@ -87,41 +88,21 @@ def create_engine(connection_string: str, **kwargs: Any) -> AsyncEngine:
 
 
 def _create_in_memory_engine() -> AsyncEngine:
-    # A single-slot queue pool keeps the `:memory:` SQLite connection alive across
-    # checkouts while serializing concurrent sessions so overlapping transactions never
-    # share one connection and clobber each other's commits or rollbacks.
-    return create_engine(
-        "sqlite+aiosqlite:///:memory:",
+    # A `:memory:` database belongs to one connection, and SQLAlchemy closes the
+    # connection of a query that is cancelled. A named one in SQLite's memdb file system
+    # lasts as long as any connection to it, so one is held open until the engine is
+    # disposed of.
+    uri = f"file:/{uuid.uuid4().hex}?vfs=memdb"
+    holder = sqlite3.connect(uri, uri=True, check_same_thread=False)
+    # The single-slot queue pool serializes concurrent sessions.
+    engine = create_engine(
+        f"sqlite+aiosqlite:///{uri}&uri=true",
         poolclass=AsyncAdaptedQueuePool,
         pool_size=1,
         max_overflow=0,
-        connect_args={"check_same_thread": False},
     )
-
-
-def _get_engine(connection_string: str | None = None) -> AsyncEngine:
-    if connection_string is None:
-        _logger.warning(
-            "No database connection string configured. Falling back to an in-memory "
-            "aiosqlite database; data will not persist across restarts.",
-        )
-        return _create_in_memory_engine()
-
-    try:
-        if is_in_memory_sqlite_url(url=connection_string):
-            _logger.info(
-                "Using an in-memory aiosqlite database; data will not persist across "
-                "restarts."
-            )
-            return _create_in_memory_engine()
-        return create_engine(connection_string)
-    except Exception as exc:
-        _logger.warning(
-            "Failed to create database engine ({}). Falling back to an in-memory "
-            "aiosqlite database; data will not persist across restarts.",
-            _format_sanitized_error(exc=exc),
-        )
-        return _create_in_memory_engine()
+    event.listen(engine.sync_engine, "engine_disposed", lambda _: holder.close())
+    return engine
 
 
 def create_session_factory(
@@ -180,112 +161,84 @@ async def _populate_database(engine: AsyncEngine) -> None:
 
 
 def is_in_memory_sqlite_url(url: str | URL) -> bool:
-    # SQLite treats an empty database path as `:memory:`. A URL that cannot be parsed
-    # names no database at all.
+    # SQLite treats an empty database path as `:memory:`, and `_create_in_memory_engine`
+    # uses the memdb file system. A URL that cannot be parsed names no database at all.
     try:
         parsed = make_url(url)
     except ArgumentError:
         return False
-    return parsed.drivername == "sqlite+aiosqlite" and parsed.database in (
-        None,
-        "",
-        ":memory:",
+    return parsed.drivername == "sqlite+aiosqlite" and (
+        parsed.database in (None, "", ":memory:") or parsed.query.get("vfs") == "memdb"
     )
-
-
-async def _initialize_persistent_database(
-    connection_string: str | None,
-) -> AsyncEngine:
-    if connection_string is None:
-        raise PersistentDatabaseUnavailableError(
-            "No database is configured. Set `database` in the server configuration "
-            "file or the CONSORTIUM_DATABASE_URL environment variable to a persistent "
-            "database connection string."
-        )
-    try:
-        engine = create_engine(connection_string)
-    except Exception as exc:
-        raise PersistentDatabaseUnavailableError(
-            "Failed to create the database engine from the configured connection "
-            f"string ({_format_sanitized_error(exc=exc)})."
-        ) from exc
-    if is_in_memory_sqlite_url(url=engine.url):
-        await engine.dispose()
-        raise PersistentDatabaseUnavailableError(
-            "The configured database is an in-memory database. Changes would be "
-            "discarded when the command exits; configure a persistent database."
-        )
-    try:
-        await _populate_database(engine=engine)
-        return engine
-    except IncompatibleDatabaseSchemaError:
-        await engine.dispose()
-        raise
-    except Exception as exc:
-        await engine.dispose()
-        raise PersistentDatabaseUnavailableError(
-            f"Failed to set up the database at '{engine.url}' "
-            f"({_format_sanitized_error(exc=exc)})."
-        ) from exc
-    except BaseException:
-        await engine.dispose()
-        raise
 
 
 async def initialize_database(
     connection_string: str | None,
-    allow_in_memory_fallback: bool = True,
+    require_persistent: bool = False,
 ) -> AsyncEngine:
     """Creates the engine and the tables, seeding the default roles into a new database.
 
     A new database has no user accounts.
 
     Args:
-        connection_string: The SQLAlchemy async connection string, or None.
-        allow_in_memory_fallback: When True, a missing or unusable database falls back
-            to an in-memory aiosqlite database (the server's behavior). When False, a
-            persistent database is required and failures are raised instead, so
-            callers such as the CLI never report success for discarded changes.
+        connection_string: The SQLAlchemy async connection string, or None for an
+            in-memory aiosqlite database.
+        require_persistent: Whether to refuse an in-memory database, so callers such as
+            the CLI never report success for discarded changes.
 
     Raises:
-        PersistentDatabaseUnavailableError: If `allow_in_memory_fallback` is False and
-            no persistent database is configured or it cannot be set up.
+        PersistentDatabaseUnavailableError: If the configured database cannot be set up,
+            or `require_persistent` is True and the database is in memory.
         IncompatibleDatabaseSchemaError: If the database has the old plaintext
-            `password` column. This is raised in both modes, never replaced by a
-            fallback.
+            `password` column.
     """
-    if not allow_in_memory_fallback:
-        return await _initialize_persistent_database(
-            connection_string=connection_string,
-        )
-    engine = _get_engine(connection_string=connection_string)
-    using_in_memory = is_in_memory_sqlite_url(url=engine.url)
+    in_memory = connection_string is None or is_in_memory_sqlite_url(
+        url=connection_string
+    )
+    if in_memory:
+        if require_persistent:
+            raise PersistentDatabaseUnavailableError(
+                "No database is configured. Set `database` in the server configuration "
+                "file or the CONSORTIUM_DATABASE_URL environment variable to a "
+                "persistent database connection string."
+                if connection_string is None
+                else "The configured database is an in-memory database. Changes would "
+                "be discarded when the command exits; configure a persistent database."
+            )
+        if connection_string is None:
+            _logger.warning(
+                "No database connection string configured. Using an in-memory "
+                "aiosqlite database; data will not persist across restarts.",
+            )
+        else:
+            _logger.info(
+                "Using an in-memory aiosqlite database; data will not persist across "
+                "restarts."
+            )
+        engine = _create_in_memory_engine()
+    else:
+        try:
+            engine = create_engine(connection_string)
+        except Exception as exc:
+            raise PersistentDatabaseUnavailableError(
+                "Failed to create the database engine from the configured connection "
+                f"string ({_format_sanitized_error(exc=exc)})."
+            ) from exc
+
     try:
         await _populate_database(engine=engine)
         return engine
     except IncompatibleDatabaseSchemaError:
-        # Never fall back to an empty in-memory database: the server would start with no
-        # accounts and leave the unusable file on disk.
         await engine.dispose()
         raise
     except Exception as exc:
         await engine.dispose()
-        if using_in_memory:
+        if in_memory:
             raise
-        _logger.warning(
-            "Failed to set up database at '{}' ({}). Falling back to an in-memory "
-            "aiosqlite database; data will not persist across restarts.",
-            engine.url,
-            _format_sanitized_error(exc=exc),
-        )
+        raise PersistentDatabaseUnavailableError(
+            f"Failed to set up the database at '{engine.url}' "
+            f"({_format_sanitized_error(exc=exc)})."
+        ) from exc
     except BaseException:
         await engine.dispose()
-        raise
-
-    fallback_engine = _create_in_memory_engine()
-    try:
-        await _populate_database(engine=fallback_engine)
-        return fallback_engine
-    except BaseException:
-        await fallback_engine.dispose()
         raise

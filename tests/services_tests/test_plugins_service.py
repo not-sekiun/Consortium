@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 import os
 import pathlib
@@ -86,7 +87,7 @@ def tmp_plugins(release_service, plugins_directory):
 
 _RUNS_UNTIL_STOPPED = """
     async def on_running(self):
-        await asyncio.Event().wait()
+        await self.stop_event.wait()
 """
 _NEVER_STOPS = (
     _RUNS_UNTIL_STOPPED
@@ -148,6 +149,23 @@ async def test_a_loaded_plugin_can_be_found_and_unloaded(plugins):
         service.get_plugin_by_plugin_id(plugin_id=plugin_id)
     with pytest.raises(PluginNotFoundError):
         service.get_plugin_by_label(label=_VALID_LABEL)
+
+
+async def test_a_background_restart_that_fails_is_not_reported_by_asyncio(plugins):
+    plugin = await plugins.extensions.load_extension_from_directory(
+        directory=_MOCK_PLUGINS / "mock_plugin_valid", kind=plugins.kind
+    )
+    reported = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda loop, context: reported.append(context)
+    )
+
+    # It is not running, so it cannot be stopped.
+    await plugins.service.restart_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
+    await asyncio.sleep(0.01)
+    gc.collect()
+
+    assert reported == []
 
 
 async def test_a_label_no_plugin_has_is_not_found(plugins):

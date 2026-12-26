@@ -5,6 +5,7 @@ from functools import wraps
 from typing import Any
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.formatted_text import AnyFormattedText
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich.console import ConsoleRenderable, RichCast
 from rich.live import Live
@@ -14,10 +15,30 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.client.utils.printer_utils import console
+from consortium.terminal.support import supports_unicode
+from consortium.terminal.text import escape_text
+
+# How much of an ID the list tables show unless the user asks for all of it.
+_SHORT_ID_LENGTH = 8
+
+
+def shorten_id(resource_id: object) -> str:
+    return str(resource_id)[:_SHORT_ID_LENGTH]
+
+
+# Never wrapped or cut off: the other columns make room for the ID.
+def add_id_column(table: Table) -> None:
+    table.add_column("ID", no_wrap=True)
+
+
+def create_id_cell(resource_id: object, full_id: bool) -> Text:
+    shown = str(resource_id) if full_id else shorten_id(resource_id)
+    return Text(escape_text(shown), style="repr.uuid")
 
 
 def _to_literal_table_cell(value: Any, *, highlight: bool) -> Text:
-    text = Text(str(value))
+    # Before the table is laid out, so that its columns fit what is shown.
+    text = Text(escape_text(str(value)))
     if highlight:
         console.highlighter.highlight(text)
     return text
@@ -40,7 +61,7 @@ def add_table_row(
     table.add_row(*sanitized_cells, style=style, end_section=end_section)
 
 
-async def confirm_yes_no(prompt: str) -> bool:
+async def confirm_yes_no(prompt: AnyFormattedText) -> bool:
     # Let CancelledError propagate so task or session cancellation is not swallowed.
     try:
         with patch_stdout(raw=True):
@@ -58,15 +79,16 @@ def with_spinner(
     def decorator(func):
         @wraps(func)
         async def wrapper(*args, **kwargs):
+            spinner_name = "dots" if supports_unicode() else "line"
             if timeout is None:
-                spinner = Spinner("dots", text=text)
+                spinner = Spinner(spinner_name, text=text)
                 with Live(
                     spinner, refresh_per_second=10, transient=True, console=console
                 ):
                     return await func(*args, **kwargs)
 
             initial_remaining = max(0, math.ceil(timeout))
-            spinner = Spinner("dots", text=f"{text} ({initial_remaining}s)")
+            spinner = Spinner(spinner_name, text=f"{text} ({initial_remaining}s)")
 
             async def countdown(live: Live) -> None:
                 for remaining in range(initial_remaining, 0, -1):

@@ -1,22 +1,22 @@
 # Listener Shutdown
 
-`stop()` transitions a running listener to `STOPPING` and awaits `on_stopped()`.
-Only after the hook succeeds does the framework set `stop_event` and transition to
-`STOPPED`. The running loop may still be waiting on the event while the hook runs.
-Use `on_stopped()` to release resources, but do not wait for the main loop or other
-work that needs `stop_event` to be set: that would deadlock the stop operation.
-
-Raising `ListenerStopError` refuses the stop: the framework restores `RUNNING` and
-leaves the event unset. Check whether stopping is possible before releasing resources
-that the listener needs to keep running.
+During [a normal stop](../../runnable-lifecycle.md#stopping-and-cancelling),
+`on_stopped()` releases the listener's resources. Raise `ListenerStopError`
+before closing anything if the listener must keep running. Waiting for
+`stop_event` inside this hook would deadlock the stop.
 
 ```python
     async def on_stopped(self) -> None:
         if hasattr(self.environment, "server"):
             self.environment.server.close()
-            await self.environment.server.wait_closed()
             self.logger.info("TCP JSON Listener stopped.")
 ```
+
+Do not await `wait_closed()` on an asyncio server here. It waits for every open connection to
+end, and an agent that stays connected would keep the listener from stopping.
+
+A listener that runs uvicorn has to check that its port is free first, as the bundled HTTP
+listener does: uvicorn calls `sys.exit()` on a busy port, which stops the Consortium server.
 
 ## on_cancelled
 

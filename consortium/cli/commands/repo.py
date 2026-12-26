@@ -25,6 +25,7 @@ from consortium.cli.output import (
     emit_json,
     print_error,
     print_fields,
+    print_line,
     print_listing,
     status_text,
     supports_layout,
@@ -33,7 +34,7 @@ from consortium.server.models.repository_models import RepositoryName
 
 SERVER_CONFIG_HELP = (
     "Server configuration file naming the database to use. Defaults to "
-    "data/server/server_config.json."
+    "data/server/server_config.yaml."
 )
 INDEX_NOTE = (
     "Repository changes are saved to the database immediately, but an already-running "
@@ -310,15 +311,15 @@ def _print_list(repository: str | None, result: list[Any]) -> None:
     if not supports_layout():
         for item in result:
             if repository is None:
-                print(
+                print_line(
                     f"{item.repository}: {item.tracked_count} tracked, {item.missing_count} missing, {item.untracked_count} untracked, {item.total_size} bytes"
                 )
             else:
-                print(
+                print_line(
                     f"{item.resource_id or item.relative_path}  {item.status}  {item.name}  {item.size if item.size is not None else '?'} bytes"
                 )
         if not result:
-            print("No repository entries.")
+            print_line("No repository entries.")
         return
 
     if repository is None:
@@ -368,19 +369,19 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
         _print_list(arguments.repository, result)
     elif hasattr(result, "successes"):
         for item in result.successes:
-            print(
+            print_line(
                 ("Dry run: would delete " if arguments.dry_run else "Deleted ")
                 + item.identifier
             )
         for item in result.failures:
             print_error(message=f"{item.identifier}: {item.error}")
-        print(
+        print_line(
             f"{len(result.successes)} {'planned' if arguments.dry_run else 'deleted'}, {len(result.failures)} failed."
         )
     elif arguments.repo_command == "export":
-        print(f"Exported {result.source} to {result.destination}")
+        print_line(f"Exported {result.source} to {result.destination}")
     elif arguments.repo_command == "open":
-        print(f"Opened a copy at {result.exported_path}")
+        print_line(f"Opened a copy at {result.exported_path}")
     else:
         fields = {
             "Path" if result.relative_path is not None else "ID": result.relative_path

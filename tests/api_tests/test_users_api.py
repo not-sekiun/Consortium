@@ -1,9 +1,18 @@
+from datetime import datetime
+
 import pytest
 
 from consortium.api.models.user_models import UserModel
 from tests.api_tests.utils import validate_response
+from tests.api_tests.websocket_helpers import issue_ticket_over_http
 
 pytestmark = pytest.mark.anyio
+
+
+# Read by another session, so that reading it is not activity on the session itself.
+async def _get_last_active(admin_client, user_id: str) -> datetime:
+    response = await admin_client.get(f"/api/users/{user_id}")
+    return UserModel.model_validate(response.json()).datetime_last_active
 
 
 async def test_get_own_user(client):
@@ -50,19 +59,43 @@ async def test_get_user_by_user_id(admin_client, client):
     )
 
 
+async def test_request_updates_last_active(admin_client, operator_client):
+    user_id = (await operator_client.get("/api/users/me")).json()["user_id"]
+    before = await _get_last_active(admin_client, user_id)
+    assert await _get_last_active(admin_client, user_id) == before
+
+    await operator_client.get("/api/users/me")
+
+    assert await _get_last_active(admin_client, user_id) > before
+
+
+async def test_websocket_handshake_updates_last_active(
+    admin_client, operator_client, ws
+):
+    user_id = (await operator_client.get("/api/users/me")).json()["user_id"]
+    ticket = await issue_ticket_over_http(operator_client)
+    before = await _get_last_active(admin_client, user_id)
+
+    assert await ws.open(query_params={"ticket": ticket})
+
+    assert await _get_last_active(admin_client, user_id) > before
+
+
 async def test_update_own_display_name(client):
+    # Returned as it was sent: whoever shows it escapes it.
+    display_name = "Updated \x1b[2J\u202e\nName"
     current_user = (await client.get("/api/users/me")).json()
     original_display_name = current_user["display_name"]
 
     updated = validate_response(
         test_response=await client.patch(
             "/api/users/me",
-            json={"display_name": "Updated Display Name"},
+            json={"display_name": display_name},
         ),
         expected_model=UserModel,
         expected_status_code=200,
     )
-    assert updated.json()["display_name"] == "Updated Display Name"
+    assert updated.json()["display_name"] == display_name
 
     validate_response(
         test_response=await client.patch(

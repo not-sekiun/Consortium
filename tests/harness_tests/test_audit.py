@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 from langchain.messages import AIMessage, ToolMessage
 
-from consortium.harness.config import load_config
+from consortium.harness.config import CONSORTIUM_ROOT, load_config
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import ModelConfigError
 from consortium.harness.permissions.audit import AuditLog
@@ -110,6 +110,42 @@ def test_secrets_are_redacted_and_long_text_cut_short(tmp_path):
         "items": [{"token": "[redacted]"}],
         "content": "x" * 2000 + "... (500 more characters)",
     }
+
+
+@pytest.mark.parametrize(
+    ("text", "logged"),
+    [
+        (
+            'curl -H "Authorization: Bearer abc" https://x; ls',
+            'curl -H "Authorization: [redacted]" https://x; ls',
+        ),
+        ("rm build\n# bearer x\nls", "rm build\n# bearer [redacted]\nls"),
+        ('Accept: a\nCookie: s="abc"; t=1', "Accept: a\nCookie: [redacted]"),
+        ('@{Authorization="Bearer abc"}', '@{Authorization="Bearer [redacted]"}'),
+    ],
+)
+def test_only_the_secret_in_a_text_is_redacted(tmp_path, text, logged):
+    audit = AuditLog(tmp_path)
+    audit.review(
+        call_id=None,
+        tool="run_shell",
+        args={"command": text},
+        classification=_RISKY,
+        answer="approve",
+    )
+    assert _lines(tmp_path)[0]["args"] == {"command": logged}
+
+
+def test_text_that_utf_8_cannot_encode_is_logged(tmp_path):
+    audit = AuditLog(tmp_path)
+    assert audit.review(
+        call_id=None,
+        tool="run_shell",
+        args={"command": "echo \ud83d"},
+        classification=_RISKY,
+        answer="approve",
+    )
+    assert _lines(tmp_path)[0]["args"] == {"command": "echo \ud83d"}
 
 
 def test_without_a_folder_nothing_is_written(tmp_path):
@@ -332,24 +368,12 @@ def test_a_forbidden_call_the_bypass_flag_lets_through_is_logged(tmp_path):
     assert (forbidden["outcome"], forbidden["decided_by"]) == ("allowed", "bypass_flag")
 
 
-def test_a_relative_folder_is_under_the_config_files_folder(tmp_path):
-    config = tmp_path / "harness.yaml"
-    config.write_text(
-        "llm: {provider: ollama, model: m}\npermissions: {audit_log: audit}\n",
-        encoding="utf-8",
-    )
-    model = ScriptedModel.replying(tool_call("act", {"command": "safe ls"}), "Done.")
-    with patch("consortium.harness.engine.load_model", return_value=model):
-        engine = Engine(config_path=config, tools=[act])
-    _ask(engine)
-
-    assert [event["tool"] for event in _lines(tmp_path / "audit")] == ["act"]
-
-
 def test_the_log_is_on_by_default_and_can_be_turned_off(tmp_path):
     config = tmp_path / "harness.yaml"
     config.write_text("llm: {provider: ollama, model: m}\n", encoding="utf-8")
-    assert load_config(config).permissions.audit_log == "logs"
+    assert load_config(config).permissions.audit_log == str(
+        CONSORTIUM_ROOT / "data" / "harness" / "logs"
+    )
     config.write_text(
         "llm: {provider: ollama, model: m}\npermissions: {audit_log: null}\n",
         encoding="utf-8",

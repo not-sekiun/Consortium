@@ -3,6 +3,7 @@ import uuid
 import pytest
 
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.framework.signal_exceptions import OptionValueValidationError
 from tests.api_tests.utils import (
     create_agent_generator_from_template,
     validate_response,
@@ -236,3 +237,94 @@ async def test_delete_needs_admin_or_operator(
             expected_error_code="AGENT_GENERATOR_NOT_FOUND_ERROR",
             expected_status_code=404,
         )
+
+
+async def test_update_reports_the_detail_of_an_options_validating_function(
+    admin_client, services, generator, monkeypatch
+):
+    def _reject(value):
+        raise OptionValueValidationError("Taken.", detail={"allowed": ["free"]})
+
+    generator_id = generator["agent_generator_id"]
+    template = (
+        services.agent_generators_service.get_agent_generator_by_agent_generator_id(
+            generator_id
+        ).creating_agent_template
+    )
+    monkeypatch.setattr(template.options["name"], "validating_function", _reject)
+
+    response = validate_response(
+        test_response=await admin_client.patch(
+            f"/api/agent-generators/{generator_id}",
+            json={"parameters": {"name": "other"}},
+        ),
+        expected_error_code="INVALID_AGENT_GENERATOR_PARAMETER_VALUE_ERROR",
+        expected_status_code=422,
+    )
+    assert response.json()["error"]["detail"] == {"allowed": ["free"]}
+
+
+async def test_update_reports_why_the_template_rejects_the_parameters(
+    admin_client, services, generator, monkeypatch
+):
+    def _reject(parameters):
+        raise OptionValueValidationError("these do not go together")
+
+    generator_id = generator["agent_generator_id"]
+    template = (
+        services.agent_generators_service.get_agent_generator_by_agent_generator_id(
+            generator_id
+        ).creating_agent_template
+    )
+    monkeypatch.setattr(template, "validating_function", _reject)
+
+    validate_response(
+        test_response=await admin_client.patch(
+            f"/api/agent-generators/{generator_id}",
+            json={"parameters": {"name": "other"}},
+        ),
+        expected_error_code="AGENT_TEMPLATE_VALIDATING_FUNCTION_ERROR",
+        expected_status_code=422,
+        validator_function=lambda r: "these do not go together" in r.text,
+    )
+
+
+# An optional option without a concrete default may be unset, which must not get in the
+# way of a later update; one with a concrete default rejects explicit None.
+async def test_an_optional_parameter_can_be_unset(admin_client, generator):
+    url = f"/api/agent-generators/{generator['agent_generator_id']}"
+
+    for parameters in (
+        {"extra_headers": {"X-Test": "1"}},
+        {"extra_headers": None},
+        {"debug": True},
+    ):
+        response = await admin_client.patch(url, json={"parameters": parameters})
+        assert response.status_code == 200, response.text
+
+    assert response.json()["parameters"]["extra_headers"] is None
+    assert response.json()["parameters"]["debug"] is True
+
+    rejected = await admin_client.patch(url, json={"parameters": {"sleep_time": None}})
+    assert rejected.status_code == 422, rejected.text
+
+
+# Python's JSON parser reads the first, and 1e999 is valid JSON that it reads as infinity.
+@pytest.mark.parametrize("number", ["NaN", "1e999"])
+async def test_numbers_that_json_cannot_represent_are_rejected(
+    admin_client, generator, number
+):
+    generator_url = f"/api/agent-generators/{generator['agent_generator_id']}"
+    template_url = (
+        "/api/agent-templates/"
+        + generator["creating_agent_template"]["agent_template_id"]
+    )
+    for method, url, body in (
+        ("PATCH", generator_url, f'{{"parameters": {{"sleep_time": {number}}}}}'),
+        ("PATCH", generator_url, f'{{"parameters": {{"retry_count": {number}}}}}'),
+        ("POST", template_url, f'{{"options": {{"sleep_time": {number}}}}}'),
+    ):
+        response = await admin_client.request(
+            method, url, content=body, headers={"Content-Type": "application/json"}
+        )
+        assert response.status_code == 422, response.text

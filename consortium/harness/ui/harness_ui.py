@@ -18,7 +18,7 @@ import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
@@ -65,6 +65,7 @@ from consortium.harness.ui.working import (
     WorkingIndicator,
     spinner_frame,
 )
+from consortium.terminal.text import escape_message
 
 _BYPASS_WARNING = (
     "--dangerously-skip-permissions: every tool call runs without asking, forbidden "
@@ -161,11 +162,13 @@ class HarnessUI:
         ] = fetch_server_details,
         terminal: TerminalSupport | None = None,
         permissions: Permissions | None = None,
+        overrides: dict[str, Any] | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
         approval_guard_seconds: float = DEFAULT_APPROVAL_GUARD_SECONDS,
     ) -> None:
         self._config_path = Path(config_path)
+        self._overrides = overrides
         self._permissions = Permissions() if permissions is None else permissions
         # Without permissions from the caller, the config file sets the mode.
         self._mode_from_config = permissions is None
@@ -405,7 +408,9 @@ class HarnessUI:
     # Reading the file is quick, so the status bar names the model from the start.
     def _load_config(self) -> None:
         try:
-            config = load_config(self._config_path)
+            config = load_config(
+                config_path=self._config_path, overrides=self._overrides
+            )
         except HarnessError as exc:
             self._model_error = str(exc)
             return
@@ -601,10 +606,17 @@ class HarnessUI:
             return True
         states = await asyncio.gather(*(self._server_state(name) for name in configs))
         width = max(len(name) for name in configs)
-        for (name, config), state in zip(configs.items(), states, strict=True):
-            address = f"{config.username}@{config.remote_host}:{config.remote_port}"
+        for (name, config), (style, state) in zip(configs.items(), states, strict=True):
+            scheme = "https://" if config.use_tls else ""
+            address = (
+                f"{scheme}{config.username}@{config.remote_host}:{config.remote_port}"
+            )
             self._print(
-                [("class:command", name.ljust(width + 2)), ("", f"{address}  "), state]
+                [
+                    ("class:command", name.ljust(width + 2)),
+                    ("", f"{address}  "),
+                    (style, escape_message(state)),
+                ]
             )
         return True
 
@@ -631,7 +643,7 @@ class HarnessUI:
 
     async def _connect_command(self, arguments: str) -> bool:
         if "@" in arguments:
-            username, host, port = parse_address(address=arguments)
+            username, host, port, use_tls = parse_address(address=arguments)
             password = await self._ask(
                 f"Password for {username}@{host}:{port}: ", is_password=True
             )
@@ -641,6 +653,7 @@ class HarnessUI:
                     remote_port=port,
                     username=username,
                     password=SecretStr(password),
+                    use_tls=use_tls,
                 ),
             )
         elif arguments:
@@ -725,7 +738,7 @@ class HarnessUI:
         return spinner_frame(self._symbols.spinner, self._clock())
 
     def _error(self, message: str) -> None:
-        self._print([("class:error", message)])
+        self._print([("class:error", escape_message(message))])
 
     def _print(self, fragments: StyleAndTextTuples) -> None:
         self._terminal_app.emit(fragments)

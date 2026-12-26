@@ -1,7 +1,9 @@
 import asyncio
+import contextlib
+import signal
 from abc import ABC, abstractmethod
 from argparse import Namespace
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
 
 from prompt_toolkit import HTML
 
@@ -17,11 +19,16 @@ from consortium.api.exceptions import (
     WebsocketsAPIConnectionError,
     WebsocketsAPIConnectionLostError,
 )
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.event_models import EventMessageModel
 from consortium.client.client_session import ClientSession
 from consortium.client.commands.resource_management_commands import (
     RESOURCE_MANAGEMENT_COMMANDS,
 )
 from consortium.client.exceptions.base_client_exception import BaseClientError
+from consortium.client.exceptions.client_interpreter_exceptions import (
+    UnclosedQuotesError,
+)
 from consortium.client.models.context_models import (
     AnyContext,
     ConnectedContext,
@@ -30,6 +37,7 @@ from consortium.client.models.context_models import (
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
     ExitClientSessionSignal,
+    ExitClientSignal,
     InterpreterSignal,
 )
 from consortium.client.models.repl_state_model import ReplState
@@ -50,9 +58,30 @@ from consortium.client.utils.printer_utils import (
     print_error,
     print_error_detail,
     print_info,
+    print_success,
+    print_warning,
 )
 
 _client_sessions_service = client_singletons.client_sessions_service
+
+
+# Makes Ctrl+C end only the command that runs in `scope`, a timeout without a limit.
+# `asyncio.run` would cancel the main task instead, which ends the client.
+@contextlib.contextmanager
+def _ctrl_c_ends(scope: asyncio.Timeout) -> Generator[None]:
+    loop = asyncio.get_running_loop()
+
+    def end_command(signal_number: int, frame: object) -> None:
+        if not scope.expired():
+            scope.reschedule(loop.time())
+        # Wakes the loop, which may be waiting for something else.
+        loop.call_soon_threadsafe(lambda: None)
+
+    previous_handler = signal.signal(signal.SIGINT, end_command)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, previous_handler)
 
 
 class _BaseInterpreter(ABC):
@@ -137,16 +166,37 @@ class _BaseInterpreter(ABC):
     async def _prompt_and_dispatch(self) -> InterpreterSignal:
         await self._loop()
 
-        input_string = await self.prompt_reader.read_complete_input()
+        try:
+            input_string = await self.prompt_reader.read_complete_input()
+        except EOFError:
+            print_info("Exiting...")
+            return ExitClientSignal()
         if not input_string.strip():
             return ContinueSignal()
 
-        parsed_command = self.command_registry.parse_input_string(
-            input_string, self.repl_state.aliases
-        )
-        interpreter_signal = await self.command_registry.dispatch(
-            parsed_command, self._build_command_context
-        )
+        # The input itself is complete, but an alias from a file may not be.
+        try:
+            parsed_command = self.command_registry.parse_input_string(
+                input_string, self.repl_state.aliases
+            )
+        except UnclosedQuotesError as exc:
+            print_error("Failed to expand an alias.", exc=exc)
+            return ContinueSignal()
+        # Such as a missing directory or a full disk, which end only the command. A
+        # `TimeoutError` is an `OSError` too.
+        scope = asyncio.timeout(None)
+        try:
+            async with scope:
+                with _ctrl_c_ends(scope):
+                    interpreter_signal = await self.command_registry.dispatch(
+                        parsed_command, self._build_command_context
+                    )
+        except OSError as exc:
+            if scope.expired():
+                print_info(f"Command '{parsed_command.command}' interrupted.")
+                return ContinueSignal()
+            print_error(f"Command '{parsed_command.command}' failed.", exc=exc)
+            return ContinueSignal()
         if not isinstance(interpreter_signal, InterpreterSignal):
             raise AssertionError(
                 "Unsupported interpreter signal returned from command. "
@@ -192,6 +242,18 @@ class _BaseInterpreter(ABC):
                     print_error("Failed to clean up interpreter.", exc=error)
 
 
+# For the lists shown on entering an interpreter: one that the user may not see is left
+# out, and the interpreter is entered all the same.
+@contextlib.contextmanager
+def skip_list_without_permission(listed: str) -> Generator[None]:
+    try:
+        yield
+    except RestAPIOperationError as exc:
+        if exc.status_code != 403:
+            raise
+        print_warning(f"You do not have permission to list {listed}.")
+
+
 # Every connected interpreter registers repository resource commands here so no
 # connected interpreter can omit server-wide resource management.
 class BaseConnectedInterpreter(_BaseInterpreter):
@@ -223,13 +285,14 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     def _get_bottom_toolbar(self) -> HTML:
         # format() escapes values, so names containing markup cannot break the HTML.
         return HTML(
-            "<b><ansigreen> CONNECTED </ansigreen></b><b> Current client session: "
-            "{session} | Server: {host}:{port} | Logged in as: {username}</b>",
+            "<b><ansigreen> CONNECTED </ansigreen></b><b> {username}@{host}:{port} | "
+            "'{name}': {client_session_id}</b>",
         ).format(
-            session=self.client_session,
+            username=self.client_session.username,
             host=self.client_session.remote_host,
             port=self.client_session.remote_port,
-            username=self.client_session.username,
+            name=self.client_session.name,
+            client_session_id=self.client_session.client_session_id,
         )
 
     def _build_command_context(
@@ -251,8 +314,29 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             return await self.client_session.completion_store.get(sentinel)
         return await super().resolve_autocomplete(sentinel)
 
+    async def _agent_registered_event_handler(self, event: EventMessageModel) -> None:
+        # The event's data is the registered agent.
+        agent = AgentModel.model_validate(event.data)
+        print_success(f"New agent '{agent.name}' ({agent.agent_id}) checked in")
+
+    async def _run_completed_event_handler(self, event: EventMessageModel) -> None:
+        print_success(event.message)
+
+    async def _run_failed_event_handler(self, event: EventMessageModel) -> None:
+        print_error(event.message)
+
+    # Only what happens by itself: every other listener and generator event follows a
+    # request, whose sender already sees the result.
     def get_event_handlers(self) -> dict[str, EventHandler]:
-        return {}
+        return {
+            "AGENT_REGISTERED": self._agent_registered_event_handler,
+            "LISTENER_COMPLETED": self._run_completed_event_handler,
+            "LISTENER_RUNTIME_ERRORED": self._run_failed_event_handler,
+            "LISTENER_FATAL": self._run_failed_event_handler,
+            "AGENT_GENERATOR_COMPLETED": self._run_completed_event_handler,
+            "AGENT_GENERATOR_RUNTIME_ERRORED": self._run_failed_event_handler,
+            "AGENT_GENERATOR_FATAL": self._run_failed_event_handler,
+        }
 
     async def _enter(self) -> None:
         event_handlers = self.get_event_handlers()

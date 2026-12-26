@@ -1,4 +1,6 @@
 import asyncio
+import io
+import os
 import pathlib
 import shutil
 import threading
@@ -12,6 +14,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     BaseDatabaseError,
 )
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
+    RepositoryObjectError,
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
@@ -207,6 +210,48 @@ async def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
     assert orphan.exists()
 
 
+class _BrokenStream(io.BytesIO):
+    # Stands for an upload that ends in an error after part of it was written.
+    def read(self, size=-1):
+        if chunk := super().read(size):
+            return chunk
+        raise OSError("injected read failure")
+
+
+async def test_a_create_that_fails_part_way_leaves_nothing_behind(
+    service: RepositoryService, tmp_path
+):
+    creates = [
+        partial(service.create_file, content=_BrokenStream(b"part")),
+        partial(
+            service.create_directory,
+            content=b"not an archive",
+            archive_file_format="zip",
+        ),
+        partial(service.add_directory, path=tmp_path / "missing", copy=True),
+    ]
+    for create in creates:
+        with pytest.raises(RepositoryObjectError):
+            await create()
+
+    assert list(service.repository_directory_path.iterdir()) == []
+    assert service.get_all_resources() == []
+
+
+# Moving a file copies it when it cannot be renamed, and then removes the original.
+@pytest.mark.skipif(os.name != "nt", reason="other systems can move open files")
+async def test_a_file_in_use_that_cannot_be_moved_is_not_left_in_both_places(
+    service: RepositoryService, tmp_path
+):
+    source = _source(tmp_path, directory=False)
+
+    with source.open(), pytest.raises(RepositoryResourceFileSystemError):
+        await service.add_file(path=source)
+
+    assert source.read_bytes() == b"original"
+    assert list(service.repository_directory_path.iterdir()) == []
+
+
 def _source(tmp_path, directory):
     source = tmp_path / "source"
     if directory:
@@ -348,7 +393,7 @@ async def test_failed_update_restores_live_fields_and_persisted_record(
     assert persisted.name == "old"
 
 
-async def test_failed_delete_persisted_row_is_reconciled_on_next_load(
+async def test_resource_whose_row_delete_failed_can_be_deleted_after_a_reload(
     service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
 ):
     missing = await service.create_directory()
@@ -365,30 +410,12 @@ async def test_failed_delete_persisted_row_is_reconciled_on_next_load(
         repository_name=service.repository_name,
     )
     await reloaded.load_repository_metadata()
+    stale = reloaded.get_resource_by_resource_id(missing.resource_id)
+    assert not stale.exists_on_disk
+    await reloaded.delete_resource_by_resource_id(missing.resource_id)
     assert set(await _read_metadata(repository_database)) == {str(survivor.resource_id)}
     restored = reloaded.get_resource_by_resource_id(survivor.resource_id)
     assert restored.path.read_text() == "survivor"
-
-
-async def test_reconcile_delete_failure_keeps_survivors_and_retries(
-    service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
-):
-    missing = await service.create_file(content="gone")
-    survivor = await service.create_file(content="survivor")
-    missing.path.unlink()
-    reloaded = RepositoryService(
-        repository_directory_path=service.repository_directory_path,
-        repository_database=repository_database,
-        repository_name=service.repository_name,
-    )
-    with monkeypatch.context() as patch:
-        patch.setattr(repository_database, "delete_resources_by_resource_ids", _fail_db)
-        await reloaded.load_repository_metadata()
-    assert len(reloaded.get_all_resources()) == 1
-    assert reloaded.get_resource_by_resource_id(survivor.resource_id).path.exists()
-    assert str(missing.resource_id) in await _read_metadata(repository_database)
-    await reloaded.load_repository_metadata()
-    assert set(await _read_metadata(repository_database)) == {str(survivor.resource_id)}
 
 
 async def test_repeated_load_replaces_previous_index(
@@ -434,7 +461,7 @@ async def test_missing_record_with_invalid_data_still_fails_validation(
     assert await _read_metadata(repository_database) == before
 
 
-async def test_unreadable_resource_is_not_reconciled_as_missing(
+async def test_unreadable_resource_is_not_loaded_as_missing(
     service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
 ):
     resource = await service.create_file(content="old")

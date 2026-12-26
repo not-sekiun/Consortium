@@ -1,13 +1,17 @@
 import abc
 import asyncio
 import enum
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from loguru import logger
 
 from consortium.api.models.enums import State
-from consortium.framework._core.runnables.runnable_status import Status
+from consortium.framework._core.runnables.runnable_status import (
+    LIVE_STATES,
+    RunnableStatusError,
+    Status,
+)
 from consortium.framework.framework_exceptions import (
     extensions_framework_exceptions as frmwrk_excs,
 )
@@ -67,6 +71,10 @@ _PHASE_TO_OPERATION_MAP = {
 }
 
 
+# How long an operator waits for a runnable to start, to stop or to end once cancelled.
+_TRANSITION_TIMEOUT_SECONDS = 30.0
+
+
 async def _wait_for_task(task: asyncio.Task) -> None:
     # Waits for a task to end, without passing a cancellation of the caller on to it.
     # `asyncio.wait` neither cancels the task nor raises the task's own cancellation,
@@ -78,6 +86,33 @@ async def _wait_for_task(task: asyncio.Task) -> None:
     await asyncio.wait((task,))
     if not task.cancelled():
         task.result()
+
+
+# Awaits a hook. A CancelledError that comes from the hook's own code, such as awaiting a
+# worker it has cancelled, is a failure of the hook and not a cancellation of its caller.
+async def _run_hook(hook: Awaitable[None]) -> None:
+    try:
+        await hook
+    except asyncio.CancelledError as exc:
+        if asyncio.current_task().cancelling():
+            raise
+        raise RuntimeError("A task that it was waiting for was cancelled.") from exc
+
+
+# A lock that refuses the task that already holds it, instead of leaving it to wait for
+# itself forever: a hook that calls start(), stop() or cancel() on its own runnable.
+class _LifecycleLock(asyncio.Lock):
+    _holder: asyncio.Task | None = None
+
+    async def acquire(self) -> bool:
+        if self.locked() and self._holder is asyncio.current_task():
+            raise RuntimeError(
+                "A runnable cannot be started, stopped or cancelled from a hook that "
+                "runs as part of its own start, stop or cancel. Do it from another task."
+            )
+        await super().acquire()
+        self._holder = asyncio.current_task()
+        return True
 
 
 # Life cycles are abstractions of entities that can run separately from the event loop.
@@ -97,17 +132,21 @@ class RunnableLifeCycle(abc.ABC):
         # Serializes start()/stop()/cancel() so overlapping calls cannot both pass
         # their precondition guard: the precondition is re-checked under the lock so
         # exactly one wins and the loser gets a clean framework error.
-        self._lifecycle_lock = asyncio.Lock()
+        self._lifecycle_lock = _LifecycleLock()
         # Set once a start attempt has concluded, whether it reached RUNNING or failed
         # and rolled back. wait_until_started() blocks on this so a failed start cannot
         # leave a waiter spinning on the ambiguous INITIALIZED state.
         self._start_concluded = asyncio.Event()
-        # Internal framework observers notified when a runtime error transitions this
-        # runnable to ERRORED. Registered by owning services (e.g. ListenersService,
+        # Around the on_started() of the start under way, for _cancel_pending_start().
+        self._start_timeout: asyncio.Timeout | None = None
+        # Set by the server on a runnable that it unloads, which refuses every start.
+        self._is_unloaded = False
+        # Internal framework observers called when a run ends on its own: COMPLETED,
+        # ERRORED or FATAL. Registered by owning services (e.g. ListenersService,
         # AgentGeneratorsService) so server events fire even when a subclass overrides
-        # `on_errored()` without calling `super()`.
-        self._on_runtime_errored_callbacks: list[
-            Callable[[frmwrk_excs.RunnableRuntimeError], None]
+        # a hook without calling `super()`.
+        self._on_run_ended_callbacks: list[
+            Callable[[State, RunnableStatusError | None], None]
         ] = []
 
     @abc.abstractmethod
@@ -142,6 +181,12 @@ class RunnableLifeCycle(abc.ABC):
                 raise self._runnable_life_cycle_exceptions.already_running(
                     runnable_str=str(self),
                 )
+            if self._is_unloaded:
+                raise self._runnable_life_cycle_exceptions.start(
+                    runnable_str=str(self),
+                    error_message="It is unloaded, or being unloaded.",
+                    detail={},
+                )
 
             self.stop_event.clear()
             # A fresh start attempt is now pending. It concludes either when the runtime
@@ -151,7 +196,7 @@ class RunnableLifeCycle(abc.ABC):
             self.status._transition_to_started()
 
             try:
-                await self.on_started()
+                await self._run_start_hook()
             except sig_excs.RunnableStartError as exc:
                 self.status._transition_to_initialized()
                 self._start_concluded.set()
@@ -190,7 +235,56 @@ class RunnableLifeCycle(abc.ABC):
             self._runtime_loop_task = asyncio.create_task(self._runtime_loop())
             self._runtime_loop_task.add_done_callback(self._clear_runtime_loop_task)
         finally:
+            self._start_timeout = None
             self._lifecycle_lock.release()
+
+    async def _run_start_hook(self) -> None:
+        try:
+            # Without a limit of its own: _cancel_pending_start() ends it.
+            async with asyncio.timeout(None) as self._start_timeout:
+                await _run_hook(self.on_started())
+        except TimeoutError:
+            if not self._start_timeout.expired():
+                raise
+            raise sig_excs.RunnableStartError(
+                "It was cancelled because it did not finish starting in time."
+            ) from None
+
+    async def _start_within_time_limit(self, blocking: bool) -> None:
+        """Framework hook: `start()` as an operator asks for it, refused if it takes too long.
+
+        One whose on_started() does not return is INITIALIZED again afterwards.
+        """
+        try:
+            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
+                await self.start()
+                if blocking:
+                    await self.wait_until_started()
+        except TimeoutError:
+            error_message = (
+                f"It did not start within {_TRANSITION_TIMEOUT_SECONDS:g} seconds."
+            )
+            if self._is_in_use():
+                # The start never began: it waited for the last run to end.
+                error_message += " Its last run is still going: cancel it first."
+            raise self._runnable_life_cycle_exceptions.start(
+                runnable_str=str(self),
+                error_message=error_message,
+                detail={},
+            ) from None
+
+    async def _cancel_pending_start(self) -> None:
+        """Framework hook: ends a start whose on_started() does not return.
+
+        The caller of `start()` gets a start error and the runnable is INITIALIZED again.
+        This waits until it is, so the caller bounds the wait.
+        """
+        if self.status.state is not State.STARTED:
+            return
+        # None once on_started() is done: the start is about to conclude by itself.
+        if self._start_timeout is not None and not self._start_timeout.expired():
+            self._start_timeout.reschedule(asyncio.get_running_loop().time())
+        await self._start_concluded.wait()
 
     async def _acquire_lifecycle_lock_once_previous_run_ends(self) -> None:
         # A stopped run's on_running() may still be draining after stop() returns. A new
@@ -233,7 +327,7 @@ class RunnableLifeCycle(abc.ABC):
             # runtime loop drain on_running() to completion, and a following refusal roll
             # back to RUNNING with no live runtime task.
             try:
-                await self.on_stopped()
+                await _run_hook(self.on_stopped())
             except sig_excs.RunnableStopError as exc:
                 # Refused: the event was never set, so on_running() is still parked and its
                 # runtime task is still live. Restoring RUNNING leaves the runnable
@@ -251,17 +345,20 @@ class RunnableLifeCycle(abc.ABC):
                 # transition runs synchronously before any await, so the loop never
                 # observes RUNNING and cannot take the completion branch.
                 self.stop_event.set()
-                fatal_error = await self._transition_to_fatal_and_notify(
-                    exc=exc,
-                    phase=RunnableLifeCyclePhase.STOP,
-                )
                 try:
-                    await self._on_stop_committed()
-                except Exception as hook_exc:
-                    # The runnable's own failure is the one to report.
-                    fatal_error.add_note(
-                        f"Winding down the stopped run also failed: {hook_exc!r}"
+                    fatal_error = await self._transition_to_fatal_and_notify(
+                        exc=exc,
+                        phase=RunnableLifeCyclePhase.STOP,
                     )
+                finally:
+                    # Also when a time limit ends this call in on_fatal().
+                    try:
+                        await self._on_stop_committed()
+                    except Exception as hook_exc:
+                        # The runnable's own failure is the one to report.
+                        self.status.error.add_note(
+                            f"Winding down the stopped run also failed: {hook_exc!r}"
+                        )
                 raise fatal_error from exc
             except BaseException:
                 # Cancelled (by its caller, or by a timeout such as an unload's) before
@@ -275,10 +372,33 @@ class RunnableLifeCycle(abc.ABC):
 
             # Accepted: commit the stop. Only now release the parked on_running() so its
             # runtime loop can drain, then settle on STOPPED. The loop reads STOPPING (or
-            # STOPPED), never RUNNING, so it skips the completion branch.
+            # STOPPED), never RUNNING, so it skips the completion branch. A run that
+            # failed while on_stopped() was working stays ERRORED or FATAL.
             self.stop_event.set()
-            self.status._transition_to_stopped()
+            if self.status.state is State.STOPPING:
+                self.status._transition_to_stopped()
             await self._on_stop_committed()
+
+    async def _stop_within_time_limit(self, blocking: bool) -> None:
+        """Framework hook: `stop()` as an operator asks for it, refused if it takes too long.
+
+        One whose on_stopped() does not return is RUNNING again afterwards, and one whose
+        run does not end (which only `blocking` waits for) STOPPED. Both can be cancelled.
+        """
+        try:
+            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
+                await self.stop()
+                if blocking:
+                    await self.wait_until_stopped()
+        except TimeoutError:
+            raise self._runnable_life_cycle_exceptions.stop(
+                runnable_str=str(self),
+                error_message=(
+                    f"It did not stop within {_TRANSITION_TIMEOUT_SECONDS:g} seconds. "
+                    f"Cancel it to end it without waiting."
+                ),
+                detail={},
+            ) from None
 
     def _roll_back_uncommitted_stop(self) -> None:
         # A stop refused or cancelled in on_stopped() was never committed. The run may
@@ -304,6 +424,10 @@ class RunnableLifeCycle(abc.ABC):
 
     async def cancel(self) -> None:
         async with self._lifecycle_lock:
+            # A run that goes on after it was stopped, or a hook that does not return at
+            # the end of one, would hold up the next start forever.
+            if await self._cancel_run_still_draining():
+                return
             if self.status.state != State.RUNNING:
                 raise self._runnable_life_cycle_exceptions.not_running(
                     runnable_str=str(self),
@@ -346,13 +470,33 @@ class RunnableLifeCycle(abc.ABC):
             self.status._transition_to_cancelled()
 
             try:
-                await self.on_cancelled()
+                await _run_hook(self.on_cancelled())
             except Exception as exc:
                 fatal_error = await self._transition_to_fatal_and_notify(
                     exc=exc,
                     phase=RunnableLifeCyclePhase.CANCEL,
                 )
                 raise fatal_error from exc
+
+    async def _cancel_within_time_limit(self, blocking: bool) -> None:
+        """Framework hook: `cancel()` as an operator asks for it, given up on after a while.
+
+        One whose run ignores the cancellation settles on CANCELLED if it ends later.
+        """
+        try:
+            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
+                await self.cancel()
+                if blocking:
+                    await self.wait_until_stopped()
+        except TimeoutError:
+            raise self._runnable_life_cycle_exceptions.stop(
+                runnable_str=str(self),
+                error_message=(
+                    f"It was cancelled, but did not end within "
+                    f"{_TRANSITION_TIMEOUT_SECONDS:g} seconds."
+                ),
+                detail={},
+            ) from None
 
     def _settle_abandoned_cancel(self, task: asyncio.Task) -> None:
         # The run a cancel() stopped waiting for has ended. Unless it settled on its own
@@ -364,13 +508,14 @@ class RunnableLifeCycle(abc.ABC):
             self.status._transition_to_cancelled()
 
     async def _cancel_run_still_draining(self) -> bool:
-        """Framework hook: cancels a run that goes on after it was stopped.
+        """Framework hook: cancels a run that goes on after it was stopped or has ended.
 
         A committed stop (STOPPED) or a stop gone FATAL releases on_running(), which is
         then meant to return; one that does not (it ignores stop_event, or is stuck in
-        I/O) runs on. This cancels it and waits for it, shielded, so the caller bounds
-        the wait. The state is left as it is. Returns whether there was such a run;
-        does nothing to a RUNNING runnable, which `cancel()` is for.
+        I/O) runs on. So does a run whose on_completed(), on_errored() or on_fatal() does
+        not return. This cancels it and waits for it, shielded, so the caller bounds the
+        wait. The state is left as it is. Returns whether there was such a run; does
+        nothing to a RUNNING runnable, which `cancel()` is for.
         """
         task = self._runtime_loop_task
         # Only a run already let go of: in any other state the task is a live run (or
@@ -378,7 +523,9 @@ class RunnableLifeCycle(abc.ABC):
         if (
             task is None
             or task.done()
-            or self.status.state not in (State.STOPPED, State.FATAL)
+            or self.status.state in (State.INITIALIZED, *LIVE_STATES)
+            # Called from a hook at the end of the run, which cannot wait for itself.
+            or task is asyncio.current_task()
         ):
             return False
         task.cancel()
@@ -407,16 +554,20 @@ class RunnableLifeCycle(abc.ABC):
         # the caller always propagates, even when it lands as the task ends.
         await _wait_for_task(task)
 
+    # Whether it can be neither reset, changed nor removed. That goes for a stopped run
+    # that is still draining too: nothing could end the run of a removed runnable.
+    def _is_in_use(self) -> bool:
+        task = self._runtime_loop_task
+        return self.status.state in LIVE_STATES or (
+            task is not None and not task.done()
+        )
+
     def reset(self) -> None:
         # reset() is legal only from INITIALIZED or a terminal state. A live runnable
         # must be stopped or cancelled first; resetting it here would orphan the runtime
         # loop task, which would then transition the freshly reset status back to
         # RUNNING.
-        # The same goes for a stopped run whose runtime loop is still draining.
-        task = self._runtime_loop_task
-        if self.status.state in (State.STARTED, State.RUNNING, State.STOPPING) or (
-            task is not None and not task.done()
-        ):
+        if self._is_in_use():
             raise self._runnable_life_cycle_exceptions.already_running(
                 runnable_str=str(self),
             )
@@ -424,37 +575,34 @@ class RunnableLifeCycle(abc.ABC):
         self.stop_event.clear()
         self._runtime_loop_task = None
 
-    def _add_on_runtime_errored_callback(
-        self,
-        callback: Callable[[frmwrk_excs.RunnableRuntimeError], None],
+    def _add_on_run_ended_callback(
+        self, callback: Callable[[State, RunnableStatusError | None], None]
     ) -> None:
-        """Framework hook: register a callback invoked when the runnable errors at runtime."""
-        if callback not in self._on_runtime_errored_callbacks:
-            self._on_runtime_errored_callbacks.append(callback)
+        """Framework hook: register a callback for when a run ends on its own.
 
-    def _remove_on_runtime_errored_callback(
-        self,
-        callback: Callable[[frmwrk_excs.RunnableRuntimeError], None],
-    ) -> None:
-        """Framework hook: unregister a previously registered runtime-error callback."""
-        try:
-            self._on_runtime_errored_callbacks.remove(callback)
-        except ValueError:
-            pass
+        It is called with the state (COMPLETED, ERRORED or FATAL) and its error, after the
+        hook for that state. A failure of a requested start, stop or cancel is not reported.
+        """
+        self._on_run_ended_callbacks.append(callback)
 
-    def _notify_runtime_errored(
-        self,
-        error: frmwrk_excs.RunnableRuntimeError,
+    def _remove_on_run_ended_callback(
+        self, callback: Callable[[State, RunnableStatusError | None], None]
     ) -> None:
-        # Snapshot the list so a callback that removes itself cannot shift iteration.
+        """Framework hook: unregister a callback registered for when a run ends."""
+        self._on_run_ended_callbacks.remove(callback)
+
+    # The state and error are passed on because the hook may have started the next run.
+    def _notify_run_ended(
+        self, state: State, error: RunnableStatusError | None
+    ) -> None:
         # Isolate callback failures so a broken observer never corrupts the runnable's
-        # ERRORED state or escapes the runtime loop task.
-        for callback in tuple(self._on_runtime_errored_callbacks):
+        # state or escapes the runtime loop task.
+        for callback in self._on_run_ended_callbacks:
             try:
-                callback(error)
+                callback(state, error)
             except Exception as exc:
                 getattr(self, "logger", logger).opt(exception=exc).error(
-                    "Runtime error callback failed for {}: {}: {}",
+                    "Run ended callback failed for {}: {}: {}",
                     self,
                     type(exc).__name__,
                     exc,
@@ -497,6 +645,9 @@ class RunnableLifeCycle(abc.ABC):
         )
         self.status._transition_to_fatal(error=fatal_error)
         await self._invoke_fatal_hook(exc=exc, phase=phase)
+        # The other phases fail an operation whose caller gets the error.
+        if phase in (RunnableLifeCyclePhase.RUNNING, RunnableLifeCyclePhase.ERROR):
+            self._notify_run_ended(state=State.FATAL, error=fatal_error)
         return fatal_error
 
     async def _invoke_fatal_hook(
@@ -509,7 +660,7 @@ class RunnableLifeCycle(abc.ABC):
         # recurse back into on_fatal(). The runnable stays FATAL carrying the original
         # error, with the secondary failure recorded on it so it is not lost.
         try:
-            await self.on_fatal(exc=exc, phase=phase)
+            await _run_hook(self.on_fatal(exc=exc, phase=phase))
         except Exception as handler_exc:
             # Record the secondary failure on the stored error rather than losing it. It
             # cannot go on `__cause__`: `start()`, `stop()` and `cancel()` raise the
@@ -525,17 +676,34 @@ class RunnableLifeCycle(abc.ABC):
             self.status._transition_to_running()
             # A start attempt has now reached RUNNING; release any wait_until_started().
             self._start_concluded.set()
-            await self.on_running()
+            try:
+                await self.on_running()
+            except asyncio.CancelledError as exc:
+                # Nobody cancelled this run, so it failed, unless it is being stopped: a
+                # worker that on_stopped() cancelled is a way to end it.
+                if (
+                    self.status.state is not State.RUNNING
+                    or asyncio.current_task().cancelling()
+                ):
+                    raise
+                raise RuntimeError(
+                    "A task that it was waiting for was cancelled."
+                ) from exc
 
             # The lifecycle state, not stop_event, decides whether this was a
             # completion. stop_event is purely a signalling primitive that stop() uses
             # to wake a blocked on_running(); a runnable never sets it itself. If a stop
             # (or any other terminal transition) is in progress the state has already
             # advanced past RUNNING, so the completion path is skipped. If the state is
-            # still RUNNING then on_running() returning is a genuine completion.
-            if self.status.state is State.RUNNING:
+            # still RUNNING then on_running() returning is a genuine completion, unless
+            # it caught the cancellation of a cancel(), which settles the state itself.
+            if (
+                self.status.state is State.RUNNING
+                and not asyncio.current_task().cancelling()
+            ):
                 self.status._transition_to_completed()
-                await self.on_completed()
+                await _run_hook(self.on_completed())
+                self._notify_run_ended(state=State.COMPLETED, error=None)
         except asyncio.CancelledError:
             # Re-raise so the task is genuinely cancelled (task.cancelled() is True and
             # awaiting it raises), which is what cancel() relies on to reach CANCELLED.
@@ -548,20 +716,17 @@ class RunnableLifeCycle(abc.ABC):
             )
             self.status._transition_to_errored(error=runnable_runtime_error)
             try:
-                await self.on_errored(error=runnable_runtime_error)
-            except asyncio.CancelledError:
-                self._notify_runtime_errored(error=runnable_runtime_error)
-                raise
+                try:
+                    await _run_hook(self.on_errored(error=runnable_runtime_error))
+                finally:
+                    self._notify_run_ended(
+                        state=State.ERRORED, error=runnable_runtime_error
+                    )
             except Exception as hook_exc:
-                # Notify before transitioning to FATAL so observers capture the ERRORED
-                # status and runtime error that originally occurred.
-                self._notify_runtime_errored(error=runnable_runtime_error)
                 await self._transition_to_fatal_and_notify(
                     exc=hook_exc,
                     phase=RunnableLifeCyclePhase.ERROR,
                 )
-            else:
-                self._notify_runtime_errored(error=runnable_runtime_error)
         except Exception as unhandled_exc:
             await self._transition_to_fatal_and_notify(
                 exc=unhandled_exc,

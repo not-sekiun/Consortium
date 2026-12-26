@@ -58,7 +58,8 @@ def _agents(*agent_ids):
 
 _AGENT = {
     "agent_id": "agent-1",
-    "agent_type": {"name": "TypeOne", "agent_capabilities": {}},
+    "agent_type": "TypeOne",
+    "capabilities": {},
     "name": "agent",
     "endpoint": "10.0.0.1",
     "datetime_last_checked_in": "2026-11-25T00:00:00+00:00",
@@ -67,7 +68,7 @@ _AGENT = {
 _AGENT_TEMPLATE = {
     "name": "template",
     "agent_template_id": _AGENT_TEMPLATE_ID,
-    "agent_type": {"name": "TypeOne"},
+    "agent_type": "TypeOne",
     "options": {"sleep": {"default_value": 5}},
 }
 _AGENT_TEMPLATE_PAYLOAD = wire_payload(AgentTemplateModel, **_AGENT_TEMPLATE)
@@ -332,15 +333,12 @@ async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_dem
 ):
     fake_server.respond("GET", "/assets/all", body=_assets(_ASSET_ID))
     agent = _AGENT | {
-        "agent_type": {
-            "name": "TypeOne",
-            "agent_capabilities": {
-                "whoami": {
-                    "name": "whoami",
-                    "description": "Print current user",
-                    "options": {},
-                }
-            },
+        "capabilities": {
+            "whoami": {
+                "name": "whoami",
+                "description": "Print current user",
+                "options": {},
+            }
         }
     }
     interpreter = _build_interpreter(InteractAgentInterpreter, session, agent=agent)
@@ -388,7 +386,7 @@ async def test_generator_listings_are_shown_only_in_the_generators_interpreter(
             wire_payload(
                 AgentGeneratorModel,
                 agent_generator_id="gen-1",
-                agent_type={"name": "TypeOne"},
+                agent_type="TypeOne",
                 name="GenOne",
                 agent_generator_build_steps=[],
                 status={"state": "COMPLETED"},

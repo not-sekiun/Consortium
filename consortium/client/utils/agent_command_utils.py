@@ -13,7 +13,11 @@ from consortium.client.utils.formatter_utils import (
     format_opsec_level,
 )
 from consortium.client.utils.printer_utils import console, print_success
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 
 async def describe_agent(
@@ -49,20 +53,20 @@ async def rename_agent(
     print_success(f"Renamed agent '{agent.name}' ({agent.agent_id}) to '{name}'")
 
 
-def display_all_agents(all_agents: list[AgentModel]) -> None:
+def display_all_agents(all_agents: list[AgentModel], full_id: bool) -> None:
     table = Table(title="Agents", highlight=True)
-    table.add_column("Agent ID")
-    table.add_column("Agent Type")
+    add_id_column(table=table)
     table.add_column("Name")
+    table.add_column("Agent Type")
     table.add_column("Endpoint")
     table.add_column("Last Checked In")
     table.add_column("Status")
     for agent in all_agents:
         add_table_row(
             table,
-            str(agent.agent_id),
-            str(agent.agent_type.name),
+            create_id_cell(resource_id=agent.agent_id, full_id=full_id),
             str(agent.name),
+            agent.agent_type,
             str(agent.endpoint),
             format_datetime_as_human_readable_str(
                 agent.datetime_last_checked_in, include_elapsed_time=True
@@ -96,12 +100,12 @@ def display_agent_info(
     add_table_row(agent_info_table, "Name", str(agent.name))
     add_table_row(agent_info_table, "Description", str(agent.description))
     add_table_row(agent_info_table, "Endpoint", str(agent.endpoint))
-    add_table_row(agent_info_table, "Agent Type", str(agent.agent_type.name))
+    add_table_row(agent_info_table, "Agent Type", agent.agent_type)
     add_table_row(
         agent_info_table,
         "Agent Capabilities",
         format_list_as_single_line_comma_separated_string(
-            sorted(agent.agent_type.agent_capabilities.keys())
+            sorted(agent.capabilities.keys())
         ),
     )
     add_table_row(agent_info_table, "User", str(agent.user))
@@ -184,9 +188,7 @@ def display_agent_info(
         agent_capabilities_description_table.add_column("Name")
         agent_capabilities_description_table.add_column("Description")
 
-        sorted_agent_capabilities = dict(
-            sorted(agent.agent_type.agent_capabilities.items())
-        )
+        sorted_agent_capabilities = dict(sorted(agent.capabilities.items()))
         for capability_name, capability in sorted_agent_capabilities.items():
             opsec_level_cell = (
                 Text.from_markup(
