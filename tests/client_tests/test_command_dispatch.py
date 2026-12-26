@@ -234,6 +234,19 @@ async def test_unknown_command_suggests_only_a_similar_one(line, suggested, caps
     assert ("'inspect'" in shown) == suggested
 
 
+@pytest.mark.parametrize(("typed", "suggested"), [("conect", True), ("zzz", False)])
+async def test_unknown_sub_command_suggests_only_a_similar_one(
+    typed, suggested, capsys
+):
+    interpreter = await _interpreter(DisconnectedSessionCommand())
+
+    assert isinstance(await _type(interpreter, f"session {typed}"), ExitClientSignal)
+    shown = capsys.readouterr().err
+    assert f"'{typed}'" in shown
+    # The list of every sub-command names it once.
+    assert shown.count("'connect'") == 1 + suggested
+
+
 async def test_dispatch_does_not_swallow_an_exit_from_execution():
     command = _InspectCommand()
     command.run = AsyncMock(side_effect=SystemExit(7))

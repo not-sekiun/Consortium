@@ -75,6 +75,19 @@ async def _run_help(help_command: HelpCommand, arguments: list[str]) -> Continue
     return signal
 
 
+@pytest.mark.parametrize(("typed", "suggested"), [("mnage", True), ("zzz", False)])
+async def test_help_for_an_unknown_command_suggests_only_a_similar_one(
+    monkeypatch, capsys, typed, suggested
+):
+    help_command, _ = _make_help_command(monkeypatch)
+
+    await _run_help(help_command, [typed])
+
+    shown = capsys.readouterr().out
+    assert typed in shown
+    assert ("'manage'" in shown) == suggested
+
+
 async def test_help_default_lists_commands_without_subcommand_summaries(
     monkeypatch, capsys
 ):

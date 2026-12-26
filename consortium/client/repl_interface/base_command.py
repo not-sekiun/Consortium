@@ -34,6 +34,7 @@ class BaseCommand[TContext: AnyContext = AnyContext](ABC):
             description=self.description,
             formatter_class=RawDescriptionHelpFormatter,
             epilog=self.epilog,
+            suggest_on_error=True,
         )
         self.configure_parser(self.parser)
 
