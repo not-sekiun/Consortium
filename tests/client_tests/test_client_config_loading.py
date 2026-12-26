@@ -495,12 +495,13 @@ from consortium.client.utils.formatter_utils import format_list_as_multi_line_bu
 class Client:
     def __init__(self, config, config_path): pass
     async def run(self):
-        await display_banner()
+        for index in range(2):
+            random.choice = lambda banners: banners[index]
+            await display_banner()
         start_client.print_info(format_list_as_multi_line_bulleted_string(["item"]))
         start_client.print_info("agent \U0001f600")
         raise RuntimeError("outer") from ValueError("inner")
 
-random.choice = lambda banners: banners[-1]
 start_client.Client = Client
 main(argv=["client", "-c", {str(config_path)!r}])
 """,
@@ -511,6 +512,7 @@ main(argv=["client", "-c", {str(config_path)!r}])
         timeout=60,
     )
     output = result.stdout.decode("ascii")
+    assert "[Ad astra!]" in output
     assert "CONSORTIUM" in output
     assert "* item" in output
     assert "`- ValueError: inner" in output
