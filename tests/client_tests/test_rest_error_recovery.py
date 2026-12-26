@@ -2,12 +2,18 @@ import asyncio
 
 import aiohttp
 import pytest
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.formatted_text import fragment_list_to_text, to_formatted_text
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 
 import consortium.client.interpreters.agents_interpreter as agents_interpreter
-from consortium.client.client import Client
+from consortium.api.models.repository_models import AssetModel
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
-from consortium.client.models.client_models import ClientConfig
+from consortium.client.interpreters.generators_interpreter import GeneratorsInterpreter
+from consortium.client.interpreters.listeners_interpreter import ListenersInterpreter
+from consortium.client.models.alias_models import Alias
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
@@ -17,7 +23,8 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
     BaseDisconnectedInterpreter,
 )
-from tests.client_tests.conftest import connect_session, typed_input
+from tests.client_tests.conftest import build_client, connect_session, typed_input
+from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
@@ -104,6 +111,55 @@ async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
 
 
 @pytest.mark.parametrize(
+    ("interpreter_type", "refused", "missing", "other_list"),
+    [
+        (AgentsInterpreter, "/agents/all", "agents", None),
+        (ListenersInterpreter, "/listeners/all", "listeners", "Listener Templates"),
+        (
+            ListenersInterpreter,
+            "/listener-templates/all",
+            "listener templates",
+            "Listeners",
+        ),
+        (
+            GeneratorsInterpreter,
+            "/agent-generators/all",
+            "agent generators",
+            "Agent Templates",
+        ),
+        (
+            GeneratorsInterpreter,
+            "/agent-templates/all",
+            "agent templates",
+            "Agent Generators",
+        ),
+    ],
+)
+async def test_entering_leaves_out_only_the_lists_without_permission(
+    client_sessions,
+    fake_server,
+    terminal,
+    interpreter_type,
+    refused,
+    missing,
+    other_list,
+):
+    session = await connect_session(client_sessions)
+    fake_server.fail("GET", refused, 403, "FORBIDDEN_ERROR", "No permission")
+    interpreter = interpreter_type(client_session=session, repl_state=ReplState())
+
+    # Reaching `exit` proves the interpreter was entered.
+    with typed_input("exit"):
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+
+    assert isinstance(signal, ExitClientSignal)
+    shown = terminal.export_text()
+    assert f"permission to list {missing}." in shown
+    if other_list is not None:
+        assert other_list in shown
+
+
+@pytest.mark.parametrize(
     ("failure", "reported"), [("drop", "lost"), ("revoke", "revoked")]
 )
 async def test_a_closed_events_websocket_says_why_and_removes_the_session(
@@ -131,7 +187,13 @@ def test_bottom_toolbars_reflect_connected_and_disconnected_modes():
     session = type(
         "Session",
         (),
-        {"remote_host": "localhost", "remote_port": 9999, "username": "operator"},
+        {
+            "remote_host": "localhost",
+            "remote_port": 9999,
+            "username": "operator",
+            "name": "<lab>",
+            "client_session_id": "0660b60a-34e4-4587-9afa-995e29689f82",
+        },
     )()
     connected = BaseConnectedInterpreter(
         prompt="> ", commands=[], client_session=session, repl_state=ReplState()
@@ -140,23 +202,19 @@ def test_bottom_toolbars_reflect_connected_and_disconnected_modes():
         prompt="> ", commands=[], repl_state=ReplState()
     )
 
-    connected_text = connected._get_bottom_toolbar().value
+    connected_text = fragment_list_to_text(
+        to_formatted_text(connected._get_bottom_toolbar())
+    )
     assert "CONNECTED" in connected_text
-    assert "localhost:9999" in connected_text
-    assert "operator" in connected_text
+    server = connected_text.index("operator@localhost:9999")
+    session_shown = "'<lab>': 0660b60a-34e4-4587-9afa-995e29689f82"
+    assert server < connected_text.index(session_shown)
     assert "DISCONNECTED" in disconnected._get_bottom_toolbar().value
 
 
 @pytest.fixture
 def client(alias_file):
-    return Client(
-        ClientConfig(
-            username="operator",
-            password="operator-password",
-            remote_host="localhost",
-            remote_port=9999,
-        )
-    )
+    return build_client(username="operator", password="operator-password")
 
 
 @pytest.mark.parametrize("failure", ["malformed", "dropped", "unavailable"])
@@ -195,7 +253,7 @@ async def test_an_unexpected_error_still_disconnects_every_session(
     )
 
     # A listing the client fails to display is a bug, not a REST error: it propagates.
-    def broken_display(all_agents):
+    def broken_display(all_agents, full_id):
         raise KeyError("bug")
 
     monkeypatch.setattr(agents_interpreter, "display_all_agents", broken_display)
@@ -206,3 +264,53 @@ async def test_an_unexpected_error_still_disconnects_every_session(
     assert client_sessions.get_all_client_sessions() == []
     assert not other.connected
     assert fake_server.calls("POST", "/logout", user="operator") == 1
+
+
+async def test_a_file_that_cannot_be_written_ends_only_the_command(
+    client_sessions, fake_server, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.chdir(tmp_path)
+    session = await connect_session(client_sessions)
+    asset = wire_payload(AssetModel, name="a.bin", is_directory=False)
+    path = f"/assets/{asset['resource_id']}"
+    fake_server.respond("GET", path, 200, asset)
+
+    async def content():
+        yield b"data"
+
+    fake_server.respond("GET", f"/assets/download/{asset['resource_id']}", 200, content)
+    command = f"asset download {asset['resource_id']} -o missing/a.bin"
+    with typed_input(command, "exit"):
+        signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
+
+    assert isinstance(signal, ExitClientSignal)
+    assert session.connected
+    assert "FileNotFoundError" in capsys.readouterr().out
+
+
+async def test_an_alias_from_a_file_with_an_open_quote_ends_only_the_command(
+    client_sessions, capsys
+):
+    session = await connect_session(client_sessions)
+    interpreter = _command_interpreter(session)
+    interpreter.repl_state.aliases["broken"] = Alias(
+        command="asset 'list", is_global=False, source="aliases.json"
+    )
+    with typed_input("broken", "exit"):
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+
+    assert isinstance(signal, ExitClientSignal)
+    assert "UnclosedQuotesError" in capsys.readouterr().out
+
+
+async def test_ctrl_d_exits_the_client():
+    interpreter = BaseDisconnectedInterpreter(
+        prompt="> ", commands=[], repl_state=ReplState()
+    )
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        pipe.send_text("\x04")
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+    assert isinstance(signal, ExitClientSignal)

@@ -17,6 +17,7 @@ from consortium.cli.output import (
     CLIOperationError,
     print_error,
     print_fields,
+    print_line,
 )
 from consortium.cli.ui import widgets
 from consortium.server.models.repository_models import RepositoryName
@@ -71,13 +72,15 @@ def _selector_arguments(key: str) -> list[str]:
 
 def _tip(arguments: list[str], server_config: str | None = None) -> None:
     config_args = ["-s", server_config] if server_config is not None else []
-    print("Tip: " + shlex.join(["consortium", "repo", *arguments, *config_args]))
+    print_line("Tip: " + shlex.join(["consortium", "repo", *arguments, *config_args]))
 
 
 def _batch_summary(
     result: repositories.BatchResult | repositories.RepositoryClearResult,
 ) -> None:
-    print(f"Deleted {len(result.successes)} entries; {len(result.failures)} failed.")
+    print_line(
+        f"Deleted {len(result.successes)} entries; {len(result.failures)} failed."
+    )
     for failure in result.failures:
         print_error(message=f"{failure.identifier}: {failure.error}")
 
@@ -136,7 +139,7 @@ def _open(
             context=context, repository=repository, **_selector(key=key)
         ),
     )
-    print(f"Opened a copy at {result.exported_path}")
+    print_line(f"Opened a copy at {result.exported_path}")
     _tip(
         arguments=["open", repository, *_selector_arguments(key=key)],
         server_config=server_config,
@@ -182,7 +185,7 @@ def _export(
                 overwrite=True,
             ),
         )
-    print(f"Exported {result.source} to {result.destination}")
+    print_line(f"Exported {result.source} to {result.destination}")
     _tip(
         arguments=[
             "export",

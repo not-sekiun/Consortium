@@ -8,15 +8,18 @@ commands.
 
 ## Aliases
 
-The `alias` command creates named shortcuts for commands. Aliases are persisted to
-`data/client/aliases.json`, so they survive across client restarts.
+The `alias` command creates named shortcuts for commands. Aliases set with it are saved in
+`data/client/aliases.json`, so they survive across client restarts. Aliases that should
+always be there belong in the [client configuration file](#alias-configuration).
 
 | Sub command                       | Description                    |
 |-----------------------------------|--------------------------------|
-| `alias list`                      | List all currently set aliases |
+| `alias list`                      | List the active aliases and the file each one comes from |
 | `alias set <name> "<command>"`    | Set an alias                   |
 | `alias set -g <name> "<command>"` | Set a global alias             |
-| `alias unset <name>`              | Remove an alias                |
+| `alias unset <name>`              | Remove an alias set with `alias set` |
+| `alias load`                      | Read the client configuration and the saved aliases again |
+| `alias load <path>`               | Replace the active aliases with those in a file |
 
 ```text
 alias list
@@ -51,27 +54,50 @@ session connect -u admin -p admin server
 # Expands to: session connect -u admin -p admin -rh 127.0.0.1 -rp 9999
 ```
 
+Aliases are not expanded in the arguments of the `alias` command itself, so you can always
+replace or unset one by its name.
+
 If you set an alias whose name already exists, the client asks before overwriting it.
 
 ### Alias configuration
 
-The alias file contains separate `local_aliases` and `global_aliases` objects. Both
-objects are required, even when one of them is empty. Each entry maps an alias name to
-the command text that replaces it:
+Aliases come from two files:
 
-```json title="default client alias configuration at data/client/aliases.json"
+- `data/client/client_config.yaml`, or the file passed with `-c`, for the aliases you always
+  want. You edit it, and the client never changes it.
+- `data/client/aliases.json` for the ones set at the prompt. The client writes it, and
+  creates it the first time you use `alias set`.
+
+The shipped configuration has two aliases. `local` and `global` hold the two kinds, and each
+entry maps an alias name to the command text that replaces it. Quote names that are symbols:
+
+```yaml title="data/client/client_config.yaml"
+aliases:
+  local:
+    "?": help
+    "!": exec
+  global: {}
+```
+
+When both files have an alias of the same name, the one set at the prompt is used. `alias
+unset` removes it, which brings the configured one back. To remove a configured alias, edit
+the configuration file.
+
+After you edit either file, run `alias load` or restart the client. If one of them cannot be
+read, `alias load` keeps the active aliases as they are.
+
+`alias load <path>` replaces the active aliases with those in another file until you load
+again or restart, and saves nothing. The file has the same format as `aliases.json`, in which
+both objects are required:
+
+```json title="data/client/aliases.json"
 {
   "local_aliases": {
-    "?": "help",
-    "!": "exec"
+    "ll": "session list"
   },
   "global_aliases": {}
 }
 ```
-
-Aliases created with `alias set` are local aliases, while aliases created with
-`alias set -g` are global aliases. Keep each alias name in only one object. The client
-loads this file when it starts, so restart the client after editing it directly.
 
 ## Resource files
 

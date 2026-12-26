@@ -1,4 +1,7 @@
 import asyncio
+import functools
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -16,6 +19,7 @@ from consortium.server.api import (
     listeners_api,
     login_api,
     logout_api,
+    remote_providers_api,
     roles_api,
     server_api,
     tasks_api,
@@ -39,14 +43,22 @@ from consortium.server.server_exception_handlers import (
 from consortium.server.server_middleware import (
     ExtensionDispatcher,
     RemoteHostMiddleware,
+    RequestLogMiddleware,
     check_if_request_is_authenticated,
     check_if_server_is_shutting_down,
-    log_rest_api_requests_and_responses,
+    check_request_body_size,
 )
 from consortium.server.server_services import ServerServices
-from consortium.server.utils.background_task_utils import wait_for_background_tasks
+from consortium.server.utils.background_task_utils import (
+    TaskInterruptedError,
+    run_with_time_limit,
+    wait_for_background_tasks,
+)
 from consortium.server.utils.environment_utils import get_container_networking_warnings
 from consortium.server.utils.http_utils import use_route_name_as_operation_id
+
+if TYPE_CHECKING:
+    import grpc
 
 # How long shutdown waits for the events already emitted to reach their handlers before
 # it tears down the extensions that handle them.
@@ -59,12 +71,18 @@ _PENDING_START_TIMEOUT_SECONDS = 5.0
 # How long shutdown lets the requests and websockets that are still open finish before it
 # cancels them.
 _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
+# How long shutdown gives the handlers of the server stop event, which is when extensions
+# save their state, and each listener and agent generator to stop, and to end once it is
+# cancelled for not stopping.
+_STOP_TIMEOUT_SECONDS = 10.0
 
 
 class Server:
     def __init__(self, services: ServerServices) -> None:
         self._services = services
         self._status = ServerStatus.STOPPED
+        # None unless the config enables gRPC.
+        self._grpc_server: grpc.aio.Server | None = None
         self._logger = logger.bind(
             logger_name="Server", logger_type=LoggerType.SERVER_LOGGER
         )
@@ -85,6 +103,7 @@ class Server:
         app.include_router(listeners_api.router)
         app.include_router(agent_templates_api.router)
         app.include_router(agent_generators_api.router)
+        app.include_router(remote_providers_api.router)
         app.include_router(agents_api.router)
         app.include_router(tasks_api.router)
         app.include_router(websockets_api.router)
@@ -95,14 +114,13 @@ class Server:
         app.add_middleware(
             BaseHTTPMiddleware, dispatch=check_if_server_is_shutting_down
         )
+        app.add_middleware(BaseHTTPMiddleware, dispatch=check_request_body_size)
         app.add_middleware(
             BaseHTTPMiddleware, dispatch=check_if_request_is_authenticated
         )
         app.add_middleware(ExtensionDispatcher)
         app.add_middleware(RemoteHostMiddleware)
-        app.add_middleware(
-            BaseHTTPMiddleware, dispatch=log_rest_api_requests_and_responses
-        )
+        app.add_middleware(RequestLogMiddleware)
         register_server_exception_handlers(app=app)
 
         # A session that ends after the middleware checked it is refused by a dependency.
@@ -153,69 +171,56 @@ class Server:
 
         # Signal to event hooks that the server is stopping first.
         try:
-            await self._services.events_service.trigger_event(
-                event_type=EventType.STOP_SERVER,
-                message="Stopping server",
+            await run_with_time_limit(
+                coroutine=self._services.events_service.trigger_event(
+                    event_type=EventType.STOP_SERVER,
+                    message="Stopping server",
+                ),
+                timeout=_STOP_TIMEOUT_SECONDS,
+            )
+        except TaskInterruptedError:
+            self._logger.warning(
+                "The server stop event was still being handled after {} seconds. "
+                "Shutdown goes on without waiting for it.",
+                _STOP_TIMEOUT_SECONDS,
             )
         except Exception as exc:
             self._logger.opt(exception=exc).error("Failed to emit server stop event")
 
-        # TODO: Add `timeout` to prevent hanging during shutdown. Do not replace
-        #  `blocking` because we want non block (false, Any), block with finite timeout
-        #  (true, float), block forever (true, None).
         self._logger.info("Stopping all running listeners...")
-        # Gracefully stop all running listeners.
         for listener in self._services.listeners_service.get_all_listeners():
-            await self._wait_for_pending_start(listener)
-            if listener.status.state == State.RUNNING:
-                try:
-                    await self._services.listeners_service.stop_listener_by_listener_id(
-                        listener_id=listener.listener_id,
-                        blocking=True,
-                    )
-                    self._logger.success(
-                        "- Stopped listener: {}.",
-                        listener,
-                    )
-                except Exception as exc:
-                    self._logger.error(
-                        "- Failed to stop listener {} due to error: {}",
-                        listener,
-                        exc,
-                    )
-            else:
-                self._logger.info(
-                    "- Listener {} is not running, skipped stop procedure.",
-                    listener,
-                )
+            await self._stop_or_cancel(
+                runnable=listener,
+                stop=functools.partial(
+                    self._services.listeners_service.stop_listener_by_listener_id,
+                    listener_id=listener.listener_id,
+                ),
+                cancel=functools.partial(
+                    self._services.listeners_service.cancel_listener_by_listener_id,
+                    listener_id=listener.listener_id,
+                ),
+            )
 
-        # Gracefully stop all running agent generators.
         self._logger.info("Stopping all running agent generators...")
         for (
             agent_generator
         ) in self._services.agent_generators_service.get_all_agent_generators():
-            await self._wait_for_pending_start(agent_generator)
-            if agent_generator.status.state == State.RUNNING:
-                try:
-                    await self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
-                        agent_generator_id=agent_generator.agent_generator_id,
-                        blocking=True,
-                    )
-                    self._logger.success(
-                        "  - Stopped agent generator: {}.",
-                        agent_generator,
-                    )
-                except Exception as exc:
-                    self._logger.error(
-                        "  - Failed to stop agent generator {} due to error: {}",
-                        agent_generator,
-                        exc,
-                    )
-            else:
-                self._logger.info(
-                    "  - Agent generator {} is not running, skipped stop procedure.",
-                    agent_generator,
-                )
+            await self._stop_or_cancel(
+                runnable=agent_generator,
+                stop=functools.partial(
+                    self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id,
+                    agent_generator_id=agent_generator.agent_generator_id,
+                ),
+                cancel=functools.partial(
+                    self._services.agent_generators_service.cancel_agent_generator_by_agent_generator_id,
+                    agent_generator_id=agent_generator.agent_generator_id,
+                ),
+            )
+
+        # Only now, because stopping a remote listener or build needs its provider.
+        # Without a grace period: the connections of providers do not end by themselves.
+        if self._grpc_server is not None:
+            await self._grpc_server.stop(grace=None)
 
         # Stop and tear down every extension: every plugin is stopped first, so a
         # running plugin never sees another one torn down, then every extension is torn
@@ -242,19 +247,100 @@ class Server:
 
         self._status = ServerStatus.STOPPED
 
+    # Stops a listener or an agent generator. One that refuses to stop or does not stop in
+    # time is cancelled, as the extensions service does with plugins, so that it does not go
+    # on while the extensions it uses are torn down.
+    async def _stop_or_cancel(
+        self,
+        runnable: RunnableLifeCycle,
+        stop: Callable[[], Awaitable[object]],
+        cancel: Callable[[], Awaitable[object]],
+    ) -> None:
+        await self._wait_for_pending_start(runnable)
+        # One stopped just before shutdown can still be finishing its run.
+        if (
+            runnable.status.state != State.RUNNING
+            and runnable._runtime_loop_task is None
+        ):
+            self._logger.info("- {} is not running, skipped stop procedure.", runnable)
+            return
+
+        async def stop_and_wait() -> None:
+            if runnable.status.state == State.RUNNING:
+                await stop()
+            await runnable.wait_until_stopped()
+
+        async def cancel_and_wait() -> None:
+            if runnable.status.state == State.RUNNING:
+                # Its stop timed out in, or was refused by, `on_stopped`.
+                await cancel()
+                self._logger.warning("- Cancelled: {}.", runnable)
+            elif (
+                runnable.status.state == State.STOPPING
+                and runnable._runtime_loop_task is not None
+            ):
+                # Its `on_stopped` ignored its cancellation, so its stop never ends and
+                # holds the lock that `cancel` needs.
+                runnable._runtime_loop_task.cancel()
+                await runnable.wait_until_stopped()
+                self._logger.warning(
+                    "- Cancelled the run of {}, whose stop did not end.", runnable
+                )
+            elif await runnable._cancel_run_still_draining():
+                # Its stop was committed, or went FATAL, but its run went on.
+                self._logger.warning(
+                    "- Cancelled the run of {}, which went on after it was stopped.",
+                    runnable,
+                )
+
+        try:
+            await run_with_time_limit(
+                coroutine=stop_and_wait(), timeout=_STOP_TIMEOUT_SECONDS
+            )
+            self._logger.success("- Stopped: {}.", runnable)
+            return
+        except TaskInterruptedError:
+            self._logger.warning(
+                "- {} did not stop within {} seconds.", runnable, _STOP_TIMEOUT_SECONDS
+            )
+        except Exception as exc:
+            self._logger.error("- Failed to stop {} due to error: {}", runnable, exc)
+        try:
+            await run_with_time_limit(
+                coroutine=cancel_and_wait(), timeout=_STOP_TIMEOUT_SECONDS
+            )
+        except TaskInterruptedError:
+            self._logger.error(
+                "- {} was still running {} seconds after it was cancelled.",
+                runnable,
+                _STOP_TIMEOUT_SECONDS,
+            )
+        except Exception as exc:
+            self._logger.error("- Failed to cancel {} due to error: {}", runnable, exc)
+
     async def _wait_for_pending_start(self, runnable: RunnableLifeCycle) -> None:
         # A runnable that is still starting (its `on_started` is running, or its run
         # loop has not reached RUNNING yet) cannot be stopped. Wait for the start to
         # finish, so that it is stopped like any running runnable, but not forever: a
-        # runnable whose start hangs is left as it is.
+        # start that hangs is cancelled.
         if runnable.status.state is not State.STARTED:
             return
         try:
             async with asyncio.timeout(_PENDING_START_TIMEOUT_SECONDS):
                 await runnable.wait_until_started()
+            return
         except TimeoutError:
             self._logger.warning(
-                "- {} was still starting after {} seconds and is not stopped.",
+                "- {} was still starting after {} seconds. Cancelling its start.",
+                runnable,
+                _PENDING_START_TIMEOUT_SECONDS,
+            )
+        try:
+            async with asyncio.timeout(_PENDING_START_TIMEOUT_SECONDS):
+                await runnable._cancel_pending_start()
+        except TimeoutError:
+            self._logger.error(
+                "- {} was still starting {} seconds after its start was cancelled.",
                 runnable,
                 _PENDING_START_TIMEOUT_SECONDS,
             )
@@ -285,7 +371,9 @@ class Server:
                     "`consortium account create <username> --role ADMIN`."
                 )
             return
-        server_config = self._services.server_config_service.server_config
+        in_memory_admin = (
+            self._services.server_config_service.server_config.database.in_memory_admin
+        )
         # A new in-memory database always holds the default roles, ADMIN included.
         admin_role = next(
             role
@@ -293,14 +381,14 @@ class Server:
             if role.name == "ADMIN"
         )
         await user_accounts_service.create_user_account(
-            username=server_config.in_memory_admin_username,
-            password=server_config.in_memory_admin_password.get_secret_value(),
+            username=in_memory_admin.username,
+            password=in_memory_admin.password.get_secret_value(),
             role_id=admin_role.role_id,
         )
         self._logger.warning(
             "The database is in memory: created user account '{}' with role ADMIN. "
             "Accounts and all other data are discarded when the server stops.",
-            server_config.in_memory_admin_username,
+            in_memory_admin.username,
         )
 
     async def _server_startup_procedure(self) -> None:
@@ -341,8 +429,8 @@ class Server:
         await self._services.assets_service.load_repository_metadata()
         await self._services.artifacts_service.load_repository_metadata()
         # Load every extension in one dependency order across all kinds. Independent
-        # extensions load in the order of the kinds (listener profiles, agent profiles,
-        # event hooks, plugins), so plugins load last and can make use of the other
+        # extensions load in the order of the kinds (listener templates, agent handlers,
+        # agent templates, event hooks, plugins), so plugins load last and can use the other
         # services, and the extensions they use, during their startup procedures.
         await self._services.extensions_service.load_framework_extensions(
             disabled_types=server_config.disabled_extension_types
@@ -350,28 +438,62 @@ class Server:
         # Routes can only be changed while extensions load.
         self._services.app_service.freeze()
 
-    # Binds the configured address and lets it go again, so that a taken port is reported
-    # before anything loads.
-    async def _is_port_available(self) -> bool:
+    # Whether what the config asks for can be served, so that a taken port or a missing
+    # package is reported before anything loads.
+    async def _can_serve(self) -> bool:
         server_config = self._services.server_config_service.server_config
+        if not await self._is_port_available(
+            host=server_config.local_host, port=server_config.local_port
+        ):
+            return False
+        if not server_config.grpc.enabled:
+            return True
+        try:
+            import grpc  # noqa: F401
+        except ImportError:
+            self._logger.error(
+                "Failed to start server. `server.grpc` is enabled, but gRPC is not "
+                "installed. Install it with `uv sync --all-packages --extra grpc`."
+            )
+            return False
+        return await self._is_port_available(
+            host=server_config.grpc.local_host, port=server_config.grpc.local_port
+        )
+
+    # Binds the address and lets it go again.
+    async def _is_port_available(self, host: str, port: int) -> bool:
         try:
             probe = await asyncio.get_running_loop().create_server(
-                asyncio.Protocol,
-                host=server_config.local_host,
-                port=server_config.local_port,
-                start_serving=False,
+                asyncio.Protocol, host=host, port=port, start_serving=False
             )
         except OSError as exc:
             self._logger.error(
                 "Failed to start server. Cannot listen on {}:{}: {}. Check that no other "
                 "process is already using that address.",
-                server_config.local_host,
-                server_config.local_port,
+                host,
+                port,
                 exc,
             )
             return False
         probe.close()
         return True
+
+    async def _start_grpc_server(self) -> None:
+        grpc_config = self._services.server_config_service.server_config.grpc
+        if not grpc_config.enabled:
+            return
+        # Imported here: gRPC is an optional dependency.
+        from consortium.server.grpc.grpc_server import start_grpc_server
+
+        self._grpc_server = await start_grpc_server(
+            grpc_config=grpc_config,
+            remote_providers_service=self._services.remote_providers_service,
+        )
+        self._logger.info(
+            "Remote providers can connect at {}:{}",
+            grpc_config.local_host,
+            grpc_config.local_port,
+        )
 
     # Serves until the process is signalled to stop or the caller is cancelled.
     async def _serve(self, app: FastAPI) -> None:
@@ -386,8 +508,8 @@ class Server:
                 headers=[("Server", server_config.server_header)]
                 if server_config.server_header is not None
                 else None,
-                ssl_keyfile=server_config.ssl_keyfile,
-                ssl_certfile=server_config.ssl_certfile,
+                ssl_keyfile=server_config.ssl.keyfile,
+                ssl_certfile=server_config.ssl.certfile,
                 lifespan="on",
                 timeout_graceful_shutdown=_OPEN_REQUESTS_TIMEOUT_SECONDS,
             )
@@ -426,14 +548,17 @@ class Server:
             raise
         finally:
             announcement.cancel()
-            await asyncio.wait({announcement})
+            # A handler of the start event can ignore its cancellation.
+            await asyncio.wait({announcement}, timeout=_STOP_TIMEOUT_SECONDS)
 
     async def start_server(self) -> None:
-        if not await self._is_port_available():
+        if not await self._can_serve():
             return
         try:
             app = self._prepare_app()
             await self._server_startup_procedure()
+            # After the agent handlers have loaded, which remote templates need.
+            await self._start_grpc_server()
             await self._serve(app=app)
         finally:
             await self._server_shutdown_procedure()

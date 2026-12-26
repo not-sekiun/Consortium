@@ -336,15 +336,15 @@ class RunnableStateError(ExtensionsFrameworkError):
 
 class RunnableNotRunningError(RunnableStateError):
     """Raised when an operation is attempted on a runnable that requires the runnable to
-    already be running but the runnable is not running.
+    already be running but the runnable is not running, or has not finished starting.
     """
 
     code = "RUNNABLE_NOT_RUNNING_ERROR"
 
     _MESSAGE_TEMPLATE = (
         "Failed to perform the requested operation on the $C_LOWER$ {runnable_str}. "
-        "The $C_LOWER$ is not running which conflicts with the operation that was "
-        "requested."
+        "The $C_LOWER$ is not running, or has not finished starting, which conflicts "
+        "with the operation that was requested."
     )
 
     def __init__(
@@ -355,16 +355,16 @@ class RunnableNotRunningError(RunnableStateError):
 
 
 class RunnableAlreadyRunningError(RunnableStateError):
-    """Raised when an operation is attempted on a runnable that requires the runnable to not
-    already be started or running but the runnable is already started or running.
+    """Raised when an operation is attempted on a runnable that cannot be done while the
+    runnable is starting, running or stopping.
     """
 
     code = "RUNNABLE_ALREADY_RUNNING_ERROR"
 
     _MESSAGE_TEMPLATE = (
         "Failed to perform the requested operation on the $C_LOWER$ {runnable_str}. "
-        "The $C_LOWER$ is already running which conflicts with the operation that was "
-        "requested."
+        "The $C_LOWER$ is starting, running or stopping, which conflicts with the "
+        "operation that was requested."
     )
 
     def __init__(

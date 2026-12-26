@@ -1,8 +1,12 @@
+import asyncio
 import dataclasses
+import datetime
 import uuid
+from typing import cast
 
 import pytest
 
+from consortium.api.models.enums import EventType
 from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
     EmptyUserUsernameError,
     UserIDNotFoundError,
@@ -13,6 +17,10 @@ from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.users_service import UsersService
+from tests.services_tests.conftest import (
+    RecordingEventsService,
+    flush_background_tasks,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -26,6 +34,7 @@ def users_service() -> UsersService:
     return UsersService(
         events_service=EventsService(),
         logging_service=LoggingService(),
+        session_lifetime=datetime.timedelta(hours=24),
     )
 
 
@@ -148,6 +157,34 @@ async def test_delete_user_by_user_id(users_service: UsersService):
         users_service.get_user_by_user_id(user_id=user.user_id)
 
 
+async def test_session_ends_once_when_its_token_expires():
+    events_service = RecordingEventsService()
+    users_service = UsersService(
+        events_service=cast(EventsService, events_service),
+        logging_service=LoggingService(),
+        session_lifetime=datetime.timedelta(seconds=0.1),
+    )
+    expiring_user = users_service.create_user(username="expiring", role=ADMIN)
+    # Logged out before it expires, so its expiry must not end it a second time.
+    deleted_user = users_service.create_user(username="deleted", role=ADMIN)
+    users_service.delete_user_by_user_id(user_id=deleted_user.user_id)
+    assert users_service.has_active_session(user_id=expiring_user.user_id)
+
+    loop_errors = []
+    asyncio.get_running_loop().set_exception_handler(
+        lambda _loop, context: loop_errors.append(context)
+    )
+    await asyncio.sleep(0.3)
+    await flush_background_tasks()
+
+    assert loop_errors == []
+    assert users_service.get_all_users() == []
+    assert [
+        event.data["user_id"]
+        for event in events_service.events_of_type(EventType.USER_LOGGED_OUT)
+    ] == [str(deleted_user.user_id), str(expiring_user.user_id)]
+
+
 async def test_delete_users_by_user_account_id(users_service: UsersService):
     account = UserAccount(
         user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
@@ -175,7 +212,9 @@ def test_user_to_json_with_and_without_user_account():
     account = UserAccount(
         user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
-    user_with_account = User(user_account=account)
+    user_with_account = User(
+        session_lifetime=datetime.timedelta(hours=24), user_account=account
+    )
     payload_with = user_with_account.to_json()
     assert payload_with["user_account"] == {
         "user_account_id": str(account.user_account_id),
@@ -184,6 +223,8 @@ def test_user_to_json_with_and_without_user_account():
 
     assert payload_with["role"] == ADMIN.to_json()
 
-    user_without_account = User(username="plugin", role=OPERATOR)
+    user_without_account = User(
+        session_lifetime=datetime.timedelta(hours=24), username="plugin", role=OPERATOR
+    )
     payload_without = user_without_account.to_json()
     assert payload_without["user_account"] is None

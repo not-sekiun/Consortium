@@ -14,7 +14,6 @@ from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError,
     AgentGeneratorStartError,
 )
-from consortium.framework.utils.string_utils import replace_all
 
 
 class BuildAgent(BaseAgentGeneratorBuildStep):
@@ -27,29 +26,27 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
     async def build(self, parameters: dict) -> None:
         with open(
             self.root_directory / "agent_source" / "agent.py",
+            encoding="utf-8",
         ) as file:
             template_source_code = file.read()
-            source_code = replace_all(
-                template_source_code,
-                {
-                    'REMOTE_HOST = "127.0.0.1"': f"REMOTE_HOST = {repr(parameters['remote_host'])}",
-                    "REMOTE_PORT = 1337": f"REMOTE_PORT = {repr(parameters['remote_port'])}",
-                    "SLEEP_TIME = 1.0": f"SLEEP_TIME = {repr(parameters['sleep_time'])}",
-                    "SLEEP_TIME_JITTER = 0.5": f"SLEEP_TIME_JITTER = {repr(parameters['sleep_time_jitter'])}",
-                    'TASKS_URL_PATHS = ["/tasks"]': f"TASKS_URL_PATHS = {repr(parameters['tasks_url_paths'])}",
-                    'RESULTS_URL_PATHS = ["/results"]': f"RESULTS_URL_PATHS = {repr(parameters['results_url_paths'])}",
-                    'REGISTRATION_URL_PATHS = ["/register"]': f"REGISTRATION_URL_PATHS = {repr(parameters['registration_url_paths'])}",
-                    'EXTRA_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0)"}': f"EXTRA_HEADERS = {repr(parameters['extra_headers'])}",
-                },
-            )
-            # Strip debugging code (logging output and imports) if debug is not enabled
-            if not parameters["debug"]:
-                filtered_lines = []
-                for line in source_code.splitlines():
-                    if line.rstrip().endswith("# DEBUG"):
-                        continue
-                    filtered_lines.append(line)
-                source_code = "\n".join(filtered_lines)
+
+        replacements = {
+            'REMOTE_HOST = "127.0.0.1"': f"REMOTE_HOST = {repr(parameters['remote_host'])}",
+            "REMOTE_PORT = 1337": f"REMOTE_PORT = {repr(parameters['remote_port'])}",
+            "SLEEP_TIME = 1.0": f"SLEEP_TIME = {repr(parameters['sleep_time'])}",
+            "SLEEP_TIME_JITTER = 0.5": f"SLEEP_TIME_JITTER = {repr(parameters['sleep_time_jitter'])}",
+            'TASKS_URL_PATHS = ["/tasks"]': f"TASKS_URL_PATHS = {repr(parameters['tasks_url_paths'])}",
+            'RESULTS_URL_PATHS = ["/results"]': f"RESULTS_URL_PATHS = {repr(parameters['results_url_paths'])}",
+            'REGISTRATION_URL_PATHS = ["/register"]': f"REGISTRATION_URL_PATHS = {repr(parameters['registration_url_paths'])}",
+            'EXTRA_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0)"}': f"EXTRA_HEADERS = {repr(parameters['extra_headers'])}",
+        }
+        lines = [
+            replacements.get(line, line) for line in template_source_code.splitlines()
+        ]
+        # Strip debugging code (logging output and imports) if debug is not enabled
+        if not parameters["debug"]:
+            lines = [line for line in lines if not line.rstrip().endswith("# DEBUG")]
+        source_code = "\n".join(lines)
 
         if parameters["minify"]:
             source_code = python_minifier.minify(source_code)
@@ -64,7 +61,7 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
             with tempfile.TemporaryDirectory() as temp_dir:
                 temp_path = pathlib.Path(temp_dir)
                 agent_source_path = temp_path / "agent.py"
-                agent_source_path.write_text(source_code)
+                agent_source_path.write_text(source_code, encoding="utf-8")
 
                 process = await asyncio.create_subprocess_exec(
                     "pyinstaller",
@@ -87,11 +84,11 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
                 if process.returncode != 0:
                     raise AgentGeneratorBuildStepRuntimeError(
                         f"PyInstaller failed to build the agent executable. "
-                        f"Standard error output: {stderr.decode()}"
+                        f"Standard error output: {stderr.decode(errors='replace')}"
                     )
 
                 dist_path = temp_path / "dist"
-                exe_candidates = list(dist_path.iterdir())
+                exe_candidates = [p for p in dist_path.iterdir() if p.is_file()]
                 if not exe_candidates:
                     raise AgentGeneratorBuildStepRuntimeError(
                         "PyInstaller completed successfully but no output file "

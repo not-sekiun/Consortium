@@ -12,10 +12,10 @@ server activity.
 
 ## The stop_event pattern
 
-`self.stop_event` is an `asyncio.Event` that the framework sets when `stop()` is called.
-For a periodic loop, wait on the stop event with a timeout rather than using
-`asyncio.sleep()`. This allows the plugin to respond immediately to a stop request
-instead of sleeping through a full interval:
+During a normal [shutdown](plugin-shutdown.md), the framework sets `self.stop_event`
+after `on_stopped()` succeeds. If the hook refuses the stop, the event stays unset
+and the loop continues. A periodic loop can wait on this `asyncio.Event` with a
+timeout so it can exit as soon as the event is set.
 
 ```python
 async def on_running(self) -> None:
@@ -29,7 +29,6 @@ async def on_running(self) -> None:
                 self.stop_event.wait(),
                 timeout=self.environment.interval,
             )
-            # stop_event was set: a stop was requested, exit the loop cleanly
             break
         except asyncio.TimeoutError:
             # The interval elapsed normally, continue to the next iteration

@@ -1,5 +1,6 @@
 import asyncio
-from collections.abc import Mapping, Sequence
+import traceback
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -13,12 +14,13 @@ from langchain.agents.middleware import (
     ToolErrorMiddleware,
 )
 from langchain.agents.middleware.human_in_the_loop import Decision as HITLDecision
-from langchain.messages import AIMessage, AnyMessage, HumanMessage
+from langchain.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langchain.tools import BaseTool, ToolException
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
+from loguru import logger
 
 from consortium.harness.config import HarnessConfig, load_config
 from consortium.harness.exceptions import AgentRunError, ModelConfigError
@@ -30,6 +32,7 @@ from consortium.harness.permissions.middleware import (
     permission_middleware,
 )
 from consortium.harness.permissions.policy import (
+    Classification,
     Decision,
     Permissions,
     Verdict,
@@ -67,11 +70,12 @@ class Engine:
         permissions: Permissions | None = None,
         servers: Servers | None = None,
         tools: Sequence[BaseTool] | None = None,
+        overrides: dict[str, Any] | None = None,
         *,
         capability_resolver: CapabilityResolver | None = None,
     ) -> None:
-        config = load_config(config_path)
-        self.model = load_model(config_path=config_path)
+        config = load_config(config_path=config_path, overrides=overrides)
+        self.model = load_model(config_path=config_path, overrides=overrides)
         self._shell_jobs: ShellJobManager | None = None
         self._capability_resolver: CapabilityResolver | None = (
             capability_resolver
@@ -85,7 +89,12 @@ class Engine:
             if workspace is not None:
                 self._shell_jobs = ShellJobManager()
             self.tools = _workspace_tools(
-                config=config, workspace=workspace, shell_jobs=self._shell_jobs
+                config=config,
+                workspace=workspace,
+                classify_read=lambda path: self._check.policy.classify(
+                    "read_file", {"path": path}
+                ),
+                shell_jobs=self._shell_jobs,
             )
             if servers is not None:
                 self.tools += build_consortium_tools(
@@ -106,7 +115,7 @@ class Engine:
             self.permissions,
             capability_resolver=self._capability_resolver,
         )
-        self.audit = AuditLog(_audit_directory(config, Path(config_path)))
+        self.audit = AuditLog(_audit_directory(config))
         # Pausing for a review needs a checkpointer; each turn has its own thread in
         # it, deleted when the turn ends. The conversation is kept in `_history`.
         self._checkpointer = InMemorySaver()
@@ -156,7 +165,8 @@ class Engine:
     async def arun(self, prompt: str, reviewer: Reviewer) -> str:
         """Send a prompt, after the conversation so far, and return the reply's text.
 
-        A turn that fails or is cancelled is not remembered.
+        A turn that fails or is cancelled is remembered up to its last tool call, so
+        that the model does not repeat what it did. One without a call is forgotten.
         """
         thread_id = uuid4().hex
         config: RunnableConfig = {"configurable": {"thread_id": thread_id}}
@@ -171,15 +181,47 @@ class Engine:
                 call_ids = await self._reviewed_call_ids(config)
                 decisions = await self._review(interrupt, reviewer, call_ids)
                 request = Command(resume={"decisions": decisions})
+        except BaseException:
+            await self._remember_unfinished_turn(config)
+            raise
         finally:
             self._checkpointer.delete_thread(thread_id)
+        self._remember(output.value["messages"])
+        return self._history[-1].text
+
+    def _remember(self, messages: Sequence[AnyMessage]) -> None:
         earlier = {message.id for message in self._history}
-        self._history = list(output.value["messages"])
+        self._history = list(messages)
         self.summarized = any(
             _is_summary(message) and message.id not in earlier
             for message in self._history
         )
-        return self._history[-1].text
+
+    async def _remember_unfinished_turn(self, config: RunnableConfig) -> None:
+        state = await self.agent.aget_state(config)
+        messages: list[AnyMessage] = list(state.values.get("messages", []))
+        # The calls of the model's last message are reviewed before any of them runs.
+        if state.interrupts:
+            messages.pop()
+        answered = {m.tool_call_id for m in messages if isinstance(m, ToolMessage)}
+        # Providers refuse a call without a result.
+        messages += [
+            ToolMessage(
+                content="The turn ended before this call returned. It may have run, in "
+                "part or in full.",
+                name=tool_call["name"],
+                tool_call_id=tool_call["id"],
+                status="error",
+                id=uuid4().hex,
+            )
+            for message in messages
+            if isinstance(message, AIMessage)
+            for tool_call in message.tool_calls
+            if tool_call["id"] not in answered
+        ]
+        earlier = {message.id for message in self._history}
+        if any(isinstance(m, ToolMessage) and m.id not in earlier for m in messages):
+            self._remember(messages)
 
     def reset(self) -> None:
         """Forget the conversation: the next prompt starts a new one."""
@@ -195,11 +237,20 @@ class Engine:
         try:
             return await self.agent.ainvoke(request, config, version="v2")
         except Exception as exc:
-            # Provider exceptions can contain API keys or other config values.
+            # Provider exceptions can contain API keys or other config values, so only
+            # the type and place of the error are shown and logged.
+            name = type(exc).__name__
+            status_code = getattr(exc, "status_code", None)
+            if isinstance(status_code, int):
+                name += f" (HTTP {status_code})"
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            logger.error(
+                "Agent run failed: {} at {}:{}", name, frame.filename, frame.lineno
+            )
             raise AgentRunError(
-                "Agent run failed. Check the model name, credentials, and backend "
-                "connection. For Ollama, ensure the server is running and the "
-                "model is installed."
+                f"Agent run failed: {name}. If it comes from the model provider, check "
+                "the model name, credentials, and backend connection. For Ollama, ensure "
+                "the server is running and the model is installed."
             ) from exc
 
     async def _reviewed_call_ids(self, config: RunnableConfig) -> list[str | None]:
@@ -340,7 +391,7 @@ def _history_middleware(
 def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
     if config.workspace is None:
         return None
-    root = config_path.parent / config.workspace.root
+    root = Path(config.workspace.root)
     try:
         root.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -348,7 +399,7 @@ def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
     # The agent must not loosen its own permissions, read the server password in the
     # config, or rewrite the record of what it did.
     protected = [config_path]
-    audit_directory = _audit_directory(config, config_path)
+    audit_directory = _audit_directory(config)
     if audit_directory is not None:
         protected.append(audit_directory)
     return Workspace(root=root, protected=protected)
@@ -357,13 +408,14 @@ def _workspace(config: HarnessConfig, config_path: Path) -> Workspace | None:
 def _workspace_tools(
     config: HarnessConfig,
     workspace: Workspace | None,
+    classify_read: Callable[[str], Classification],
     shell_jobs: ShellJobManager | None = None,
 ) -> list[BaseTool]:
     if workspace is None:
         return []
     assert config.workspace is not None
     return [
-        *build_file_tools(workspace=workspace),
+        *build_file_tools(workspace=workspace, classify_read=classify_read),
         *build_shell_tools(
             root=workspace.root,
             timeout_seconds=config.workspace.command_timeout_seconds,
@@ -385,7 +437,7 @@ def _is_summary(message: BaseMessage) -> bool:
     )
 
 
-def _audit_directory(config: HarnessConfig, config_path: Path) -> Path | None:
+def _audit_directory(config: HarnessConfig) -> Path | None:
     if config.permissions.audit_log is None:
         return None
-    return config_path.parent / config.permissions.audit_log
+    return Path(config.permissions.audit_log)

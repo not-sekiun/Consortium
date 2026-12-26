@@ -15,22 +15,15 @@ hide:
 
 ---
 
-Consortium is a _programming language agnostic_, and _networking protocol agnostic_
-command and control (C2) framework that is designed to be _collaborative_,
-_highly extensible_, and _modular_. The framework ships with its own listeners and
-agents while also allowing users to rapidly develop their own highly customized
-listeners and agents.
+Consortium is a _programming language agnostic_ and _networking protocol agnostic_
+command and control (C2) framework designed to be _collaborative_, _highly extensible_,
+and _modular_. It ships with built-in listeners and agents while making it easy to build
+custom ones.
 
 !!! warning
-    Consortium is **actively being developed** and is currently considered to be in the
-    _alpha phase_ of development. As such it should be noted that:
-
-    1. Backwards incompatible/breaking changes may be made at any time.
-    2. The framework is currently not feature-complete.
-    3. Documentation may be lacking and incomplete in some areas.
-
-    Feel free to raise any problems, feature requests, or bug reports via the GitHub
-    issues section.
+    Consortium is in **active alpha development**: breaking changes may be made at any
+    time, features are still incomplete, and some documentation is a work in progress.
+    Bug reports and feature requests are welcome via GitHub Issues.
 
 <div class="grid cards" markdown>
 
@@ -51,8 +44,9 @@ listeners and agents.
 
     ---
 
-    - Look through the [Server REST API](server-api/rest-api/introduction.md),
-      [Server Events Websockets API](server-api/events-websockets-api/introduction.md), or
+    - Look through the [Server REST API](server-api/rest-api/rest-api-overview.md),
+      [Server Events WebSocket API](server-api/events-websockets-api/events-websocket-api-overview.md),
+      [Remote Providers gRPC API](server-api/remote-providers-api/remote-providers-grpc-api-overview.md), or
       [`consortium.api` Python client](server-api/python-client.md) to script automations
       and write custom clients.
     - Develop custom [listeners](framework-api/listeners/listeners-overview.md) and

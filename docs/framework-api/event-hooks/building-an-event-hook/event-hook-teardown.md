@@ -5,9 +5,9 @@ it to flush state to disk, close open connections, or perform any final cleanup.
 
 At shutdown, after every listener, agent generator and plugin has stopped, extensions
 are torn down one at a time: never before an extension that depends on them, and
-otherwise plugins, then event hooks, then agent profiles, then listener profiles, last
-loaded first. Before each extension is torn down, the server waits up to 5 seconds for
-pending background events to finish.
+otherwise plugins, then event hooks, then agent profiles, then agent handlers, then
+listener profiles, last loaded first. Before each extension is torn down, the server waits
+up to 5 seconds for pending background events to finish.
 
 Before a hook's `on_teardown()` runs, whether on unload or at shutdown, the hook is
 unsubscribed from every event type (so `subscribed_event_types` is empty inside

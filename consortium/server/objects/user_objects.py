@@ -1,3 +1,4 @@
+import datetime
 import uuid
 
 import jwt
@@ -7,16 +8,15 @@ from consortium.server.objects.role_objects import RoleReference
 from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_ALGORITHMS,
-    JSON_WEB_TOKEN_EXPIRATION_DURATION,
     JSON_WEB_TOKEN_SECRET_KEY,
 )
 
 
 class JSONWebToken:
-    def __init__(self):
+    def __init__(self, lifetime: datetime.timedelta):
         self.subject = uuid.uuid4()
         self.issued_at = utc_now()
-        self.expires = self.issued_at + JSON_WEB_TOKEN_EXPIRATION_DURATION
+        self.expires = self.issued_at + lifetime
         self.access_token = jwt.encode(
             {
                 "sub": str(self.subject),
@@ -37,6 +37,7 @@ class JSONWebToken:
 class User:
     def __init__(
         self,
+        session_lifetime: datetime.timedelta,
         username: str | None = None,
         role: RoleReference | None = None,
         user_account: UserAccount | None = None,
@@ -63,7 +64,7 @@ class User:
         self.display_name = display_name if display_name is not None else self.username
         self.datetime_connected = utc_now()
         self.datetime_last_active = self.datetime_connected
-        self.json_web_token = JSONWebToken()
+        self.json_web_token = JSONWebToken(lifetime=session_lifetime)
 
     @property
     def username(self) -> str:

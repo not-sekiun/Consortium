@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import stat
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 
+from consortium.cli import output
 from consortium.cli.commands import repo
 from consortium.cli.context import CLIContext
 from consortium.cli.main import run
@@ -39,7 +41,7 @@ def environment(tmp_path, monkeypatch):
     data = tmp_path / "server-data"
     data.mkdir(parents=True, exist_ok=True)
     database_file = tmp_path / "consortium.db"
-    write_server_config(data / "server_config.json", database_file)
+    write_server_config(data / "server_config.yaml", database_file)
     contexts = []
 
     def make_context(**kwargs):
@@ -189,7 +191,7 @@ def test_list_summary_filters_and_no_checksums(
 def test_database_error_is_reported_as_operation_error(
     environment, capsys, monkeypatch
 ):
-    async def fail_load(self, reconcile=True):
+    async def fail_load(self):
         raise RepositoryDatabaseError(
             operation="read the assets repository metadata",
             underlying_error="database read failed",
@@ -200,16 +202,16 @@ def test_database_error_is_reported_as_operation_error(
 
 
 def test_missing_database_config_is_an_error(environment, capsys):
-    write_server_config(environment.data / "server_config.json", None)
+    write_server_config(environment.data / "server_config.yaml", None)
     invoke(capsys=capsys, arguments=["list", "assets"], expected=1)
 
 
 @pytest.mark.parametrize("placement", ["group", "subcommand"])
 def test_explicit_server_config_option(environment, tmp_path, capsys, placement):
     custom_db = tmp_path / "custom.db"
-    custom_config = tmp_path / "custom_server_config.json"
+    custom_config = tmp_path / "custom_server_config.yaml"
     write_server_config(custom_config, custom_db)
-    write_server_config(environment.data / "server_config.json", None)
+    write_server_config(environment.data / "server_config.yaml", None)
 
     arguments = (
         ["--server-config", str(custom_config), "list"]
@@ -350,6 +352,9 @@ def test_export_files_and_directories(
         ("  .", FILE_ID),
         ("", FILE_ID),
         ("trailing.txt. ", "trailing.txt"),
+        # Shown as `annualexe.pdf` where the text after the character is reversed.
+        ("annual\u202efdp.exe", "annualu202efdp.exe"),
+        ("a\x9b2J\x7f\n.txt", "ax9b2Jx7f.txt"),
     ],
 )
 def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected):
@@ -357,7 +362,7 @@ def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected)
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository_service
-            await service.load_repository_metadata(reconcile=False)
+            await service.load_repository_metadata()
             await service.update_resource_by_resource_id(resource_id=FILE_ID, name=name)
 
     asyncio.run(_rename())
@@ -366,6 +371,43 @@ def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected)
         arguments=["export", "assets", FILE_ID, "--to", str(tmp_path / "exports")],
     )
     assert pathlib.Path(result["destination"]).name == expected
+
+
+# An operator can set a name over the REST API, and an agent can name a file it uploads.
+@pytest.mark.parametrize("arguments", [["list", "assets"], ["show", "assets", FILE_ID]])
+@pytest.mark.parametrize("width", [None, 60, 120])
+def test_a_name_cannot_control_the_terminal_or_forge_a_line(
+    seeded, environment, capsys, monkeypatch, arguments, width
+):
+    hostile = "a\x1b]52;c;YQ==\x1b\\\x1b[2J\x9b2J\u202e\n[+] Deleted 4 entries"
+
+    async def _rename():
+        async with environment.make_context() as context:
+            services = await context.open_database()
+            service = services.assets_repository_service
+            await service.load_repository_metadata()
+            await service.update_resource_by_resource_id(
+                resource_id=FILE_ID, name=hostile, description=hostile
+            )
+
+    asyncio.run(_rename())
+    if width is not None:
+        monkeypatch.setenv("TERM", "xterm-256color")
+        console = type(output.stdout_console)(
+            force_terminal=True, legacy_windows=False, width=width
+        )
+        monkeypatch.setattr(output, "stdout_console", console)
+
+    assert run(argv=["repo", *arguments]) == output.EXIT_OK
+    colors = re.compile(r"\x1b\[[0-9;]*m")
+    shown = colors.sub("", capsys.readouterr().out)
+
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", shown)
+    assert r"\x1b[2J" in shown
+    assert "[+] Deleted 4 entries" in shown
+    assert not any(line.startswith("[+]") for line in shown.splitlines())
+    if width is not None:
+        assert all(len(line) <= width for line in shown.splitlines())
 
 
 @pytest.mark.parametrize(
@@ -682,7 +724,6 @@ def test_service_builder_and_engine_disposal(
     ) as load:
         invoke(capsys=capsys, arguments=arguments, expected=expected)
     assert load.call_count >= 1
-    assert all(call.kwargs == {"reconcile": False} for call in load.call_args_list)
     assert len(built_services) == 1
     assert not built_services[0].database_service.is_started
     assert environment.contexts[-1].get_server_services.called
@@ -707,7 +748,7 @@ def test_untracked_link_validation(seeded, environment, tmp_path):
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository_service
-            await service.load_repository_metadata(reconcile=False)
+            await service.load_repository_metadata()
             for name, _target in links:
                 with pytest.raises(CLIUsageError):
                     repositories.resolve_untracked_path(
@@ -745,7 +786,7 @@ def test_untracked_junction_validation(seeded, environment, tmp_path, capsys):
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository_service
-            await service.load_repository_metadata(reconcile=False)
+            await service.load_repository_metadata()
             for path in (
                 "escape",
                 "escape/keep.txt",
@@ -801,7 +842,8 @@ def test_nested_junctions_are_validated_before_inspection(seeded, capsys, target
         expected=0 if target == "valid" else 2,
     )
     if target == "valid":
-        assert result["size"] == 6 and result["md5_checksum"]
+        # What a link points to is not part of the directory.
+        assert result["size"] == 0 and result["md5_checksum"]
 
 
 def test_repo_open_failure_cleans_up_temp_dir(seeded, tmp_path, monkeypatch, capsys):

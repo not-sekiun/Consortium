@@ -54,17 +54,17 @@ class PluginsService:
                 `False` (default), returns immediately after starting the plugin.
 
         Raises:
+            ExtensionsServiceShuttingDownError: If the server is shutting down.
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginAlreadyRunningError: If the plugin is already running.
-            PluginStartError: If the plugin fails to start.
+            PluginStartError: If the plugin fails to start, does not start within 30
+                seconds, or is being unloaded.
             PluginFatalError: If an unhandled exception escapes the plugin's `on_started`
                 hook, leaving the plugin in a fatal state.
         """
+        self._extension_registry.ensure_open()
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin.start()
-
-        if blocking:
-            await plugin.wait_until_started()
+        await plugin._start_within_time_limit(blocking=blocking)
 
         self._logger.debug("Started plugin: {!r}", plugin)
 
@@ -84,15 +84,13 @@ class PluginsService:
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginNotRunningError: If the plugin is not running.
-            PluginStopError: If the plugin fails to stop.
+            PluginStopError: If the plugin fails to stop, or does not
+                stop within 30 seconds.
             PluginFatalError: If an unhandled exception escapes the plugin's `on_stopped`
                 hook, leaving the plugin in a fatal state.
         """
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin.stop()
-
-        if blocking:
-            await plugin.wait_until_stopped()
+        await plugin._stop_within_time_limit(blocking=blocking)
 
         self._logger.debug("Stopped plugin: {!r}", plugin)
 
@@ -116,12 +114,15 @@ class PluginsService:
 
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
+            ExtensionsServiceShuttingDownError: If `blocking` is `True` and the server
+                begins shutting down before the plugin is started again.
             PluginNotRunningError: If `blocking` is `True` and the plugin is not running
                 when the restart attempts to stop it.
             PluginStopError: If `blocking` is `True` and the plugin fails to stop.
             PluginAlreadyRunningError: If `blocking` is `True` and the plugin is already
                 running when the restart attempts to start it.
-            PluginStartError: If `blocking` is `True` and the plugin fails to start.
+            PluginStartError: If `blocking` is `True` and the plugin fails to start, or
+                is being unloaded.
             PluginFatalError: If `blocking` is `True` and an unhandled exception escapes
                 the plugin's `on_stopped` or `on_started` hook, leaving the plugin in a
                 fatal state.
@@ -137,12 +138,17 @@ class PluginsService:
         else:
             task = asyncio.create_task(_restart_plugin())
             self._restart_plugin_tasks.add(task)
-            task.add_done_callback(
-                lambda finished_task: self._restart_plugin_tasks.remove(finished_task),
-            )
+            task.add_done_callback(self._finish_background_restart)
 
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
         self._logger.debug("Restarted plugin: {!r}", plugin)
+
+    def _finish_background_restart(self, task: asyncio.Task) -> None:
+        self._restart_plugin_tasks.remove(task)
+        # The failure was logged where it happened. Reading it here keeps asyncio from
+        # reporting it again.
+        if not task.cancelled():
+            task.exception()
 
     @log_and_propagate_error_on_service_method
     async def cancel_plugin_by_plugin_id(
@@ -160,14 +166,13 @@ class PluginsService:
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginNotRunningError: If the plugin is not running.
+            PluginStopError: If the plugin does not end within 30 seconds of being
+                cancelled.
             PluginFatalError: If an unhandled exception escapes the plugin's
                 `on_cancelled` hook, leaving the plugin in a fatal state.
         """
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin.cancel()
-
-        if blocking:
-            await plugin.wait_until_stopped()
+        await plugin._cancel_within_time_limit(blocking=blocking)
 
         self._logger.debug("Cancelled plugin: {!r}", plugin)
 

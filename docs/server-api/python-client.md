@@ -14,7 +14,7 @@ interactive client and the agentic harness.
 |-----------------------------|-----------------------------------------------------------------------------------------------|
 | [`consortium.api.rest`](../reference/api/rest-api-reference.md) | `RestAPI`: typed async client for the `/api` REST endpoints. |
 | [`consortium.api.events`](../reference/api/events-api-reference.md) | `WebsocketsEventsAPI` and `EventHandler`: typed async client for `/api/ws/events`. |
-| [`consortium.api.models`](../reference/api/models/enums-reference.md) | Shared Pydantic wire models (`AgentModel`, `ListenerModel`, `TaskModel`, `UserAccountModel`, `EventMessageModel`, etc.) and enums (`EventType`, `State`, `OptionType`, `UserPermissions`, `TaskState`, `AgentStatus`, `EventLogEntryType`). |
+| [`consortium.api.models`](../reference/api/python-client-overview.md#models-and-enums) | Shared Pydantic wire models and enums for requests, responses and events. |
 | [`consortium.api.exceptions`](../reference/api/exceptions-reference.md) | Typed exception hierarchy rooted at `ConsortiumAPIError`. |
 
 ## Using `RestAPI`
@@ -53,6 +53,10 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
+The client does not escape the text it returns, such as the name of an agent. Handle it as
+your program needs before you show it: see
+[Text is returned unescaped](server-api-overview.md#text-is-returned-unescaped).
+
 Most `RestAPI` methods return the matching wire model (for example `ReleaseModel`,
 `list[AgentModel]`, `ListenerModel`, `TaskModel`, `UserAccountModel`, `RoleModel`,
 `AssetModel`, `ArtifactModel`, `PayloadModel`). There are two exceptions:
@@ -81,6 +85,41 @@ If you need to manage the lifecycle manually across a longer-lived object, call
 `await rest_api.connect()` and `await rest_api.disconnect()` explicitly. `disconnect()`
 logs the session out on the server when it can, and always discards the local session, so
 it is safe to call when the server is unreachable or the client never logged in.
+
+### Connecting over TLS
+
+For a server set up for [HTTPS](../server-usage/server-configuration.md#https), pass
+`use_tls=True`. The client uses the system trust store by default. To use a private
+CA bundle or the server's self-signed public certificate instead, pass its PEM path
+as `tls_ca_file`.
+
+```python
+async with (
+    RestAPI(
+        username="admin",
+        password="admin",
+        remote_host="10.0.0.5",
+        remote_port=9999,
+        use_tls=True,
+        tls_ca_file="server.pem",
+    ) as rest_api,
+    WebsocketsEventsAPI(rest_api=rest_api) as events_api,
+):
+    ...
+```
+
+`WebsocketsEventsAPI` inherits both settings from a `RestAPI` supplied to its
+constructor. Passing `rest_api` later to `connect()` supplies the ticket only.
+In that case, specify the TLS settings on the WebSocket constructor too.
+
+`RestAPI.connect()` raises `RestAPITLSError` for an untrusted certificate, a hostname
+mismatch, an unreadable certificate file or a CA file supplied with TLS disabled.
+`WebsocketsEventsAPI.connect()` reports certificate failures during the WebSocket
+handshake as `WebsocketsAPIFailedToConnectError`. Neither client retries in plaintext.
+
+!!! warning
+    With `use_tls` left at `False`, the username and password are sent unencrypted, even to a
+    server that only accepts HTTPS.
 
 ## Using `WebsocketsEventsAPI`
 
@@ -138,8 +177,8 @@ if __name__ == "__main__":
 ```
 
 Because `rest_api` is entered before `WebsocketsEventsAPI(rest_api=rest_api)` is
-constructed, the events websocket automatically tears down before `rest_api` logs out,
-and any failure during the websocket handshake still disconnects `rest_api`.
+constructed, the events WebSocket automatically tears down before `rest_api` logs out,
+and any failure during the WebSocket handshake still disconnects `rest_api`.
 
 ### Direct construction (without `rest_api`)
 
@@ -192,6 +231,7 @@ if __name__ == "__main__":
 | Aspect | `WebsocketsEventsAPI(rest_api=rest_api)` | `WebsocketsEventsAPI(remote_host=..., remote_port=...)` |
 |---|---|---|
 | **Host and port** | Inherited automatically from `rest_api` (optional explicit `remote_host` / `remote_port` override them). | Must be passed explicitly to the constructor. |
+| **TLS settings** | Inherited automatically from `rest_api` (optional explicit `use_tls` / `tls_ca_file` override them). | Must be passed explicitly to the constructor. TLS is off otherwise. |
 | **`async with` support** | Supported: `__aenter__` calls `connect()` using the bound `rest_api`, and `__aexit__` calls `disconnect()` even on error (preserving the original exception with any disconnect failure attached as a note). | Not supported without a `rest_api`: entering with `async with` (or calling `connect()` with no arguments) raises `ValueError`. |
 | **Lifecycle management** | Scoped automatically to the `async with` block; re-entering the same instance mints a fresh ticket on each entry. | Managed explicitly via `await events_api.connect(rest_api=rest_api)` and `await events_api.disconnect()` (e.g., inside `try`/`finally` or custom session teardown). |
 | **Coupling to `RestAPI`** | Bound to a `RestAPI` instance at construction time (though passing `rest_api=...` to `connect()` still overrides it for that call). | Decoupled at construction time: useful for long-lived objects (such as a client session) created before login or reconnecting later with a different `RestAPI` instance. |
@@ -218,6 +258,7 @@ Incorrect usage can also raise built-in exceptions, such as `ValueError` when
             - `RestAPIAlreadyLoggedInError`
             - `RestAPINotLoggedInError`
         - `RestAPIConnectionError`: transport failure or timeout
+            - `RestAPITLSError`: the server's certificate is not trusted, or the TLS settings are unusable
         - `RestAPIOperationError`: structured HTTP error response carrying `.status_code`, `.code`, `.message`, and `.detail`
         - `RestAPIProtocolError`: response failed wire model validation or did not match the server protocol
             - `InvalidServerRestAPILoginResponseError`

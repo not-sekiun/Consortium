@@ -1,76 +1,149 @@
 # Server Configuration
 
-By default, the server loads its configuration from `data/server/server_config.json`. This
+By default, the server loads its configuration from `data/server/server_config.yaml`. This
 file controls the socket address the server binds to, which remote hosts are allowed or
-denied, the value sent in the `Server` HTTP header, TLS certificate paths, the SQL
-database connection, and which types of extension are loaded.
+denied, the value sent in the `Server` HTTP header, TLS certificate paths, how long
+sessions last, whether remote providers can connect, the SQL database connection, which types of extension are loaded, and
+[logging](logging.md). The server never writes to it. Restart the server to apply changes.
 
-Change the `local_host` and `local_port` fields to specify the socket address the server
-should bind to.
+The example shows the settings shipped with Consortium. Set `local_host` and `local_port`
+to change the address the server listens on.
 
-!!! warning
-    `server_config.json` is validated with Pydantic on startup. The `local_port` field
-    expects an integer: numeric strings such as `"9999"` are coerced to `int`, while
-    non-integer values such as `"http"` or `9999.5` fail validation with an error.
+```yaml hl_lines="2 3" title="data/server/server_config.yaml"
+server:
+  local_host: 0.0.0.0
+  local_port: 9999
+  remote_host_whitelist: []
+  remote_host_blacklist: []
+  server_header: null
+  disabled_extension_types: []
+  ssl:
+    keyfile: null
+    certfile: null
+  sessions:
+    lifetime_hours: 24
+  grpc:
+    enabled: false
+    local_host: 127.0.0.1
+    local_port: 50051
+    heartbeat_timeout_seconds: 30
+    max_payload_bytes: 536870912
+    ssl:
+      keyfile: null
+      certfile: null
+      client_ca_file: null
+    auth:
+      mode: none
+      token: null
+  database:
+    url: sqlite+aiosqlite:///data/server/consortium.db
+    in_memory_admin:
+      username: admin
+      password: admin
 
-```json hl_lines="2 3" title="server_config.json"
-{
-    "local_host": "0.0.0.0",
-    "local_port": 9999,
-    "remote_host_whitelist": [],
-    "remote_host_blacklist": [],
-    "server_header": null,
-    "ssl_keyfile": null,
-    "ssl_certfile": null,
-    "database": "sqlite+aiosqlite:///data/server/consortium.db",
-    "disabled_extension_types": []
-}
+logging:
+  level: INFO
+  log_file: "data/server/logs/{time}.log"
+  rotation: null
+  retention: 1
+  colorize: true
+  log_secrets: false
+  log_traceback_variables: false
 ```
 
-| Field                   | Description                                                                           | Default Value |
+!!! warning
+    The file is validated on startup. An unknown or misspelt setting, or a value of the
+    wrong type, stops the server with an error that names the setting. Quote text that YAML
+    would read as something else: a password of only digits has to be written `"123456"`.
+
+The tables show the value the server uses when you omit a setting and supply no
+[override](#configuration-precedence). In particular, omitting `server.database.url`
+selects an in-memory database. The shipped file selects persistent SQLite.
+
+### `server` section
+
+| Setting                 | Description                                                                           | If omitted |
 |-------------------------|---------------------------------------------------------------------------------------|---------------|
-| `local_host`            | The local host IP address that the server will bind to.                               | `"0.0.0.0"`   |
+| `local_host`            | The local host IP address that the server will bind to.                               | `0.0.0.0`     |
 | `local_port`            | The local host port that the server will bind to.                                     | `9999`        |
-| `remote_host_whitelist` | Remote IP addresses allowed to connect, over HTTP and WebSockets. Empty allows all.   | `[]`          |
-| `remote_host_blacklist` | Remote IP addresses refused a connection, over HTTP and WebSockets.                   | `[]`          |
+| `remote_host_whitelist` | IP addresses or subnets, such as `10.0.0.0/8`, allowed to connect over HTTP and WebSockets. Empty allows all. | `[]`          |
+| `remote_host_blacklist` | IP addresses or subnets refused a connection over HTTP and WebSockets. | `[]`          |
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
-| `ssl_keyfile`           | Path to the TLS private key file.                                                     | `null`        |
-| `ssl_certfile`          | Path to the TLS certificate file.                                                     | `null`        |
-| `database`              | SQLAlchemy async database URL, overridden by `CONSORTIUM_DATABASE_URL` or `-db`/`--database`. | `null` when omitted; the shipped file uses the SQLite URL above. |
-| `in_memory_admin_username` | Username of the `ADMIN` account created in an in-memory database.                   | `"admin"`     |
-| `in_memory_admin_password` | Password of that account. Ignored, like the username, on a persistent database.     | `"admin"`     |
-| `disabled_extension_types` | Extension types not to load at startup: a list of `plugin`, `event-hook`, `listener` and `agent`, or `"all"`. | `[]` |
+| `disabled_extension_types` | [Extension types](#disabling-extensions) not to load at startup: a list of `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`, or `all`. | `[]` |
+| `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
+| `ssl.certfile`          | Path to the TLS certificate file.                                                     | `null`        |
+| `sessions.lifetime_hours` | How many hours after its login a session ends. See [Session lifetime](#session-lifetime). | `24`    |
+| `grpc.enabled`          | Whether [remote providers](#remote-providers) can connect.                            | `false`       |
+| `grpc.local_host`       | The address that remote providers connect to. Has to be a loopback address if `grpc.auth.mode` is `none`. | `127.0.0.1` |
+| `grpc.local_port`       | The port that remote providers connect to.                                            | `50051`       |
+| `grpc.heartbeat_timeout_seconds` | Disconnects a provider, or ends its upload, after this many seconds without a message. | `30` |
+| `grpc.max_payload_bytes` | The largest payload that a provider can upload, in bytes. An archive counts as it is uploaded, not unpacked. | `536870912` |
+| `grpc.ssl.keyfile`      | Path to the TLS private key file for remote providers. Set it together with `grpc.ssl.certfile`. | `null` |
+| `grpc.ssl.certfile`     | Path to the TLS certificate file for remote providers.                                | `null`        |
+| `grpc.ssl.client_ca_file` | Path to the certificate of the authority that signs the certificates of providers. Only used if `grpc.auth.mode` is `mtls`. | `null` |
+| `grpc.auth.mode`        | How [providers authenticate](#authenticating-providers): `none`, `token` or `mtls`.   | `none`        |
+| `grpc.auth.token`       | The token that providers send. Only used if `grpc.auth.mode` is `token`.               | `null`        |
+| `database.url`          | SQLAlchemy async database URL. See [Database](#database) for storage and startup behaviour. | `null` |
+| `database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.         | `admin`       |
+| `database.in_memory_admin.password` | Password of that account. Ignored, like the username, on a persistent database. | `admin` |
+
+### `logging` section
+
+See [Logging](logging.md).
+
+## Configuration precedence
+
+Read each row from left to right. The first value supplied for a field wins.
+Selecting a custom file replaces the default file entirely. The server, client and
+harness validate the selected file before applying command line overrides, so an override
+cannot correct an invalid file.
+
+| Setting | Sources, highest priority first | If omitted |
+|---|---|---|
+| Server database | `-db` or `--database` → non-empty `CONSORTIUM_DATABASE_URL` → `server.database.url` in the file | In-memory SQLite |
+| Other server settings | [Server flags](server-usage-overview.md#configuration-overrides) → file | Defaults above |
+| [Client settings](../client-usage/client-usage-overview.md#launching-the-client) at startup | Client flags → file | Four connection settings required. TLS defaults to off. |
+| [Harness settings](../harness-usage/harness-usage-overview.md#configuration-overrides) | Harness flags → file | `llm.provider` and `llm.model` required |
+
+`--server-config`, `--client-config` and `--harness-config` select the file for the
+process you start. The database URL is the only setting that an
+[environment variable](../getting-started/environment-variables.md) overrides, and the files
+cannot refer to environment variables: `${NAME}` is read as plain text. Repeated list flags such as `--whitelist` replace the entire
+list in the file. The interactive client's [`session connect`](../client-usage/client-sessions/managing-client-sessions.md#connecting-to-a-server)
+has its own rules for when it reads a file.
 
 ## Database
 
 The shipped configuration uses a persistent SQLite database at
 `data/server/consortium.db` for local development, with no separate database server
-required. The path is relative to the working directory. A non-empty `CONSORTIUM_DATABASE_URL`
-environment variable takes precedence over the `database` field, including when a custom
-configuration file is selected with `--server-config`. Passing `-db`/`--database` on the
-command line takes precedence over both; passing it with no URL selects an in-memory
-SQLite database.
+required. The path is relative to the working directory. Passing `--database` without
+a URL selects in-memory SQLite even if `CONSORTIUM_DATABASE_URL` is set.
+
+The local `account`, `role` and `repo` commands read the environment and server file
+independently. They cannot see a `--database` flag passed to a running server and
+require a persistent database. Check that both processes use the same database
+before making changes.
 
 The database stores accounts, roles, extension data and metadata for all three
 repositories. Resource files stay on disk under `data/server/`. Changing databases
 can therefore change which files the server recognizes. See
 [repository entries](../cli-usage/managing-repositories.md#entries) for how the
-server handles missing files at startup.
+server handles missing files.
 
 !!! warning
-    When `database` is `null` or omitted (and no environment or command line override is
-    set), when an in-memory SQLite URL or bare `-db`/`--database` is passed, or when
-    connecting to or initializing the configured database fails, the server runs on an
-    in-memory `sqlite+aiosqlite` database whose data does not persist across restarts.
+    When `server.database.url` is `null` or omitted (and no environment or command line override is
+    set), or when an in-memory SQLite URL or bare `-db`/`--database` is passed, the server
+    runs on an in-memory `sqlite+aiosqlite` database whose data does not persist across
+    restarts.
     Because `consortium account` cannot reach an in-memory database, the server creates an
     `ADMIN` account in it at startup (`admin` / `admin` by default, or the account given
-    with `in_memory_admin_username` and `in_memory_admin_password`, or `--admin-username`
+    with `server.database.in_memory_admin` in the file, or `--admin-username`
     and `--admin-password`) and logs its username.
 
-    An incompatible database schema from an earlier version (such as the old plaintext
-    `password` column in `user_accounts`) is an exception to this fallback: startup fails
-    with `IncompatibleDatabaseSchemaError` rather than silently starting on an empty
-    in-memory database. See [Password storage](user-accounts.md#password-storage).
+If the configured database cannot be reached or set up, the server prints the error and
+exits with code 1. It does the same for an incompatible schema from an earlier version,
+such as the old plaintext `password` column in `user_accounts` (see
+[Password storage](user-accounts.md#password-storage)).
 
 When the server initializes a new persistent database (one that does not yet have a `roles`
 table), it seeds the default roles (see
@@ -81,14 +154,15 @@ renamed roles are not recreated on subsequent startups. See
 
 ## Disabling extensions
 
-Set `disabled_extension_types` to keep whole types of extension from loading when the
+Set `server.disabled_extension_types` to keep whole types of extension from loading when the
 server starts, for example to find out whether a plugin is causing a problem:
 
-```json
-"disabled_extension_types": ["plugin", "event-hook"]
+```yaml
+server:
+  disabled_extension_types: [plugin, event-hook]
 ```
 
-Use `"all"` instead of a list to load no extensions at all. The server still runs, but
+Use `all` instead of a list to load no extensions at all. The server still runs, but
 has no listener or agent templates.
 
 - Extensions of a disabled type are not imported, so none of their code runs. This takes
@@ -99,7 +173,7 @@ has no listener or agent templates.
   that are already installed stay installed.
 
 To disable types for one run, pass `--disable-extensions` to the server instead, once per
-type. It replaces the field in the configuration file:
+type. It replaces the list in the configuration file:
 
 ```shell
 uv run consortium.py server --disable-extensions plugin --disable-extensions event-hook
@@ -108,14 +182,135 @@ uv run consortium.py server --disable-extensions all
 
 To disable a single extension, set `enabled` to `false` in its `manifest.json`.
 
+## Session lifetime
+
+A session ends `server.sessions.lifetime_hours` after its login, however active it is: its
+access token and WebSocket connections stop working, and the operator has to log in again. The value can be a fraction, such as `0.5`, and is at most `87600` (ten years). To
+change it for one run, pass `--session-lifetime-hours`. Sessions also end when the server
+stops.
+
+## Remote providers
+
+A remote provider is an external program, written in any language with gRPC support, that
+builds agents, runs listeners, or both for the server. It connects to the server and
+registers agent templates or listener templates, which operators use like those of an
+extension. Their generators and listeners can only start while the provider is connected.
+
+Install gRPC, which is optional, then enable `server.grpc` in the configuration file or start
+the server with `--grpc`:
+
+```shell
+uv sync --all-packages --extra grpc
+uv run consortium.py server --grpc
+```
+
+The server does not start if gRPC is enabled but not installed, or if its port is taken.
+
+To see which providers are connected, use `remote_provider list` in the client or
+`GET /api/remote-providers/all` in the REST API. For details about a specific provider,
+including the agent and listener templates it has registered, use
+`remote_provider info <provider_id>` or `GET /api/remote-providers/{provider_id}`. A provider
+gets a new provider ID each time it connects.
+
+To write a provider, see the
+[Remote Providers gRPC API](../server-api/remote-providers-api/remote-providers-grpc-api-overview.md).
+
+### Authenticating providers
+
+By default, `server.grpc.auth.mode` is `none`: any program on the server's machine can
+register templates and upload payloads. The server then only accepts a loopback address for
+`server.grpc.local_host`.
+
+To connect providers from other machines, choose one of the other modes. Both need TLS, so
+set `server.grpc.ssl.keyfile` and `server.grpc.ssl.certfile` too. These are separate from the
+files for [HTTPS](#https), but can be the same ones.
+
+=== "token"
+
+    Every provider sends the same token. Make a random one, for example with
+    `openssl rand -hex 32`:
+
+    ```yaml
+    server:
+      grpc:
+        enabled: true
+        local_host: 0.0.0.0
+        ssl:
+          keyfile: server.key
+          certfile: server.pem
+        auth:
+          mode: token
+          token: "<token>"
+    ```
+
+    A provider sends the metadata `authorization: Bearer <token>` with every call. The server
+    refuses a call without it with the status `UNAUTHENTICATED`.
+
+=== "mtls"
+
+    Every provider has a TLS certificate of its own:
+
+    ```yaml
+    server:
+      grpc:
+        enabled: true
+        local_host: 0.0.0.0
+        ssl:
+          keyfile: server.key
+          certfile: server.pem
+          client_ca_file: provider_ca.pem
+        auth:
+          mode: mtls
+    ```
+
+    The server refuses the connection of a provider whose certificate is not signed by
+    `client_ca_file`. It accepts every certificate that is, so use an authority that signs
+    certificates for providers only.
+
+Providers have to trust the server's certificate, or the authority that signed it.
+
+!!! warning
+    `remote_host_whitelist` and `remote_host_blacklist` do not apply to remote providers. Use
+    a firewall to limit which hosts can reach `server.grpc.local_port`.
+
 ## HTTPS
 
-Set both `ssl_keyfile` and `ssl_certfile` to serve the REST API over HTTPS and the Events
-WebSockets API over WSS. Both default to `null`, which serves plain HTTP and WS. Paths
+Set both `server.ssl.keyfile` and `server.ssl.certfile` to serve the REST API over HTTPS and the Events
+WebSocket API over WSS. Both default to `null`, which serves plain HTTP and WS. Paths
 may be absolute or relative; relative paths are resolved against the project root,
 regardless of the directory from which the server is started.
 Configured TLS paths must point to existing files and are validated when the configuration
 is loaded.
+
+If you have no certificate from a certificate authority, make a self-signed one. List every
+name and address that clients connect to in `subjectAltName`: a client refuses a certificate
+that does not name the address it connected to.
+
+```shell
+openssl req -x509 -newkey rsa:4096 -nodes -days 365 -keyout server.key -out server.pem -subj "/CN=c2.example.com" -addext "subjectAltName=DNS:c2.example.com,IP:10.0.0.5"
+```
+
+### Connecting clients
+
+Clients do not detect HTTPS. Enable TLS in each client before the first login.
+Setting `tls_ca_file` alone does not enable TLS.
+
+| Client | Enable TLS | Relative `tls_ca_file` paths start at |
+|---|---|---|
+| [Interactive client](../client-usage/client-usage-overview.md#connecting-over-tls) | `connection.use_tls: true` or `--tls` | Project root in the file, current working directory for `--tls-ca-file` |
+| [Harness](../harness-usage/configuration.md#servers-section-optional) | `use_tls: true` for the server | Project root |
+| [Python client](../server-api/python-client.md#connecting-over-tls) | `use_tls=True` | Current working directory |
+
+Leave `tls_ca_file` unset to use the system trust store. For a private certificate
+authority (CA), use its CA certificate bundle. For a self-signed certificate, use a
+copy of the public certificate (`server.pem` above). Never copy the private key
+(`server.key`) off the server.
+
+!!! warning
+    A client that is not set to use TLS sends its username and password unencrypted before
+    the connection to an HTTPS server fails. Turn TLS on in the client before its first
+    login. If a client has tried to log in without it over a network you do not trust,
+    change that account's password.
 
 ## Custom configuration and command line overrides
 
@@ -123,11 +318,11 @@ To load a server configuration file from a different location, use the `-s`/`--s
 flag when starting the server.
 
 ```shell
-uv run consortium.py server -s path/to/custom_server_config.json
+uv run consortium.py server -s path/to/custom_server_config.yaml
 ```
 
-Individual fields of `server_config.json` can also be overridden from the command line
-without editing the file (see
-[Server Usage Overview](server-usage-overview.md#command-line-options)). Relative paths
-passed to `--ssl-keyfile` and `--ssl-certfile` are resolved against your current working
-directory rather than the project root.
+Every setting can also be overridden from the command line without editing the file (see
+[Server Usage Overview](server-usage-overview.md#configuration-overrides)). Relative paths
+in the file are resolved against the project root, and those passed to a flag against your
+current working directory. A relative path in a SQLite URL is the exception: it is always
+resolved against the working directory.

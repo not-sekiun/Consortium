@@ -277,9 +277,9 @@ class ExtensionRegistry:
         return entry is not None and entry[1] is loaded and label not in self._unloading
 
     @overload
-    def get_extensions[EntryT: ExtensionMetadata, LoadedT](
-        self, kind: ExtensionKind[EntryT, LoadedT]
-    ) -> list[LoadedT]: ...
+    def get_extensions[ExtensionT: ExtensionMetadata](
+        self, kind: ExtensionKind[ExtensionT]
+    ) -> list[ExtensionT]: ...
 
     @overload
     def get_extensions(self, kind: None = None) -> list[Any]: ...
@@ -288,9 +288,9 @@ class ExtensionRegistry:
         """Returns the loaded extensions of a kind, or of every kind, in load order."""
         return [loaded for _, loaded in self.get_entries(kind)]
 
-    def get_extension_by_id[EntryT: ExtensionMetadata, LoadedT](
-        self, kind: ExtensionKind[EntryT, LoadedT], extension_id: str | uuid.UUID
-    ) -> LoadedT:
+    def get_extension_by_id[ExtensionT: ExtensionMetadata](
+        self, kind: ExtensionKind[ExtensionT], extension_id: str | uuid.UUID
+    ) -> ExtensionT:
         """Returns the loaded extension of a kind with an ID.
 
         The ID is the one the kind reads off its extensions (`plugin_id`,

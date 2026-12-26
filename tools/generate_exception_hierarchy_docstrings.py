@@ -213,7 +213,8 @@ def build_hierarchy(
     for c in in_scope:
         parent = None
         for b in c.base_names:
-            if b in by_name and b in in_scope_names:
+            # A base with the same name is a class of another module, not this one.
+            if b != c.name and b in by_name and b in in_scope_names:
                 parent = by_name[b]
                 break
         if parent is not None:

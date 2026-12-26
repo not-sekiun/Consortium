@@ -117,10 +117,11 @@ class ExtensionAppService:
 
     Available to every extension as `self.services.extension_app_service`. Call
     `include_router()` or `mount()` while the extension loads at server startup: in the
-    `on_setup()` of a plugin or event hook, or the `__init__()` of a listener or agent
-    template. Once the startup extensions finish loading, the server freezes HTTP
-    configuration and rejects further registrations, so objects created while the server
-    runs (listeners, agent generators, agent capabilities) cannot register endpoints.
+    `on_setup()` of a plugin or event hook, or the `__init__()` of a listener template,
+    agent template or agent handler. Once the startup extensions finish loading, the
+    server freezes HTTP configuration and rejects further registrations, so objects
+    created while the server runs (listeners, agent generators, agent capabilities)
+    cannot register endpoints.
 
     Every registration is attributed to the extension's label. Overlaps with another
     extension's namespace are refused, while a single extension may register nested

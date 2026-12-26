@@ -5,5 +5,11 @@ from consortium.api.models.error_models import ErrorModel
 
 
 class StatusModel(BaseModel):
+    """Current lifecycle state of a listener or generator.
+
+    `error` describes a reported failure in `ERRORED` or an unexpected
+    exception in `FATAL`. It is `None` in other states.
+    """
+
     state: State
     error: ErrorModel | None

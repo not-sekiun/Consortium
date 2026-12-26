@@ -12,6 +12,10 @@ def expand_aliases(
 
     expanded_tokens = []
     for index, token in enumerate(tokens):
+        # The arguments of `alias` are the names of aliases, so they stay as typed.
+        if expanded_tokens[:1] == ["alias"]:
+            expanded_tokens.append(token)
+            continue
         if token in aliases and token not in expanded_aliases:
             alias = aliases[token]
             if alias.is_global or index == 0:

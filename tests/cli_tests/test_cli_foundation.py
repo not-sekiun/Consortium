@@ -43,6 +43,25 @@ paths_service.default_server_data_directory = lambda: data_directory
 """
 
 
+def test_a_name_that_the_output_cannot_encode_is_spelled_out(tmp_path):
+    data_dir = tmp_path / "data"
+    (data_dir / "assets").mkdir(parents=True)
+    (data_dir / "assets" / "\u4f60\u597d.txt").touch()
+    write_server_config(data_dir / "server_config.yaml", tmp_path / "consortium.db")
+    result = _run_python(
+        code=_REDIRECT_DATA_DIRECTORY.format(directory=str(data_dir))
+        + """
+import sys
+from consortium.cli.main import main
+
+sys.stdout.reconfigure(encoding="ascii")
+main(argv=["repo", "list", "assets"])
+"""
+    )
+    assert result.returncode == 0, result.stderr
+    assert r"\u4f60\u597d.txt" in result.stdout
+
+
 def test_bare_command_prints_help(capsys):
     assert run(argv=[]) == output.EXIT_OK
     captured = capsys.readouterr()
@@ -64,7 +83,7 @@ def test_help_and_noninteractive_imports_are_lazy(tmp_path):
     """Help and non-interactive list commands never pull in heavy server/client/TUI modules."""
     data_dir = tmp_path / "data"
     data_dir.mkdir(exist_ok=True)
-    write_server_config(data_dir / "server_config.json", tmp_path / "consortium.db")
+    write_server_config(data_dir / "server_config.yaml", tmp_path / "consortium.db")
     result = _run_python(
         code=_REDIRECT_DATA_DIRECTORY.format(directory=str(data_dir))
         + """
@@ -147,18 +166,15 @@ def entry_point(monkeypatch):
             [],
             {
                 "server_config": None,
-                "logging_config": None,
-                "debug": False,
                 "reload": False,
             },
         ),
         (
             "server",
-            ["-s", "server.json", "-l", "logging.json", "-d", "-r"],
+            ["-s", "server.yaml", "-d", "-r"],
             {
-                "server_config": "server.json",
-                "logging_config": "logging.json",
-                "debug": True,
+                "server_config": "server.yaml",
+                "logging.level": "DEBUG",
                 "reload": True,
             },
         ),
@@ -166,59 +182,36 @@ def entry_point(monkeypatch):
             "server",
             [
                 "--server-config",
-                "server.json",
-                "--logging-config",
-                "logging.json",
+                "server.yaml",
                 "--debug",
                 "--reload",
             ],
             {
-                "server_config": "server.json",
-                "logging_config": "logging.json",
-                "debug": True,
+                "server_config": "server.yaml",
+                "logging.level": "DEBUG",
                 "reload": True,
             },
         ),
         (
             "server",
-            ["-s", "-l"],
+            ["-s"],
             {
                 "server_config": None,
-                "logging_config": None,
-                "debug": False,
                 "reload": False,
             },
         ),
-        ("client", [], {"client_config": None, "logging_config": None, "debug": False}),
+        ("client", [], {"client_config": None}),
         (
             "client",
-            ["-c", "client.json", "-l", "logging.json", "-d"],
-            {
-                "client_config": "client.json",
-                "logging_config": "logging.json",
-                "debug": True,
-            },
+            ["-c", "client.yaml", "-d"],
+            {"client_config": "client.yaml", "logging.level": "DEBUG"},
         ),
         (
             "client",
-            [
-                "--client-config",
-                "client.json",
-                "--logging-config",
-                "logging.json",
-                "--debug",
-            ],
-            {
-                "client_config": "client.json",
-                "logging_config": "logging.json",
-                "debug": True,
-            },
+            ["--client-config", "client.yaml", "--debug"],
+            {"client_config": "client.yaml", "logging.level": "DEBUG"},
         ),
-        (
-            "client",
-            ["-c", "-l"],
-            {"client_config": None, "logging_config": None, "debug": False},
-        ),
+        ("client", ["-c"], {"client_config": None}),
     ],
 )
 def test_flags_and_lazy_dispatch(command, flags, expected, entry_point):
@@ -312,7 +305,7 @@ def test_direct_commands_report_usage_errors_in_their_json_envelope(capsys):
 def test_direct_commands_accept_verbose(group, server_data_directory, capsys):
     if group == "repo":
         write_server_config(
-            server_data_directory / "server_config.json",
+            server_data_directory / "server_config.yaml",
             server_data_directory.parent / "consortium.db",
         )
     assert run(argv=[group, "list", "--json", "--verbose"]) == output.EXIT_OK
@@ -338,7 +331,7 @@ def test_account_commands_load_the_server_config_like_the_server(
     database_file = server_data_directory.parent / "consortium.db"
     explicit = server_data_directory.parent / "custom.json"
     if config == "default":
-        write_server_config(server_data_directory / "server_config.json", database_file)
+        write_server_config(server_data_directory / "server_config.yaml", database_file)
     elif config == "explicit":
         write_server_config(explicit, database_file)
     if env_database:
@@ -360,7 +353,7 @@ def test_account_commands_load_the_server_config_like_the_server(
 def test_context_opens_the_database_strictly_and_stops_it_on_close(
     server_data_directory,
 ):
-    config = server_data_directory / "server_config.json"
+    config = server_data_directory / "server_config.yaml"
 
     async def exercise():
         write_server_config(config, None)
@@ -405,6 +398,42 @@ logger.error("after-command-marker")
     assert "after-command-marker" not in result.stderr
     if not verbose:
         assert result.stderr == ""
+
+
+def test_verbose_tracebacks_show_neither_variables_nor_raw_text(
+    server_data_directory, capsys
+):
+    from loguru import logger
+
+    def create_account(password):
+        raise OSError("connection refused\x1b[2J")
+
+    password = "hunter2"
+    with CLIContext(verbose=True) as context:
+        context.get_server_services()
+        try:
+            create_account(password)
+        except OSError:
+            logger.exception("Failed to create the account")
+
+    stderr = capsys.readouterr().err
+    assert "create_account(password)" in stderr
+    assert "hunter2" not in stderr
+    assert "connection refused" in stderr
+    assert "\x1b[2J" not in stderr
+
+
+@pytest.mark.parametrize(
+    "show",
+    [output.print_error, output.print_warning, output.print_note, output.print_success],
+)
+def test_no_line_of_a_message_can_pass_for_another_message(capsys, show):
+    show("No entry 'a\x1b[2J\nError: forged'")
+    captured = capsys.readouterr()
+    shown = captured.out + captured.err
+    assert r"a\x1b[2J" in shown
+    assert "Error: forged" in shown
+    assert "Error: forged'" not in shown.splitlines()
 
 
 @pytest.mark.parametrize("ok", [False, True])

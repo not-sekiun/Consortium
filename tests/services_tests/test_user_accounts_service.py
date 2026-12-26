@@ -1,4 +1,5 @@
 import asyncio
+import datetime
 import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock
@@ -16,8 +17,8 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 )
 from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
-    EmptyUserAccountUsernameError,
     InvalidUserAccountRoleError,
+    InvalidUserAccountUsernameError,
     UserAccountAuthenticationError,
     UserAccountIDNotFoundError,
     UserAccountPasswordTooLongError,
@@ -50,6 +51,7 @@ def users_service(logging_service: LoggingService) -> UsersService:
     return UsersService(
         events_service=EventsService(),
         logging_service=logging_service,
+        session_lifetime=datetime.timedelta(hours=24),
     )
 
 
@@ -188,7 +190,7 @@ async def test_missing_accounts_and_wrong_credentials_are_errors(
 @pytest.mark.parametrize(
     ("fields", "error"),
     [
-        ({"username": ""}, EmptyUserAccountUsernameError),
+        ({"username": ""}, InvalidUserAccountUsernameError),
         ({"password": ""}, EmptyUserAccountPasswordError),
         (
             {"password": "x" * (MAX_PASSWORD_LENGTH + 1)},
@@ -210,6 +212,36 @@ async def test_invalid_new_accounts_are_refused(
         )
 
     assert (await service.get_all_user_accounts()) == [existing]
+
+
+# A name that looks like another one could pass for its owner in logs and user lists.
+@pytest.mark.parametrize(
+    "username",
+    ["   ", " admin", "admin ", "a\nb", "admin\n", "admin\x1b[2J", "\u0430dmin"],
+)
+async def test_usernames_that_could_be_mistaken_are_refused(
+    service: UserAccountsService, username
+):
+    existing = await _operator(service)
+
+    with pytest.raises(InvalidUserAccountUsernameError):
+        await service.create_user_account(
+            username=username, password="password", role_id=ADMIN.role_id
+        )
+    with pytest.raises(InvalidUserAccountUsernameError):
+        await service.update_user_account_by_user_account_id(
+            user_account_id=existing.user_account_id, username=username
+        )
+
+    assert (await service.get_all_user_accounts()) == [existing]
+
+
+async def test_a_username_can_contain_spaces_and_symbols(service: UserAccountsService):
+    created = await service.create_user_account(
+        username="Ada L. (red-team_1)", password="password", role_id=ADMIN.role_id
+    )
+
+    assert created.username == "Ada L. (red-team_1)"
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +302,7 @@ async def test_an_update_changes_only_the_fields_it_changes(
 @pytest.mark.parametrize(
     ("update", "error"),
     [
-        ({"username": ""}, EmptyUserAccountUsernameError),
+        ({"username": ""}, InvalidUserAccountUsernameError),
         ({"username": "renamed", "password": ""}, EmptyUserAccountPasswordError),
         (
             {"username": "renamed", "password": "x" * (MAX_PASSWORD_LENGTH + 1)},

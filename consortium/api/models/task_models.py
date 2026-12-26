@@ -8,11 +8,19 @@ from consortium.api.models.event_log_models import EventLogModel
 
 
 class TaskStatusModel(BaseModel):
+    """Task state and the associated error for a `FAILED` or `ERRORED` task."""
+
     state: TaskState
     error: ErrorModel | None
 
 
 class TaskModel(BaseModel):
+    """Task snapshot with its status, timestamps and event log.
+
+    A task can reach a terminal state without starting, so `datetime_started`
+    can be `None` even when `datetime_completed` is set.
+    """
+
     task_id: UUID4
     agent_id: UUID4
     command: str

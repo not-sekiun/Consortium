@@ -33,12 +33,15 @@ _SECRET_NAME = re.compile(
 _CAMEL_SECRET_NAME = re.compile(
     r"[a-z0-9](?:Keys?|Psk|PSK)$|[A-Z]{2,}(?:Keys?|PSK)$|^psk[A-Z]|^key[A-Z]"
 )
-# String values that look like bearer tokens or sensitive headers on any line (for
-# example in list-valued or multiline custom header options).
+# Sensitive headers and bearer tokens inside text, such as a command or a list of custom
+# headers. Only the secret itself is replaced, so the log still says what ran. A header
+# in quotes ends with them, any other with its line.
+_SECRET_HEADER = r"\b(?:(?:proxy-)?authorization|x-api-key|x-auth-token|(?:set-)?cookie)[ \t]*:[ \t]*"
 _SECRET_VALUE = re.compile(
-    r"^(?:(?:(?:proxy-)?authorization|x-api-key|x-auth-token|(?:set-)?cookie)\s*:\s*\S"
-    r"|bearer\s+\S+)",
-    re.IGNORECASE | re.MULTILINE,
+    rf"((?<=[\"']){_SECRET_HEADER})[^\"'\r\n]+"
+    rf"|({_SECRET_HEADER})[^\r\n]+"
+    r"|(\bbearer[ \t]+)[^\s\"']+",
+    re.IGNORECASE,
 )
 _REDACTED = "[redacted]"
 # Enough to read a command or a path; file contents are cut short.
@@ -146,7 +149,6 @@ class AuditLog:
         now = self._clock()
         line = json.dumps(
             {"time": now.isoformat(), "session": self.session, **event},
-            ensure_ascii=False,
             default=str,
         )
         with self._lock:
@@ -173,9 +175,11 @@ def _safe(value: Any, name: str = "") -> Any:
     if isinstance(value, list | tuple):
         return [_safe(item) for item in value]
     if isinstance(value, str):
-        if _SECRET_VALUE.search(value.strip()):
-            return _REDACTED
-        return _cut(value)
+        return _cut(
+            _SECRET_VALUE.sub(
+                lambda match: f"{match[match.lastindex]}{_REDACTED}", value
+            )
+        )
     return value
 
 

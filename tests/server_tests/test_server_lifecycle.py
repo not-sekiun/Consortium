@@ -1,7 +1,10 @@
 import asyncio
 import contextlib
+import datetime
 import pathlib
 import socket
+import sys
+import uuid
 
 import httpx2
 import pytest
@@ -11,7 +14,11 @@ from loguru import logger
 
 from consortium.api.models.enums import EventType, State
 from consortium.framework.event_hooks import BaseEventHook
+from consortium.framework.framework_exceptions import PluginStartError
 from consortium.framework.plugins import BasePlugin
+from consortium.framework.signal_exceptions.listeners_signal_exceptions import (
+    ListenerStopError,
+)
 from consortium.server import server as server_module
 from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
@@ -19,9 +26,18 @@ from consortium.server.exceptions.service_exceptions.app_service_exceptions impo
     AppRegistrationConflictError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import (
+    DatabaseConfigModel,
+    GrpcConfigModel,
+    InMemoryAdminConfigModel,
+    ServerConfigModel,
+    SessionsConfigModel,
+    SSLConfigModel,
+)
+from consortium.server.objects.role_objects import RoleReference
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
+from consortium.server.utils import background_task_utils
 from consortium.server.utils.background_task_utils import (
     run_async_background_task,
     wait_for_background_tasks,
@@ -42,8 +58,13 @@ def _build(tmp_path, **config):
             local_host="127.0.0.1",
             # Keeps the extensions installed in `consortium/extensions` out.
             disabled_extension_types="all",
-            in_memory_admin_username="root",
-            **{"local_port": 0, **config},
+            **{
+                "local_port": 0,
+                "database": DatabaseConfigModel(
+                    in_memory_admin=InMemoryAdminConfigModel(username="root")
+                ),
+                **config,
+            },
         ),
         logging_config=LoggingConfigModel(),
         server_data_directory=tmp_path,
@@ -75,7 +96,7 @@ def _defaults(template):
 
 
 async def _create_listener_and_generator(services):
-    for folder in ("mock_listener_1", "mock_agent_1"):
+    for folder in ("mock_listener_1", "mock_handler_1", "mock_agent_1"):
         await services.extensions_service.load_extension_from_directory(
             directory=_MOCK_PROFILES / folder
         )
@@ -216,6 +237,30 @@ async def test_routes_are_frozen_before_the_server_start_event(server, monkeypat
 
 
 @pytest.mark.anyio
+async def test_a_start_event_handler_that_does_not_end_does_not_block_the_stop(
+    server, monkeypatch
+):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.2)
+    server, services = server
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def ignores_its_cancellation(event):
+        entered.set()
+        while not release.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await release.wait()
+
+    services.events_service.register_event_handler_to_event_type(
+        event_type=EventType.START_SERVER, event_handler=ignores_its_cancellation
+    )
+    try:
+        await asyncio.wait_for(run_server(server, services, entered.wait), 10)
+    finally:
+        release.set()
+
+
+@pytest.mark.anyio
 async def test_extensions_load_with_accounts_and_roles_ready_and_routes_still_open(
     server, monkeypatch
 ):
@@ -256,7 +301,9 @@ async def test_startup_loads_no_extension_of_a_type_the_config_disables(
 
 @pytest.mark.anyio
 async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
-    database = f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
+    database = DatabaseConfigModel(
+        url=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
+    )
     first_server, first_services = _build(tmp_path, database=database)
     created = []
 
@@ -341,10 +388,16 @@ async def test_the_server_accepts_requests_when_it_announces_its_start(tmp_path,
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("is_grpc_port", [False, True])
 async def test_a_taken_port_is_reported_before_anything_loads(
-    tmp_path, port, monkeypatch
+    tmp_path, port, monkeypatch, is_grpc_port
 ):
-    server, services = _build(tmp_path, local_port=port)
+    server, services = _build(
+        tmp_path,
+        **{"grpc": GrpcConfigModel(enabled=True, local_port=port)}
+        if is_grpc_port
+        else {"local_port": port},
+    )
     steps = []
 
     async def on_load():
@@ -367,11 +420,32 @@ async def test_a_taken_port_is_reported_before_anything_loads(
 
 
 @pytest.mark.anyio
+async def test_enabling_grpc_without_installing_it_is_reported_before_anything_loads(
+    tmp_path, port, monkeypatch
+):
+    server, services = _build(
+        tmp_path, grpc=GrpcConfigModel(enabled=True, local_port=port)
+    )
+    # What `import grpc` finds if it is not installed.
+    monkeypatch.setitem(sys.modules, "grpc", None)
+    messages = []
+    handler_id = logger.add(messages.append, level="ERROR")
+
+    await server.start_server()
+
+    logger.remove(handler_id)
+    assert "--extra grpc" in "".join(messages)
+    assert not services.database_service.is_started
+
+
+@pytest.mark.anyio
 async def test_an_unusable_certificate_fails_the_start(tmp_path):
     key, certificate = tmp_path / "test.key", tmp_path / "test.crt"
     key.write_text("key")
     certificate.write_text("certificate")
-    server, services = _build(tmp_path, ssl_keyfile=key, ssl_certfile=certificate)
+    server, services = _build(
+        tmp_path, ssl=SSLConfigModel(keyfile=key, certfile=certificate)
+    )
     started = []
     services.events_service.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=started.append
@@ -544,6 +618,131 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
     assert not services.database_service.is_started
 
 
+# `state` is the one they are left in: the stop itself did not happen, or only the run went on.
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("stuck_in", "state"),
+    [
+        ("stop hook", State.CANCELLED),
+        ("refused stop", State.CANCELLED),
+        ("run", State.STOPPED),
+    ],
+)
+async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_down(
+    server, monkeypatch, stuck_in, state
+):
+    # The limit has no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.2)
+    server, services = server
+    steps = []
+
+    async def never_returns(*args):
+        await asyncio.Event().wait()
+
+    async def refuses():
+        raise ListenerStopError("Busy.")
+
+    async def runs_on():
+        try:
+            await never_returns()
+        finally:
+            steps.append("run ended")
+
+    async def while_serving():
+        listener, generator = await _create_listener_and_generator(services)
+        for runnable in (listener, generator):
+            monkeypatch.setattr(runnable, "on_running", runs_on)
+            if stuck_in != "run":
+                monkeypatch.setattr(
+                    runnable,
+                    "on_stopped",
+                    never_returns if stuck_in == "stop hook" else refuses,
+                )
+        await _start(services, listener, generator)
+        services.events_service.register_event_handler_to_event_type(
+            event_type=EventType.STOP_SERVER, event_handler=never_returns
+        )
+        await services.extensions_service.load_extension(
+            loaded=_ObservingPlugin(steps, listener, generator),
+            kind=services.plugin_kind,
+        )
+
+    async with asyncio.timeout(20):
+        await run_server(server, services, while_serving)
+
+    assert steps == ["run ended", "run ended", ("teardown", state, state, 1)]
+    assert not services.database_service.is_started
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("hook", ["on_stopped", "on_cancelled"])
+async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
+    server, monkeypatch, hook
+):
+    # The limits have no public setting; shortened so the test does not take seconds.
+    monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(background_task_utils, "_CANCEL_TIMEOUT_SECONDS", 0.1)
+    server, services = server
+    entered, ended_runs, release = [], [], asyncio.Event()
+
+    def ignores_its_cancellation(name):
+        async def run(*args):
+            entered.append(name)
+            while not release.is_set():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await release.wait()
+
+        return run
+
+    def runs_until_cancelled(name):
+        async def run():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended_runs.append(name)
+
+        return run
+
+    async def refuses():
+        raise ListenerStopError("Busy.")
+
+    async def while_serving():
+        listener, generator = await _create_listener_and_generator(services)
+        plugin = _ParkedPlugin()
+        for runnable in (listener, generator, plugin):
+            monkeypatch.setattr(
+                runnable, "on_running", runs_until_cancelled(type(runnable).__name__)
+            )
+            # A refused stop is what gets a runnable cancelled.
+            monkeypatch.setattr(runnable, "on_stopped", refuses)
+            monkeypatch.setattr(
+                runnable, hook, ignores_its_cancellation(type(runnable).__name__)
+            )
+        await _start(services, listener, generator)
+        await services.extensions_service.load_extension(
+            loaded=plugin, kind=services.plugin_kind
+        )
+        await plugin.start()
+        await plugin.wait_until_started()
+        services.events_service.register_event_handler_to_event_type(
+            event_type=EventType.STOP_SERVER,
+            event_handler=ignores_its_cancellation("event"),
+        )
+
+    running = asyncio.create_task(run_server(server, services, while_serving))
+    try:
+        done, _ = await asyncio.wait({running}, timeout=10)
+        assert done
+        assert not services.database_service.is_started
+        assert len(entered) == 4
+        assert len(ended_runs) == 3
+    finally:
+        # Lets a shutdown that is blocked end, so that the test fails and does not hang.
+        release.set()
+        await running
+
+
 @pytest.mark.anyio
 async def test_events_emitted_during_shutdown_arrive_before_teardown(
     server, monkeypatch
@@ -580,12 +779,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     assert steps.index(f"event hook got {EventType.LISTENER_REMOVED}") < steps.index(
         "teardown event hook"
     )
-    assert (
-        events_service.get_event_types_from_registered_event_handler(
-            event_handler=event_hook.on_triggered
-        )
-        == []
-    )
+    assert not event_hook.subscribed_event_types
 
 
 @pytest.mark.anyio
@@ -714,17 +908,16 @@ async def test_shutdown_waits_for_a_starting_listener_and_generator_then_stops_t
 
 
 @pytest.mark.anyio
-async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
+async def test_shutdown_cancels_a_start_that_hangs(server, monkeypatch):
     server, services = server
     # The wait has no public setting; shortened so the test does not take seconds.
     monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.05)
-    release = asyncio.Event()
 
     class _HangingPlugin(_ParkedPlugin):
         label = "tests.server.hanging_plugin"
 
         async def on_started(self):
-            await release.wait()
+            await asyncio.Event().wait()
 
     plugin = _HangingPlugin()
     starts = []
@@ -737,12 +930,20 @@ async def test_a_start_that_hangs_does_not_stall_shutdown(server, monkeypatch):
         await asyncio.sleep(0)
         assert plugin.status.state == State.STARTED
 
-    try:
-        async with asyncio.timeout(5):
-            await run_server(server, services, while_serving)
-    finally:
-        release.set()
-        for start in starts:
-            await start
-        await plugin.wait_until_started()
-        await plugin.stop()
+    async with asyncio.timeout(5):
+        await run_server(server, services, while_serving)
+        with pytest.raises(PluginStartError):
+            await starts[0]
+    assert plugin.status.state is State.INITIALIZED
+
+
+@pytest.mark.anyio
+async def test_sessions_last_as_long_as_the_config_says(tmp_path):
+    _, services = _build(tmp_path, sessions=SessionsConfigModel(lifetime_hours=1.5))
+    user = services.users_service.create_user(
+        username="plugin", role=RoleReference(uuid.uuid4(), "OPERATOR", "")
+    )
+
+    token = user.json_web_token
+    assert token.expires - token.issued_at == datetime.timedelta(minutes=90)
+    services.users_service.delete_user_by_user_id(user_id=user.user_id)

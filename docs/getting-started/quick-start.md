@@ -45,14 +45,17 @@ administrator in a separate terminal. The command prompts for a password:
     docker compose exec server python /consortium/consortium.py account create admin --role ADMIN
     ```
 
-Then set the same password in `data/client/client_config.json`, which the client uses to log
+Then set the same password in `data/client/client_config.yaml`, which the client uses to log
 in. See [User Accounts](../server-usage/user-accounts.md) for more.
 
 !!! note
     You can skip this step if you used the [install script](installation.md#automatic-install-recommended)
     and accepted its account creation prompt (which already created `admin` and saved its
-    password in `data/client/client_config.json`), or if the server is running against an
-    in-memory database (which creates `admin`/`admin` at startup).
+    password in `data/client/client_config.yaml`).
+
+    Skip account creation for an in-memory database too. The server creates the
+    [configured administrator](../server-usage/server-usage-overview.md#in-memory-database-account)
+    at startup. The username and password both default to `admin`.
 
 To change the bind address, user accounts, roles, or logging, see the
 [Server Usage](../server-usage/server-usage-overview.md) section.
@@ -82,12 +85,12 @@ With the server running, start the client from the project root in a separate te
         written anywhere else in the container are lost when the client exits. See
         [Running the Client in Docker](../client-usage/running-the-client-in-docker.md).
 
-The client reads `data/client/client_config.json` and connects to `127.0.0.1:9999` as
+The client reads `data/client/client_config.yaml` and connects to `127.0.0.1:9999` as
 `admin` by default. Once connected, you land in the **Home** interpreter and can begin
 operating against the server.
 
 ```plaintext
-[+] Successfully logged into server 127.0.0.1:9999 as 'admin'.
+[+] Logged in to server at 127.0.0.1:9999 as 'admin'.
 ```
 
 If the client cannot reach the server at startup, it opens in **disconnected mode**, where

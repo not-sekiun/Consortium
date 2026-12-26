@@ -7,11 +7,13 @@ import json
 import re
 import sys
 import urllib.parse
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
+import yaml
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
@@ -28,6 +30,8 @@ from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import RestAPIProtocolError
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
+from consortium.client.client import Client
+from consortium.client.models.client_models import ClientConfig, ConnectionConfig
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -153,7 +157,7 @@ def _rebind_client_console(target: Console, replacement: Console) -> None:
 @pytest.fixture(autouse=True, scope="package")
 def plain_client_console():
     original = printer_utils.console
-    plain = Console(
+    plain = printer_utils.ClientConsole(
         emoji=False,
         force_terminal=False,
         color_system=None,
@@ -176,7 +180,7 @@ def plain_client_console():
 # `.export_text(styles=True)` what the terminal received.
 @pytest.fixture
 def terminal():
-    recording = Console(
+    recording = printer_utils.ClientConsole(
         file=io.StringIO(),
         record=True,
         width=200,
@@ -199,16 +203,52 @@ def is_styled(styled_output: str, text: str) -> bool:
     return re.search(r"\x1b\[[0-9;]+m" + re.escape(text), styled_output) is not None
 
 
-# The client reads and saves aliases in the user's data directory. Points that file at
-# an empty alias configuration under tmp_path, which a test may overwrite.
+# The client reads its configuration from, and saves aliases in, the user's data
+# directory. Points both at files under tmp_path, which a test may overwrite.
 @pytest.fixture
-def alias_file(tmp_path, monkeypatch):
+def config_file(tmp_path, monkeypatch):
+    path = tmp_path / "client_config.yaml"
+    write_client_config(path=path)
+    monkeypatch.setattr(client_config, "CLIENT_CONFIG_YAML_FILE", path)
+    return path
+
+
+@pytest.fixture
+def alias_file(config_file, tmp_path, monkeypatch):
     path = tmp_path / "aliases.json"
     path.write_text(
         json.dumps({"local_aliases": {}, "global_aliases": {}}), encoding="utf-8"
     )
     monkeypatch.setattr(client_config, "ALIASES_JSON_FILE", path)
     return path
+
+
+CONNECTION_DETAILS = {
+    "username": "user",
+    "password": "secret",
+    "remote_host": "localhost",
+    "remote_port": 9999,
+}
+
+
+def write_client_config(path: Path, **sections) -> None:
+    path.write_text(
+        yaml.safe_dump({"connection": CONNECTION_DETAILS} | sections), encoding="utf-8"
+    )
+
+
+def build_client(username: str, password: str) -> Client:
+    return Client(
+        config=ClientConfig(
+            connection=ConnectionConfig(
+                username=username,
+                password=password,
+                remote_host="localhost",
+                remote_port=9999,
+            )
+        ),
+        config_path=client_config.CLIENT_CONFIG_YAML_FILE,
+    )
 
 
 # --- In-memory Consortium server ---------------------------------------------------
@@ -515,6 +555,8 @@ async def connect_session(service, username: str = "operator"):
         password=SecretStr(f"{username}-password"),
         remote_host="localhost",
         remote_port=9999,
+        use_tls=False,
+        tls_ca_file=None,
     )
 
 

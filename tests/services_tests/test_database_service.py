@@ -17,8 +17,11 @@ from consortium.server.exceptions.service_exceptions.database_service_exceptions
     ExtensionStoreValueNotSerializableError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
-from consortium.server.objects.c2_profile_objects import AgentProfile
+from consortium.server.models.server_models import (
+    DatabaseConfigModel,
+    InMemoryAdminConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.services.database_service import DatabaseService
@@ -27,9 +30,6 @@ from consortium.server.services.extension_database_service import (
 )
 from consortium.server.services.extension_store_service import ExtensionStoreService
 from consortium.server.services.server_config_service import ServerConfigService
-from tests.api_tests.mocks.mock_agent_1.agent_template import (
-    AgentTemplate as MockAgentTemplate,
-)
 from tests.services_tests.mocks.plugins.mock_plugin_valid.plugin import Plugin
 
 _API_MOCKS = pathlib.Path(__file__).parents[1] / "api_tests" / "mocks"
@@ -43,7 +43,7 @@ def _make_database_service(database_url: str | None = None) -> DatabaseService:
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
-            database=database_url,
+            database=DatabaseConfigModel(url=database_url),
         )
     )
     return DatabaseService(server_config_service=server_config_service)
@@ -341,28 +341,29 @@ async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
 
 
 @pytest.mark.anyio
-async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
+async def test_the_objects_of_a_template_share_its_database_namespace(tmp_path):
     services = _build_services(tmp_path=tmp_path)
-    agent_profile = await services.extensions_service.load_extension_from_directory(
-        directory=_API_MOCKS / "mock_agent_1", kind=services.agent_profile_kind
+    await services.extensions_service.load_extension_from_directory(
+        directory=_API_MOCKS / "mock_handler_1"
     )
-    listener_profile = await services.extensions_service.load_extension_from_directory(
-        directory=_API_MOCKS / "mock_listener_1", kind=services.listener_profile_kind
+    agent_template = await services.extensions_service.load_extension_from_directory(
+        directory=_API_MOCKS / "mock_agent_1", kind=services.agent_template_kind
+    )
+    listener_template = await services.extensions_service.load_extension_from_directory(
+        directory=_API_MOCKS / "mock_listener_1", kind=services.listener_template_kind
     )
 
-    generator = agent_profile.agent_template.create_agent_generator(parameters={})
+    generator = agent_template.create_agent_generator(parameters={})
     agent_objects = [
-        agent_profile.agent_template,
-        agent_profile.agent_type,
+        agent_template,
         generator,
         *generator.agent_generator_build_steps,
     ]
     for agent_object in agent_objects:
         assert (
             agent_object.services.extension_database_service.namespace
-            == agent_profile.label
+            == agent_template.label
         )
-    listener_template = listener_profile.listener_template
     listener = listener_template.create_listener(
         parameters={
             name: option.default_value
@@ -371,34 +372,12 @@ async def test_the_objects_of_a_profile_share_its_database_namespace(tmp_path):
     )
     for listener_object in (
         listener_template,
-        listener_profile.listener_type,
         listener,
     ):
         assert (
             listener_object.services.extension_database_service.namespace
-            == listener_profile.label
+            == listener_template.label
         )
-
-
-@pytest.mark.anyio
-async def test_a_pre_instantiated_agent_profile_binds_its_services_to_its_agent_type(
-    tmp_path,
-):
-    services = _build_services(tmp_path=tmp_path)
-    template = MockAgentTemplate()
-    agent_type = template.agent_type()
-    template.agent_type = agent_type
-    profile = AgentProfile(
-        agent_generator=template.agent_generator,
-        agent_template=template,
-        agent_type=agent_type,
-    )
-
-    await services.extensions_service.load_extension(
-        loaded=profile, kind=services.agent_profile_kind
-    )
-
-    assert agent_type.services.extension_database_service.namespace == template.label
 
 
 @pytest.mark.anyio
@@ -410,8 +389,11 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
             remote_host_whitelist=[],
             remote_host_blacklist=[],
             server_header=None,
-            in_memory_admin_username="root",
-            in_memory_admin_password=SecretStr("root-secret"),
+            database=DatabaseConfigModel(
+                in_memory_admin=InMemoryAdminConfigModel(
+                    username="root", password=SecretStr("root-secret")
+                )
+            ),
             disabled_extension_types="all",
         ),
         logging_config=LoggingConfigModel(),
@@ -447,7 +429,9 @@ async def test_server_startup_warns_when_a_persistent_database_has_no_accounts(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
             local_port=0,
-            database=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}",
+            database=DatabaseConfigModel(
+                url=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
+            ),
             disabled_extension_types="all",
         ),
         logging_config=LoggingConfigModel(),

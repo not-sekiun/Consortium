@@ -4,7 +4,6 @@ from loguru import logger
 
 from consortium.server.services import paths_service
 from consortium.server.services.paths_service import (
-    LOGGING_CONFIG_FILE_NAME,
     SERVER_CONFIG_FILE_NAME,
     PathsService,
     default_server_data_directory,
@@ -45,11 +44,8 @@ def test_service_config_paths_match_the_module_values():
     service = PathsService()
 
     assert service.server_data_directory == default_server_data_directory()
-    assert service.server_config_json_file == (
+    assert service.server_config_yaml_file == (
         default_server_data_directory() / SERVER_CONFIG_FILE_NAME
-    )
-    assert service.logging_config_json_file == (
-        default_server_data_directory() / LOGGING_CONFIG_FILE_NAME
     )
 
 
@@ -57,5 +53,4 @@ def test_server_data_directory_override(tmp_path: pathlib.Path):
     service = PathsService(server_data_directory=tmp_path)
 
     assert service.server_data_directory == tmp_path
-    assert service.server_config_json_file == tmp_path / SERVER_CONFIG_FILE_NAME
-    assert service.logging_config_json_file == tmp_path / LOGGING_CONFIG_FILE_NAME
+    assert service.server_config_yaml_file == tmp_path / SERVER_CONFIG_FILE_NAME

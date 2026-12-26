@@ -23,6 +23,7 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 )
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     DuplicateListenerTemplateOptionNameError,
+    EmptyListenerTypeNameError,
     ListenerTemplateOptionNotFoundError,
     ListenerTemplateOptionValueValidationError,
     ListenerTemplateValidatingFunctionError,
@@ -36,7 +37,6 @@ from consortium.framework.framework_types import (
     PrimitiveCollection,
 )
 from consortium.framework.listeners.base_listener import BaseListener
-from consortium.framework.listeners.base_listener_type import BaseListenerType
 from consortium.framework.options import (
     ChoiceValueOption,
     DictionaryValueOption,
@@ -57,11 +57,63 @@ type Options = (
 )
 
 
+# Checks the parameters against the options and fills in the defaults of those left out.
+# Shared with the listener templates of remote providers.
+def resolve_listener_parameters(
+    listener_template_str: str,
+    options: dict[str, Options],
+    parameters: dict[str, Primitive | PrimitiveCollection] | None,
+) -> dict[str, Primitive | PrimitiveCollection]:
+    # Copied: the defaults are filled in below, and the caller may use its own again.
+    parameters = copy.deepcopy(parameters) if parameters is not None else {}
+
+    # Check for missing required options before filling in defaults, so that
+    # a required option with default_value=None is caught rather than silently
+    # accepted.
+    for option_name, option in options.items():
+        if option.required and option_name not in parameters:
+            raise MissingRequiredListenerTemplateOptionError(
+                listener_template_str=listener_template_str,
+                option_name=option_name,
+            )
+
+    # Fill in default option values for options that were not provided in the
+    # parameters dictionary. For options that do not have a default value
+    # they fill in as `None`
+    for option_name, option in options.items():
+        if option_name not in parameters:
+            parameters[option_name] = copy.deepcopy(option.default_value)
+
+    # Validate entire constructed parameter set before creating the listener.
+    for option_name, value in parameters.items():
+        if option_name not in options:
+            raise ListenerTemplateOptionNotFoundError(
+                listener_template_str=listener_template_str,
+                option_name=option_name,
+            )
+        try:
+            option = options[option_name]
+            # Allow `None` only for optional options without a concrete default
+            if value is None and not option.required and option.default_value is None:
+                continue
+            option.validate_value(value)
+        except OptionValueValidationFrameworkError as exc:
+            raise ListenerTemplateOptionValueValidationError(
+                option_name=option_name,
+                option_value=value,
+                listener_template_str=listener_template_str,
+                error_message=str(exc),
+                detail=exc.detail,
+            ) from None
+
+    return parameters
+
+
 class _ListenerTemplateMetadataModel(ExtensionMetadataModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     listener: type[BaseListener]
-    listener_type: type[BaseListenerType]
+    listener_type: str
     options: set[Options] | None = None
     validating_function: (
         Callable[[dict[str, Primitive | PrimitiveCollection]], None] | None
@@ -79,8 +131,9 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
     Attributes:
         listener: The listener class this template instantiates when creating a new
             listener.
-        listener_type: The listener type that identifies which agent types are
-            compatible with listeners created from this template.
+        listener_type: Name of the C2 transport protocol that listeners created from
+            this template speak. Agent templates name it in their
+            `compatible_listener_types`. Required and must be non-empty.
         options: Configuration options accepted when creating a listener from this
             template. Converted to a name-keyed dict at class definition time.
         validating_function: Optional single-argument callable that validates the full
@@ -90,7 +143,7 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
     _extension_metadata_model = _ListenerTemplateMetadataModel
 
     listener: type[BaseListener]
-    listener_type: type[BaseListenerType]
+    listener_type: str
     options: set[Options] | None = None
     validating_function: (
         Callable[[dict[str, Primitive | PrimitiveCollection]], None] | None
@@ -103,6 +156,9 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
         ).parents[0]
 
         cls._validate_metadata()
+
+        if not cls.listener_type:
+            raise EmptyListenerTypeNameError(listener_template_str=cls.name)
 
         # Check that options do not have duplicate names.
         option_names = []
@@ -173,26 +229,6 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             The network endpoint string to assign to the new listener instance.
         """
 
-    # TODO: Implement being able to create agents from a particular listener but only if
-    #   this method exists and is overriden otherwise it should be treated as not
-    #   possible
-    # def resolve_agent_parameters_from_listener_parameters(
-    #     self,
-    #     agent_type: str,
-    #     parameters: dict[str, Primitive | PrimitiveCollection],
-    # ) -> dict[str, Primitive | PrimitiveCollection] | NotImplementedType:
-    #     """Resolve agent parameters from listener parameters.
-    #
-    #     Args:
-    #         agent_type: The type of agent for which to resolve parameters.
-    #         parameters: The resolved option values provided at listener creation time,
-    #             keyed by option name.
-    #
-    #     Returns:
-    #         A dictionary of agent parameters keyed by parameter name.
-    #     """
-    #     return NotImplemented
-
     def create_listener(
         self,
         name: str | None = None,
@@ -227,46 +263,11 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             ListenerTemplateValidatingFunctionError: If the template validating function
                 rejects the resolved options.
         """
-        if parameters is None:
-            parameters = {}
-
-        # Check for missing required options before filling in defaults, so that
-        # a required option with default_value=None is caught rather than silently
-        # accepted.
-        for option_name, option in self.options.items():
-            if option.required and option_name not in parameters:
-                raise MissingRequiredListenerTemplateOptionError(
-                    listener_template_str=str(self),
-                    option_name=option_name,
-                )
-
-        # Fill in default option values for options that were not provided in the
-        # parameters dictionary. For options that do not have a default value
-        # they fill in as `None`
-        for option_name, option in self.options.items():
-            if option_name not in parameters:
-                parameters[option_name] = copy.deepcopy(option.default_value)
-
-        # Validate entire constructed parameter set before creating the listener.
-        for option_name, value in parameters.items():
-            if option_name not in self.options:
-                raise ListenerTemplateOptionNotFoundError(
-                    listener_template_str=str(self),
-                    option_name=option_name,
-                )
-            try:
-                option = self.options[option_name]
-                # Allow `None` for non-required options
-                if value is None and not option.required:
-                    continue
-                option.validate_value(value)
-            except OptionValueValidationFrameworkError as exc:
-                raise ListenerTemplateOptionValueValidationError(
-                    option_name=option_name,
-                    option_value=value,
-                    listener_template_str=str(self),
-                    error_message=str(exc),
-                ) from None
+        parameters = resolve_listener_parameters(
+            listener_template_str=str(self),
+            options=self.options,
+            parameters=parameters,
+        )
 
         # Run validation function on the entire set of parameters if one was provided.
         if self.validating_function:
@@ -308,8 +309,9 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
 
         Returns:
             A dictionary containing the template ID, label, name, description, version,
-            framework compatibility, authors, dependencies, listener type, options,
-            and any validating function documentation.
+            framework compatibility, authors, dependencies, listener type, references
+            to the loaded agent templates compatible with it, options, and any
+            validating function documentation.
         """
         return {
             "listener_template_id": str(self.listener_template_id),
@@ -321,7 +323,13 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             "authors": list(self.authors),
             "extension_dependencies": list(map(str, self.extension_dependencies)),
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
-            "listener_type": self.listener_type.to_json(),
+            "listener_type": self.listener_type,
+            "compatible_agent_templates": [
+                agent_template.to_json_reference()
+                for agent_template in self.services.agent_templates_service.get_agent_templates_by_compatible_listener_type(
+                    listener_type=self.listener_type,
+                )
+            ],
             "options": {
                 name: option.to_json() for name, option in self.options.items()
             },

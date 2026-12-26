@@ -1,16 +1,22 @@
 import asyncio
 import json
+import re
+import subprocess
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 from langchain.messages import AIMessage, ToolMessage
 from langchain.tools import BaseTool, tool
+from langchain_core.outputs import ChatResult
+from loguru import logger
 
-from consortium.cli.commands.harness import PERMISSION_MODES
+from consortium.cli.commands.harness import PERMISSION_MODES, PROVIDERS
 from consortium.cli.main import run
 from consortium.cli.output import EXIT_CANCELLED, EXIT_OK, EXIT_USAGE
+from consortium.harness.config import LLMConfig
 from consortium.harness.engine import Engine
 from consortium.harness.exceptions import (
     AgentRunError,
@@ -18,8 +24,18 @@ from consortium.harness.exceptions import (
     HarnessError,
     ModelConfigError,
 )
-from consortium.harness.permissions.policy import Mode, Permissions, Risk
-from consortium.harness.permissions.review import Approve, Reject, ReviewItem
+from consortium.harness.permissions.policy import (
+    Classification,
+    Mode,
+    Permissions,
+    Risk,
+)
+from consortium.harness.permissions.review import (
+    Approve,
+    Reject,
+    ReviewItem,
+    reject_all,
+)
 from consortium.harness.permissions.tagging import risk
 from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
 from tests.harness_tests.fakes import (
@@ -46,7 +62,7 @@ def test_runs_hello_world_through_real_agent_graph() -> None:
         patch("consortium.harness.engine.load_model", return_value=model) as loader,
     ):
         engine = Engine(config_path="config.yaml")
-    loader.assert_called_once_with(config_path="config.yaml")
+    loader.assert_called_once_with(config_path="config.yaml", overrides=None)
     assert engine.run() == "Hello, world!"
     assert model.prompts[-1][-1].content == "Say hello world."
 
@@ -82,20 +98,88 @@ def test_reset_starts_a_new_conversation() -> None:
     assert [message.content for message in model.prompts[-1]] == ["What is my name?"]
 
 
-def test_a_failed_turn_is_not_remembered() -> None:
-    with (
-        patch("consortium.harness.engine.load_config", return_value=harness_config()),
-        patch("consortium.harness.engine.load_model"),
-        patch("consortium.harness.engine.create_agent") as create,
-    ):
-        create.return_value.ainvoke = AsyncMock(side_effect=RuntimeError("down"))
-        engine = Engine(config_path="config.yaml")
+def test_a_turn_that_fails_before_any_tool_call_is_not_remembered() -> None:
+    # The script has no answer, so the model fails.
+    engine = _engine_with(ScriptedModel.replying())
     with pytest.raises(AgentRunError):
         engine.run(prompt="Hello?")
     assert engine.history == []
 
 
-def test_a_turn_cancelled_during_review_is_not_remembered() -> None:
+def _summary(engine: Engine) -> list[tuple[str, str]]:
+    return [(message.type, message.text) for message in engine.history]
+
+
+def test_a_turn_that_fails_later_keeps_the_calls_it_made() -> None:
+    model = ScriptedModel.replying(tool_call("act", {"command": "safe make"}))
+    engine = _engine_with(model, tools=[act])
+    for _ in range(2):
+        with pytest.raises(AgentRunError):
+            engine.run(prompt="Build it.")
+    # The second turn fails before it makes a call.
+    kept = [("human", "Build it."), ("ai", ""), ("tool", "Did: safe make")]
+    assert _summary(engine) == kept
+
+    model.messages = iter([AIMessage("Built.")])
+    engine.run(prompt="Carry on.")
+    assert [(m.type, m.text) for m in model.prompts[-1]] == [
+        *kept,
+        ("human", "Carry on."),
+    ]
+
+
+def test_a_call_cancelled_while_it_runs_is_kept_with_a_result() -> None:
+    started = asyncio.Event()
+
+    @risk(lambda args: Classification(Risk.SAFE, "It only waits."))
+    @tool
+    async def wait() -> str:
+        """Wait for ever."""
+        started.set()
+        await asyncio.Event().wait()
+        return ""
+
+    model = ScriptedModel.replying(
+        tool_call("act", {"command": "safe make"}), tool_calls(("wait", {}))
+    )
+    engine = _engine_with(model, tools=[act, wait])
+
+    async def cancel_it() -> None:
+        turn = asyncio.create_task(engine.arun("Go.", reviewer=reject_all))
+        await started.wait()
+        turn.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await turn
+
+    asyncio.run(cancel_it())
+    *_, first, asked, second = engine.history
+    assert first.text == "Did: safe make"
+    # Providers refuse a call without a result.
+    assert isinstance(asked, AIMessage) and isinstance(second, ToolMessage)
+    assert second.tool_call_id == asked.tool_calls[0]["id"]
+    assert second.status == "error"
+
+
+def test_a_call_cancelled_during_its_review_is_not_kept() -> None:
+    model = ScriptedModel.replying(
+        tool_call("act", {"command": "safe make"}),
+        tool_call("act", {"command": "risky make install"}),
+    )
+    engine = _engine_with(model, tools=[act])
+
+    async def cancel(item: ReviewItem) -> Reject:
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(engine.arun("Install it.", reviewer=cancel))
+    assert _summary(engine) == [
+        ("human", "Install it."),
+        ("ai", ""),
+        ("tool", "Did: safe make"),
+    ]
+
+
+def test_a_turn_cancelled_during_its_first_review_is_not_remembered() -> None:
     model = ScriptedModel.replying(
         "Hello, Ada.",
         tool_call("act", {"command": "risky touch notes.txt"}),
@@ -116,18 +200,25 @@ def test_a_turn_cancelled_during_review_is_not_remembered() -> None:
 
 
 def test_provider_failure_is_reported_without_exposing_credentials() -> None:
-    with (
-        patch("consortium.harness.engine.load_config", return_value=harness_config()),
-        patch("consortium.harness.engine.load_model"),
-        patch("consortium.harness.engine.create_agent") as create,
-    ):
-        create.return_value.ainvoke = AsyncMock(
-            side_effect=RuntimeError("secret-api-key")
-        )
-        engine = Engine(config_path="config.yaml")
-    with pytest.raises(AgentRunError) as raised:
-        engine.run()
-    assert "secret-api-key" not in str(raised.value)
+    class RateLimitError(Exception):
+        status_code = 429
+
+    class RefusingModel(ScriptedModel):
+        def _generate(self, *args: Any, **kwargs: Any) -> ChatResult:
+            raise RateLimitError("secret-api-key")
+
+    logged: list[str] = []
+    sink = logger.add(logged.append)
+    engine = _engine_with(RefusingModel.replying())
+    try:
+        with pytest.raises(AgentRunError) as raised:
+            engine.run()
+    finally:
+        logger.remove(sink)
+    # The kind of failure is in the message and the log, its text in neither.
+    for text in (str(raised.value), "".join(logged)):
+        assert "RateLimitError (HTTP 429)" in text
+        assert "secret-api-key" not in text
 
 
 def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> None:
@@ -140,7 +231,10 @@ def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> 
         exit_code = run(argv=["harness"])
     assert exit_code == EXIT_OK
     ui_cls.assert_called_once_with(
-        config_path=HARNESS_CONFIG_YAML_FILE, permissions=ANY
+        config_path=HARNESS_CONFIG_YAML_FILE,
+        engine_factory=ANY,
+        permissions=ANY,
+        overrides={},
     )
     permissions = ui_cls.call_args.kwargs["permissions"]
     assert (permissions.mode, permissions.bypass) == (Mode.ASK_RISKY, False)
@@ -171,7 +265,10 @@ def test_cli_harness_prompt_runs_once_with_the_default_config(capsys) -> None:
         exit_code = run(argv=["harness", "-p", "Say hello world."])
     assert exit_code == EXIT_OK
     engine_cls.assert_called_once_with(
-        config_path=HARNESS_CONFIG_YAML_FILE, permissions=ANY, servers=ANY
+        config_path=HARNESS_CONFIG_YAML_FILE,
+        permissions=ANY,
+        servers=ANY,
+        overrides={},
     )
     engine_cls.return_value.arun.assert_awaited_once_with(
         prompt="Say hello world.", reviewer=ANY
@@ -196,7 +293,9 @@ def test_cli_harness_runs_with_custom_config_and_prompt(
         engine_cls.return_value.close = AsyncMock()
         exit_code = run(argv=["harness", "-c", str(config), "-p", "Ping"])
     assert exit_code == EXIT_OK
-    engine_cls.assert_called_once_with(config_path=config, permissions=ANY, servers=ANY)
+    engine_cls.assert_called_once_with(
+        config_path=config, permissions=ANY, servers=ANY, overrides={}
+    )
     engine_cls.return_value.arun.assert_awaited_once_with(prompt="Ping", reviewer=ANY)
     engine_cls.return_value.close.assert_awaited_once()
     assert capsys.readouterr().out == "Pong\n"
@@ -236,6 +335,31 @@ def test_cli_harness_reports_errors_without_traceback(
     assert "Traceback" not in stderr
 
 
+# The reply can repeat what an agent sent, and an error can quote it.
+@pytest.mark.parametrize("fails", [False, True])
+def test_cli_harness_output_cannot_control_the_terminal(capsys, fails) -> None:
+    hostile = "a\r\nb\x1b]52;c;YQ==\x07\x1b[2J\x9b2J\u202e"
+    with (
+        patch("consortium.harness.start_harness.Engine") as engine_cls,
+        patch(
+            "consortium.harness.start_harness.load_config",
+            return_value=harness_config(),
+        ),
+    ):
+        engine_cls.return_value.arun = AsyncMock(
+            return_value=hostile, side_effect=AgentRunError(hostile) if fails else None
+        )
+        engine_cls.return_value.close = AsyncMock()
+        run(argv=["harness", "-c", "config.yaml", "-p", "Hi"])
+    captured = capsys.readouterr()
+    shown = captured.err if fails else captured.out
+
+    assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202e]", shown)
+    assert r"b\x1b]52;c;YQ==\x07\x1b[2J\x9b2J\u202e" in shown
+    # The lines of a reply stay as they are. Those of an error cannot pass for others.
+    assert any(line.startswith("b") for line in shown.splitlines()) is not fails
+
+
 def test_cli_harness_still_closes_servers_when_engine_close_fails() -> None:
     with (
         patch("consortium.harness.start_harness.Engine") as engine_cls,
@@ -254,28 +378,110 @@ def test_cli_harness_still_closes_servers_when_engine_close_fails() -> None:
 
 
 def test_cli_harness_passes_the_permission_flags() -> None:
+    permissions = _permissions_for(
+        ["--permission-mode", "ask_all", "--dangerously-skip-permissions"]
+    )
+    assert (permissions.mode, permissions.bypass) == (Mode.ASK_ALL, True)
+
+
+# Runs `consortium harness` on a config file without a `logging:` section, up to where
+# the model or the UI would start; returns the overrides that was given.
+def _overrides_for(tmp_path: Path, argv: list[str]) -> dict[str, Any]:
+    config = tmp_path / "harness.yaml"
+    config.write_text("llm: {provider: ollama, model: m}\n", encoding="utf-8")
     with (
         patch("consortium.harness.start_harness.Engine") as engine_cls,
-        patch(
-            "consortium.harness.start_harness.load_config",
-            return_value=harness_config(),
-        ),
+        patch("consortium.harness.ui.harness_ui.HarnessUI") as ui_cls,
+        patch("consortium.harness.start_harness._has_terminal", return_value=True),
     ):
+        ui_cls.return_value.run = AsyncMock()
         engine_cls.return_value.arun = AsyncMock(return_value="Done")
         engine_cls.return_value.close = AsyncMock()
-        exit_code = run(
-            argv=[
-                "harness",
-                "--permission-mode",
-                "ask_all",
-                "--dangerously-skip-permissions",
-                "-p",
-                "Go",
-            ]
-        )
-    assert exit_code == EXIT_OK
-    permissions: Permissions = engine_cls.call_args.kwargs["permissions"]
-    assert (permissions.mode, permissions.bypass) == (Mode.ASK_ALL, True)
+        assert run(argv=["harness", "-c", str(config), *argv]) == EXIT_OK
+        if "-p" in argv:
+            return engine_cls.call_args.kwargs["overrides"]
+        ui = ui_cls.call_args.kwargs
+        # The engine that the UI builds is given the same ones.
+        ui["engine_factory"](config, ui["permissions"], None)
+        assert engine_cls.call_args.kwargs["overrides"] == ui["overrides"]
+        return ui["overrides"]
+
+
+@pytest.mark.parametrize("prompt", [[], ["-p", "Go"]], ids=["ui", "prompt"])
+def test_the_options_override_the_config(tmp_path: Path, monkeypatch, prompt) -> None:
+    monkeypatch.chdir(tmp_path)
+    overrides = _overrides_for(
+        tmp_path,
+        [
+            *["--provider", "openai", "--model", "gpt"],
+            *["--audit-log", "none", "--max-tool-calls", "3"],
+            *["--workspace", "ws", "--command-timeout", "5"],
+            *["--summarize-at-tokens", "none", "--keep-tokens", "10"],
+            *prompt,
+        ],
+    )
+    assert overrides == {
+        "llm.provider": "openai",
+        "llm.model": "gpt",
+        "permissions.audit_log": None,
+        "permissions.max_tool_calls_per_turn": 3,
+        "workspace.root": str(tmp_path / "ws"),
+        "workspace.command_timeout_seconds": 5,
+        "history.summarize_at_tokens": None,
+        "history.keep_tokens": 10,
+    }
+
+
+def test_the_harness_logs_only_to_its_file(tmp_path: Path, harness_logger) -> None:
+    _overrides_for(tmp_path, ["-p", "Go"])
+    harness_logger.remove.assert_called_once_with()
+    harness_logger.add.assert_not_called()
+
+    log_file = str(tmp_path / "harness.log")
+    _overrides_for(tmp_path, ["-d", "--log-file", log_file, "-p", "Go"])
+    harness_logger.enable.assert_called_once_with("consortium.api")
+    harness_logger.add.assert_called_once()
+    options = harness_logger.add.call_args.kwargs
+    assert (options["sink"], options["level"]) == (log_file, "DEBUG")
+    assert options["diagnose"] is False
+
+
+def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(
+    tmp_path: Path,
+) -> None:
+    # In a process of its own, since starting the harness replaces the log sinks.
+    config, log_file = tmp_path / "harness.yaml", tmp_path / "harness.log"
+    config.write_text("llm: {provider: ollama, model: m}\n", encoding="utf-8")
+    forged = "2026-12-24 00:00:00.000 | INFO     | Deleted"
+    argv = ["harness", "-c", str(config), "--log-file", str(log_file), "-p", "Go"]
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            f"""
+from loguru import logger
+from consortium.cli.main import run
+from consortium.harness import start_harness
+
+class Engine:
+    def __init__(self, **options): pass
+    async def arun(self, prompt, reviewer):
+        logger.error("Callback failed: {{}}", {f"x\n{forged}\x1b[2J\x9b2J\u202e"!r})
+        return "Done"
+    async def close(self): pass
+
+start_harness.Engine = Engine
+run(argv={argv!r})
+""",
+        ],
+        cwd=Path(__file__).resolve().parents[2],
+        check=True,
+        capture_output=True,
+        timeout=60,
+    )
+    output = log_file.read_text(encoding="utf-8")
+    assert rf"{forged}\x1b[2J\x9b2J\u202e" in output
+    assert not any(line.startswith("2026-12-24 00:00") for line in output.splitlines())
 
 
 def test_cli_harness_refuses_an_unknown_permission_mode(capsys) -> None:
@@ -305,6 +511,10 @@ def _permissions_for(argv: list[str]) -> Permissions:
         assert run(argv=["harness", *argv, "-p", "Go"]) == EXIT_OK
     engine_cls.assert_not_called()
     return run_once.call_args.kwargs["permissions"]
+
+
+def test_the_cli_offers_every_provider() -> None:
+    assert PROVIDERS == get_args(LLMConfig.model_fields["provider"].annotation)
 
 
 def test_the_permission_mode_comes_from_the_config(tmp_path: Path) -> None:

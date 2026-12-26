@@ -12,7 +12,6 @@ from consortium.framework.signal_exceptions import (
     OptionValueValidationError,
 )
 
-from ..agent_type import AgentType
 from .agent_generator import AgentGenerator
 
 
@@ -90,7 +89,8 @@ class AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"Sekiun (github.com/not-sekiun)"}
     agent_generator = AgentGenerator
-    agent_type = AgentType
+    agent_type = "eula_multi"
+    extension_dependencies = {"consortium.handlers.eula"}
     options = {
         SingleValueOption(
             name="remote_host",

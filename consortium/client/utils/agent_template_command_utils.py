@@ -5,22 +5,29 @@ from consortium.client.utils.formatter_utils import (
     format_list_as_multi_line_bulleted_string,
 )
 from consortium.client.utils.printer_utils import console
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 
 def display_all_agent_templates(
     all_agent_templates: list[AgentTemplateModel],
+    full_id: bool,
 ) -> None:
     table = Table(title="Agent Templates", highlight=True)
-    table.add_column("Agent Template ID")
-    table.add_column("Agent Type")
+    add_id_column(table=table)
     table.add_column("Name")
+    table.add_column("Agent Type")
     for agent_template in all_agent_templates:
         add_table_row(
             table,
-            agent_template.agent_template_id,
-            agent_template.agent_type.name,
+            create_id_cell(
+                resource_id=agent_template.agent_template_id, full_id=full_id
+            ),
             agent_template.name,
+            agent_template.agent_type,
         )
     console.print(table, "")
 
@@ -55,7 +62,7 @@ def display_agent_template_info(agent_template: AgentTemplateModel) -> None:
     add_table_row(
         table,
         "Agent Type",
-        agent_template.agent_type.name,
+        agent_template.agent_type,
     )
     add_table_row(
         table,

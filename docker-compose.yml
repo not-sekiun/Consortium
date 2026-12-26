@@ -62,6 +62,9 @@ services:
     image: consortium:local
     command: ["server"]
     restart: unless-stopped
+    # Shutting down stops every listener and tears down every extension, each with its own
+    # time limit. Docker's default of 10 seconds could end the server in the middle of it.
+    stop_grace_period: 60s
     volumes:
       - ./data:/consortium/data
       # Extensions are user content, like data/, so they are mounted rather than
@@ -73,7 +76,7 @@ services:
       - ./consortium/extensions:/consortium/consortium/extensions
     environment:
       # Points the server at the PostgreSQL sidecar instead of the host loopback
-      # default in data/server/server_config.json.
+      # default in data/server/server_config.yaml.
       - CONSORTIUM_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-consortium}:${POSTGRES_PASSWORD:-consortium}@postgres:5432/${POSTGRES_DB:-consortium}
       # Points the docker client bundled into the image at the sidecar. Agent
       # generators shell out to that client as a subprocess and inherit this
@@ -132,7 +135,7 @@ services:
       - ./workspace:/consortium/workspace
     # Share the server's network namespace so the client reaches the API on
     # 127.0.0.1, matching the remote_host/remote_port in the shared
-    # data/client/client_config.json that a host run client would also use.
+    # data/client/client_config.yaml that a host run client would also use.
     network_mode: "service:server"
     stdin_open: true
     tty: true

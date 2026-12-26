@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 import pytest
 
 from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
+    InvalidRepositoryDirectoryArchiveFileFormatError,
     RepositoryDirectoryDoesNotExistError,
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
@@ -77,6 +78,22 @@ def test_an_existing_path_is_moved_or_copied_and_keeps_its_name(
     assert resource.name == "source.dat"
     assert _content(target, kind) == "content"
     assert source.exists() is copy
+
+
+# Moving takes a file and a directory alike, so without a check the resource could be read
+# as neither, nor be deleted.
+@pytest.mark.parametrize("copy", [False, True])
+def test_an_existing_path_of_the_other_kind_is_refused_and_stays(
+    kind, source, tmp_path, copy
+):
+    other_class = _KINDS["directory" if kind == "file" else "file"][0]
+    target = tmp_path / "target"
+
+    with pytest.raises(RepositoryResourceFileSystemError):
+        other_class.from_existing_path(source_path=source, path=target, copy=copy)
+
+    assert _content(source, kind) == "content"
+    assert not target.exists()
 
 
 def test_a_missing_existing_path_is_a_filesystem_error(resource_class, tmp_path):
@@ -239,7 +256,7 @@ def test_directory_create_rejects_a_tar_member_that_escapes_the_destination(
     destination = tmp_path / "unpacked"
     archive = _tar_bytes_with_member("../escaped.txt")
 
-    with pytest.raises(tarfile.OutsideDestinationError):
+    with pytest.raises(InvalidRepositoryDirectoryArchiveFileFormatError):
         RepositoryDirectory.create(
             path=destination,
             content=archive,
@@ -295,6 +312,155 @@ def test_directory_create_unpacks_a_zip(tmp_path: pathlib.Path):
     )
 
     assert (repository_directory.path / "inner.txt").read_text() == "owned"
+
+
+def _damaged_archive(archive_file_format: str) -> bytes:
+    buffer = io.BytesIO()
+    if archive_file_format == "zip":
+        with zipfile.ZipFile(buffer, mode="w") as archive:
+            archive.writestr("inner.txt", "content" * 100)
+        return buffer.getvalue().replace(b"contentcontent", b"contentCONTENT", 1)
+    mode = {"gztar": "w:gz", "bztar": "w:bz2", "xztar": "w:xz"}[archive_file_format]
+    with tarfile.open(fileobj=buffer, mode=mode) as archive:
+        for index in range(20):
+            info = tarfile.TarInfo(f"{index}.bin")
+            info.size = 50_000
+            archive.addfile(info, io.BytesIO(os.urandom(info.size)))
+    return buffer.getvalue()[:-100_000]
+
+
+def _encrypted_zip() -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode="w") as archive:
+        archive.writestr("inner.txt", "content")
+    # `zipfile` cannot encrypt. This sets the flag that says a member is encrypted, in
+    # its own header and in the directory at the end of the archive.
+    data = bytearray(buffer.getvalue())
+    data[6] |= 1
+    data[data.index(b"PK\x01\x02") + 8] |= 1
+    return bytes(data)
+
+
+@pytest.mark.parametrize(
+    ("archive_file_format", "content"),
+    [
+        ("zip", b"not an archive"),
+        ("zip", _damaged_archive("zip")),
+        ("zip", _encrypted_zip()),
+        ("gztar", _damaged_archive("gztar")),
+        ("bztar", _damaged_archive("bztar")),
+        ("xztar", _damaged_archive("xztar")),
+    ],
+    ids=["other", "zip", "encrypted", "gztar", "bztar", "xztar"],
+)
+@pytest.mark.parametrize("stream", [False, True], ids=["bytes", "stream"])
+def test_an_archive_that_cannot_be_unpacked_is_an_invalid_archive(
+    tmp_path, archive_file_format, content, stream
+):
+    with pytest.raises(InvalidRepositoryDirectoryArchiveFileFormatError):
+        RepositoryDirectory.create(
+            path=tmp_path / "directory",
+            content=io.BytesIO(content) if stream else content,
+            archive_file_format=archive_file_format,
+        )
+
+
+# Unpacking would drop these members, or overwrite one with another, without an error.
+@pytest.mark.skipif(os.name != "nt", reason="other systems can store these names")
+@pytest.mark.parametrize("archive_file_format", ["zip", "tar"])
+def test_an_archive_with_names_windows_cannot_store_is_refused_naming_them(
+    tmp_path, archive_file_format
+):
+    fine = ["./plain.txt", "sub/", "sub/README"]
+    refused = ["log 10:00.txt", "a:b.txt", "what?.txt", "sub:dir/x.txt", "end.", "NUL"]
+    buffer = io.BytesIO()
+    if archive_file_format == "zip":
+        with zipfile.ZipFile(buffer, mode="w") as archive:
+            for name in [*fine, *refused, "sub/Readme"]:
+                archive.writestr(name, b"")
+    else:
+        with tarfile.open(fileobj=buffer, mode="w") as archive:
+            for name in ["./plain.txt", "sub/README", *refused, "sub/Readme"]:
+                archive.addfile(tarfile.TarInfo(name))
+
+    with pytest.raises(InvalidRepositoryDirectoryArchiveFileFormatError) as exc_info:
+        RepositoryDirectory.create(
+            path=tmp_path / "directory",
+            content=buffer.getvalue(),
+            archive_file_format=archive_file_format,
+        )
+
+    message = exc_info.value.message
+    assert all(repr(name) in message for name in [*refused, "sub/Readme"])
+    assert "plain.txt" not in message
+    assert "sub/README" not in message
+
+
+# ---------------------------------------------------------------------------
+# Text, links and deletion
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("stream", [False, True], ids=["text", "stream"])
+def test_line_endings_are_stored_and_read_as_given(tmp_path, stream):
+    content = "#!/bin/sh\necho hi\r\n"
+    file = RepositoryFile.create(
+        path=tmp_path / "script",
+        content=io.StringIO(content, newline="") if stream else content,
+    )
+    assert file.path.read_bytes() == content.encode()
+    assert file.read() == content
+    assert "".join(file.read(chunk_size=4)) == content
+
+    file.write("a\n", append=True)
+    assert file.path.read_bytes() == (content + "a\n").encode()
+
+
+def _link_directory(link: pathlib.Path, target: pathlib.Path) -> None:
+    if os.name == "nt":
+        # A junction, because making a symlink on Windows takes a privilege.
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+# An archive can hold a link to the directory it is in. Following it never ends.
+def test_links_in_a_directory_are_not_followed(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "kept.txt").write_text("kept", encoding="utf-8")
+    directory = RepositoryDirectory.create(path=tmp_path / "directory")
+    (directory.path / "inner.txt").write_text("content", encoding="utf-8")
+    without_links = directory.compute_md5_checksum()
+    _link_directory(link=directory.path / "loop", target=directory.path)
+    looped = directory.compute_md5_checksum()
+    _link_directory(link=directory.path / "outside", target=outside)
+
+    assert directory.size == len("content")
+    assert directory.to_json()["size"] == len("content")
+    assert len({without_links, looped, directory.compute_md5_checksum()}) == 3
+
+    directory.delete()
+    assert not directory.exists_on_disk
+    assert (outside / "kept.txt").exists()
+
+
+# Another operator can be downloading it. Windows refuses to delete an open file.
+@pytest.mark.skipif(os.name != "nt", reason="other systems can delete open files")
+def test_a_directory_that_is_in_use_is_deleted_whole_or_not_at_all(tmp_path):
+    directory = RepositoryDirectory.create(path=tmp_path / "directory")
+    for index in range(10):
+        (directory.path / f"{index}.txt").write_text("content", encoding="utf-8")
+
+    with (directory.path / "7.txt").open():
+        with pytest.raises(RepositoryResourceFileSystemError):
+            directory.delete()
+
+    assert len(list(directory.path.iterdir())) == 10
+    directory.delete()
+    assert list(tmp_path.iterdir()) == []
 
 
 def _record_for(kind, name: str = "") -> RepositoryResourceRecord:
@@ -395,3 +561,15 @@ def test_file_compute_md5_checksum_handles_missing_then_created_and_deleted(
 
     file_path.unlink()
     assert repo_file.compute_md5_checksum() is None
+
+
+def test_changing_a_serialized_resource_does_not_change_the_resource(
+    resource_class, source, tmp_path
+):
+    resource = resource_class.from_existing_path(
+        source_path=source, path=tmp_path / "stored", data={"tags": ["a"]}
+    )
+
+    resource.to_json()["data"]["tags"].append("b")
+
+    assert resource.data == {"tags": ["a"]}

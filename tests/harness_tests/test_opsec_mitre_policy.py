@@ -16,7 +16,7 @@ from aiohttp import web
 from langchain.messages import ToolMessage
 
 from consortium.api.exceptions import RestAPIOperationError
-from consortium.api.models.c2_type_models import MitreAttackTechniqueModel
+from consortium.api.models.agent_capability_models import MitreAttackTechniqueModel
 from consortium.api.models.enums import OpSecLevel
 from consortium.harness.config import (
     MitreFilter,
@@ -185,10 +185,8 @@ def _agent_payload(
         "name": f"agent-{agent_id[:4]}",
         "description": "test agent",
         "endpoint": "127.0.0.1:4444",
-        "agent_type": {
-            "name": "test_implant",
-            "agent_capabilities": capabilities,
-        },
+        "agent_type": "test_implant",
+        "capabilities": capabilities,
         "user": "alice",
         "is_admin": False,
         "os": "Windows",

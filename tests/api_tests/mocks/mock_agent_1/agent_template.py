@@ -8,7 +8,6 @@ from consortium.framework.options import (
 )
 
 from .agent_generator import AgentGenerator
-from .agent_type import AgentType
 
 
 class AgentTemplate(BaseAgentTemplate):
@@ -21,7 +20,8 @@ class AgentTemplate(BaseAgentTemplate):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     agent_generator = AgentGenerator
-    agent_type = AgentType
+    agent_type = "mock_alpha"
+    extension_dependencies = {"consortium.handlers.mock_1"}
     compatible_listener_types = set()
     options = {
         # Deliberately named "name" to keep the tests honest: a template option called
@@ -84,7 +84,7 @@ class AgentTemplate(BaseAgentTemplate):
             name="extra_headers",
             description="Extra HTTP headers included in every agent request.",
             required=False,
-            default_value={},
+            default_value=None,
             value_type=str,
         ),
     }

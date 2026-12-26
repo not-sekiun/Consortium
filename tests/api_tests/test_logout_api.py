@@ -35,16 +35,20 @@ async def test_logout_from_server(app, admin_client, operator_client, spectator_
 async def test_logout_while_a_request_body_is_arriving_returns_an_empty_401(app):
     """A session that ends mid-upload is refused, although it began the request."""
     async with login_as(app, "spectator", "spectator") as client:
+        parts = (b'{"display_name": ', b'"renamed"}')
 
         async def body():
-            yield b'{"display_name": '
+            yield parts[0]
             assert (await client.post("/api/logout")).status_code == 204
-            yield b'"renamed"}'
+            yield parts[1]
 
         response = await client.patch(
             "/api/users/me",
             content=body(),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "Content-Length": str(sum(map(len, parts))),
+            },
         )
 
     assert response.status_code == 401, response.text

@@ -1,55 +1,41 @@
 # Plugins Overview
 
-A plugin is a persistent background extension that runs continuously alongside the
-Consortium server for the duration of its lifetime. Plugins are the right tool for tasks
-that need to run independently of any specific agent, listener, or user action: polling
-external services, scheduling periodic work, running integrations, or augmenting server
-behavior.
+A plugin is a server extension that can run once or stay active in the background.
+Plugins can poll external services, schedule periodic work or run integrations
+independently of any specific agent, listener or user action.
 
 ## Plugins vs event hooks
 
 |                 | Plugin                                               | Event Hook                            |
 |-----------------|------------------------------------------------------|---------------------------------------|
-| Execution model | Continuous async loop                                | Called on each matching event         |
-| Lifecycle       | started, running, stopped, cancelled, errored, fatal | setup, triggered (N times), teardown  |
+| Execution model | One-shot or long-running async task                  | Called on each matching event         |
+| Lifecycle       | Setup, zero or more runs, teardown                   | Setup, triggered (N times), teardown  |
 | Use case        | Periodic work, long-running integrations             | Reacting to discrete framework events |
 
-Use a plugin when your task needs its own background loop. Use an event hook when your
+Use a plugin when your task runs independently. Use an event hook when your
 logic is a direct response to something the framework emitted.
 
 ## How plugins run
 
-When the server starts, the framework instantiates each enabled plugin and calls
-`start()`. The start sequence runs `on_started()` synchronously (blocking the start
-call),
-then schedules `on_running()` as a concurrent asyncio Task. The plugin runs until the
-server shuts down, at which point `stop()` is called.
+At startup the server [registers extensions in dependency order](../framework-api-overview.md#how-the-server-loads-and-shuts-down-extensions),
+calling each plugin's `on_setup()` once. After registration it starts the plugins with
+`autostart = True` in the same order.
 
-```
-start() called
-  -> on_started()               awaited directly, blocks the start call
-  -> asyncio.create_task(       returns immediately, runs concurrently
-       on_running()
-     )
-
-stop() called
-  -> on_stopped()               awaited directly, blocks the stop call
-```
-
-`on_running()` is where your main loop lives. Because it runs as a Task, it executes
-concurrently with all other server activity. It must not block the event loop.
+A plugin can run several times between `on_setup()` and `on_teardown()`.
+The [runnable lifecycle](../runnable-lifecycle.md) describes the hooks for each run.
+At shutdown the server stops any plugins still running, then calls `on_teardown()`
+on every registered plugin.
 
 ## autostart
 
-`autostart = True` (the default) causes the framework to start the plugin automatically
-when the server starts. `autostart = False` leaves the plugin loaded and registered in
-the `INITIALIZED` state until started programmatically through the internal
-`PluginsService` (for example via `services.plugins_service.start_plugin_by_plugin_id(...)`
-from another plugin or the debug console); Consortium does not currently expose a REST
-API endpoint for plugin lifecycle management. A plugin that only reacts to events it
-subscribes to in `on_setup()` can still autostart and wait on `stop_event` in
-`on_running()`, acting on those events only while it is running, so it shows as running
-and can be stopped like any other plugin.
+`autostart` defaults to `True`. With `autostart = False`, the plugin stays registered
+in `INITIALIZED` until started through
+[`PluginsService`](../../reference/services/plugins-service-reference.md). Other plugins
+can access it through `self.services.plugins_service`. Consortium does not currently
+expose a REST API endpoint for plugin lifecycle management.
+
+A plugin can subscribe to events in `on_setup()` and wait on `stop_event` in
+`on_running()`. Its handlers can check the plugin's state before acting on events.
 
 ```python
 class Plugin(BasePlugin):
@@ -60,7 +46,7 @@ class Plugin(BasePlugin):
 
 ## Project structure
 
-Each plugin lives in its own directory under `consortium/extensions/plugins/`. The
+By default, a standalone plugin lives under `consortium/extensions/plugins/`. The
 directory must contain at minimum two files:
 
 ```
@@ -96,27 +82,11 @@ dependencies = [
 
 ## Lifecycle states
 
-A plugin moves through these states in order:
-
-```mermaid
-stateDiagram-v2
-    [*] --> INITIALIZED
-    INITIALIZED --> STARTED : on_started() running
-    STARTED --> RUNNING : on_running() running
-    RUNNING --> STOPPING : stop() called
-    STOPPING --> STOPPED : on_stopped() running
-    RUNNING --> COMPLETED : on_running() returned (stop() not called)
-    RUNNING --> CANCELLED : cancel() called
-    RUNNING --> ERRORED : PluginRuntimeError raised
-```
-
-`self.status.state` holds the current state as a string. This covers the core runtime
-loop; a couple of transitions are omitted from the diagram for clarity:
-
-- Any state can transition to `FATAL` if an unhandled exception escapes a lifecycle
-  hook.
-- `COMPLETED`, `STOPPED`, `CANCELLED`, `ERRORED`, and `FATAL` are all terminal states
-  that a plugin can be restarted from, back to `INITIALIZED` or `STARTED`.
+See the [shared state diagram](../runnable-lifecycle.md#state-transitions) for the
+states reported by `self.status.state`. The plugin guides cover
+[startup](building-a-plugin/plugin-startup.md),
+[shutdown](building-a-plugin/plugin-shutdown.md) and
+[error handling](building-a-plugin/plugin-error-handling.md).
 
 ## Real-world examples
 
@@ -128,7 +98,7 @@ loop; a couple of transitions are omitted from the diagram for clarity:
 
 - `consortium/extensions/plugins/debug_console/` launches an interactive REPL in
   `on_started` and runs its prompt loop inside `on_running`, giving operators direct
-  Python access to all framework services.
+  Python access to the [services available to plugins](../../reference/services/services-overview.md).
 
 - `consortium/extensions/plugins/auto_updater/` performs a one-shot check in
   `on_running`

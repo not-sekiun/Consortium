@@ -108,6 +108,17 @@ async def test_an_added_server_can_be_reconnected_by_name_but_not_replaced():
         assert await servers.close() == []
 
 
+async def test_a_server_with_tls_is_connected_to_and_named_apart_from_one_without():
+    fake = FakeConsortiumServer()
+    async with running_server(fake=fake, use_tls=True) as server:
+        servers = Servers(configs={})
+        name = await servers.add(config=server)
+        assert name == f"https://admin@127.0.0.1:{server.remote_port}"
+        assert await servers.close() == []
+
+    assert len(fake.logins) == 1
+
+
 async def test_a_busy_server_stays_connected_when_disconnecting_times_out(monkeypatch):
     monkeypatch.setattr(servers_module, "_LOGOUT_TIMEOUT_SECONDS", 0.05)
     fake = FakeConsortiumServer()
@@ -137,9 +148,10 @@ async def test_a_server_that_does_not_answer_the_login_times_out(monkeypatch):
 @pytest.mark.parametrize(
     ("address", "parsed"),
     [
-        ("admin@10.0.0.5:8443", ("admin", "10.0.0.5", 8443)),
-        ("admin@c2.example", ("admin", "c2.example", 9999)),
-        ("admin@[::1]:8443", ("admin", "[::1]", 8443)),
+        ("admin@10.0.0.5:8443", ("admin", "10.0.0.5", 8443, False)),
+        ("admin@c2.example", ("admin", "c2.example", 9999, False)),
+        ("https://admin@c2.example:443", ("admin", "c2.example", 443, True)),
+        ("admin@[::1]:8443", ("admin", "[::1]", 8443, False)),
     ],
 )
 def test_addresses_are_read(address, parsed):
@@ -155,6 +167,8 @@ def test_addresses_are_read(address, parsed):
         "admin@host:0",
         "admin@host:99999",
         "admin@host/path",
+        "http://admin@host",
+        "https://host",
     ],
 )
 def test_malformed_addresses_are_refused(address):

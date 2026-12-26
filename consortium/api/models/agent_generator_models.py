@@ -5,7 +5,6 @@ from pydantic import BaseModel
 from consortium.api.models.agent_template_models import (
     LiveAgentTemplateReferenceModel,
 )
-from consortium.api.models.c2_type_models import AgentTypeModel
 from consortium.api.models.enums import State
 from consortium.api.models.error_models import ErrorModel
 from consortium.api.models.event_log_models import EventLogModel
@@ -13,11 +12,19 @@ from consortium.api.models.runnable_models import StatusModel
 
 
 class AgentGeneratorBuildStepStatusModel(BaseModel):
+    """State and any error reported by one build step."""
+
     state: State
     error: ErrorModel | None
 
 
 class AgentGeneratorBuildStepModel(BaseModel):
+    """Timing and status of a single build step.
+
+    `time_elapsed_in_seconds` is the duration of the most recent run. It is
+    `None` until both start and stop times are available.
+    """
+
     name: str
     description: str
     datetime_started: str | None
@@ -27,10 +34,12 @@ class AgentGeneratorBuildStepModel(BaseModel):
 
 
 class AgentGeneratorModel(BaseModel):
+    """Generator snapshot with its template, parameters and per-step results."""
+
     agent_generator_id: str
     name: str
     description: str
-    agent_type: AgentTypeModel
+    agent_type: str
     compatible_listener_types: list[str]
     parameters: dict[str, Any]
     status: StatusModel

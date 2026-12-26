@@ -83,7 +83,7 @@ def repository_environment(tmp_path, monkeypatch):
     data = tmp_path / "server-data"
     data.mkdir(parents=True, exist_ok=True)
     database_file = tmp_path / "consortium.db"
-    write_server_config(data / "server_config.json", database_file)
+    write_server_config(data / "server_config.yaml", database_file)
 
     def context_factory(**kwargs):
         return CLIContext(server_data_directory=data, **kwargs)
@@ -243,7 +243,7 @@ def test_extension_details_real_operations(
         "enable": "set_extensions_enabled",
         "disable": "set_extensions_enabled",
         "load": "load_extension_metadata",
-        "uninstall": "uninstall_extensions",
+        "uninstall": "uninstall_targets",
     }[action]
     operation = Mock(wraps=getattr(extensions, operation_name))
     monkeypatch.setattr(extensions, operation_name, operation)
@@ -285,6 +285,29 @@ def test_extension_details_real_operations(
     assert (
         browser.call_args_list[0].kwargs["state"]
         is browser.call_args_list[1].kwargs["state"]
+    )
+
+
+def test_an_extension_of_a_bundle_offers_to_uninstall_the_whole_bundle(
+    extension_environment, ui, monkeypatch, capsys
+):
+    bundle = extension_environment.directory / "bundles" / "acme"
+    for name in ("one", "two"):
+        _project(directory=bundle / name)
+    (bundle / "bundle.json").write_text('{"name": "acme"}', encoding="utf-8")
+    _menus(
+        monkeypatch=monkeypatch,
+        events=[("open", "bundles/acme/one"), ("back", None)],
+        choices=["uninstall-bundle"],
+    )
+    assert (
+        extension_browser.run_extension_browser(context=extension_environment.context)
+        == 0
+    )
+    assert not bundle.exists()
+    assert (
+        "Tip: consortium extension uninstall bundles/acme --yes"
+        in capsys.readouterr().out
     )
 
 
@@ -548,7 +571,7 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
         async with seeded.context_factory() as context:
             services = await context.open_database()
             service = services.assets_repository_service
-            await service.load_repository_metadata(reconcile=False)
+            await service.load_repository_metadata()
             await service.create_file(content=b"new", name="external.txt")
 
     def browse(message, items, state):
@@ -589,7 +612,6 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
         )
     assert states[0] is states[1]
     assert load.call_count == 3
-    assert all(call.kwargs == {"reconcile": False} for call in load.call_args_list)
 
 
 def test_repository_uninitialized_refresh_does_not_create_metadata(
@@ -623,13 +645,13 @@ def test_repository_corruption_isolated_in_overview(
 
     real_load = RepositoryService.load_repository_metadata
 
-    async def fail_assets(self, reconcile=True):
+    async def fail_assets(self):
         if self.repository_name == "assets":
             raise RepositoryDatabaseError(
                 operation="read the assets repository metadata",
                 underlying_error="corrupt assets metadata",
             )
-        await real_load(self, reconcile=reconcile)
+        await real_load(self)
 
     monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_assets)
     browser, menu = _menus(
@@ -695,7 +717,6 @@ def test_repository_details_real_operations(
         )
     assert operation.called
     assert load.call_count >= 3
-    assert all(call.kwargs == {"reconcile": False} for call in load.call_args_list)
     output = capsys.readouterr().out
     if event == "open":
         for field in (
@@ -955,7 +976,7 @@ def test_repository_direct_browse_handles_new_corruption(
 ):
     seeded = seeded_repository
 
-    async def fail_load(self, reconcile=True):
+    async def fail_load(self):
         raise RepositoryDatabaseError(
             operation="read the assets repository metadata",
             underlying_error="corrupt metadata",

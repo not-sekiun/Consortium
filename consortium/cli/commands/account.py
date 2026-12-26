@@ -28,15 +28,15 @@ from consortium.cli.output import (
     emit_json,
     print_error,
     print_fields,
+    print_line,
     print_listing,
     print_note,
     print_warning,
-    stdout_console,
 )
 
 SERVER_CONFIG_HELP = (
     "Server configuration file naming the database to use. Defaults to "
-    "data/server/server_config.json."
+    "data/server/server_config.yaml."
 )
 
 
@@ -373,7 +373,10 @@ def _create_interactive(
     widgets.require_interactive_tty(
         direct_command_hint="Use `consortium account create <username>` instead."
     )
-    from consortium.cli.operations import roles as role_operations
+    from consortium.cli.operations import (
+        accounts,
+        roles as role_operations,
+    )
 
     # Roles are checked first so nothing is prompted for when no role could be used.
     roles = _run_async(
@@ -386,7 +389,7 @@ def _create_interactive(
         role_operations.resolve_role(roles=roles, selector=arguments.role)
     username = arguments.username or widgets.prompt_text(
         message="Username",
-        validator=lambda value: None if value.strip() else "Username cannot be empty.",
+        validator=lambda value: accounts.username_problem(username=value),
     )
     if username is None:
         raise _Cancelled
@@ -421,7 +424,7 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
                 id_column="ID",
             )
         else:
-            print("No user accounts.")
+            print_line("No user accounts.")
     elif command == "show":
         account = result.account
         fields = {
@@ -434,23 +437,21 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
         print_fields(fields)
     elif command == "create":
         prefix = "Dry run: would create" if arguments.dry_run else "Created"
-        stdout_console.print(
-            Text(f"{prefix} account {result.username} with role {result.role}.")
-        )
+        print_line(f"{prefix} account {result.username} with role {result.role}.")
     elif command in ("update", "passwd"):
         dry = getattr(arguments, "dry_run", False)
         verb = "Dry run: would update" if dry else "Updated"
         fields = ", ".join(result.changed_fields) or "nothing (already up to date)"
-        print(f"{verb} {result.account.username}: {fields}.")
+        print_line(f"{verb} {result.account.username}: {fields}.")
     else:
         for item in result.successes:
-            print(
+            print_line(
                 ("Dry run: would delete " if arguments.dry_run else "Deleted ")
                 + item.identifier
             )
         for item in result.failures:
             print_error(message=f"{item.identifier}: {item.error}")
-        print(
+        print_line(
             f"{len(result.successes)} {'planned' if arguments.dry_run else 'deleted'}, "
             f"{len(result.failures)} failed."
         )

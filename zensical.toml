@@ -23,7 +23,8 @@ nav = [
     { "Getting Started" = [
         "getting-started/installation.md",
         "getting-started/quick-start.md",
-        "getting-started/updating.md"
+        "getting-started/updating.md",
+        "getting-started/environment-variables.md"
     ] },
     { "Usage" = [
         { "Server" = [
@@ -58,7 +59,13 @@ nav = [
             "client-usage/aliases-and-resource-files.md"
         ] },
         { "Harness" = [
-            "harness-usage/harness-usage-overview.md"
+            "harness-usage/harness-usage-overview.md",
+            "harness-usage/configuration.md",
+            "harness-usage/interactive-ui.md",
+            "harness-usage/permissions.md",
+            "harness-usage/audit-log.md",
+            "harness-usage/workspace.md",
+            "harness-usage/server-tools.md"
         ] },
         { "CLI" = [
             "cli-usage/cli-usage-overview.md",
@@ -72,29 +79,58 @@ nav = [
             "scripts/install-ps1.md",
             "scripts/install-sh.md",
             "scripts/generate-distilled-mitre-attack-data.md"
+        ] },
+        { "Built-in Extensions" = [
+            "built-in-extensions/built-in-extensions-overview.md",
+            { "Plugins" = [
+                "built-in-extensions/plugins/auto-updater.md",
+                "built-in-extensions/plugins/consortium-mcp.md",
+                "built-in-extensions/plugins/debug-console.md",
+                "built-in-extensions/plugins/persistence.md",
+                "built-in-extensions/plugins/repository-webui.md"
+            ] },
+            { "Event Hooks" = [
+                "built-in-extensions/event-hooks/event-logger-hook.md",
+                "built-in-extensions/event-hooks/webhook-sender.md"
+            ] }
         ] }
     ] },
     { "Server API" = [
         "server-api/server-api-overview.md",
         "server-api/python-client.md",
         { "REST API" = [
-            "server-api/rest-api/introduction.md"
+            "server-api/rest-api/rest-api-overview.md",
+            "server-api/rest-api/authentication.md",
+            "server-api/rest-api/error-responses.md",
+            "server-api/rest-api/middleware.md",
+            "server-api/rest-api/limits.md",
+            "server-api/rest-api/pagination.md",
+            "server-api/rest-api/workflows.md",
+            "server-api/rest-api/file-transfers.md"
         ] },
-        { "Events Websockets API" = [
-            "server-api/events-websockets-api/introduction.md",
+        { "Events WebSocket API" = [
+            "server-api/events-websockets-api/events-websocket-api-overview.md",
             "server-api/events-websockets-api/authentication.md",
             "server-api/events-websockets-api/sending-action-commands.md",
             "server-api/events-websockets-api/server-messages.md"
+        ] },
+        { "Remote Providers gRPC API" = [
+            "server-api/remote-providers-api/remote-providers-grpc-api-overview.md",
+            "server-api/remote-providers-api/connecting.md",
+            "server-api/remote-providers-api/registering-templates.md",
+            "server-api/remote-providers-api/building-agents.md",
+            "server-api/remote-providers-api/running-listeners.md",
+            "server-api/remote-providers-api/message-reference.md"
         ] }
     ] },
     { "Framework API" = [
         "framework-api/framework-api-overview.md",
+        "framework-api/runnable-lifecycle.md",
         "framework-api/persisting-extension-data.md",
         { "Listeners" = [
             "framework-api/listeners/listeners-overview.md",
             { "Building a Listener Profile" = [
                 "framework-api/listeners/building-a-listener-profile/project-setup.md",
-                "framework-api/listeners/building-a-listener-profile/listener-type.md",
                 "framework-api/listeners/building-a-listener-profile/listener-template.md",
                 "framework-api/listeners/building-a-listener-profile/listener-protocol.md",
                 "framework-api/listeners/building-a-listener-profile/task-message-muxing.md",
@@ -110,7 +146,7 @@ nav = [
             "framework-api/agents/agents-overview.md",
             { "Building an Agent Profile" = [
                 "framework-api/agents/building-an-agent-profile/agent-capabilities.md",
-                "framework-api/agents/building-an-agent-profile/agent-type.md",
+                "framework-api/agents/building-an-agent-profile/agent-handler.md",
                 "framework-api/agents/building-an-agent-profile/agent-template.md",
                 "framework-api/agents/building-an-agent-profile/agent-generator.md",
                 "framework-api/agents/building-an-agent-profile/complete-agent-profile.md"
@@ -177,9 +213,9 @@ nav = [
                 "reference/framework/framework-exceptions/base-framework-error.md",
                 "reference/framework/framework-exceptions/agent-capabilities-framework-errors.md",
                 "reference/framework/framework-exceptions/agent-generators-framework-errors.md",
+                "reference/framework/framework-exceptions/agent-handlers-framework-errors.md",
                 "reference/framework/framework-exceptions/agent-messages-framework-errors.md",
                 "reference/framework/framework-exceptions/agent-templates-framework-errors.md",
-                "reference/framework/framework-exceptions/c2-types-framework-errors.md",
                 "reference/framework/framework-exceptions/extensions-framework-errors.md",
                 "reference/framework/framework-exceptions/event-hooks-framework-errors.md",
                 "reference/framework/framework-exceptions/listeners-framework-errors.md",
@@ -201,20 +237,18 @@ nav = [
             "reference/services/services-overview.md",
             "reference/services/agent-file-manager-service-reference.md",
             "reference/services/agent-generators-service-reference.md",
-            "reference/services/agent-profiles-service-reference.md",
+            "reference/services/agent-handlers-service-reference.md",
             "reference/services/agent-templates-payloads-service-reference.md",
             "reference/services/agent-templates-service-reference.md",
             "reference/services/agents-service-reference.md",
             "reference/services/artifacts-service-reference.md",
             "reference/services/assets-service-reference.md",
             "reference/services/authorization-service-reference.md",
-            "reference/services/c2-types-service-reference.md",
             "reference/services/connected-agents-service-reference.md",
             "reference/services/event-hooks-service-reference.md",
             "reference/services/events-service-reference.md",
             "reference/services/extension-app-service-reference.md",
             "reference/services/extension-database-service-reference.md",
-            "reference/services/listener-profiles-service-reference.md",
             "reference/services/listener-templates-service-reference.md",
             "reference/services/listeners-service-reference.md",
             "reference/services/logging-service-reference.md",
@@ -230,15 +264,13 @@ nav = [
                 "reference/services/service-exceptions/base-service-error.md",
                 "reference/services/service-exceptions/agents-service-errors.md",
                 "reference/services/service-exceptions/agent-generators-service-errors.md",
-                "reference/services/service-exceptions/agent-profiles-service-errors.md",
+                "reference/services/service-exceptions/agent-handlers-service-errors.md",
                 "reference/services/service-exceptions/agent-templates-service-errors.md",
                 "reference/services/service-exceptions/app-service-errors.md",
                 "reference/services/service-exceptions/authorization-service-errors.md",
-                "reference/services/service-exceptions/c2-types-service-errors.md",
                 "reference/services/service-exceptions/database-service-errors.md",
                 "reference/services/service-exceptions/event-hooks-service-errors.md",
                 "reference/services/service-exceptions/events-service-errors.md",
-                "reference/services/service-exceptions/listener-profiles-service-errors.md",
                 "reference/services/service-exceptions/listener-templates-service-errors.md",
                 "reference/services/service-exceptions/listeners-service-errors.md",
                 "reference/services/service-exceptions/logging-service-errors.md",
@@ -295,6 +327,9 @@ media = "(prefers-color-scheme: dark)"
 scheme = "slate"
 toggle.icon = "lucide/moon"
 toggle.name = "Switch to system preference"
+
+# Include extension READMEs directly at build time
+[project.plugins.include-markdown]
 
 # Mkdocstrings plugin settings
 [project.plugins.mkdocstrings.handlers.python]

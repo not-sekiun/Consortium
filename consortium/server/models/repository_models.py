@@ -46,5 +46,8 @@ class PersistentArtifactDataModel(BaseModel):
 # Persisted `data` payload stored in the `repository_resources` table for payloads.
 class PersistentPayloadDataModel(BaseModel):
     agent_template: PersistentAgentTemplateReferenceModel
+    # Recorded so that an agent registering by payload ID resolves its agent type even
+    # when the template that built the payload is no longer loaded.
+    agent_type: str
     build_parameters: dict[str, JsonValue]
     payload_data: dict[str, JsonValue]

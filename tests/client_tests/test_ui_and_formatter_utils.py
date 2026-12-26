@@ -1,4 +1,8 @@
 import asyncio
+import os
+import re
+import subprocess
+import sys
 
 import pytest
 from pydantic import BaseModel, ValidationError, model_validator
@@ -14,23 +18,91 @@ import consortium.client.utils.banner_command_utils as banner_command_utils
 import consortium.client.utils.formatter_utils as formatter_utils
 import consortium.client.utils.listener_command_utils as listener_command_utils
 import consortium.client.utils.printer_utils as printer_utils
-from consortium.api.models.agent_generator_models import AgentGeneratorModel
-from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.c2_type_models import (
+from consortium.api.models.agent_capability_models import (
     MitreAttackTechniqueModel,
     OpSecLevelModel,
 )
+from consortium.api.models.agent_generator_models import AgentGeneratorModel
+from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.utils.repository_resource_command_utils import (
+    download_resource_stream_to_file,
+)
 from consortium.client.utils.ui_utils import add_table_row, with_spinner
 from tests.client_tests.conftest import connect_session, eventually, is_styled, running
 from tests.client_tests.wire_payloads import wire_model, wire_payload
 
 pytestmark = pytest.mark.anyio
+
+
+def test_a_terminal_without_unicode_gets_ascii_tables_and_panels(terminal, monkeypatch):
+    monkeypatch.setenv("TERM", "dumb")
+    table = Table(title="Agents", highlight=True)
+    table.add_column("Name", max_width=8)
+    add_table_row(table, "averylongname")
+
+    printer_utils.console.print(table)
+    printer_utils.console.print(Panel("body", title="Panel"))
+    printer_utils.print_error_detail({"key": "value"})
+
+    output = terminal.export_text()
+    assert output.isascii()
+    for shown in ("averylo~", "body", "'key': 'value'"):
+        assert shown in output
+
+
+def test_a_terminal_without_unicode_gets_an_ascii_traceback(terminal, monkeypatch):
+    monkeypatch.setenv("TERM", "dumb")
+
+    # Marks both the line that raised and the position of the syntax error.
+    try:
+        compile("1 +* 2", "agent.py", "exec")
+    except SyntaxError:
+        printer_utils.console.print_exception()
+
+    output = terminal.export_text()
+    assert "SyntaxError" in output
+    assert output.isascii()
+    assert "\\u" not in output
+
+
+async def test_a_terminal_without_unicode_gets_an_ascii_progress_bar(
+    terminal, monkeypatch, tmp_path
+):
+    monkeypatch.setenv("TERM", "linux")
+
+    async def stream():
+        yield b"half"
+
+    await download_resource_stream_to_file(stream(), tmp_path / "file", 8)
+
+    output = terminal.export_text()
+    assert "50%" in output
+    assert output.isascii()
+
+
+async def test_an_error_during_a_spinner_is_drawn_as_at_any_other_time(
+    terminal, monkeypatch
+):
+    monkeypatch.setenv("TERM", "xterm-256color")
+
+    def fail_to_connect() -> None:
+        printer_utils.print_error("Failed to connect.", exc=OSError("refused"))
+
+    @with_spinner(text="Working...")
+    async def connect() -> None:
+        fail_to_connect()
+
+    fail_to_connect()
+    cause = terminal.export_text().splitlines()[-1].strip()
+    await connect()
+
+    assert cause in terminal.export_text()
 
 
 async def test_with_spinner_defaults_to_no_timeout():
@@ -253,33 +325,31 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             "name": f"agent {adversarial}",
             "description": adversarial,
             "endpoint": f"http://example.com/{adversarial}",
-            "agent_type": {
-                "name": "TestAgent",
-                "agent_capabilities": {
-                    "exec": {
-                        "description": f"Run {adversarial}",
-                        "requires_admin": False,
-                        "supported_oses": ["linux"],
-                        "opsec_level": {
-                            "level": "HIGH",
-                            "description": "Most EDRs log or flag this.",
-                            "reason": f"Spawns shell :smile: {adversarial}",
-                        },
-                        "mitre_attack_techniques": [
-                            {
-                                "tactics": ["execution"],
-                                "mitre_attack_technique_id": "T1059",
-                                "name": f"Cmd :smile: {adversarial}",
-                            }
-                        ],
+            "agent_type": "TestAgent",
+            "capabilities": {
+                "exec": {
+                    "description": f"Run {adversarial}",
+                    "requires_admin": False,
+                    "supported_oses": ["linux"],
+                    "opsec_level": {
+                        "level": "HIGH",
+                        "description": "Most EDRs log or flag this.",
+                        "reason": f"Spawns shell :smile: {adversarial}",
                     },
-                    "noop": {
-                        "description": "No techniques",
-                        "requires_admin": False,
-                        "supported_oses": ["linux"],
-                        "opsec_level": None,
-                        "mitre_attack_techniques": [],
-                    },
+                    "mitre_attack_techniques": [
+                        {
+                            "tactics": ["execution"],
+                            "mitre_attack_technique_id": "T1059",
+                            "name": f"Cmd :smile: {adversarial}",
+                        }
+                    ],
+                },
+                "noop": {
+                    "description": "No techniques",
+                    "requires_admin": False,
+                    "supported_oses": ["linux"],
+                    "opsec_level": None,
+                    "mitre_attack_techniques": [],
                 },
             },
             "user": "root",
@@ -299,7 +369,7 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
             "agent_data": {"note": adversarial},
         },
     )
-    agent_command_utils.display_all_agents([agent])
+    agent_command_utils.display_all_agents(all_agents=[agent], full_id=True)
     agent_command_utils.display_agent_info(agent, verbose=False)
     compact_output = terminal.export_text(clear=False)
     assert "exec, noop" in compact_output
@@ -309,34 +379,36 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     agent_command_utils.display_agent_info(agent, verbose=True)
 
     agent_generator_command_utils.display_all_agent_generators(
-        [
+        all_agent_generators=[
             _model(
                 AgentGeneratorModel,
                 agent_generator_id="22222222-2222-4222-8222-222222222222",
-                agent_type={"name": "TestAgent"},
+                agent_type="TestAgent",
                 name=adversarial,
                 status={"state": "RUNNING", "error": None},
                 agent_generator_build_steps=[
                     {
                         "name": f"step {adversarial}",
-                        "status": {"state": "COMPLETED", "error": None},
+                        "status": {"state": "RUNNING", "error": None},
                     }
                 ],
             )
-        ]
+        ],
+        full_id=False,
     )
 
     listener_command_utils.display_all_listeners(
-        [
+        all_listeners=[
             _model(
                 ListenerModel,
                 listener_id="33333333-3333-4333-8333-333333333333",
-                listener_type={"name": "HTTP"},
+                listener_type="HTTP",
                 name=adversarial,
                 endpoint="http://127.0.0.1:8080",
                 status={"state": "RUNNING", "error": None},
             )
-        ]
+        ],
+        full_id=False,
     )
 
     task_info_table, task_events_table = (
@@ -388,7 +460,6 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     # Intentionally styled renderables retain Rich ANSI styles instead of raw tags.
     assert "[bold magenta]ORPHANED[/]" not in plain_output
     assert "[dim white]N/A[/]" not in plain_output
-    assert "[bold green]COMPLETED[/]" not in plain_output
     assert "[bold green]RUNNING[/]" not in plain_output
     assert "[bold red]ERRORED[/]" not in plain_output
     assert "[bold red]ERROR[/]" not in plain_output
@@ -396,7 +467,6 @@ def test_command_table_utils_preserve_renderables_and_escape_plain_cells(termina
     for styled in (
         "ORPHANED",
         "N/A",
-        "COMPLETED",
         "RUNNING",
         "ERRORED",
         "(EXECUTION)",
@@ -439,7 +509,7 @@ async def test_task_completed_events_render_task_output_literally(
             AgentModel,
             name="agent",
             agent_id="agent-1",
-            agent_type={"agent_capabilities": {}},
+            capabilities={},
         ),
     )
 
@@ -474,3 +544,129 @@ async def test_task_completed_events_render_task_output_literally(
     assert "C:\\Temp\\\\" not in plain_output
     assert "\U0001f604" not in plain_output
     assert is_styled(terminal.export_text(styles=True), "SUCCESS")
+
+
+# Clears the screen, sets the clipboard, does the same with one 8-bit character, reverses
+# the text after it, and cannot be encoded.
+_HOSTILE = "\x1b[2J\x1b]52;c;YQ==\x07\x9b2J\u202e\ud800"
+
+
+# The host name, the user and the errors are what an agent says they are.
+@pytest.mark.parametrize(
+    "show",
+    [
+        lambda console, text: console.print(text, markup=False),
+        lambda console, text: console.print(Panel(Text(text, style="red"))),
+        lambda console, text: printer_utils.print_error("x", exc=ValueError(text)),
+        lambda console, text: printer_utils.print_error_detail({"host": text}),
+    ],
+    ids=["text", "panel", "error", "detail"],
+)
+def test_text_cannot_control_the_terminal(terminal, show):
+    show(terminal, _HOSTILE)
+    output = terminal.export_text(styles=True)
+    assert "\x1b[2J" not in output
+    assert "\x1b]" not in output
+    assert not re.search("[\x9b\u202e\ud800]", output)
+    assert "x1b" in output
+
+
+def test_a_table_shows_control_characters_as_text(terminal):
+    table = Table()
+    table.add_column("Host")
+    add_table_row(table, f"{_HOSTILE}\tend")
+    terminal.print(table)
+    output = terminal.export_text(clear=False)
+    # Whole, so the column is as wide as what is shown.
+    assert r"\x1b[2J\x1b]52;c;YQ==\x07\x9b2J\u202e\ud800" in output
+    assert "\x1b[2J" not in terminal.export_text(styles=True)
+
+
+@pytest.mark.parametrize(
+    "show",
+    [
+        printer_utils.print_success,
+        printer_utils.print_info,
+        printer_utils.print_warning,
+        printer_utils.print_error,
+        lambda text: printer_utils.print_error(ValueError(text)),
+        lambda text: printer_utils.print_error("x", exc=ValueError(text)),
+    ],
+    ids=["success", "info", "warning", "error", "exception", "cause"],
+)
+def test_no_line_of_a_message_can_pass_for_another_message(terminal, show):
+    forged = "[+] Deleted listener: 'prod'"
+    show(f"New agent 'a\n{forged}\n'")
+    lines = terminal.export_text().splitlines()
+    assert any(forged in line for line in lines)
+    assert not any(line.startswith(forged) for line in lines)
+
+
+async def test_an_agent_with_a_control_character_in_its_name_can_be_used(
+    client_sessions,
+):
+    session = await connect_session(client_sessions)
+    agent = wire_model(AgentModel, name="a\x1b[2Jb", capabilities={})
+    interpreter = InteractAgentInterpreter(
+        client_session=session, repl_state=ReplState(), agent=agent
+    )
+    async with running(interpreter):
+        pass
+
+
+# In a process of its own, since the time zone of a running one cannot be changed on
+# Windows.
+@pytest.mark.parametrize(
+    ("time_zone", "expected"),
+    [
+        ("ABC-8", "26 Dec 2026, 04:14 AM +08"),
+        ("ABC-5:30", "26 Dec 2026, 01:44 AM +0530"),
+        ("ABC5", "25 Dec 2026, 03:14 PM -05"),
+    ],
+)
+def test_a_datetime_is_shown_in_the_time_zone_of_the_user(time_zone, expected):
+    code = (
+        "from consortium.client.utils import formatter_utils\n"
+        "print(formatter_utils.format_datetime_as_human_readable_str("
+        "'2026-12-25T20:14:00+00:00'))"
+    )
+
+    shown = subprocess.run(
+        [sys.executable, "-c", code],
+        env=os.environ | {"TZ": time_zone},
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+
+    assert shown.strip() == expected
+
+
+@pytest.mark.parametrize(
+    ("step_states", "progress", "current_step"),
+    [
+        ([], "────────── 0/0", ""),
+        (["INITIALIZED", "INITIALIZED"], "────────── 0/2", "step 1"),
+        (["COMPLETED", "FATAL"], "━━━━━───── 1/2", "step 2"),
+        (["COMPLETED", "RUNNING", "INITIALIZED"], "━━━─────── 1/3", "step 2"),
+        (["COMPLETED", "COMPLETED"], "━━━━━━━━━━ 2/2", ""),
+    ],
+)
+def test_the_generator_list_shows_how_far_a_build_got(
+    terminal, monkeypatch, step_states, progress, current_step
+):
+    monkeypatch.setenv("TERM", "xterm-256color")
+    steps = [
+        {"name": f"step {number}", "status": {"state": state, "error": None}}
+        for number, state in enumerate(step_states, start=1)
+    ]
+
+    agent_generator_command_utils.display_all_agent_generators(
+        all_agent_generators=[
+            _model(AgentGeneratorModel, agent_generator_build_steps=steps)
+        ],
+        full_id=False,
+    )
+
+    cells = [cell.strip() for cell in terminal.export_text().split("│")]
+    assert cells[cells.index(progress) + 1] == current_step

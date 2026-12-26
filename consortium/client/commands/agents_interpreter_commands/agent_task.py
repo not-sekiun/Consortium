@@ -1,5 +1,4 @@
 import asyncio
-import textwrap
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from collections import defaultdict
 from uuid import UUID
@@ -22,7 +21,10 @@ from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.utils.agent_task_command_utils import (
     create_task_info_and_task_events_tables,
 )
-from consortium.client.utils.argparse_utils import positive_int
+from consortium.client.utils.argparse_utils import (
+    add_full_id_argument,
+    positive_int,
+)
 from consortium.client.utils.formatter_utils import (
     format_agent_task_status_string_with_color,
     format_argparse_epilog,
@@ -36,7 +38,12 @@ from consortium.client.utils.printer_utils import (
     print_success,
     print_warning,
 )
-from consortium.client.utils.ui_utils import add_table_row, confirm_yes_no
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    confirm_yes_no,
+    create_id_cell,
+)
 
 
 class TaskCommand(BaseConnectedCommand):
@@ -118,6 +125,7 @@ class TaskCommand(BaseConnectedCommand):
             ),
             action="store_true",
         )
+        add_full_id_argument(parser=parser_list)
 
         # info sub-command
         parser_info = subparsers.add_parser(
@@ -258,7 +266,7 @@ class TaskCommand(BaseConnectedCommand):
                 for option_name, option in agent_capability.options.items()
                 if option.required
             ]
-            for agent_capability in agent.agent_type.agent_capabilities.values()
+            for agent_capability in agent.capabilities.values()
         }
 
     _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED"})
@@ -307,12 +315,13 @@ class TaskCommand(BaseConnectedCommand):
         agent_name: str,
         agent_tasks: list[TaskModel],
         commands_to_required_arguments_map: dict[str, list[str]],
+        full_id: bool,
     ) -> None:
         table = Table(
             title=Text(f"Tasks For '{agent_name}' ({agent_id})"),
             highlight=True,
         )
-        table.add_column("Task ID")
+        add_id_column(table=table)
         table.add_column("Command")
         table.add_column("Required Arguments")
         table.add_column("Status")
@@ -320,7 +329,7 @@ class TaskCommand(BaseConnectedCommand):
         for agent_task in agent_tasks:
             add_table_row(
                 table,
-                agent_task.task_id,
+                create_id_cell(resource_id=agent_task.task_id, full_id=full_id),
                 str(agent_task.command),
                 format_dict_as_single_line_key_value_string(
                     input_dict={
@@ -370,10 +379,13 @@ class TaskCommand(BaseConnectedCommand):
             event_log = task.event_log
             entries = event_log.entries
             total_count = event_log.total_count
-            print(f"Task Events (showing {len(entries)} of {total_count} entries)\n")
+            console.print(
+                f"Task Events (showing {len(entries)} of {total_count} entries)\n",
+                highlight=False,
+            )
             for entry in entries:
-                print(entry.message)
-            print()
+                print(entry.message)  # noqa: T201 - `--raw` asks for it unchanged
+            console.print()
         else:
             console.print(task_events_table, "")
 
@@ -438,16 +450,14 @@ class TaskCommand(BaseConnectedCommand):
                         agent_name=agent.name,
                         agent_tasks=agent_tasks,
                         commands_to_required_arguments_map=commands_to_required_arguments_map,
+                        full_id=parsed_args.full_id,
                     )
             if agents_with_no_tasks:
                 print_info(
                     "No tasks found for the following agents with the specified "
                     "filters:\n"
-                    + textwrap.indent(
-                        format_list_as_multi_line_bulleted_string(
-                            input_list=agents_with_no_tasks
-                        ),
-                        "    ",
+                    + format_list_as_multi_line_bulleted_string(
+                        input_list=agents_with_no_tasks
                     )
                 )
         else:
@@ -469,6 +479,7 @@ class TaskCommand(BaseConnectedCommand):
                 agent_name=agent.name,
                 agent_tasks=agent_tasks,
                 commands_to_required_arguments_map=commands_to_required_arguments_map,
+                full_id=parsed_args.full_id,
             )
 
         return ContinueSignal()
@@ -521,42 +532,39 @@ class TaskCommand(BaseConnectedCommand):
                 "performance issues."
             )
 
-        try:
-            # Initial fetch
-            display, status = await self._fetch_and_build_display(
-                rest_api=rest_api,
-                task_id=task_id,
-                limit=limit,
-                offset=offset,
-            )
+        # Initial fetch
+        display, status = await self._fetch_and_build_display(
+            rest_api=rest_api,
+            task_id=task_id,
+            limit=limit,
+            offset=offset,
+        )
 
-            if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
-                print_info("Task is already completed. Displaying final status:\n")
-                console.print(display)
-            else:
-                print_info(f"Watching task: {task_id}")
-                print_info(f"Polling interval: {interval} seconds")
-                print_info("Press CTRL-C at any time to stop watching\n")
+        if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
+            print_info("Task is already completed. Displaying final status:\n")
+            console.print(display)
+        else:
+            print_info(f"Watching task: {task_id}")
+            print_info(f"Polling interval: {interval} seconds")
+            print_info("Press CTRL-C at any time to stop watching\n")
 
-                with Live(
-                    display, console=console, refresh_per_second=1 / interval
-                ) as live:
-                    while True:
-                        if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
-                            print_info("Task completed. Stopping watch.")
-                            break
+            with Live(
+                display, console=console, refresh_per_second=1 / interval
+            ) as live:
+                while True:
+                    if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
+                        print_info("Task completed. Stopping watch.")
+                        break
 
-                        await asyncio.sleep(interval)
+                    await asyncio.sleep(interval)
 
-                        display, status = await self._fetch_and_build_display(
-                            rest_api=rest_api,
-                            task_id=task_id,
-                            limit=limit,
-                            offset=offset,
-                        )
-                        live.update(display)
-        except KeyboardInterrupt, asyncio.CancelledError:
-            print_info("Watch stopped by user.")
+                    display, status = await self._fetch_and_build_display(
+                        rest_api=rest_api,
+                        task_id=task_id,
+                        limit=limit,
+                        offset=offset,
+                    )
+                    live.update(display)
 
         return ContinueSignal()
 

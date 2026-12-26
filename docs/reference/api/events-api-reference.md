@@ -1,4 +1,4 @@
-# Events Websockets API (`WebsocketsEventsAPI`)
+# Events WebSocket API (`WebsocketsEventsAPI`)
 
 ::: consortium.api.events
     options:

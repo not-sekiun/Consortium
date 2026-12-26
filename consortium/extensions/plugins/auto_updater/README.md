@@ -1,69 +1,65 @@
 # Auto Updater Plugin
 
-Checks whether a newer Consortium release has been published and, if the user agrees,
-pulls it and installs its dependencies in place.
+Checks whether a newer Consortium release has been published and, when confirmed by an
+operator on an interactive terminal, pulls the update and syncs dependencies in place.
 
-- Label: `consortium.plugins.auto_updater_plugin`
-- Autostart: yes (runs once during server startup)
-- Enabled by default: no
+| Property           | Value |
+|--------------------|-------|
+| Label              | `consortium.plugins.auto_updater_plugin` |
+| Extension path     | `plugins/auto_updater` |
+| Enabled by default | No |
+| Autostart          | Yes (runs once during server startup) |
 
-## What it does
+## Behavior
 
-On `on_running` the plugin fetches `data/release.json` from the GitHub repository's
-default branch (`https://raw.githubusercontent.com/not-sekiun/Consortium/HEAD/data/release.json`)
-and compares its version against `services.release_service.release`. Versions are
-compared as PEP 440 versions, so `0.1.0a1` is older than `0.1.0`; the release date is
-only shown, never compared, because development builds have none.
+During `on_running`, the plugin fetches `data/release.json` from the repository's default
+branch (`https://raw.githubusercontent.com/not-sekiun/Consortium/HEAD/data/release.json`)
+and compares its version against `services.release_service.release` using PEP 440 version
+ordering (so `0.1.0a1` is older than `0.1.0`). Release dates are displayed for context only
+and are not used for comparison because development builds do not set one.
 
-If the published release is newer, the plugin prints both releases to the event log and
-prompts on the terminal:
+If a newer release is available, the plugin logs both versions and prompts on the terminal:
 
-```
+```text
 Update the framework automatically? [y/N]:
 ```
 
-An empty answer, Ctrl-C or Ctrl-D means no, and an unclear answer asks again. Without an
-interactive terminal the plugin does not ask; it logs how to update by hand. Answering
-yes runs, in the project root (`services.paths_service.consortium_root`):
+- An empty answer, `Ctrl+C`, or `Ctrl+D` declines the update; unrecognized input re-prompts.
+- Without an interactive TTY, the plugin skips the prompt and logs manual update commands.
+- Before prompting, the plugin verifies that both `git` and `uv` are available on `PATH`.
+
+When confirmed, the plugin runs the following commands in the project root
+(`services.paths_service.consortium_root`):
 
 1. `git pull --ff-only`
-2. `uv sync --all-packages --inexact` (inexact, so packages from opt-in dependency groups
-   such as `docs` or `harness` stay installed)
+2. `uv sync --all-packages --inexact` (`--inexact` preserves opt-in dependency groups such
+   as `docs` or `harness`)
 
-Both commands run as subprocesses without blocking the server. `git` is told not to
-prompt for credentials, so a pull that needs them fails instead of hanging. If the plugin
-is stopped mid-command, the command is killed. `git` and `uv` are checked before
-anything is asked, so an update is never pulled without a way to install it.
+Both commands run asynchronously without blocking the server. `git` is invoked with
+credential prompting disabled so pulls requiring authentication fail rather than hanging.
+Stopping the plugin while a command is running terminates the subprocess.
 
-On success the plugin asks you to restart the server (CTRL-C) to run the new release; it
-never restarts the process itself.
+On success, the plugin instructs the operator to restart the server manually; it never
+restarts the server process automatically. Any error (network timeout, invalid release
+JSON, missing `git`/`uv`, or non-zero command exit) is recorded via `event_logger.failure`
+and stops the update sequence.
 
-Any failure (unreachable or slow release file, a response that is not a valid release, a
-version that cannot be compared, `git` or `uv` missing from `PATH`, or a non-zero exit
-from either command, whose output is included) is logged via `event_logger.failure`, and
-the plugin stops without running the remaining steps.
+## Enabling and usage
 
-## Usage
+Enable the plugin and start the server from an interactive terminal:
 
-Enable it in `manifest.json`:
-
-```json
-{
-    "entry_point": "plugin:Plugin",
-    "enabled": true,
-    "type": "plugin"
-}
+```shell
+uv run consortium.py extension enable plugins/auto_updater
 ```
 
-Then start the server from an interactive terminal. The prompt requires a TTY, so leave
-this plugin disabled when the server runs detached or under a service manager. The
-update itself requires the install to be a git checkout with `git` and `uv` on `PATH`.
+Leave this plugin disabled when running the server detached, in a container, or under a
+service manager without a TTY. Automatic updates require a git checkout with `git` and `uv`
+on `PATH`.
 
 ## Notes
 
-- The plugin has no `pyproject.toml`: everything it uses is a core dependency, so
-  enabling it does not add a workspace member or change the tracked `pyproject.toml` and
-  `uv.lock` (which would make the fast-forward pull fail).
-- `git pull --ff-only` updates the branch you have checked out from its upstream. It
-  refuses a checkout with local commits instead of merging; update manually in that
-  case. It also fails on a dirty working tree.
+- The plugin has no `pyproject.toml` and uses core dependencies only, so enabling it does
+  not modify the tracked workspace `pyproject.toml` or `uv.lock` (which would cause a
+  fast-forward pull to fail).
+- `git pull --ff-only` updates the currently checked-out branch from its upstream and
+  refuses to merge if the checkout has local commits or a dirty working tree.

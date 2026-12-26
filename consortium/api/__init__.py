@@ -1,5 +1,10 @@
+"""Asynchronous REST and WebSocket clients and their shared Pydantic models.
+
+Import `RestAPI` from `consortium.api.rest` and `WebsocketsEventsAPI` from
+`consortium.api.events`. Transport logging is disabled by default. To enable
+it, call `logger.enable("consortium.api")` on the Loguru logger after import.
+"""
+
 from loguru import logger
 
-# Keep library logging off by default; applications that want transport logs
-# opt in with `logger.enable("consortium.api")` after importing this package.
 logger.disable("consortium.api")

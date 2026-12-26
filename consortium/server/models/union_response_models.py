@@ -40,7 +40,10 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
 )
-from consortium.server.exceptions.object_exceptions import agent_object_exceptions
+from consortium.server.exceptions.object_exceptions import (
+    agent_object_exceptions,
+    repository_object_exceptions,
+)
 from consortium.server.exceptions.service_exceptions import (
     agent_generators_service_exceptions,
     authorization_service_exceptions,
@@ -277,8 +280,8 @@ _user_account_username_already_exists_error = user_accounts_api_exceptions.UserA
         user_account_str="<user_account>",
     ),
 )
-_empty_user_account_username_error = user_accounts_api_exceptions.EmptyUserAccountUsernameError.from_consortium_exception(
-    consortium_exception=user_accounts_service_exceptions.EmptyUserAccountUsernameError()._during_user_account_modification(
+_invalid_user_account_username_error = user_accounts_api_exceptions.InvalidUserAccountUsernameError.from_consortium_exception(
+    consortium_exception=user_accounts_service_exceptions.InvalidUserAccountUsernameError()._during_user_account_modification(
         user_account_str="<user_account>",
     ),
 )
@@ -311,8 +314,10 @@ _empty_role_name_error = (
 _archive_file_format_not_specified_error = (
     repository_api_exceptions.RepositoryDirectoryArchiveFileFormatNotSpecifiedError()
 )
-_invalid_archive_file_format_error = (
-    repository_api_exceptions.InvalidRepositoryDirectoryArchiveFileFormatError()
+_invalid_archive_file_format_error = repository_api_exceptions.InvalidRepositoryDirectoryArchiveFileFormatError.from_consortium_exception(
+    consortium_exception=repository_object_exceptions.InvalidRepositoryDirectoryArchiveFileFormatError(
+        reason="<reason>",
+    ),
 )
 _directory_file_not_archive_file_error = (
     repository_api_exceptions.RepositoryDirectoryFileNotArchiveFileError()
@@ -371,6 +376,8 @@ ListenerUpdateValidationErrorResponse = _create_union_response_model(
         _invalid_uuid_error,
         _invalid_listener_parameter_name_error,
         _invalid_listener_parameter_value_error,
+        _missing_required_listener_template_option_error,
+        _listener_template_validating_function_error,
         _unprocessable_entity_error,
     ),
 )
@@ -392,6 +399,7 @@ AgentGeneratorUpdateValidationErrorResponse = _create_union_response_model(
         _invalid_uuid_error,
         _invalid_agent_generator_parameter_name_error,
         _invalid_agent_generator_parameter_value_error,
+        _agent_template_validating_function_error,
         _unprocessable_entity_error,
     ),
 )
@@ -426,7 +434,7 @@ ListenerTemplateOptionsValidationErrorResponse = _create_union_response_model(
 UserAccountCreationValidationErrorResponse = _create_union_response_model(
     "UserAccountCreationValidationErrorResponse",
     (
-        _empty_user_account_username_error,
+        _invalid_user_account_username_error,
         _empty_user_account_password_error,
         _user_account_password_too_long_error,
         _invalid_user_account_role_error,
@@ -439,7 +447,7 @@ OwnUserAccountUpdateValidationErrorResponse = _create_union_response_model(
     "OwnUserAccountUpdateValidationErrorResponse",
     (
         _user_account_username_already_exists_error,
-        _empty_user_account_username_error,
+        _invalid_user_account_username_error,
         _empty_user_account_password_error,
         _user_account_password_too_long_error,
         _unprocessable_entity_error,
@@ -451,7 +459,7 @@ UserAccountUpdateValidationErrorResponse = _create_union_response_model(
     "UserAccountUpdateValidationErrorResponse",
     (
         _user_account_username_already_exists_error,
-        _empty_user_account_username_error,
+        _invalid_user_account_username_error,
         _empty_user_account_password_error,
         _user_account_password_too_long_error,
         _invalid_user_account_role_error,

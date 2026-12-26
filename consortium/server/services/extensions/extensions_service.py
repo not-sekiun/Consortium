@@ -54,6 +54,10 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.utils.background_task_utils import (
+    TaskInterruptedError,
+    run_with_time_limit,
+)
 from consortium.server.utils.error_utils import (
     is_domain_error,
     log_and_propagate_error_on_service_method,
@@ -81,11 +85,9 @@ class DiscoveryResult:
 #
 # The order of `kinds` is the kinds' priority, and it matters: extensions that are
 # independent of each other load in that order, and shut down in the reverse of it. The
-# intended order is listener profile, agent profile, event hook, plugin. It is the order
-# the server loaded them in before there was one service: profiles first, then event
-# hooks (so a hook is subscribed before a plugin emits events from its setup), then
-# plugins; and, reversed on shutdown, plugins stop and tear down before the event hooks
-# that listen to them and before the profiles they use.
+# intended order is listener template, agent handler, agent template, event hook, plugin.
+# This lets hooks subscribe before plugins emit events from setup. On shutdown, plugins
+# stop and tear down before the hooks that listen to them and the templates they use.
 class ExtensionsService:
     def __init__(
         self,
@@ -268,13 +270,13 @@ class ExtensionsService:
         return result
 
     @overload
-    async def load_extension_from_directory[EntryT: ExtensionMetadata, LoadedT](
+    async def load_extension_from_directory[ExtensionT: ExtensionMetadata](
         self,
         directory: pathlib.Path,
-        kind: ExtensionKind[EntryT, LoadedT],
+        kind: ExtensionKind[ExtensionT],
         ignore_enabled: bool = False,
-        timeout: float | None = 5,
-    ) -> LoadedT | None: ...
+        timeout: float | None = 30,
+    ) -> ExtensionT | None: ...
 
     @overload
     async def load_extension_from_directory(
@@ -282,7 +284,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 5,
+        timeout: float | None = 30,
     ) -> Any | None: ...
 
     @log_and_propagate_error_on_service_method
@@ -291,7 +293,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: ExtensionKind | None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 5,
+        timeout: float | None = 30,
     ) -> Any | None:
         """Loads one extension from its root directory, and starts it if it autostarts.
 
@@ -322,9 +324,10 @@ class ExtensionsService:
                 schema.
             ExtensionManifestFileNotFoundError: If `manifest.json` is missing.
             InvalidExtensionManifestFileJSONError: If `manifest.json` is not valid JSON.
-            ExtensionLoadingError: Any other loading error, from the extension's kind
-                (a missing or incompatible dependency, a duplicate label, ...), as the
-                per-kind services raise them.
+            AgentHandlersServiceError: If handler registration fails or an agent
+                template does not depend on the handler that owns its type.
+            ExtensionLoadingError: A missing or incompatible dependency, duplicate
+                label or other generic loading error.
             ExtensionsFrameworkError: Whatever the extension itself raises when it
                 is imported, set up or started, as the kind reports it.
         """
@@ -334,9 +337,11 @@ class ExtensionsService:
         if kind is None:
             kind = self._find_kind_of_extension(directory=directory)
         loader = self._get_loader(kind)
+        # It can have been loaded, or have failed to load, before its files changed.
         discovered = loader.discover_extension(
             directory=directory,
             ignore_enabled_extension_flag=ignore_enabled,
+            reimport=True,
         )
         if discovered is None:
             return None
@@ -348,12 +353,12 @@ class ExtensionsService:
         )
 
     @log_and_propagate_error_on_service_method
-    async def load_extension[EntryT: ExtensionMetadata, LoadedT](
+    async def load_extension[ExtensionT: ExtensionMetadata](
         self,
-        loaded: LoadedT,
-        kind: ExtensionKind[EntryT, LoadedT],
-        timeout: float | None = 5,
-    ) -> LoadedT:
+        loaded: ExtensionT,
+        kind: ExtensionKind[ExtensionT],
+        timeout: float | None = 30,
+    ) -> ExtensionT:
         """Loads an extension that is already instantiated, as `load_extension_from_directory` does.
 
         The extension is bound to the server's services, as one loaded from its
@@ -363,8 +368,8 @@ class ExtensionsService:
         undo the registration.
 
         Args:
-            loaded: The extension, as the kind keeps it (a plugin, an event hook, a
-                profile).
+            loaded: The extension (a plugin, an event hook, an agent handler or a
+                template).
             kind: Its kind.
             timeout: The seconds to wait for the extension to start. `None` waits
                 indefinitely.
@@ -374,20 +379,20 @@ class ExtensionsService:
 
         Raises:
             ExtensionsServiceShuttingDownError: If shutdown has begun.
-            ExtensionLoadingError: Any loading error, from the extension's kind (a
-                missing or incompatible dependency, a duplicate label or ID, ...).
+            AgentHandlersServiceError: If handler registration fails or an agent
+                template does not depend on the handler that owns its type.
+            ExtensionLoadingError: A missing or incompatible dependency, duplicate
+                label or ID, or other generic loading error.
             ExtensionsFrameworkError: Whatever the extension itself raises when it
                 is set up or started, as the kind reports it.
         """
         self._registry.ensure_open()
         self._get_loader(kind)
         self._registry.ensure_not_registered(kind=kind, loaded=loaded)
-        # Bound to the object the author wrote (a profile's template), on the instance
-        # as the loader does, so other instances of the class are left alone. Services
-        # a caller bound already (a test's fakes) are kept.
-        entry = kind.get_entry(loaded)
-        if isinstance(entry, ExtensionServicesMixin) and entry._services is None:
-            entry._services = self._get_extension_services(entry.label)
+        # Bound on the instance as the loader does, so other instances of the class are
+        # left alone. Services a caller bound already (a test's fakes) are kept.
+        if isinstance(loaded, ExtensionServicesMixin) and loaded._services is None:
+            loaded._services = self._get_extension_services(loaded.label)
         return await self._register_and_start(
             kind=kind, extension=loaded, create=lambda: loaded, timeout=timeout
         )
@@ -497,7 +502,14 @@ class ExtensionsService:
         # Shutdown's stop pass skips a runnable that has not started, so one started
         # after shutdown began would never be stopped.
         self._registry.ensure_open()
-        await asyncio.wait_for(loaded.start(), timeout=timeout)
+        try:
+            await asyncio.wait_for(loaded.start(), timeout=timeout)
+        except TimeoutError:
+            raise loaded._runnable_life_cycle_exceptions.start(
+                runnable_str=str(loaded),
+                error_message=f"It did not start within {timeout:g} seconds.",
+                detail={},
+            ) from None
 
     @log_and_propagate_error_on_service_method
     async def unload_extension(
@@ -514,12 +526,13 @@ class ExtensionsService:
                 down cleanly, or is still starting when `timeout` runs out, and an
                 event hook even if it does not tear down cleanly, or is still handling
                 an event when `timeout` runs out. Either is cancelled first: a plugin's
-                run, a hook's running handler (waited for up to `timeout` more, so a
-                forced hook unload can take twice `timeout`). Profiles ignore it.
+                start or run, a hook's running handler (waited for up to `timeout` more, so a
+                forced unload can take twice `timeout`). Templates and agent handlers
+                ignore it.
             timeout: The seconds to wait for a plugin to finish starting, if it is
-                starting, and then to stop, or for an event hook's handlers that are
-                running to finish (it is unsubscribed first). `None` waits for as long
-                as it takes. Profiles ignore it.
+                starting, and then to stop and finish its run, or for an event hook's
+                handlers that are running to finish (it is unsubscribed first). `None`
+                waits for as long as it takes. Templates and agent handlers ignore it.
 
         Returns:
             The unloaded extension.
@@ -537,7 +550,8 @@ class ExtensionsService:
             ExtensionUnloadingError: Whatever its kind refuses the unload with (a
                 plugin that does not stop in time, that fails
                 to tear down, an event hook still handling an event after `timeout`,
-                ...). The extension stays loaded, and an event hook subscribed.
+                ...). The extension stays loaded, and an event hook subscribed. A plugin
+                that had already accepted the stop stays stopped.
         """
         kind, loaded = await self._registry.begin_unload(label)
         try:
@@ -607,11 +621,19 @@ class ExtensionsService:
             raise ExtensionStillStartingError(
                 extension_str=str(loaded), timeout=timeout
             )
-        self._logger.warning(
-            "{} was still starting after {} seconds and is unloaded regardless.",
-            loaded,
-            timeout,
-        )
+        if await self._cancel_pending_start(runnable=loaded, timeout=timeout):
+            self._logger.warning(
+                "{} was still starting after {} seconds and its start was cancelled.",
+                loaded,
+                timeout,
+            )
+        else:
+            self._logger.warning(
+                "{} was still starting {} seconds after its start was cancelled and is "
+                "unloaded regardless.",
+                loaded,
+                timeout,
+            )
 
     @log_and_propagate_error_on_service_method
     async def reload_extension(
@@ -619,7 +641,7 @@ class ExtensionsService:
         label: str,
         force: bool = False,
         unload_timeout: float | None = 5,
-        load_timeout: float | None = 5,
+        load_timeout: float | None = 30,
         ignore_enabled: bool = False,
     ) -> Any | None:
         """Unloads an extension and loads it again from its root directory.
@@ -662,7 +684,7 @@ class ExtensionsService:
         self,
         directory: pathlib.Path | None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 5,
+        timeout: float | None = 30,
         disabled_types: Collection[ExtensionType] = (),
     ) -> None:
         """Discovers and loads every extension under a directory, in two stages.
@@ -814,8 +836,9 @@ class ExtensionsService:
 
         Never raises: what fails is logged and the shutdown goes on. The steps:
 
-        1. The registry is closed: from now on every load, unload and reload is refused
-           with `ExtensionsServiceShuttingDownError`. Loads and unloads already under
+        1. The registry is closed: from now on every load, unload and reload, and every
+           start of a plugin through the plugins service, is refused with
+           `ExtensionsServiceShuttingDownError`. Loads and unloads already under
            way are waited for, up to `timeout` seconds, so that nothing is torn down
            under a load that is about to commit. A load that settles after the registry
            closed is refused its commit, and tears itself down (see `_register`), and an
@@ -830,9 +853,9 @@ class ExtensionsService:
            sees another torn down while it runs.
         3. Every extension is torn down, never before one that depends on it,
            whatever their kinds. Otherwise the kinds go in the reverse of their
-           priority (plugins, event hooks, agent profiles, listener profiles), so an
-           event hook still receives the events plugins emit while they tear down,
-           and within a kind the last loaded goes first. Before each,
+           priority (plugins, event hooks, agent templates, agent handlers, listener
+           templates). An event hook still receives events from plugins during teardown.
+           Within a kind the last loaded goes first. Before each,
            `before_teardown` runs, then `ExtensionKind.on_shutdown`, and the extension
            is removed. An event hook is unsubscribed, and its handlers that are running
            waited for, before it tears down, so no event reaches it once its teardown
@@ -947,10 +970,9 @@ class ExtensionsService:
     ) -> list[tuple[ExtensionKind, Any]]:
         # An extension is torn down only once nothing left to tear down depends on it.
         # Among those that are free, the kinds go in the reverse of their priority
-        # (plugins, event hooks, agent profiles, listener profiles), so an event hook
-        # still receives the events that plugins emit while they tear down, as when
-        # they are loaded at startup; within a kind, last loaded first. `entries` is in
-        # reverse load order.
+        # (plugins, event hooks, agent templates, agent handlers, listener templates),
+        # so an event hook still receives the events plugins emit during teardown.
+        # Within a kind, last loaded first. `entries` is in reverse load order.
         remaining = list(entries)
         ordered: list[tuple[ExtensionKind, Any]] = []
         while remaining:
@@ -1010,27 +1032,67 @@ class ExtensionsService:
 
     async def _stop_runnable(self, runnable: RunnableLifeCycle, timeout: float) -> None:
         if await self._wait_for_pending_start(runnable=runnable, timeout=timeout):
-            self._logger.warning(
-                "  - {} was still starting after {} seconds and is not stopped.",
-                runnable,
-                timeout,
-            )
-        if runnable.status.state != State.RUNNING:
+            if await self._cancel_pending_start(runnable=runnable, timeout=timeout):
+                self._logger.warning(
+                    "  - {} was still starting after {} seconds and its start was "
+                    "cancelled.",
+                    runnable,
+                    timeout,
+                )
+            else:
+                self._logger.error(
+                    "  - {} was still starting {} seconds after its start was cancelled.",
+                    runnable,
+                    timeout,
+                )
+        # One stopped just before shutdown can still be finishing its run.
+        if (
+            runnable.status.state != State.RUNNING
+            and runnable._runtime_loop_task is None
+        ):
             self._logger.info(
                 "  - {} is not running, skipped stop procedure.",
                 runnable,
             )
             return
+
+        async def stop_and_wait() -> None:
+            if runnable.status.state == State.RUNNING:
+                await runnable.stop()
+            await runnable.wait_until_stopped()
+
+        async def cancel_and_wait() -> None:
+            if runnable.status.state == State.RUNNING:
+                # Its stop timed out in, or was refused by, `on_stopped`.
+                self._logger.warning("  - Cancelling {}.", runnable)
+                await runnable.cancel()
+                self._logger.warning("  - Cancelled: {}.", runnable)
+            elif (
+                runnable.status.state == State.STOPPING
+                and runnable._runtime_loop_task is not None
+            ):
+                # Its `on_stopped` ignored its cancellation, so its stop never ends and
+                # holds the lock that `cancel` needs.
+                runnable._runtime_loop_task.cancel()
+                await runnable.wait_until_stopped()
+                self._logger.warning(
+                    "  - Cancelled the run of {}, whose stop did not end.", runnable
+                )
+            elif await runnable._cancel_run_still_draining():
+                # Its stop was committed, or went FATAL, but its run goes on.
+                self._logger.warning(
+                    "  - Cancelled the run of {}, which went on after it was stopped.",
+                    runnable,
+                )
+
         # Bounded, and a runnable that refuses to stop or does not stop in time is
         # cancelled, so it is never torn down while it still runs: shutdown kills the
         # work before reclaiming what it uses, as a forced unload does.
         try:
-            async with asyncio.timeout(timeout):
-                await runnable.stop()
-                await runnable.wait_until_stopped()
+            await run_with_time_limit(coroutine=stop_and_wait(), timeout=timeout)
             self._logger.success("  - Stopped: {}.", runnable)
             return
-        except TimeoutError:
+        except TaskInterruptedError:
             self._logger.warning(
                 "  - {} did not stop within {} seconds.", runnable, timeout
             )
@@ -1041,20 +1103,8 @@ class ExtensionsService:
                 exc,
             )
         try:
-            async with asyncio.timeout(timeout):
-                if runnable.status.state == State.RUNNING:
-                    # Its stop timed out in, or was refused by, `on_stopped`.
-                    self._logger.warning("  - Cancelling {}.", runnable)
-                    await runnable.cancel()
-                    self._logger.warning("  - Cancelled: {}.", runnable)
-                elif await runnable._cancel_run_still_draining():
-                    # Its stop was committed, or went FATAL, but its run goes on.
-                    self._logger.warning(
-                        "  - Cancelled the run of {}, which went on after it was "
-                        "stopped.",
-                        runnable,
-                    )
-        except TimeoutError:
+            await run_with_time_limit(coroutine=cancel_and_wait(), timeout=timeout)
+        except TaskInterruptedError:
             self._logger.error(
                 "  - {} was still running {} seconds after it was cancelled.",
                 runnable,
@@ -1072,9 +1122,8 @@ class ExtensionsService:
     ) -> bool:
         # A runnable that is still starting (its `on_started` is running, or its run
         # loop has not reached RUNNING yet) cannot be stopped. Wait for the start to
-        # finish, so that it is stopped like any running runnable, but not forever: a
-        # runnable whose start hangs is left as it is. Returns whether it is still
-        # starting when the wait gives up.
+        # finish, so that it is stopped like any running runnable, but not forever.
+        # Returns whether it is still starting when the wait gives up.
         if runnable.status.state is not State.STARTED:
             return False
         try:
@@ -1083,6 +1132,17 @@ class ExtensionsService:
         except TimeoutError:
             return True
         return False
+
+    # Returns whether the start ended.
+    async def _cancel_pending_start(
+        self, runnable: RunnableLifeCycle, timeout: float | None
+    ) -> bool:
+        try:
+            async with asyncio.timeout(timeout):
+                await runnable._cancel_pending_start()
+        except TimeoutError:
+            return False
+        return True
 
     @log_and_propagate_error_on_service_method
     def get_extension_by_label(self, label: str) -> Any:
@@ -1094,9 +1154,9 @@ class ExtensionsService:
         return self._registry.get_entry(label)[1]
 
     @overload
-    def get_extensions[EntryT: ExtensionMetadata, LoadedT](
-        self, kind: ExtensionKind[EntryT, LoadedT]
-    ) -> list[LoadedT]: ...
+    def get_extensions[ExtensionT: ExtensionMetadata](
+        self, kind: ExtensionKind[ExtensionT]
+    ) -> list[ExtensionT]: ...
 
     @overload
     def get_extensions(self, kind: None = None) -> list[Any]: ...

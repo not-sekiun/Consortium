@@ -35,6 +35,22 @@ class DuplicateListenerTemplateOptionNameError(
         )
 
 
+class EmptyListenerTypeNameError(
+    ExtensionConfigurationError, ListenerTemplatesFrameworkError
+):
+    """Raised when a listener template's listener type is empty."""
+
+    code = "EMPTY_LISTENER_TYPE_NAME_ERROR"
+
+    def __init__(self, listener_template_str: str):
+        super().__init__(
+            message=(
+                f"Failed to configure the listener template '{listener_template_str}'. "
+                f"Its `listener_type` cannot be empty."
+            ),
+        )
+
+
 class ListenerTemplateOptionError(ListenerTemplatesFrameworkError):
     """Base exception for all errors related to listener template options."""
 
@@ -92,6 +108,7 @@ class ListenerTemplateOptionValueValidationError(ListenerTemplateOptionError):
         option_name: str,
         option_value: Any,
         error_message: str,
+        detail: dict[str, Any] | None = None,
     ):
         super().__init__(
             message=(
@@ -103,6 +120,7 @@ class ListenerTemplateOptionValueValidationError(ListenerTemplateOptionError):
                 "option_str": option_name,
                 "option_value": option_value,
                 "error_message": error_message,
+                "error_detail": detail,
             },
         )
 

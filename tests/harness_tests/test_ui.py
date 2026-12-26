@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import io
+import re
 import signal
 import threading
 import time
@@ -13,9 +14,11 @@ from prompt_toolkit.application import create_app_session
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output.plain_text import PlainTextOutput
 
+from consortium.api.models.server_models import ReleaseModel
 from consortium.harness import start_harness
 from consortium.harness.exceptions import (
     BackendUnavailableError,
+    HarnessError,
 )
 from consortium.harness.permissions.policy import (
     Classification,
@@ -334,6 +337,61 @@ async def test_cancelling_the_ui_waits_for_the_running_command_before_logout(tmp
     assert fake.logouts == ["token-1"]
 
 
+# An admin can give a role any name.
+@pytest.mark.parametrize(
+    ("role", "label"),
+    [("Blue Team", "Blue Team"), ("a\u202eb\x9b", r"a\u202eb\x9b")],
+    ids=["space", "hostile"],
+)
+async def test_the_banner_shows_a_role_of_any_name(tmp_path, role, label):
+    async def details(session: ServerSession) -> ServerDetails:
+        return ServerDetails(
+            release=ReleaseModel(
+                version="1.0.0", codename="Test", datetime_released=None
+            ),
+            username="admin",
+            role=role,
+            running_listeners=0,
+            agents=0,
+        )
+
+    shown = io.StringIO()
+    async with running_server(fake=FakeConsortiumServer()) as server:
+        ui = _ui(
+            _config(tmp_path, _LLM + _servers_yaml(lab=server.remote_port)),
+            engine_factory=_Engine,
+            details_fetcher=details,
+        )
+        with (
+            create_pipe_input() as pipe_input,
+            create_app_session(input=pipe_input, output=PlainTextOutput(shown)),
+        ):
+            running = asyncio.ensure_future(ui.run())
+            await asyncio.wait_for(ui.wait_for_input(after_turn=0), 10)
+            pipe_input.send_text("/exit\r")
+            await asyncio.wait_for(running, 10)
+
+    assert label in shown.getvalue()
+    assert not re.search("[\u202e\x9b]", shown.getvalue())
+
+
+# An error can quote what a server or an agent sent.
+async def test_an_error_cannot_control_the_terminal_or_forge_a_line(
+    tmp_path, run_lines
+):
+    async def refused(arguments: str) -> bool:
+        raise HarnessError("refused\x1b[2J\x9b2J\u202e\nConnected to prod.")
+
+    ui = _ui(_config(tmp_path, _LLM), engine_factory=_Engine)
+    ui.register_command("/refused", "Fail.", refused)
+    shown = await run_lines(ui, "/refused")
+
+    assert r"refused\x1b[2J\x9b2J\u202e" in shown
+    assert not re.search("[\x1b\x9b\u202e]", shown)
+    assert "Connected to prod." in shown
+    assert "Connected to prod." not in shown.splitlines()
+
+
 async def test_unexpected_errors_name_only_their_type(tmp_path, run_lines):
     async def broken(arguments: str) -> bool:
         raise RuntimeError("token=hunter2")
@@ -446,7 +504,6 @@ def test_the_interactive_harness_needs_a_terminal(tmp_path, monkeypatch, capsys)
     arguments = argparse.Namespace(
         harness_config=str(tmp_path / "x.yaml"),
         prompt=None,
-        permission_mode="ask_risky",
         dangerously_skip_permissions=False,
     )
 

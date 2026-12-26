@@ -516,8 +516,12 @@ def test_without_the_ui_a_call_that_needs_approval_is_rejected():
 def _policy(*rules: dict[str, Any]):
     # Only classified, never run.
     root = Path("workspace")
+    workspace = Workspace(root=root, protected=[])
     tools = [
-        *build_file_tools(workspace=Workspace(root=root, protected=[])),
+        *build_file_tools(
+            workspace=workspace,
+            classify_read=lambda path: workspace.classify_read({"path": path}),
+        ),
         build_shell_tool(root=root, timeout_seconds=1),
     ]
     config = harness_config(rules=list(rules))
@@ -565,6 +569,8 @@ def test_no_rule_lets_through_a_call_its_tool_forbids():
         "git status `rm x`",
         "git status $(rm x)",
         "git status (rm x)",
+        "git status $pid.ForEach{calc}",
+        "git status $[x]",
         "git status\nrm -rf build",
     ],
 )

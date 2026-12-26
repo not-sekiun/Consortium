@@ -47,10 +47,14 @@ class _KindSpec:
     def item(self, name, label, state=State.STOPPED, parameters=None):
         item = SimpleNamespace(
             listener_id=uuid.uuid4(),
+            agent_generator_id=uuid.uuid4(),
             name=name,
             description=f"{name} description",
             parameters={"port": 8080} if parameters is None else parameters,
             status=SimpleNamespace(state=state),
+            # What the server reads when it stops one: its run ends as soon as it is stopped.
+            _runtime_loop_task=None,
+            wait_until_stopped=AsyncMock(),
         )
         if self.is_listeners:
             item.creating_listener_template = SimpleNamespace(label=label)
@@ -614,7 +618,7 @@ async def test_running_listeners_are_started_again_after_a_restart(
     running = _LISTENERS.item("running", "http", State.RUNNING)
     stopped = _LISTENERS.item("stopped", "http", State.STOPPED)
 
-    async def stop_listener(listener_id, blocking):
+    async def stop_listener(listener_id):
         # The server stops listeners after the stop event; the plugin must have saved
         # them as running before this happens.
         running.status.state = State.STOPPED

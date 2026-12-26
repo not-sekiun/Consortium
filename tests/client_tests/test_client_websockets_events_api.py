@@ -7,11 +7,13 @@ it is.
 """
 
 import asyncio
+import json
 import urllib.parse
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import websockets
 from aiohttp import ClientConnectionError
 from websockets.datastructures import Headers
 from websockets.exceptions import (
@@ -59,6 +61,8 @@ class _FakeRestAPI:
     ):
         self.remote_host = remote_host
         self.remote_port = remote_port
+        self.use_tls = False
+        self.tls_ca_file = None
         self.issued_tickets: list[str] = []
         self._error_to_raise = error_to_raise
 
@@ -901,3 +905,43 @@ async def test_events_api_async_context_manager_propagates_connect_failure(
 
     assert not events_api.connected
     assert not events_api.running
+
+
+async def test_a_large_event_arrives_and_no_proxy_is_used(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:1")
+    # The library refuses a message of more than 1 MiB by default.
+    output = "x" * (2 * 1024 * 1024)
+
+    async def serve_events(socket):
+        await socket.recv()
+        await socket.send(
+            json.dumps(
+                {"type": "response", "success": True, "message": "OK", "data": None}
+            )
+        )
+        await socket.send(
+            json.dumps(
+                {
+                    "type": "event",
+                    "event_type": "AGENT_TASK_COMPLETED",
+                    "message": "Completed",
+                    "data": {"output": output},
+                }
+            )
+        )
+        await socket.wait_closed()
+
+    received: asyncio.Queue = asyncio.Queue()
+    async with websockets.serve(serve_events, "127.0.0.1", 0) as server:
+        events_api = WebsocketsEventsAPI(
+            remote_host="127.0.0.1",
+            remote_port=next(iter(server.sockets)).getsockname()[1],
+        )
+        await events_api.connect(rest_api=_FakeRestAPI())
+        try:
+            await events_api.subscribe_to_events({"AGENT_TASK_COMPLETED": received.put})
+            event = await asyncio.wait_for(received.get(), 5)
+        finally:
+            await events_api.disconnect()
+    assert event.data == {"output": output}

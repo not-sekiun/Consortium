@@ -1,6 +1,5 @@
-import json
-
 import pytest
+import yaml
 
 import consortium.client.commands.core_commands.client_session as session_module
 from consortium.client.commands.core_commands.client_session import (
@@ -9,6 +8,7 @@ from consortium.client.commands.core_commands.client_session import (
 from consortium.client.models.context_models import DisconnectedContext
 from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.models.repl_state_model import ReplState
+from tests.tls_helpers import TLS_CERTIFICATE
 
 pytestmark = pytest.mark.anyio
 
@@ -28,9 +28,11 @@ _FILE_DETAILS = {
 def default_config(tmp_path, monkeypatch):
     # The default config path is a module constant read at call time; pointing it at a
     # temporary file keeps the test away from the user's real client config.
-    config_path = tmp_path / "client.json"
-    config_path.write_text(json.dumps(_FILE_DETAILS), encoding="utf-8")
-    monkeypatch.setattr(session_module, "CLIENT_CONFIG_JSON_FILE", config_path)
+    config_path = tmp_path / "client.yaml"
+    config_path.write_text(
+        yaml.safe_dump({"connection": _FILE_DETAILS}), encoding="utf-8"
+    )
+    monkeypatch.setattr(session_module, "CLIENT_CONFIG_YAML_FILE", config_path)
     return config_path
 
 
@@ -85,7 +87,7 @@ async def test_complete_manual_details_do_not_need_a_config(
 ):
     # The default config does not exist: complete details must not try to read it.
     monkeypatch.setattr(
-        session_module, "CLIENT_CONFIG_JSON_FILE", tmp_path / "missing.json"
+        session_module, "CLIENT_CONFIG_YAML_FILE", tmp_path / "missing.yaml"
     )
 
     await _run_connect(
@@ -97,12 +99,47 @@ async def test_complete_manual_details_do_not_need_a_config(
     assert fake_server.logins == [{"username": "cli-user", "password": "cli-password"}]
 
 
+@pytest.mark.parametrize(
+    ("config_overrides", "arguments", "expected"),
+    [
+        ({}, [], (False, None)),
+        ({}, ["--tls"], (True, None)),
+        (
+            {"use_tls": True, "tls_ca_file": TLS_CERTIFICATE},
+            [],
+            (True, TLS_CERTIFICATE),
+        ),
+        (
+            {"use_tls": True, "tls_ca_file": "missing.pem"},
+            ["--tls-ca-file", TLS_CERTIFICATE],
+            (True, TLS_CERTIFICATE),
+        ),
+    ],
+)
+async def test_tls_settings_come_from_the_flags_or_the_config(
+    client_sessions, fake_server, default_config, config_overrides, arguments, expected
+):
+    default_config.write_text(
+        yaml.safe_dump({"connection": _FILE_DETAILS | config_overrides}),
+        encoding="utf-8",
+    )
+
+    await _run_connect(*arguments)
+
+    session = _only_session(client_sessions)
+    for connection in (session.rest_api, session.websockets_api):
+        assert (connection.use_tls, connection.tls_ca_file) == expected
+
+
 async def test_explicit_config_is_used_with_overrides(
     client_sessions, fake_server, default_config, tmp_path
 ):
-    config_path = tmp_path / "explicit.json"
+    config_path = tmp_path / "explicit.yaml"
     config_path.write_text(
-        json.dumps(_FILE_DETAILS | {"remote_host": "explicit-host"}), encoding="utf-8"
+        yaml.safe_dump(
+            {"connection": _FILE_DETAILS | {"remote_host": "explicit-host"}}
+        ),
+        encoding="utf-8",
     )
 
     await _run_connect("-c", str(config_path), "-u", "cli-user")
@@ -111,13 +148,11 @@ async def test_explicit_config_is_used_with_overrides(
     assert fake_server.logins == [{"username": "cli-user", "password": "file-password"}]
 
 
-@pytest.mark.parametrize(
-    "contents", [None, "invalid JSON", '{"username": "incomplete"}']
-)
+@pytest.mark.parametrize("contents", [None, "{", "connection: {username: incomplete}"])
 async def test_explicit_invalid_config_is_reported_even_with_complete_manual_details(
     client_sessions, fake_server, tmp_path, capsys, contents
 ):
-    config_path = tmp_path / "invalid.json"
+    config_path = tmp_path / "invalid.yaml"
     if contents is not None:
         config_path.write_text(contents, encoding="utf-8")
 
@@ -158,9 +193,10 @@ async def test_empty_details_do_not_connect(
     config_overrides,
     missing_field,
 ):
-    config_path = tmp_path / "client.json"
+    config_path = tmp_path / "client.yaml"
     config_path.write_text(
-        json.dumps(_FILE_DETAILS | config_overrides), encoding="utf-8"
+        yaml.safe_dump({"connection": _FILE_DETAILS | config_overrides}),
+        encoding="utf-8",
     )
 
     await _run_connect("-c", str(config_path), *arguments)
@@ -186,11 +222,13 @@ async def test_empty_details_do_not_connect(
 async def test_invalid_connection_config_does_not_connect_or_leak_the_password(
     client_sessions, fake_server, tmp_path, capsys, invalid_data
 ):
-    config_path = tmp_path / "invalid.json"
+    config_path = tmp_path / "invalid.yaml"
     config_data = (
         _FILE_DETAILS | invalid_data if isinstance(invalid_data, dict) else invalid_data
     )
-    config_path.write_text(json.dumps(config_data), encoding="utf-8")
+    config_path.write_text(
+        yaml.safe_dump({"connection": config_data}), encoding="utf-8"
+    )
 
     await _run_connect("-c", str(config_path))
 

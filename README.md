@@ -99,7 +99,7 @@ Full documentation lives at **[not-sekiun.github.io/Consortium](https://not-seki
 - **[Getting Started](https://not-sekiun.github.io/Consortium/getting-started/installation/)**: Installation, quick start, and updating.
 - **[Usage Guides](https://not-sekiun.github.io/Consortium/server-usage/server-usage-overview/)**: Server, client, CLI, agentic harness, and scripts.
 - **[Server API](https://not-sekiun.github.io/Consortium/server-api/server-api-overview/)**: REST API (also served live at `/docs` and `/redoc`), WebSocket events API, and `consortium.api` Python client.
-- **[Framework API & Reference](https://not-sekiun.github.io/Consortium/framework-api/framework-api-overview/)**: Building custom listeners, agents, plugins, and event hooks, plus the full [API reference](https://not-sekiun.github.io/Consortium/reference/reference-overview/).
+- **[Framework API & Reference](https://not-sekiun.github.io/Consortium/framework-api/framework-api-overview/)**: Building custom listeners, agents, agent handlers, plugins, and event hooks, plus the full [API reference](https://not-sekiun.github.io/Consortium/reference/reference-overview/).
 
 ## Contributing
 

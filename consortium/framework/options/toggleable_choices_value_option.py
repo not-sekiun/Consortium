@@ -1,3 +1,4 @@
+import copy
 from typing import get_type_hints
 
 from pydantic import BaseModel, JsonValue, ValidationError
@@ -134,7 +135,7 @@ class ToggleableChoicesValueOption(BaseOption[dict[str, bool]]):
             "name": self.name,
             "description": self.description,
             "required": self.required,
-            "default_value": self.default_value,
+            "default_value": copy.deepcopy(self.default_value),
             "available_values": list(self.available_values),
             "option_type": str(self.option_type),
         }

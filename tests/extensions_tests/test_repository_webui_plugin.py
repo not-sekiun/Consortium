@@ -30,7 +30,11 @@ from consortium.extensions.plugins.repository_webui.previews import (
 )
 from consortium.server.api import login_api
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import (
+    DatabaseConfigModel,
+    InMemoryAdminConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from tests.archive_helpers import zip_bytes
@@ -206,7 +210,9 @@ async def webui_env(tmp_path):
         remote_host_whitelist=[],
         remote_host_blacklist=[],
         server_header=None,
-        in_memory_admin_password=SecretStr("adminpass"),
+        database=DatabaseConfigModel(
+            in_memory_admin=InMemoryAdminConfigModel(password=SecretStr("adminpass"))
+        ),
     )
     services = build_server_services(
         server_config=server_config,

@@ -1,0 +1,497 @@
+// How a remote provider registers agent templates and listener templates with a Consortium
+// server, builds payloads for it, and runs listeners for it. The provider connects to the
+// server, never the other way around.
+//
+// If the auth mode of the server is "token", every call needs the metadata
+// "authorization: Bearer <token>", and gets UNAUTHENTICATED without it. If it is "mtls", the
+// provider needs a TLS client certificate instead.
+//
+// After changing this file run: uv run tools/generate_grpc_code.py
+syntax = "proto3";
+
+package consortium.provider.v1;
+
+import "google/protobuf/struct.proto";
+
+service ProviderControl {
+  // Open for as long as the provider is connected. The first event is ProviderHello, which
+  // the server answers with Welcome. A provider that loses the connection ends the runs
+  // of its generators and listeners: the server has already given them up.
+  rpc Connect(stream ProviderEvent) returns (stream ServerCommand);
+}
+
+service GeneratorBridge {
+  // Uploads the payload of a generator run. The first message is the header, and every later
+  // one a chunk. Wait for the response before sending GeneratorFinished, which ends the run.
+  // A run has one payload, but an upload that failed can be tried again. Fails with
+  // PERMISSION_DENIED if the generator is not running (any more).
+  rpc UploadPayload(stream UploadPayloadRequest) returns (UploadPayloadResponse);
+}
+
+// What a running listener does for the agents that connect to it. Agents never reach the
+// server themselves.
+//
+// The messages of an agent are JSON, in the form that a listener written in Python uses:
+// consortium/framework/agents/agent_message_models.py describes each of them. JSON keeps the
+// integers in task arguments and results, which google.protobuf.Struct would turn into
+// doubles.
+//
+// Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
+// INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
+// agent or the agent no such running task.
+service ListenerBridge {
+  rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
+  // Returns the next message for an agent, and nothing if there is none. Counts as a
+  // check-in of the agent. The server hands a message out once.
+  rpc GetNextTaskMessage(GetNextTaskMessageRequest) returns (stream TaskMessagePart);
+  // The first message is the header, and every later one a chunk of the payload. Counts as a
+  // check-in of the agent.
+  rpc SubmitTaskOutput(stream SubmitTaskOutputRequest) returns (SubmitTaskOutputResponse);
+}
+
+// ---- The control stream ----
+
+// From the provider to the server.
+message ProviderEvent {
+  oneof payload {
+    ProviderHello hello = 1;
+    Heartbeat heartbeat = 2;
+    RegisterAgentTemplate register_agent_template = 3;
+    UnregisterAgentTemplate unregister_agent_template = 4;
+    RegisterListenerTemplate register_listener_template = 5;
+    UnregisterListenerTemplate unregister_listener_template = 6;
+    StartGeneratorAck start_generator_ack = 7;
+    StopGeneratorAck stop_generator_ack = 8;
+    StartListenerAck start_listener_ack = 9;
+    StopListenerAck stop_listener_ack = 10;
+    BuildStepUpdate build_step_update = 11;
+    GeneratorLogEntry generator_log_entry = 12;
+    GeneratorProgress generator_progress = 13;
+    GeneratorFinished generator_finished = 14;
+    ListenerLogEntry listener_log_entry = 15;
+    ListenerFinished listener_finished = 16;
+  }
+}
+
+// From the server to the provider.
+message ServerCommand {
+  oneof payload {
+    Welcome welcome = 1;
+    RegisterAgentTemplateAck register_agent_template_ack = 2;
+    RegisterListenerTemplateAck register_listener_template_ack = 3;
+    StartGenerator start_generator = 4;
+    StopGenerator stop_generator = 5;
+    CancelGenerator cancel_generator = 6;
+    StartListener start_listener = 7;
+    StopListener stop_listener = 8;
+    CancelListener cancel_listener = 9;
+  }
+}
+
+message ProviderHello {
+  // Shown to operators. Does not have to be unique.
+  string provider_name = 1;
+  // "<major>.<minor>". The server refuses a major version other than its own.
+  string protocol_version = 2;
+}
+
+// Answers ProviderHello.
+message Welcome {
+  double heartbeat_timeout_seconds = 1;
+}
+
+// The server disconnects a provider it has not heard from for the time given in Welcome.
+// Any event counts, so a heartbeat is only needed when there is nothing else to send.
+message Heartbeat {}
+
+// ---- Registration ----
+
+// The server answers with RegisterAgentTemplateAck.
+message RegisterAgentTemplate {
+  // No extension and no other remote agent template can have it. Generators find their
+  // template by it after a reconnect.
+  string label = 1;
+  string name = 2;
+  string description = 3;
+  string version = 4;
+  // PEP 440 specifier, such as ">=0.1.0a1".
+  string compatible_framework_version = 5;
+  repeated string authors = 6;
+  // The type of an agent handler that is loaded on the server.
+  string agent_type = 7;
+  repeated string compatible_listener_types = 8;
+  repeated OptionSpec options = 9;
+  repeated BuildStepSpec build_steps = 10;
+}
+
+message BuildStepSpec {
+  // Unique within its template.
+  string name = 1;
+  string description = 2;
+}
+
+message RegisterAgentTemplateAck {
+  // As it was sent, also if it is not valid.
+  string label = 1;
+  bool accepted = 2;
+  string error_message = 3;
+}
+
+// Generators of the template that are running go on, but cannot upload a payload any more. A
+// label that the provider has no agent template for is ignored.
+message UnregisterAgentTemplate {
+  string label = 1;
+}
+
+// The server answers with RegisterListenerTemplateAck.
+message RegisterListenerTemplate {
+  // No extension and no other remote listener template can have it. Listeners find their
+  // template by it after a reconnect.
+  string label = 1;
+  string name = 2;
+  string description = 3;
+  string version = 4;
+  // PEP 440 specifier, such as ">=0.1.0a1".
+  string compatible_framework_version = 5;
+  repeated string authors = 6;
+  // Names the protocol that the listeners speak with agents, such as "http_consortium".
+  // Agent templates list the types they are compatible with.
+  string listener_type = 7;
+  repeated OptionSpec options = 8;
+}
+
+message RegisterListenerTemplateAck {
+  // As it was sent, also if it is not valid.
+  string label = 1;
+  bool accepted = 2;
+  string error_message = 3;
+}
+
+// Listeners of the template that are running go on. A label that the provider has no
+// listener template for is ignored.
+message UnregisterListenerTemplate {
+  string label = 1;
+}
+
+// ---- Commands and acks ----
+
+// Answer with StartGeneratorAck. Every start of a generator has a new run_id, which only its
+// provider is told. Keep it secret: whoever has it can upload the payload.
+message StartGenerator {
+  string run_id = 1;
+  string template_label = 2;
+  // The ID that the payload of this run will have.
+  string payload_id = 3;
+  // By option name. An option without a value is left out.
+  map<string, OptionValue> parameters = 4;
+}
+
+// Answers StartGenerator. Refuse for any reason the server cannot check, such as parameters
+// that do not go together or being busy with another run.
+message StartGeneratorAck {
+  string run_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the start is refused.
+  string error_message = 3;
+}
+
+// Asks the provider to end a generator run. Answer with StopGeneratorAck.
+message StopGenerator {
+  string run_id = 1;
+}
+
+// Answers StopGenerator. A generator whose stop is refused goes on.
+message StopGeneratorAck {
+  string run_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the stop is refused.
+  string error_message = 3;
+}
+
+// Ends a generator run at once. The server ignores anything it still gets about the run, and
+// a provider ignores a run that it does not know.
+message CancelGenerator {
+  string run_id = 1;
+}
+
+// Answer with StartListenerAck. Every start of a listener has a new run_id, which only its
+// provider is told.
+message StartListener {
+  string run_id = 1;
+  string template_label = 2;
+  // By option name. An option without a value is left out.
+  map<string, OptionValue> parameters = 3;
+}
+
+// Answers StartListener. Accept once the listener can be reached. Refuse for any reason the
+// server cannot check, such as a port that is taken.
+message StartListenerAck {
+  string run_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the start is refused.
+  string error_message = 3;
+  // Where agents reach the listener, such as "http://0.0.0.0:8080". Shown to operators.
+  string endpoint = 4;
+}
+
+// Asks the provider to end a listener. Answer with StopListenerAck.
+message StopListener {
+  string run_id = 1;
+}
+
+// Answers StopListener. A listener whose stop is refused goes on.
+message StopListenerAck {
+  string run_id = 1;
+  bool accepted = 2;
+  // Shown to the operator when the stop is refused.
+  string error_message = 3;
+}
+
+// Ends a listener at once. The server ignores anything it still gets about the run, and a
+// provider ignores a run that it does not know.
+message CancelListener {
+  string run_id = 1;
+}
+
+// ---- Run status ----
+
+message BuildStepUpdate {
+  string run_id = 1;
+  string step_name = 2;
+  BuildStepState state = 3;
+  // Set when the state is BUILD_STEP_STATE_ERRORED.
+  string error_message = 4;
+}
+
+enum BuildStepState {
+  BUILD_STEP_STATE_UNSPECIFIED = 0;
+  BUILD_STEP_STATE_RUNNING = 1;
+  BUILD_STEP_STATE_COMPLETED = 2;
+  BUILD_STEP_STATE_ERRORED = 3;
+}
+
+message GeneratorLogEntry {
+  string run_id = 1;
+  LogEntryType type = 2;
+  string message = 3;
+}
+
+message GeneratorProgress {
+  string run_id = 1;
+  // From 0 to 100.
+  double percent_complete = 2;
+  string message = 3;
+}
+
+message GeneratorFinished {
+  string run_id = 1;
+  bool success = 2;
+  // Shown to the operator when the generator failed.
+  string error_message = 3;
+}
+
+message ListenerLogEntry {
+  string run_id = 1;
+  LogEntryType type = 2;
+  string message = 3;
+}
+
+// Only for a listener that ends without being stopped or cancelled.
+message ListenerFinished {
+  string run_id = 1;
+  bool success = 2;
+  // Shown to the operator when the listener failed.
+  string error_message = 3;
+}
+
+enum LogEntryType {
+  LOG_ENTRY_TYPE_UNSPECIFIED = 0;
+  LOG_ENTRY_TYPE_INFO = 1;
+  LOG_ENTRY_TYPE_SUCCESS = 2;
+  LOG_ENTRY_TYPE_WARNING = 3;
+  LOG_ENTRY_TYPE_FAILURE = 4;
+  LOG_ENTRY_TYPE_ERROR = 5;
+  LOG_ENTRY_TYPE_ARTIFACT = 6;
+}
+
+// ---- Options ----
+
+// The types and constraints that the server checks before it starts a generator or a listener.
+message OptionSpec {
+  string name = 1;
+  string description = 2;
+  bool required = 3;
+  oneof type {
+    SingleValueOption single_value = 4;
+    ListValueOption list_value = 5;
+    ChoiceValueOption choice_value = 6;
+    ToggleableChoicesValueOption toggleable_choices_value = 7;
+    DictionaryValueOption dictionary_value = 8;
+  }
+}
+
+message SingleValueOption {
+  Primitive default_value = 1;
+  PrimitiveConstraints constraints = 2;
+}
+
+message ListValueOption {
+  PrimitiveList default_value = 1;
+  // Apply to each element.
+  PrimitiveConstraints constraints = 2;
+  bool allow_duplicates = 3;
+  optional uint32 minimum_elements = 4;
+  optional uint32 maximum_elements = 5;
+}
+
+message ChoiceValueOption {
+  Primitive default_value = 1;
+  repeated Primitive available_values = 2;
+}
+
+message ToggleableChoicesValueOption {
+  map<string, bool> default_value = 1;
+  repeated string available_values = 2;
+}
+
+message DictionaryValueOption {
+  PrimitiveMap default_value = 1;
+  optional string key_regex = 2;
+  ValueType value_type = 3;
+  optional string value_regex = 4;
+}
+
+message PrimitiveConstraints {
+  ValueType value_type = 1;
+  // For strings.
+  optional uint32 minimum_length = 2;
+  optional uint32 maximum_length = 3;
+  optional string regex = 4;
+  // For numbers.
+  optional double greater_than = 5;
+  optional double less_than = 6;
+  optional double greater_than_or_equal_to = 7;
+  optional double less_than_or_equal_to = 8;
+}
+
+enum ValueType {
+  // Any type of value.
+  VALUE_TYPE_UNSPECIFIED = 0;
+  VALUE_TYPE_STRING = 1;
+  VALUE_TYPE_INTEGER = 2;
+  VALUE_TYPE_FLOAT = 3;
+  VALUE_TYPE_BOOLEAN = 4;
+}
+
+// google.protobuf.Value would turn every integer into a double.
+message Primitive {
+  oneof value {
+    string string_value = 1;
+    int64 integer_value = 2;
+    double float_value = 3;
+    bool boolean_value = 4;
+  }
+}
+
+message PrimitiveList {
+  repeated Primitive values = 1;
+}
+
+message PrimitiveMap {
+  map<string, Primitive> values = 1;
+}
+
+message OptionValue {
+  oneof value {
+    Primitive primitive = 1;
+    PrimitiveList list = 2;
+    PrimitiveMap map = 3;
+  }
+}
+
+// ---- Payload upload ----
+
+message UploadPayloadRequest {
+  oneof part {
+    UploadPayloadHeader header = 1;
+    // The server refuses a message of more than 4 MiB, so keep chunks smaller.
+    bytes chunk = 2;
+  }
+}
+
+message UploadPayloadHeader {
+  string run_id = 1;
+  string name = 2;
+  string description = 3;
+  // When set, the content is an archive in this format, such as "zip" or "gztar", and the
+  // payload is the directory in it.
+  optional string archive_format = 4;
+  // Of the uploaded content. The server refuses content that does not match.
+  optional string sha256_hex = 5;
+  // Stored with the payload.
+  google.protobuf.Struct payload_data = 6;
+}
+
+message UploadPayloadResponse {
+  uint64 bytes_received = 1;
+}
+
+// ---- Agents of a listener ----
+
+message RegisterAgentRequest {
+  string run_id = 1;
+  // A RegistrationMessageModel. Fill in the endpoint and remote_ip of an agent that left
+  // them out: only the listener has seen its address.
+  bytes message_json = 2;
+}
+
+message RegisterAgentResponse {
+  string agent_id = 1;
+}
+
+message GetNextTaskMessageRequest {
+  string run_id = 1;
+  string agent_id = 2;
+  // How long to wait for a message. Answers at once if it is 0.
+  double timeout_seconds = 3;
+}
+
+// The first part is the header, and every later one a chunk of the payload.
+message TaskMessagePart {
+  oneof part {
+    TaskMessageHeader header = 1;
+    bytes chunk = 2;
+  }
+}
+
+message TaskMessageHeader {
+  // A TaskLaunchMessageModel or TaskInputMessageModel.
+  bytes message_json = 1;
+  // Set if the message has a payload, which may be empty.
+  AgentPayload payload = 2;
+}
+
+message SubmitTaskOutputRequest {
+  oneof part {
+    SubmitTaskOutputHeader header = 1;
+    // The server refuses a message of more than 4 MiB, so keep chunks smaller.
+    bytes chunk = 2;
+  }
+}
+
+message SubmitTaskOutputHeader {
+  string run_id = 1;
+  string agent_id = 2;
+  // A TaskOutputMessageModel.
+  bytes message_json = 3;
+  // Set if the message has a payload, which may be empty.
+  AgentPayload payload = 4;
+}
+
+// What is known of the binary that comes with a message.
+message AgentPayload {
+  optional string filename = 1;
+  optional string content_type = 2;
+}
+
+message SubmitTaskOutputResponse {}

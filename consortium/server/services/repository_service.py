@@ -32,7 +32,11 @@ from consortium.server.objects.repository_objects import (
     RepositoryFile,
 )
 from consortium.server.utils.error_utils import format_validation_error
-from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
+from consortium.server.utils.filesystem_utils import (
+    rmtree_clearing_readonly,
+    unlink_clearing_readonly,
+    wrap_filesystem_errors,
+)
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 # Resource path inspection failures during metadata load share the object-layer
@@ -124,18 +128,14 @@ class RepositoryService:
             f"repository_name={self.repository_name!r})"
         )
 
-    async def load_repository_metadata(self, reconcile: bool = True) -> None:
+    async def load_repository_metadata(self) -> None:
         """Loads repository resource metadata from the SQL database.
 
-        Replaces the current in-memory index with the validated records. When
-        `reconcile` is `True` (default), records whose files or directories are missing
-        from disk are warned about, dropped from the index, and deleted from SQL. When
-        `reconcile` is `False`, the database is left untouched and missing-on-disk
-        records remain in the loaded index with `exists_on_disk == False`. Validation
-        or database failures leave the previous in-memory index untouched.
-
-        Args:
-            reconcile: Whether to drop and delete missing-on-disk records from SQL.
+        Replaces the current in-memory index with the validated records. Records whose
+        files or directories are missing from disk are warned about and stay in the
+        index with `exists_on_disk == False`. Validation or database failures leave the
+        previous in-memory index untouched. Call it before any resource is created: one
+        that is being created meanwhile can be missing from the new index.
 
         Raises:
             RepositoryResourceDataSchemaError: If a persisted `data` field fails
@@ -167,21 +167,19 @@ class RepositoryService:
 
             # Stage the replacement so validation or inspection failures preserve the
             # live index.
-            unsynced_resource_ids: list[uuid.UUID] = []
             hydrated: dict[str, RepositoryFile | RepositoryDirectory] = {}
             for record in records:
                 resource_id_str = str(record.resource_id)
                 # Storage paths use the resource ID, never the display name.
                 resource_path = self.repository_directory_path / resource_id_str
-                exists = await asyncio.to_thread(_stat_exists, resource_path)
-                if not exists and reconcile:
-                    unsynced_resource_ids.append(record.resource_id)
+                # The record is kept: the file can come back, for example when its drive
+                # is mounted again, but a deleted record cannot.
+                if not await asyncio.to_thread(_stat_exists, resource_path):
                     self._logger.warning(
-                        "Dropping missing repository resource '{}' at '{}'",
+                        "Repository resource '{}' is missing from disk at '{}'",
                         resource_id_str,
                         resource_path,
                     )
-                    continue
 
                 resource_type = (
                     RepositoryDirectory if record.is_directory else RepositoryFile
@@ -191,18 +189,6 @@ class RepositoryService:
                 )
 
             self._resources = hydrated
-            if unsynced_resource_ids:
-                try:
-                    await self._repository_database.delete_resources_by_resource_ids(
-                        repository=self.repository_name,
-                        resource_ids=unsynced_resource_ids,
-                    )
-                except Exception:
-                    self._logger.exception(
-                        "Failed to delete reconciled repository metadata for '{}'; "
-                        "surviving resources remain available in memory",
-                        self.repository_name,
-                    )
 
     def reserve_resource_id(self) -> uuid.UUID:
         """Generates and reserves a resource ID to be claimed during resource creation.
@@ -247,63 +233,67 @@ class RepositoryService:
                 move_source.absolute() if move_source is not None else None
             )
             self._reserved_resource_ids.discard(resource_id_str)
-            resource: Resource | None = None
-            persisted_in_db = False
-            try:
-                resource, cancelled = await _await_uninterruptible(
-                    asyncio.to_thread(factory, destination)
-                )
-                if cancelled is not None:
-                    raise cancelled
 
-                resource.resource_id = unique_resource_id
-                persisted, cancelled = await _await_uninterruptible(
-                    _convert_database_errors(
-                        operation=f"persist the {self.repository_name} resource metadata",
-                        coro=self._repository_database.create_resource(
+        # Not under the lock, as a large file can take minutes. Nothing else can use the ID
+        # once its reservation is claimed, and the resource is only listed at the end.
+        resource: Resource | None = None
+        persisted_in_db = False
+        try:
+            resource, cancelled = await _await_uninterruptible(
+                asyncio.to_thread(factory, destination)
+            )
+            if cancelled is not None:
+                raise cancelled
+
+            resource.resource_id = unique_resource_id
+            persisted, cancelled = await _await_uninterruptible(
+                _convert_database_errors(
+                    operation=f"persist the {self.repository_name} resource metadata",
+                    coro=self._repository_database.create_resource(
+                        repository=self.repository_name,
+                        record=resource.to_record(),
+                    ),
+                )
+            )
+            persisted_in_db = True
+            resource.data = persisted.data
+            if cancelled is not None:
+                raise cancelled
+
+            self._resources[resource_id_str] = resource
+        except BaseException as exc:
+            if persisted_in_db:
+                # Cancellation arrived during SQL persistence; undo the row before
+                # rolling back disk. If SQL undo fails, keep the resource registered
+                # so memory, SQL, and disk remain consistent.
+                try:
+                    await _await_uninterruptible(
+                        self._repository_database.delete_resource_by_resource_id(
                             repository=self.repository_name,
-                            record=resource.to_record(),
-                        ),
+                            resource_id=unique_resource_id,
+                        )
                     )
-                )
-                persisted_in_db = True
-                resource.data = persisted.data
-                if cancelled is not None:
-                    raise cancelled
-
-                self._resources[resource_id_str] = resource
-            except BaseException as exc:
-                if persisted_in_db:
-                    # Cancellation arrived during SQL persistence; undo the row before
-                    # rolling back disk. If SQL undo fails, keep the resource registered
-                    # so memory, SQL, and disk remain consistent.
-                    try:
-                        await _await_uninterruptible(
-                            self._repository_database.delete_resource_by_resource_id(
-                                repository=self.repository_name,
-                                resource_id=unique_resource_id,
-                            )
-                        )
-                    except Exception:
-                        self._logger.exception(
-                            "Failed to undo SQL metadata for cancelled resource '{}' "
-                            "in '{}'; retaining the created resource",
-                            resource_id_str,
-                            self.repository_name,
-                        )
-                        if resource is not None:
-                            self._resources[resource_id_str] = resource
-                        raise exc from None
-                self._resources.pop(resource_id_str, None)
-                if resource_id is not None:
-                    self._reserved_resource_ids.add(resource_id_str)
-                await self._rollback_after_create_failure(
-                    resource=resource,
-                    destination=destination,
-                    move_source=resolved_move_source,
-                )
-                raise
-            return resource
+                except Exception:
+                    self._logger.exception(
+                        "Failed to undo SQL metadata for cancelled resource '{}' "
+                        "in '{}'; retaining the created resource",
+                        resource_id_str,
+                        self.repository_name,
+                    )
+                    if resource is not None:
+                        self._resources[resource_id_str] = resource
+                    raise exc from None
+            self._resources.pop(resource_id_str, None)
+            await self._rollback_after_create_failure(
+                resource=resource,
+                destination=destination,
+                move_source=resolved_move_source,
+            )
+            # Only now, or the rollback could remove what the next create puts there.
+            if resource_id is not None:
+                self._reserved_resource_ids.add(resource_id_str)
+            raise
+        return resource
 
     async def _rollback_after_create_failure(
         self,
@@ -311,20 +301,14 @@ class RepositoryService:
         destination: pathlib.Path,
         move_source: pathlib.Path | None,
     ) -> None:
-        if resource is not None or move_source is not None:
-            await _await_uninterruptible(
-                asyncio.to_thread(
-                    self._rollback_created_resource,
-                    resource,
-                    destination,
-                    move_source,
-                )
-            )
-        else:
-            self._logger.warning(
-                "Resource placement failed at '{}'; partial unindexed bytes may remain",
+        await _await_uninterruptible(
+            asyncio.to_thread(
+                self._rollback_created_resource,
+                resource,
                 destination,
+                move_source,
             )
+        )
 
     def _rollback_created_resource(
         self,
@@ -332,6 +316,21 @@ class RepositoryService:
         destination: pathlib.Path,
         move_source: pathlib.Path | None,
     ) -> None:
+        # Placement failed part way. What is at the destination is incomplete, or a copy of
+        # a file that could not be removed from where it was, because moving a file removes
+        # it last. A directory that failed to move can already have lost files there, so it
+        # is moved back below.
+        if resource is None and (move_source is None or move_source.is_file()):
+            try:
+                if destination.is_dir():
+                    rmtree_clearing_readonly(path=destination)
+                elif destination.exists():
+                    unlink_clearing_readonly(path=destination)
+            except OSError:
+                self._logger.exception(
+                    "Failed to remove the partial content at '{}'", destination
+                )
+            return
         if move_source is not None:
             try:
                 if not (destination.exists() or destination.is_symlink()):
@@ -348,13 +347,6 @@ class RepositoryService:
                 )
             return
 
-        if resource is None:
-            # Placement may have failed partway through; no complete resource to undo.
-            self._logger.warning(
-                "Resource placement failed at '{}'; partial unindexed bytes may remain",
-                destination,
-            )
-            return
         try:
             resource.delete()
         except RepositoryFileDoesNotExistError, RepositoryDirectoryDoesNotExistError:
@@ -434,8 +426,8 @@ class RepositoryService:
         to SQL after registration. On failure, the record is omitted and an explicit
         reservation is restored. Copies are deleted on a best-effort basis; moves
         are moved back. If the source path is occupied or move-back fails, the bytes
-        are retained in the repository and both paths are logged. Partial placement,
-        failed cleanup and crashes can leave unindexed bytes.
+        are retained in the repository and both paths are logged. Failed cleanup and
+        crashes can leave unindexed bytes.
 
         Args:
             path: Path to the existing file to register.
@@ -498,8 +490,8 @@ class RepositoryService:
         an existing source directory whose tree is copied into the new directory, and
         `archive_file_format` is ignored. Metadata is persisted to SQL after creation.
         A failure omits the record, restores an explicit reservation and attempts
-        cleanup. Partial placement or failed cleanup can leave unindexed bytes;
-        this is not a crash-consistent transaction.
+        cleanup. Failed cleanup can leave unindexed bytes; this is not a crash-consistent
+        transaction.
 
         Args:
             content: Archive content to unpack into the directory (as raw bytes or an
@@ -677,9 +669,10 @@ class RepositoryService:
         """Deletes a repository resource from disk and removes it from SQL and memory.
 
         Deleted bytes cannot be rolled back: a failed database delete leaves the
-        resource deregistered in memory and a stale SQL row that the next load with
-        `reconcile=True` reconciles. A failed directory deletion may leave partially
-        deleted contents. This is not a crash-consistent transaction.
+        resource deregistered in memory and a stale SQL row that the next load lists as
+        missing from disk. A directory whose files cannot all be removed is still deleted,
+        and what is left of it stays on disk untracked. This is not a crash-consistent
+        transaction.
 
         A resource whose file or directory is already missing from the repository
         directory is deleted successfully rather than reported as an error. The caller
@@ -731,7 +724,7 @@ class RepositoryService:
             except Exception:
                 self._logger.exception(
                     "Resource '{}' was deleted from disk but its SQL metadata in '{}' "
-                    "could not be removed; the next load will reconcile its missing bytes",
+                    "could not be removed; the next load will list it as missing",
                     resource_id_str,
                     self.repository_name,
                 )

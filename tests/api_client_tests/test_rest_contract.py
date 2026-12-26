@@ -35,6 +35,7 @@ async def test_listing_routes_return_lists_of_models(admin_api: RestAPI):
         admin_api.get_all_listeners,
         admin_api.get_all_agent_templates,
         admin_api.get_all_agent_generators,
+        admin_api.get_all_remote_providers,
         admin_api.get_all_agents,
         admin_api.get_all_agent_tasks,
         admin_api.get_all_users_info,
@@ -56,7 +57,12 @@ async def test_own_user_and_account(admin_api: RestAPI):
     me = await admin_api.get_own_user_info()
     assert isinstance(me, UserModel)
     assert me.user_account.username == "admin"
-    assert await admin_api.get_user_info_by_user_id(str(me.user_id)) == me
+    by_id = await admin_api.get_user_info_by_user_id(str(me.user_id))
+    # The second request is itself activity on the session.
+    assert by_id.datetime_last_active > me.datetime_last_active
+    assert by_id == me.model_copy(
+        update={"datetime_last_active": by_id.datetime_last_active}
+    )
 
     renamed = await admin_api.update_own_user_display_name("contract-admin")
     assert isinstance(renamed, UserModel)

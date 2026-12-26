@@ -9,7 +9,7 @@ dependencies with `uv sync --all-packages` and create an initial administrator a
 
 Local installs use the shipped SQLite database (`data\server\consortium.db`) by default.
 Pass `-WithPostgres` to also install PostgreSQL, create the `consortium` role and
-database, and configure `data\server\server_config.json` to use PostgreSQL.
+database, and configure `data\server\server_config.yaml` to use PostgreSQL.
 
 The script only ever adds tools. It does not upgrade, reconfigure, or remove anything that
 is already installed.
@@ -28,13 +28,6 @@ Pass flags by invoking the downloaded script as a scriptblock:
 & ([scriptblock]::Create((irm https://not-sekiun.github.io/Consortium/install.ps1))) -Help
 & ([scriptblock]::Create((irm https://not-sekiun.github.io/Consortium/install.ps1))) -WithPostgres
 & ([scriptblock]::Create((irm https://not-sekiun.github.io/Consortium/install.ps1))) -Yes -SkipDocker -InstallDir C:\consortium
-```
-
-Or set environment overrides before piping into `iex`:
-
-```powershell
-$env:CONSORTIUM_WITH_POSTGRES = '1'
-irm https://not-sekiun.github.io/Consortium/install.ps1 | iex
 ```
 
 When run outside a Consortium checkout, the script asks for permission before cloning into
@@ -63,7 +56,7 @@ the packages that require it, which shows a UAC prompt during the install.
 |----------------------|------------------------------------------------------------------------------------------------------------------|
 | `-Yes`               | Answer yes to every prompt, for an unattended run. Also passes `--disable-interactivity` to `winget`.            |
 | `-CheckOnly`         | Report what is found and what is missing, then exit without installing or cloning anything.                      |
-| `-WithPostgres`      | Also install PostgreSQL, create the `consortium` role/database, and configure `data\server\server_config.json` to use it. |
+| `-WithPostgres`      | Also install PostgreSQL, create the `consortium` role/database, and configure `data\server\server_config.yaml` to use it. |
 | `-SkipDocker`        | Skip checking and installing Docker Desktop (only needed for agent generators that compile payloads in containers). |
 | `-SkipSync`          | Do not offer to run `uv sync --all-packages` once the prerequisites and repository are in place.                 |
 | `-InstallDir <path>` | Directory to clone Consortium into when run outside a checkout (default: `.\Consortium`).                        |
@@ -73,16 +66,11 @@ the packages that require it, which shows a UAC prompt during the install.
 
 ### Environment overrides
 
-| Variable                   | Equivalent option              |
-|----------------------------|--------------------------------|
-| `CONSORTIUM_YES=1`         | `-Yes`                         |
-| `CONSORTIUM_CHECK_ONLY=1`  | `-CheckOnly`                   |
-| `CONSORTIUM_WITH_POSTGRES=1` | `-WithPostgres`              |
-| `CONSORTIUM_SKIP_DOCKER=1` | `-SkipDocker`                  |
-| `CONSORTIUM_SKIP_SYNC=1`   | `-SkipSync`                    |
-| `CONSORTIUM_INSTALL_DIR`   | `-InstallDir`                  |
-| `CONSORTIUM_REPO_URL`      | Override the Git clone URL     |
-| `CONSORTIUM_BRANCH`        | Clone a specific branch or tag |
+| Variable              | Effect                                          |
+|-----------------------|-------------------------------------------------|
+| `CONSORTIUM_REPO_URL` | Clone from this Git URL, such as your own fork. |
+| `CONSORTIUM_BRANCH`   | Clone this branch or tag.                       |
+| `PGPASSWORD`          | Password of the PostgreSQL `postgres` superuser, for `-WithPostgres`. |
 
 Without `-Yes`, a run that is not interactive (a scheduled task, a pipeline) declines
 every prompt rather than hanging. Declining the missing-prerequisites or repository-clone
@@ -99,7 +87,7 @@ is missing the script explains where to get it and stops without touching anythi
 | Python 3.14+   | Always                | `py -3.14`, `py -3`, `python`, then `python3`, falling back to a `uv` managed interpreter |
 | Git            | Always                | `git --version`                                                                       |
 | uv             | Always                | `uv --version`                                                                        |
-| PostgreSQL     | `-WithPostgres`       | `psql --version`, or `psql.exe` under `C:\Program Files\PostgreSQL\*\bin`             |
+| PostgreSQL     | `-WithPostgres`       | `psql --version`, or `psql.exe` under `C:\Program Files\PostgreSQL\*\bin`. The server has to be installed as a `postgresql*` service or answering as well, not only the client |
 | PostgreSQL svc | `-WithPostgres`       | Running `postgresql*` Windows service, or `pg_isready` succeeding                     |
 | Docker Desktop | Unless `-SkipDocker`  | `docker --version`, or the installed `Docker Desktop.exe`                             |
 | Docker engine  | Unless `-SkipDocker`  | `docker info` succeeding, which only happens against a running engine                 |
@@ -155,12 +143,14 @@ Once prerequisites are ready:
    repository root to install the framework and bundled extension dependencies.
 3. If `-WithPostgres` was passed and PostgreSQL is running, the script offers to create
    the `consortium` role (password `consortium`) and `consortium` database, and updates
-   `database` in `data\server\server_config.json` to
+   `server.database.url` in `data\server\server_config.yaml` to
    `postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium`.
+   It connects as the `postgres` superuser with `PGPASSWORD`, then with `postgres`, the
+   password the winget package sets, and then asks for the password unless `-Yes` was passed.
 4. With the environment synced and database ready (SQLite by default, or PostgreSQL when
    `-WithPostgres` succeeded), the script offers to create an administrator account
    `admin` with the `ADMIN` role and a generated password, and saves those credentials in
-   `data\client\client_config.json` so `uv run consortium.py client` logs in without
+   `data\client\client_config.yaml` so `uv run consortium.py client` logs in without
    further setup. If the account already exists, nothing is changed.
 
 ## Exit codes
@@ -168,7 +158,7 @@ Once prerequisites are ready:
 | Mode         | Code | Meaning                                                                                                                                      |
 |--------------|------|----------------------------------------------------------------------------------------------------------------------------------------------|
 | Normal       | `0`  | Required tools are present; repository is ready; sync succeeded, was declined, or was skipped. Optional database/account steps may be declined. |
-| Normal       | `1`  | `winget` is missing, the missing-prerequisites or clone prompt was declined, a required tool remains missing, or an attempted clone/sync failed. |
+| Normal       | `1`  | `winget` is missing, the missing-prerequisites or clone prompt was declined, a required tool remains missing, or an attempted clone, sync or PostgreSQL setup failed. |
 | `-CheckOnly` | `0`  | All checked tools and services are present.                                                                                                  |
 | `-CheckOnly` | `1`  | A checked tool or service is missing.                                                                                                        |
 

@@ -4,7 +4,14 @@ import pytest
 from pydantic import ValidationError
 
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import (
+    GrpcConfigModel,
+    ServerConfigModel,
+    SSLConfigModel,
+)
+from tests.tls_helpers import PROVIDER_TLS_CA, TLS_CERTIFICATE, TLS_KEY
+
+_GRPC_TLS = {"keyfile": TLS_KEY, "certfile": TLS_CERTIFICATE}
 
 
 @pytest.fixture
@@ -18,10 +25,10 @@ def server_config_data():
     }
 
 
-@pytest.mark.parametrize("field", ["ssl_keyfile", "ssl_certfile"])
+@pytest.mark.parametrize("field", ["keyfile", "certfile"])
 @pytest.mark.parametrize("relative", [True, False])
 def test_tls_config_paths_resolve_before_file_validation(
-    server_config_data, tmp_path, monkeypatch, field, relative
+    tmp_path, monkeypatch, field, relative
 ):
     project_root = Path(__file__).parents[2]
     if relative:
@@ -34,22 +41,22 @@ def test_tls_config_paths_resolve_before_file_validation(
     working_directory.mkdir()
     monkeypatch.chdir(path=working_directory)
 
-    config = ServerConfigModel(**server_config_data, **{field: input_path})
+    config = SSLConfigModel(**{field: input_path})
 
     expected_path = project_root / input_path
     assert getattr(config, field) == expected_path
     assert config.model_dump(mode="json")[field] == str(expected_path)
 
 
-@pytest.mark.parametrize("field", ["ssl_keyfile", "ssl_certfile"])
+@pytest.mark.parametrize("field", ["keyfile", "certfile"])
 @pytest.mark.parametrize("directory", [True, False])
 def test_tls_config_paths_reject_missing_files_and_directories(
-    server_config_data, tmp_path, field, directory
+    tmp_path, field, directory
 ):
     path = tmp_path if directory else tmp_path / "missing.pem"
 
     with pytest.raises(ValidationError) as exc_info:
-        ServerConfigModel(**server_config_data, **{field: path})
+        SSLConfigModel(**{field: path})
 
     error = exc_info.value.errors()[0]
     assert error["loc"] == (field,)
@@ -61,8 +68,11 @@ def test_tls_config_paths_reject_missing_files_and_directories(
     [
         ([], set()),
         (["plugin", "event-hook"], {"plugin", "event-hook"}),
-        ("all", {"plugin", "event-hook", "listener", "agent"}),
-        (["plugin", "all"], {"plugin", "event-hook", "listener", "agent"}),
+        ("all", {"plugin", "event-hook", "listener", "agent", "agent-handler"}),
+        (
+            ["plugin", "all"],
+            {"plugin", "event-hook", "listener", "agent", "agent-handler"},
+        ),
     ],
 )
 def test_extension_types_can_be_disabled_by_name_or_all_at_once(
@@ -103,3 +113,59 @@ def test_log_config_path_accepts_existing_file(tmp_path):
     config = LoggingConfigModel(log_file=log_file)
 
     assert config.log_file == log_file
+
+
+@pytest.mark.parametrize("local_host", ["127.0.0.1", "127.0.0.2", "::1", "localhost"])
+def test_grpc_can_listen_on_a_loopback_address_without_authentication(local_host):
+    assert GrpcConfigModel(local_host=local_host).local_host == local_host
+
+
+@pytest.mark.parametrize(
+    "local_host", ["0.0.0.0", "::", "10.0.0.5", "build.example.com", ""]
+)
+@pytest.mark.parametrize("ssl", [{}, _GRPC_TLS])
+def test_grpc_cannot_listen_on_any_other_address_without_authentication(
+    local_host, ssl
+):
+    with pytest.raises(ValidationError, match="loopback"):
+        GrpcConfigModel(local_host=local_host, ssl=ssl)
+
+
+@pytest.mark.parametrize(
+    ("ssl", "auth"),
+    [
+        (_GRPC_TLS, {"mode": "token", "token": "secret"}),
+        ({**_GRPC_TLS, "client_ca_file": PROVIDER_TLS_CA}, {"mode": "mtls"}),
+    ],
+    ids=["token", "mtls"],
+)
+def test_grpc_can_listen_on_any_address_with_authentication(ssl, auth):
+    config = GrpcConfigModel(local_host="0.0.0.0", ssl=ssl, auth=auth)
+    assert config.local_host == "0.0.0.0"
+
+
+@pytest.mark.parametrize(
+    ("ssl", "auth", "missing"),
+    [
+        ({"keyfile": TLS_KEY}, {}, "ssl.certfile"),
+        ({"certfile": TLS_CERTIFICATE}, {}, "ssl.keyfile"),
+        ({}, {"mode": "token", "token": "secret"}, "ssl.keyfile"),
+        ({"client_ca_file": PROVIDER_TLS_CA}, {"mode": "mtls"}, "ssl.keyfile"),
+        (_GRPC_TLS, {"mode": "token"}, "auth.token"),
+        (_GRPC_TLS, {"mode": "token", "token": ""}, "auth.token"),
+        (_GRPC_TLS, {"mode": "mtls"}, "ssl.client_ca_file"),
+    ],
+)
+def test_grpc_does_not_accept_incomplete_authentication(ssl, auth, missing):
+    with pytest.raises(ValidationError) as exc_info:
+        GrpcConfigModel(ssl=ssl, auth=auth)
+    (error,) = exc_info.value.errors()
+    assert missing in f"{'.'.join(error['loc'])} {error['msg']}"
+
+
+def test_grpc_and_rest_need_different_ports():
+    with pytest.raises(ValidationError):
+        ServerConfigModel(
+            local_port=50051, grpc=GrpcConfigModel(enabled=True, local_port=50051)
+        )
+    ServerConfigModel(local_port=50051, grpc=GrpcConfigModel(local_port=50051))

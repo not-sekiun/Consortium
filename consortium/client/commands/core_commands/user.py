@@ -10,13 +10,18 @@ from consortium.client.models.interpreter_signal_models import (
 )
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_datetime_as_human_readable_str,
     format_role_str_with_color,
 )
 from consortium.client.utils.printer_utils import console, print_success
-from consortium.client.utils.ui_utils import add_table_row
+from consortium.client.utils.ui_utils import (
+    add_id_column,
+    add_table_row,
+    create_id_cell,
+)
 
 
 class UserCommand(BaseConnectedCommand):
@@ -49,7 +54,7 @@ class UserCommand(BaseConnectedCommand):
             help="Available sub-commands", dest="sub_command", required=True
         )
 
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help="List all currently logged-in users along with their essential information.",
             formatter_class=RawDescriptionHelpFormatter,
@@ -60,6 +65,7 @@ class UserCommand(BaseConnectedCommand):
                 """,
             ),
         )
+        add_full_id_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -133,12 +139,13 @@ class UserCommand(BaseConnectedCommand):
 
     @staticmethod
     async def _handle_list_sub_command(
+        parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
         users = await context.client_session.rest_api.get_all_users_info()
 
         table = Table(title="Users", highlight=True)
-        table.add_column("User ID")
+        add_id_column(table=table)
         table.add_column("Username")
         table.add_column("Display Name")
         table.add_column("Role")
@@ -147,7 +154,7 @@ class UserCommand(BaseConnectedCommand):
         for user in users:
             add_table_row(
                 table,
-                user.user_id,
+                create_id_cell(resource_id=user.user_id, full_id=parsed_args.full_id),
                 user.username,
                 user.display_name,
                 Text.from_markup(
@@ -263,7 +270,10 @@ class UserCommand(BaseConnectedCommand):
 
         match parsed_args.sub_command:
             case "list":
-                return await self._handle_list_sub_command(context=context)
+                return await self._handle_list_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
             case "info":
                 return await self._handle_info_sub_command(
                     parsed_args=parsed_args,

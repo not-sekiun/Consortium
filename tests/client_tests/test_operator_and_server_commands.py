@@ -6,17 +6,25 @@ import pytest
 from prompt_toolkit.completion import CompleteEvent
 from prompt_toolkit.document import Document
 
+from consortium.api.models.remote_provider_models import (
+    RemoteProviderModel,
+    RemoteProviderSummaryModel,
+)
 from consortium.api.models.server_models import ServerConfigResponseModel
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
 from consortium.client.interpreters.home_interpreter import HomeInterpreter
 from consortium.client.models.repl_state_model import ReplState
+from consortium.client.utils.formatter_utils import (
+    format_datetime_as_human_readable_str,
+)
+from tests.client_tests.completions import completions_for
 from tests.client_tests.conftest import connect_session, typed_input
 from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
 
-# The server, user, user_account and role commands, typed at the home prompt against
+# The server, remote_provider, user, user_account and role commands, typed at the home prompt against
 # the in-memory server. Checks are on what the server received, what the user was shown,
 # and which credentials the session logs in with afterwards.
 
@@ -114,6 +122,7 @@ async def test_sub_commands_complete_and_ids_come_from_the_server(session, fake_
         }
 
     assert await completions("server ") == {"config", "release"}
+    assert await completions("remote_provider ") == {"list", "info"}
     assert await completions("user ") == {"list", "info", "rename", "logout"}
     assert await completions("user_account ") == {
         "list",
@@ -153,7 +162,85 @@ async def test_server_config_and_release_are_shown(session, fake_server, termina
     shown = _shown(terminal)
     for value in ("1337", "10.0.0.1", _ADVERSARIAL, "[/]/key.pem", "1.0.0"):
         assert value in shown
-    assert "2026-11-25 00:00:00" in shown
+    assert format_datetime_as_human_readable_str(datetime_str=_TIMESTAMP) in shown
+
+
+async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
+    session, fake_server, terminal
+):
+    provider_id = "44444444-4444-4444-8444-444444444444"
+    fake_server.respond(
+        "GET",
+        "/remote-providers/all",
+        body=[
+            wire_payload(
+                RemoteProviderSummaryModel,
+                provider_id=provider_id,
+                provider_name=_ADVERSARIAL,
+                datetime_last_seen=_TIMESTAMP,
+            ),
+            wire_payload(RemoteProviderSummaryModel, provider_name="idle"),
+        ],
+    )
+    fake_server.respond(
+        "GET",
+        f"/remote-providers/{provider_id}",
+        body=wire_payload(
+            RemoteProviderModel,
+            provider_id=provider_id,
+            provider_name="build-box",
+            remote_address="ipv4:127.0.0.1:53124",
+            registered_agent_templates=[
+                {"agent_template_id": _USER_ID, "label": label, "name": label}
+                for label in ("lab.one", "lab.two")
+            ],
+            registered_listener_templates=[
+                {"listener_template_id": _USER_ID, "label": "lab.dns", "name": "DNS"}
+            ],
+        ),
+    )
+
+    await _type(session, "remote_provider list", f"remote_provider info {provider_id}")
+
+    shown = _shown(terminal)
+    for value in (
+        _ADVERSARIAL,
+        "idle",
+        "build-box",
+        "ipv4:127.0.0.1:53124",
+        "lab.one",
+        "lab.two",
+        "lab.dns",
+    ):
+        assert value in shown
+
+
+async def test_listing_remote_providers_refreshes_the_provider_ids_to_complete(
+    session, fake_server
+):
+    def connect(provider_id):
+        fake_server.respond(
+            "GET",
+            "/remote-providers/all",
+            body=[wire_payload(RemoteProviderSummaryModel, provider_id=provider_id)],
+        )
+
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
+
+    async def completions():
+        return {
+            completion.text
+            async for completion in interpreter.completer.get_completions_async(
+                Document("remote_provider info "), CompleteEvent()
+            )
+        }
+
+    connect(_USER_ID)
+    assert await completions() == {_USER_ID}
+
+    connect(_OTHER_ACCOUNT_ID)
+    await _type(session, "remote_provider list")
+    assert await completions() == {_OTHER_ACCOUNT_ID}
 
 
 async def test_user_commands_reach_the_server_and_show_users_literally(
@@ -431,6 +518,34 @@ async def test_roles_are_listed_and_shown_by_name(session, fake_server, terminal
     # An unknown role name lists the known ones instead of asking the server.
     assert "ROOT" in shown
     assert fake_server.calls("GET", f"/roles/{auditor['role_id']}") == 1
+
+
+async def test_role_ids_are_completed_and_follow_changes(session, fake_server):
+    admin, auditor, guest = _role("ADMIN"), _role("AUDITOR"), _role("GUEST")
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
+
+    def serve(*roles):
+        fake_server.respond("GET", "/roles/all", body=list(roles))
+        return {role["role_id"] for role in roles}
+
+    shown = serve(admin)
+    for sub_command in ("info", "update", "delete"):
+        assert await completions_for(interpreter, f"role {sub_command} ") == shown
+
+    fake_server.respond("POST", "/roles", 201, auditor)
+    shown = serve(admin, auditor)
+    await _type(session, "role create AUDITOR")
+    assert await completions_for(interpreter, "role info ") == shown
+
+    fake_server.respond("DELETE", f"/roles/{auditor['role_id']}", 204)
+    await _type(session, f"role delete {auditor['role_id']}")
+    shown = serve(admin)
+    assert await completions_for(interpreter, "role info ") == shown
+
+    # Created by somebody else, which only a listing notices.
+    shown = serve(admin, guest)
+    await _type(session, "role list")
+    assert await completions_for(interpreter, "role info ") == shown
 
 
 async def test_role_changes_reach_the_server(session, fake_server, terminal):

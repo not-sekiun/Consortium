@@ -7,12 +7,26 @@ guide](../../server-api/python-client.md).
 | Page | Contents |
 |---|---|
 | [REST API](rest-api-reference.md) | `RestAPI`: one method per REST route, each stating the permission it requires and the errors specific to it |
-| [Events API](events-api-reference.md) | `WebsocketsEventsAPI`: subscribing handlers to server events over the events websocket |
+| [Events WebSocket API](events-api-reference.md) | `WebsocketsEventsAPI` connects to the server and manages event subscriptions |
 | [Exceptions](exceptions-reference.md) | Every error the two clients raise, rooted at `ConsortiumAPIError` |
-| Models | The Pydantic models the server sends and accepts, and the enums they use |
+| [Models and enums](#models-and-enums) | Pydantic models for requests, responses and events, and the enums they use |
 
-Both clients have the same lifecycle: `connect()` to start, `disconnect()` to finish, or
-`async with` to do both.
+Both clients support `connect()` and `disconnect()`. To use `async with` for both,
+pass the connected `RestAPI` to the `WebsocketsEventsAPI` constructor. See
+[Connecting over TLS](../../server-api/python-client.md#connecting-over-tls) for
+how the two clients share certificate settings.
+
+## Models and enums
+
+| Reference | Look here for |
+|---|---|
+| [Enums](models/enums-reference.md) | Permissions, event types and states |
+| [Server and authentication](models/server-and-auth-models-reference.md) | Configuration, releases, accounts, sessions, roles and WebSocket tickets |
+| [Listeners and agents](models/listeners-and-agents-models-reference.md) | Templates, generators, listeners and agents |
+| [Tasks and events](models/tasks-and-events-models-reference.md) | Tasks, event logs, WebSocket commands and messages |
+| [Repository](models/repository-models-reference.md) | Assets, artifacts, payloads and their recorded references |
+| [Options and runnables](models/options-and-runnable-models-reference.md) | Option values and lifecycle status |
+| [Requests and errors](models/request-and-error-models-reference.md) | Request bodies, validated request data and error responses |
 
 ## Errors
 

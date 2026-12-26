@@ -9,6 +9,7 @@ import pytest
 from rich.console import Console
 
 import consortium.client.commands.base_commands.base_template_commands as base_template_commands_module
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.enums import OptionType
@@ -80,6 +81,9 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseListenerTemplateInterpreterSignal,
 )
 from consortium.client.models.template_models import TemplateInUse
+from consortium.client.utils.formatter_utils import (
+    format_datetime_as_human_readable_str,
+)
 from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
@@ -155,7 +159,7 @@ def _agent_template(template_id=_AGENT_TEMPLATE_ID, name="AgentTpl"):
             "version": "1.0.0",
             "compatible_framework_version": "0.1.0",
             "authors": ["author1"],
-            "agent_type": {"name": "type_a"},
+            "agent_type": "type_a",
             "compatible_listener_types": ["http"],
             "options": _sample_options(),
         },
@@ -173,10 +177,14 @@ def _listener_template(template_id=_LISTENER_TEMPLATE_ID, name="ListenerTpl"):
             "version": "1.0.0",
             "compatible_framework_version": "0.1.0",
             "authors": ["author1"],
-            "listener_type": {
-                "name": "http",
-                "registered_compatible_agent_types": ["type_a"],
-            },
+            "listener_type": "http",
+            "compatible_agent_templates": [
+                {
+                    "agent_template_id": _AGENT_TEMPLATE_ID,
+                    "label": "agent_tpl",
+                    "name": "AgentTpl",
+                }
+            ],
             "options": _sample_options(),
         },
     )
@@ -594,7 +602,8 @@ async def test_template_create_command_starts_unless_no_start(
     getattr(rest_api, start_method).assert_awaited_once_with(
         **{id_key: getattr(created_payload, id_key)}
     )
-    assert "Created and started" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert output.index("Created ") < output.index("Started ")
 
     getattr(rest_api, start_method).reset_mock()
     await cmd.run(
@@ -605,7 +614,19 @@ async def test_template_create_command_starts_unless_no_start(
         )
     )
     getattr(rest_api, start_method).assert_not_awaited()
-    assert "Created " in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "Created " in output
+    assert "Started " not in output
+
+    # A start that fails does not hide what was created.
+    getattr(rest_api, start_method).side_effect = RestAPIOperationError(
+        status_code=409, code="START_ERROR", message="Port in use.", detail=None
+    )
+    with pytest.raises(RestAPIOperationError):
+        await cmd.run(
+            _context(rest_api, cmd.parse_arguments([]), **{context_attr: template})
+        )
+    assert getattr(created_payload, id_key) in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -788,7 +809,7 @@ def _make_agent_generator(
             "agent_generator_id": "gen-1",
             "name": "TestGenerator",
             "description": "Builds test agents",
-            "agent_type": {"name": "TestAgent"},
+            "agent_type": "TestAgent",
             "compatible_listener_types": ["HTTP"],
             "status": status or {"state": "INITIALIZED", "error": None},
             "datetime_created": "2026-11-25T00:00:00+00:00",
@@ -897,7 +918,8 @@ async def test_generator_info_formats_elapsed_time_and_forwards_pagination(
     assert isinstance(signal, ContinueSignal)
     assert "Total Build Time Elapsed" in output
     assert "2m" in output
-    assert ("2026-11-25 00:05:00" in output) is (first_datetime_started is not None)
+    started = format_datetime_as_human_readable_str("2026-11-25T00:05:00+00:00")
+    assert (started in output) is (first_datetime_started is not None)
     rest_api.get_agent_generator_by_agent_generator_id.assert_awaited_once_with(
         agent_generator_id="gen-1",
         limit=20,

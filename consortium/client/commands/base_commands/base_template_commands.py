@@ -25,6 +25,7 @@ from consortium.client.models.template_models import TemplateInUse
 from consortium.client.repl_interface.argparse_actions import ExtendedHelpAction
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
+from consortium.client.utils.argparse_utils import add_full_id_argument
 from consortium.client.utils.formatter_utils import (
     format_argparse_epilog,
     format_snake_case_to_title,
@@ -85,7 +86,7 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
         )
 
         # list sub-command
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help=f"List all {self.template_kind}s along with their essential information.",
             formatter_class=RawDescriptionHelpFormatter,
@@ -96,6 +97,7 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
                 """,
             ),
         )
+        add_full_id_argument(parser=parser_list)
 
         # info sub-command
         if self.use_current_template:
@@ -150,7 +152,9 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
         return getattr(parsed_args, self.template_id_arg)
 
     @abstractmethod
-    async def _display_all_templates(self, rest_api: RestAPI) -> None: ...
+    async def _display_all_templates(
+        self, rest_api: RestAPI, full_id: bool
+    ) -> None: ...
 
     @abstractmethod
     async def _display_template_info(
@@ -161,9 +165,12 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
 
     async def _handle_list_sub_command(
         self,
+        parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
-        await self._display_all_templates(context.client_session.rest_api)
+        await self._display_all_templates(
+            rest_api=context.client_session.rest_api, full_id=parsed_args.full_id
+        )
         return ContinueSignal()
 
     async def _handle_info_sub_command(
@@ -185,7 +192,10 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
 
         match parsed_args.sub_command:
             case "list":
-                return await self._handle_list_sub_command(context=context)
+                return await self._handle_list_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
             case "info":
                 return await self._handle_info_sub_command(
                     parsed_args=parsed_args,
@@ -640,18 +650,17 @@ class BaseTemplateCreateCommand[TContext: ConnectedContext = ConnectedContext](
         )
         resource_id = getattr(resource, self.resource_id_key)
         resource_name = resource.name
-        if parsed_args.no_start:
-            print_success(
-                f"Created {self.resource_kind}: '{resource_name}' ({resource_id})",
-            )
-        else:
+        # Before the start, which can fail and leave it created.
+        print_success(
+            f"Created {self.resource_kind}: '{resource_name}' ({resource_id})",
+        )
+        if not parsed_args.no_start:
             await self._start_resource(
                 rest_api=rest_api,
                 resource_id=resource_id,
             )
             print_success(
-                f"Created and started {self.resource_kind}: "
-                f"'{resource_name}' ({resource_id})",
+                f"Started {self.resource_kind}: '{resource_name}' ({resource_id})",
             )
 
         return ContinueSignal()

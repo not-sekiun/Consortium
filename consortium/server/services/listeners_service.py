@@ -8,9 +8,7 @@ from loguru import logger
 
 from consortium.api.models.enums import EventType, State
 from consortium.framework._core.runnables import RunnableLifeCycle
-from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
-    RunnableRuntimeError,
-)
+from consortium.framework._core.runnables.runnable_status import RunnableStatusError
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
 )
@@ -45,8 +43,8 @@ class ListenersService:
         self._listener_templates_service = listener_templates_service
         self._events_service = events_service
         self._listeners = {}
-        self._runtime_error_callbacks: dict[
-            str, Callable[[RunnableRuntimeError], None]
+        self._run_ended_callbacks: dict[
+            str, Callable[[State, RunnableStatusError | None], None]
         ] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
@@ -63,32 +61,44 @@ class ListenersService:
             f")"
         )
 
-    def _handle_listener_runtime_error(
+    def _handle_listener_run_ended(
         self,
         listener: BaseListener,
-        error: RunnableRuntimeError,
+        state: State,
+        error: RunnableStatusError | None,
     ) -> None:
+        if state is State.COMPLETED:
+            event_type = EventType.LISTENER_COMPLETED
+            message = f"Completed listener: {listener}"
+            self._logger.info("{}", message)
+        else:
+            event_type = (
+                EventType.LISTENER_RUNTIME_ERRORED
+                if state is State.ERRORED
+                else EventType.LISTENER_FATAL
+            )
+            message = str(error)
+            self._logger.error("{}", message)
+        self._logger.debug("- {!r}", listener)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
-                event_type=EventType.LISTENER_RUNTIME_ERRORED,
-                message=str(error),
+                event_type=event_type,
+                message=message,
                 data=listener.to_json(),
             )
         )
-        self._logger.error("{}", error)
-        self._logger.debug("- {!r}", listener)
 
-    def _attach_runtime_error_handler(self, listener: BaseListener) -> None:
+    def _attach_run_ended_handler(self, listener: BaseListener) -> None:
         if not isinstance(listener, RunnableLifeCycle):
             return
-        callback = functools.partial(self._handle_listener_runtime_error, listener)
-        self._runtime_error_callbacks[str(listener.listener_id)] = callback
-        listener._add_on_runtime_errored_callback(callback)
+        callback = functools.partial(self._handle_listener_run_ended, listener)
+        self._run_ended_callbacks[str(listener.listener_id)] = callback
+        listener._add_on_run_ended_callback(callback)
 
-    def _detach_runtime_error_handler(self, listener: BaseListener) -> None:
-        callback = self._runtime_error_callbacks.pop(str(listener.listener_id), None)
+    def _detach_run_ended_handler(self, listener: BaseListener) -> None:
+        callback = self._run_ended_callbacks.pop(str(listener.listener_id), None)
         if callback is not None and isinstance(listener, RunnableLifeCycle):
-            listener._remove_on_runtime_errored_callback(callback)
+            listener._remove_on_run_ended_callback(callback)
 
     @log_and_propagate_error_on_service_method
     def get_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> BaseListener:
@@ -175,7 +185,7 @@ class ListenersService:
             parameters=parameters,
         )
         self._listeners[str(listener.listener_id)] = listener
-        self._attach_runtime_error_handler(listener)
+        self._attach_run_ended_handler(listener)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.LISTENER_CREATED,
@@ -215,29 +225,31 @@ class ListenersService:
             )
         )
         self._listeners[str(listener.listener_id)] = listener
-        self._attach_runtime_error_handler(listener)
+        self._attach_run_ended_handler(listener)
 
     @log_and_propagate_error_on_service_method
     def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
         """Removes a registered listener from the service.
 
-        The listener must not be currently running. Emits a `LISTENER_REMOVED` event.
+        The listener must not be running, starting or stopping, and its last run must have
+        ended. Emits a `LISTENER_REMOVED` event.
 
         Args:
             listener_id: The ID of the listener to remove.
 
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
-            ListenerAlreadyRunningError: If the listener is currently running.
+            ListenerAlreadyRunningError: If the listener is running, starting or
+                stopping, or its last run goes on after it was stopped.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
-        if listener.status.state == State.RUNNING:
+        if listener._is_in_use():
             raise ListenerAlreadyRunningError(
                 runnable_str=str(listener),
             )
 
         removed_listener = self._listeners.pop(str(listener.listener_id))
-        self._detach_runtime_error_handler(removed_listener)
+        self._detach_run_ended_handler(removed_listener)
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
                 event_type=EventType.LISTENER_REMOVED,
@@ -278,11 +290,14 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerAlreadyRunningError: If a parameter update is attempted while the
-                listener is running.
+                listener is starting, running or stopping, or its last run goes on after
+                it was stopped.
             InvalidListenerParameterNameError: If a key in `parameters` is not a valid
                 parameter for the creating listener template.
             InvalidListenerParameterValueError: If a value in `parameters` fails
                 validation against the creating listener template.
+            ListenerTemplateValidatingFunctionError: If the creating listener template's
+                validating function rejects the updated set of parameters.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
@@ -301,7 +316,7 @@ class ListenersService:
 
             # Cannot update running listeners because the parameters change wont be
             # reflected in the listener.
-            if listener.status.state == State.RUNNING:
+            if listener._is_in_use():
                 raise ListenerAlreadyRunningError(
                     runnable_str=str(listener),
                 )
@@ -313,7 +328,10 @@ class ListenersService:
             # reference sharing.
             resolved_parameters = dict(parameters)
             for parameter_name, parameter_value in listener.parameters.items():
-                if parameter_name not in resolved_parameters:
+                if (
+                    parameter_name not in resolved_parameters
+                    and parameter_name in listener.creating_listener_template.options
+                ):
                     resolved_parameters[parameter_name] = copy.deepcopy(parameter_value)
 
             # Perform validation of the resolved parameters if they are being updated.
@@ -323,16 +341,24 @@ class ListenersService:
                         listener_str=str(listener),
                         parameter_name=parameter_name,
                     )
+                option = listener.creating_listener_template.options[parameter_name]
+                # Allow `None` only for optional options without a concrete default, as
+                # creation does.
+                if (
+                    parameter_value is None
+                    and not option.required
+                    and option.default_value is None
+                ):
+                    continue
                 try:
-                    listener.creating_listener_template.options[
-                        parameter_name
-                    ].validate_value(value=parameter_value)
+                    option.validate_value(value=parameter_value)
                 except OptionValueValidationError as exc:
                     raise InvalidListenerParameterValueError(
                         listener_str=str(listener),
                         parameter_name=parameter_name,
                         parameter_value=str(parameter_value),
                         error_message=str(exc),
+                        detail=exc.detail,
                     ) from None
 
             if resolved_parameters == listener.parameters:
@@ -361,7 +387,9 @@ class ListenersService:
                     self._logger.info(
                         "- Updated parameter '{}' from {!r} to {!r}",
                         parameter_name,
-                        old_parameters[parameter_name],
+                        # Not there if the template got the option after the listener
+                        # was created, which a remote one can.
+                        old_parameters.get(parameter_name),
                         listener.parameters[parameter_name],
                     )
                 self._logger.debug("- {!r}", listener)
@@ -427,9 +455,9 @@ class ListenersService:
     ) -> BaseListener:
         """Starts a registered listener by its ID.
 
-        Emits a `LISTENER_STARTED` event after starting. If the listener subsequently
-        encounters a runtime error while running, a `LISTENER_RUNTIME_ERRORED` event is
-        emitted.
+        Emits a `LISTENER_STARTED` event after starting. When its run later ends without
+        being stopped or cancelled, a `LISTENER_COMPLETED`, `LISTENER_RUNTIME_ERRORED` or
+        `LISTENER_FATAL` event is emitted.
 
         Args:
             listener_id: The ID of the listener to start.
@@ -442,15 +470,14 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerAlreadyRunningError: If the listener is already in a running state.
-            ListenerStartError: If the listener fails to start due to a lifecycle error.
+            ListenerStartError: If the listener fails to start due to a lifecycle error,
+                or does not start within 30 seconds.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_started` hook, leaving the listener in a fatal state.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
-        await listener.start()
-        if blocking:
-            await listener.wait_until_started()
+        await listener._start_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -483,15 +510,14 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerNotRunningError: If the listener is not currently running.
-            ListenerStopError: If the listener fails to stop cleanly.
+            ListenerStopError: If the listener fails to stop cleanly, or does not
+                stop within 30 seconds.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_stopped` hook, leaving the listener in a fatal state.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
-        await listener.stop()
-        if blocking:
-            await listener.wait_until_stopped()
+        await listener._stop_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -525,14 +551,14 @@ class ListenersService:
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerNotRunningError: If the listener is not currently running.
+            ListenerStopError: If the listener does not end within 30 seconds of being
+                cancelled.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_cancelled` hook, leaving the listener in a fatal state.
         """
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
-        await listener.cancel()
-        if blocking:
-            await listener.wait_until_stopped()
+        await listener._cancel_within_time_limit(blocking=blocking)
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(

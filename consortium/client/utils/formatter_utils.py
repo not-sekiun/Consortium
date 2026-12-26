@@ -7,10 +7,15 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.markup import escape
 
-from consortium.api.models.c2_type_models import (
+from consortium.api.models.agent_capability_models import (
     MitreAttackTechniqueModel,
     OpSecLevelModel,
 )
+from consortium.terminal.support import supports_unicode
+
+
+def _bullet() -> str:
+    return "•" if supports_unicode() else "*"
 
 
 def _format_validation_error_location(location: Sequence[str | int]) -> str:
@@ -147,9 +152,9 @@ def format_dict_as_multi_line_key_value_string(
     formatted_strings = []
     for key, value in input_dict.items():
         if display_value_as_repr:
-            formatted_strings.append(f"• {key:<{max_key_length}} : {value!r}")
+            formatted_strings.append(f"{_bullet()} {key:<{max_key_length}} : {value!r}")
         else:
-            formatted_strings.append(f"• {key:<{max_key_length}} : {value}")
+            formatted_strings.append(f"{_bullet()} {key:<{max_key_length}} : {value}")
     return "\n".join(formatted_strings)
 
 
@@ -166,7 +171,7 @@ def format_list_as_multi_line_bulleted_string(input_list: list) -> str:
 
     formatted_strings = []
     for item in input_list:
-        formatted_strings.append(f"• {item}")
+        formatted_strings.append(f"{_bullet()} {item}")
     return "\n".join(formatted_strings)
 
 
@@ -292,6 +297,7 @@ def format_seconds_as_human_readable_str(seconds: float) -> str:
     return " ".join(parts)
 
 
+# In the time zone of the user, such as "26 Dec 2026, 04:14 AM +08".
 def format_datetime_as_human_readable_str(
     datetime_str: str | datetime, include_elapsed_time: bool = False
 ) -> str:
@@ -302,14 +308,16 @@ def format_datetime_as_human_readable_str(
         datetime_obj = datetime_obj.astimezone(UTC)
     elapsed_seconds = (datetime.now(UTC) - datetime_obj).total_seconds()
 
+    local = datetime_obj.astimezone()
+    # The offset, such as "+08" or "+0530", since Windows has only long names for time zones.
+    offset = f"{local:%z}".removesuffix("00")
+    local_datetime = f"{local:%d %b %Y, %I:%M %p} {offset}"
     if include_elapsed_time:
-        datetime_to_nearest_second = datetime_obj.strftime("%Y-%m-%d %H:%M:%S")
         return (
-            f"{datetime_to_nearest_second} "
+            f"{local_datetime} "
             f"({format_seconds_as_human_readable_str(elapsed_seconds)} ago)"
         )
-    else:
-        return datetime_obj.strftime("%Y-%m-%d %H:%M:%S")
+    return local_datetime
 
 
 def format_value_type_specification_epilog() -> str:

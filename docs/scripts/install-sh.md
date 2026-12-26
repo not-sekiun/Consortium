@@ -9,7 +9,7 @@ when run outside an existing checkout, and then offers to install dependencies w
 
 Local installs use the shipped SQLite database (`data/server/consortium.db`) by default.
 Pass `--with-postgres` to also install PostgreSQL, create the `consortium` role and
-database, and configure `data/server/server_config.json` to use PostgreSQL.
+database, and configure `data/server/server_config.yaml` to use PostgreSQL.
 
 The script only ever adds tools. It does not upgrade, reconfigure, or remove anything that
 is already installed.
@@ -67,7 +67,7 @@ as root altogether.
 |----------------------|-----------------------------------------------------------------------------------------------------------|
 | `-y`, `--yes`        | Answer yes to every prompt, for an unattended run. Also installs Homebrew in its `NONINTERACTIVE` mode.   |
 | `-c`, `--check-only` | Report what is found and what is missing, then exit without installing or cloning anything.               |
-| `--with-postgres`    | Also install PostgreSQL, create the `consortium` role/database, and configure `data/server/server_config.json` to use it. |
+| `--with-postgres`    | Also install PostgreSQL, create the `consortium` role/database, and configure `data/server/server_config.yaml` to use it. |
 | `--skip-docker`      | Skip checking and installing Docker (only needed for agent generators that compile payloads in containers). |
 | `--skip-sync`        | Do not offer to run `uv sync --all-packages` once the prerequisites and repository are in place.          |
 | `--dir <path>`       | Directory to clone Consortium into when run outside a checkout (default: `./Consortium`).                 |
@@ -75,16 +75,10 @@ as root altogether.
 
 ### Environment overrides
 
-| Variable                   | Equivalent option              |
-|----------------------------|--------------------------------|
-| `CONSORTIUM_YES=1`         | `--yes`                        |
-| `CONSORTIUM_CHECK_ONLY=1`  | `--check-only`                 |
-| `CONSORTIUM_WITH_POSTGRES=1` | `--with-postgres`            |
-| `CONSORTIUM_SKIP_DOCKER=1` | `--skip-docker`                |
-| `CONSORTIUM_SKIP_SYNC=1`   | `--skip-sync`                  |
-| `CONSORTIUM_INSTALL_DIR`   | `--dir`                        |
-| `CONSORTIUM_REPO_URL`      | Override the Git clone URL     |
-| `CONSORTIUM_BRANCH`        | Clone a specific branch or tag |
+| Variable              | Effect                                          |
+|-----------------------|-------------------------------------------------|
+| `CONSORTIUM_REPO_URL` | Clone from this Git URL, such as your own fork. |
+| `CONSORTIUM_BRANCH`   | Clone this branch or tag.                       |
 
 Without `--yes`, a run with no controlling terminal (a non-interactive CI job or
 provisioning step) declines every prompt rather than hanging. Declining the
@@ -99,7 +93,7 @@ sync, PostgreSQL setup, or account creation does not cause failure.
 | Git            | Always              | `git --version`                                                                      |
 | Python 3.14+   | Always              | `python3.14`, `python3`, then `python`, falling back to a `uv` managed interpreter   |
 | uv             | Always              | `uv --version`                                                                       |
-| PostgreSQL     | `--with-postgres`   | `psql --version` (also checking Homebrew's keg-only `postgresql@*` prefixes on macOS) |
+| PostgreSQL     | `--with-postgres`   | `psql --version` (also checking Homebrew's keg-only `postgresql@*` prefixes on macOS). On Linux the server has to be installed or answering as well, not only the client |
 | PostgreSQL svc | `--with-postgres`   | `pg_isready` succeeding against a running PostgreSQL service                         |
 | Docker         | Unless `--skip-docker` | `docker --version`                                                                |
 | Docker engine  | Unless `--skip-docker` | `docker info` succeeding, which only happens against a running engine             |
@@ -144,12 +138,15 @@ upstream supported way to install it on Linux, since it is not carried by apt. `
 added to the apt packages when it is needed for that and is not already present.
 
 `uv` installs into `~/.local/bin`, which is frequently not on the PATH of the shell that
-started the script, so the script adds it to its own PATH for the rest of the run.
+started the script, so the script adds it to its own PATH for the rest of the run. The `uv`
+installer adds it to your shell profile for new shells, and the script ends with the command
+that adds it to the current one.
 
-When `--with-postgres` is set and the PostgreSQL service is not running (and `systemctl`
-is available), it is enabled and started with `systemctl enable --now postgresql`. Unless
-`--skip-docker` is set, when the Docker engine is not running and `systemctl` is
-available, the engine is enabled and started with `systemctl enable --now docker`.
+When `--with-postgres` is set and the PostgreSQL service is not running, it is enabled and
+started with `systemctl enable --now postgresql`, or started with `service postgresql start`
+on a system without systemd. Unless `--skip-docker` is set, when the Docker engine is not
+running and `systemctl` is available, the engine is enabled and started with
+`systemctl enable --now docker`.
 
 ### macOS
 
@@ -196,12 +193,12 @@ Once prerequisites are ready:
    the repository root to install the framework and bundled extension dependencies.
 3. If `--with-postgres` was passed and PostgreSQL is running, the script offers to create
    the `consortium` role (password `consortium`) and `consortium` database, and updates
-   `database` in `data/server/server_config.json` to
+   `server.database.url` in `data/server/server_config.yaml` to
    `postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium`.
 4. With the environment synced and database ready (SQLite by default, or PostgreSQL when
    `--with-postgres` succeeded), the script offers to create an administrator account
    `admin` with the `ADMIN` role and a generated password, and saves those credentials in
-   `data/client/client_config.json` so `uv run consortium.py client` logs in without
+   `data/client/client_config.yaml` so `uv run consortium.py client` logs in without
    further setup. If the account already exists, nothing is changed.
 
 ## Exit codes
@@ -209,7 +206,7 @@ Once prerequisites are ready:
 | Mode           | Code | Meaning                                                                                                                               |
 |----------------|------|---------------------------------------------------------------------------------------------------------------------------------------|
 | Normal         | `0`  | Required tools are present; repository is ready; sync succeeded, was declined, or was skipped. Optional database/account steps may be declined. |
-| Normal         | `1`  | The platform is unsupported, an option is unknown, the missing-prerequisites or clone prompt was declined, a required tool remains missing, or an attempted clone/sync failed. |
+| Normal         | `1`  | The platform is unsupported, an option is unknown, the missing-prerequisites or clone prompt was declined, a required tool remains missing, or an attempted clone, sync or PostgreSQL setup failed. |
 | `--check-only` | `0`  | All checked tools and services are present.                                                                                           |
 | `--check-only` | `1`  | A checked tool or service is missing.                                                                                                 |
 

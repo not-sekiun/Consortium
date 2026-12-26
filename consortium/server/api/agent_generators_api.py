@@ -8,9 +8,13 @@ from consortium.api.models.request_body_models import (
 )
 from consortium.framework.framework_exceptions import (
     agent_generators_framework_exceptions,
+    agent_templates_framework_exceptions,
 )
 from consortium.server.exceptions.api_exceptions import (
     agent_generators_api_exceptions as api_excs,
+)
+from consortium.server.exceptions.api_exceptions.agent_templates_api_exceptions import (
+    AgentTemplateValidatingFunctionError,
 )
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
@@ -55,11 +59,6 @@ _agent_generator_not_found_error = (
 )
 _agent_generator_already_running_error = api_excs.AgentGeneratorAlreadyRunningError.from_consortium_exception(
     consortium_exception=agent_generators_framework_exceptions.AgentGeneratorAlreadyRunningError(
-        runnable_str="<agent_generator_str>"
-    )
-)
-_agent_generator_not_running_error = api_excs.AgentGeneratorNotRunningError.from_consortium_exception(
-    consortium_exception=agent_generators_framework_exceptions.AgentGeneratorNotRunningError(
         runnable_str="<agent_generator_str>"
     )
 )
@@ -212,7 +211,7 @@ async def stop_agent_generator_by_agent_generator_id(
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
-        409: {"model": _agent_generator_not_running_error.to_pydantic_model()},
+        409: {"model": AgentGeneratorStopConflictErrorResponse},
         422: {"model": RequestValidationErrorResponse},
     },
     status_code=202,
@@ -227,6 +226,10 @@ async def cancel_agent_generator_by_agent_generator_id(
         await services.agent_generators_service.cancel_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
+    except agent_generators_framework_exceptions.AgentGeneratorStopError as exc:
+        raise api_excs.AgentGeneratorStopError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
     except svc_excs.AgentGeneratorNotFoundError as exc:
         raise api_excs.AgentGeneratorNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -288,6 +291,12 @@ async def update_agent_generator_by_agent_generator_id(
         ) from None
     except svc_excs.InvalidAgentGeneratorParameterValueError as exc:
         raise api_excs.InvalidAgentGeneratorParameterValueError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except (
+        agent_templates_framework_exceptions.AgentTemplateValidatingFunctionError
+    ) as exc:
+        raise AgentTemplateValidatingFunctionError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
 

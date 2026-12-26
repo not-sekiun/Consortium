@@ -22,4 +22,4 @@ class DisconnectedInterpreter(BaseDisconnectedInterpreter):
         )
 
     async def on_enter(self) -> None:
-        display_all_client_sessions()
+        display_all_client_sessions(full_id=False)
