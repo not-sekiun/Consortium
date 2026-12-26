@@ -330,14 +330,15 @@ async def test_a_polling_agent_gets_all_or_nothing_of_a_task_that_fails_at_once(
 
 
 # The stop decides the outcome however the capability reacts to it. Ignoring it is an
-# extension bug the server recovers from, so it is reported in a warning naming the task.
+# extension bug the server recovers from, so it is reported in a warning naming the task. So
+# is an error raised while cleaning up, as nothing else would show it.
 @pytest.mark.parametrize(
     ("capability", "reported"),
     [
-        (ParkedCapability, False),
-        (_SwallowingCapability, True),
-        (_SwallowingThenRaisingCapability, False),
-        (_UnstoppableCapability, True),
+        (ParkedCapability, []),
+        (_SwallowingCapability, ["WARNING"]),
+        (_SwallowingThenRaisingCapability, ["ERROR"]),
+        (_UnstoppableCapability, ["WARNING"]),
     ],
     ids=["propagates", "swallows", "swallows-then-raises", "never-stops"],
 )
@@ -346,7 +347,7 @@ async def test_a_stop_ends_the_task_whatever_the_capability_does(
     monkeypatch,
     warnings_and_errors,
     capability: type[ParkedCapability],
-    reported: bool,
+    reported: list[str],
 ):
     # The real grace period would only make the unstoppable case slow.
     monkeypatch.setattr(task_execution, "_STOP_GRACE_PERIOD", 0.05)
@@ -363,11 +364,12 @@ async def test_a_stop_ends_the_task_whatever_the_capability_does(
     page = await harness.tasks_service.read_event_log_page(task_id=task.task_id)
     assert [entry.event_type for entry in page.entries] == [EventLogEntryType.ERROR]
     await harness.wait_for_completions()
-    warned = any(
-        record["level"].name == "WARNING" and str(task.task_id) in record["message"]
+    # The entry that ends the task is logged too, without naming the task.
+    assert [
+        record["level"].name
         for record in warnings_and_errors
-    )
-    assert warned is reported
+        if str(task.task_id) in record["message"]
+    ] == reported
 
 
 @pytest.mark.parametrize("before_insert", [True, False])
