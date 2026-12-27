@@ -23,13 +23,13 @@ from consortium.server.exceptions.object_exceptions import (
 )
 from consortium.server.exceptions.service_exceptions import (
     agents_service_exceptions as svc_excs,
+    tasks_service_exceptions as tasks_svc_excs,
 )
 from consortium.server.models.union_response_models import (
     AgentTaskingValidationErrorResponse,
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
-    EventLogPagination,
     Services,
     requires,
 )
@@ -108,7 +108,6 @@ async def task_agent_by_agent_id(
     agent_id: UUID4,
     agent_task_request_body: AgentTaskRequestBodyModel,
     services: Services,
-    event_log_pagination: EventLogPagination,
 ) -> TaskModel:
     command = agent_task_request_body.command
     arguments = agent_task_request_body.arguments
@@ -141,13 +140,10 @@ async def task_agent_by_agent_id(
         raise api_excs.AgentCapabilityValidatingFunctionError.from_consortium_exception(
             consortium_exception=exc
         ) from None
+    except tasks_svc_excs.TasksDatabaseError:
+        raise InternalServerError() from None
 
-    return TaskModel(
-        **task.to_json(
-            limit=event_log_pagination.limit,
-            offset=event_log_pagination.offset,
-        )
-    )
+    return TaskModel.model_validate(task.to_json())
 
 
 @router.patch(

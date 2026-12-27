@@ -127,6 +127,7 @@ class UserPermissions(StrEnum):
     TASK_AGENT_BY_AGENT_ID = "TASK_AGENT_BY_AGENT_ID"
     UPDATE_AGENT_BY_AGENT_ID = "UPDATE_AGENT_BY_AGENT_ID"
     DELETE_AGENT_BY_AGENT_ID = "DELETE_AGENT_BY_AGENT_ID"
+    CANCEL_AGENT_TASK_BY_TASK_ID = "CANCEL_AGENT_TASK_BY_TASK_ID"
     DELETE_AGENT_TASK_BY_TASK_ID = "DELETE_AGENT_TASK_BY_TASK_ID"
 
     # Permissions for the /api/ws/events endpoint
@@ -264,13 +265,14 @@ class EventLogEntryType(StrEnum):
 
 
 class TaskState(StrEnum):
-    """Task lifecycle state. `SUCCEEDED`, `FAILED` and `ERRORED` are terminal."""
+    """Task lifecycle state. All but `QUEUED` and `RUNNING` are terminal."""
 
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
     ERRORED = "ERRORED"
+    CANCELLED = "CANCELLED"
 
 
 class OpSecLevel(StrEnum):

@@ -252,7 +252,7 @@ class BaseAgentGeneratorBuildStep(
         # Record into the shared event log when available (it is injected by the
         # generator before the step runs), otherwise fall back to the system logger.
         if self.event_logger is not None:
-            self.event_logger.failure(str(error))
+            await self.event_logger.failure(str(error))
         else:
             self.logger.error(error)
 
@@ -484,8 +484,9 @@ class BaseAgentGenerator(
             logger_name=f"Agent Generator {self}",
             logger_type=LoggerType.GENERATOR_LOGGER,
         )
+        self._event_log = EventLog(subject_id=self.agent_generator_id)
         self.event_logger = EventLogger(
-            event_log=EventLog(subject_id=self.agent_generator_id),
+            store=self._event_log,
             system_logger=self.logger,
         )
 
@@ -599,11 +600,11 @@ class BaseAgentGenerator(
             # Report the pipeline's orchestration progress into the shared event log
             # and hand each step a child logger over that same log so any events the
             # step records itself land alongside these orchestration events.
-            self.event_logger.update_progress(
-                percent_complete=((build_step_number - 1) / total_build_steps) * 100,
+            await self.event_logger.update_progress(
                 message=f"Running build step '{agent_generator_build_step.name}'",
+                percent_complete=((build_step_number - 1) / total_build_steps) * 100,
             )
-            self.event_logger.info(
+            await self.event_logger.info(
                 f"Running build step '{agent_generator_build_step.name}' "
                 f"({build_step_number}/{total_build_steps})"
             )
@@ -648,11 +649,11 @@ class BaseAgentGenerator(
                 )
         else:
             # Every build step ran without the pipeline being stopped early.
-            self.event_logger.update_progress(
-                percent_complete=100.0,
+            await self.event_logger.update_progress(
                 message="All build steps completed",
+                percent_complete=100.0,
             )
-            self.event_logger.success("All build steps completed successfully")
+            await self.event_logger.success("All build steps completed successfully")
 
     async def on_stopped(self) -> None:
         """Hook invoked when the generator is stopped before all steps complete.
@@ -676,7 +677,7 @@ class BaseAgentGenerator(
         """
         # Recording through the event logger both surfaces the failure in the
         # client-facing event log and mirrors it to the generator's system logger.
-        self.event_logger.failure(str(error))
+        await self.event_logger.failure(str(error))
 
     async def on_fatal(
         self,
@@ -819,7 +820,7 @@ class BaseAgentGenerator(
             "description": self.description,
             "parameters": copy.deepcopy(self.parameters),
             "status": self.status.to_json(),
-            "event_log": self.event_logger.to_json(
+            "event_log": self._event_log.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries
             ),
             "datetime_created": self.datetime_created.isoformat(),

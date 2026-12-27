@@ -1,18 +1,112 @@
 # Agent Protocol
 
-This document describes what an agent binary must implement to communicate with a
-Consortium listener. The framework defines the server-side protocol obligations (via
-`ConnectedAgentsService`), but the wire protocol is defined by the listener
-implementation. The protocol described here matches the built-in HTTP listener in
-`consortium/extensions/listeners/consortium/http/`.
+This document has two halves:
 
-If you are writing an agent for a custom listener, replace the HTTP-specific details
-with whatever transport your listener implements. The three obligations remain the same
-regardless of transport: register, poll for tasks, and submit results.
+1. **The abstract protocol**: the transport-agnostic contract between Consortium, any
+   listener, and any agent, regardless of wire format (HTTP, DNS, ICMP, SMB, TCP,
+   WebSockets, or custom covert channels).
+2. **The built-in HTTP wire binding**: the concrete HTTP encoding implemented by
+   `consortium/extensions/listeners/consortium/http/`.
+
+If you are writing an agent for a custom listener, keep the abstract protocol intact and
+replace the HTTP-specific framing with whatever transport your listener implements.
 
 ---
 
-## The three-message loop
+## Abstract protocol model
+
+Consortium deliberately keeps its core network surface minimal. Complexity is opt-in:
+only what every agent and listener must share lives in the framework protocol, and all
+command-specific orchestration lives inside paired capabilities.
+
+### The three task message primitives
+
+Once an agent has registered and holds an `agent_id`, every task exchange uses only
+three message types, each tagged with `task_id`:
+
+| Message | Direction | Purpose | Framework vs capability ownership |
+|---|---|---|---|
+| `TaskLaunchMessage` | Server -> Agent | Starts a task with `task_id`, `command`, validated `arguments`, and optional `data` / `payload` | Framework-owned handshake (every capability must be dispatched) |
+| `TaskInputMessage` | Server -> Agent | Sends follow-up `data` and optional `payload` to an already running task | Opaque pipe owned by the capability pair |
+| `TaskOutputMessage` | Agent -> Server | Sends a result or stream frame (`success`, `message`, `data`, optional `payload`) back to the task | Opaque pipe owned by the capability pair |
+
+After `TaskLaunchMessage` binds a server-side `BaseAgentCapability` to its matching agent
+handler, the framework gets out of the way. Whether a command is one-shot (`ls`, `pwd`),
+an outgoing stream (`upload`), an incoming stream (`download`), a lock-step exchange
+(`ping`), or a full-duplex session is decided entirely by the two halves of that
+capability inside `data` and `payload`.
+
+### Delivery modes and agent execution models
+
+A listener chooses how to pull downlink messages from `ConnectedAgentsService` based on
+how its agents execute tasks:
+
+- **Sequential agents** (`get_next_task_message_sequential` /
+  `drain_task_messages_sequential`): execute one task to completion before receiving the
+  next task's `TaskLaunchMessage`. While task `A` is active, every downlink message
+  delivered to the agent belongs to `A`.
+- **Concurrent / multiplexed agents** (`get_next_task_message_any` /
+  `drain_task_messages_any`): run multiple tasks simultaneously (for example in threads,
+  goroutines, or async tasks) and route each incoming message by `task_id` to a per-task
+  inbox.
+
+### Cancellation, preemption, and error recovery
+
+Task cancellation (`task cancel <task_id>`) is strictly **server-side**. There is **no**
+fourth cancel message model in the core protocol:
+
+- When a **QUEUED** task is cancelled, its launch message is discarded before delivery;
+  the agent never sees it.
+- When a **RUNNING** task is cancelled, the server cancels the server-side capability
+  (`asyncio.CancelledError`), discards any undelivered outbound messages, marks the task
+  `CANCELLED`, and unblocks the agent's outbox queue. The server does not transmit a
+  cancel frame to the agent.
+
+Because server crashes, dropped links, capability failures, and unilateral `task cancel`
+all look the same on the wire (the server stops participating in `task_id`), the
+abstract protocol defines clean recovery rules for both sides without adding wire types:
+
+1. **Late uplinks are non-errors (server guarantee).**
+   `ConnectedAgentsService.dispatch_task_output_message()` always validates the agent,
+   records a check-in, and routes the output if the task is running. If the task is no
+   longer running (completed, cancelled, or unknown), it logs and drops the output and
+   returns `False` instead of raising an exception. Simple or unidirectional listeners
+   can ignore the return value and acknowledge the agent normally so a cancelled task
+   never tears down the agent session. Bidirectional transports that support per-task
+   NACKs can opt in by inspecting the returned `bool`.
+2. **Sequential agents preempt on a new `TaskLaunchMessage`.**
+   Under sequential delivery, receiving a `TaskLaunchMessage` for task `B` while waiting
+   for a `TaskInputMessage` for task `A` is unambiguous proof that the server has ended
+   task `A` (via cancellation, a server-side failure, or restart). A sequential agent
+   must unwind task `A` cleanly (closing any open file handles or local resources) and
+   dispatch task `B` immediately rather than raising a protocol error or dropping `B`.
+   Symmetrically, any stray `TaskInputMessage` received while idle at the top-level loop
+   (or for a different `task_id`) must be ignored and logged, never treated as a fatal
+   session error.
+3. **Concurrent agents opt in to remote job killing via a capability.**
+   In a concurrent agent, a cancelled task never blocks other tasks: late outputs are
+   dropped by the server, and active bulk transfers guard themselves with inactivity
+   timeouts. If a concurrent implant needs active remote termination of long-lived jobs
+   (blocking subprocesses, port scans, or idle interactive sessions), it exposes an
+   opt-in capability (for example `cancel_job(task_id=...)`) delivered as a normal
+   `TaskLaunchMessage` that triggers the target job's local cancellation handle.
+4. **Push-loop capabilities can pace with windowed ACKs.**
+   A capability that pushes many `TaskOutputMessage` frames without reading downlink
+   (such as a large file download) will otherwise keep uploading until EOF after a
+   server-side cancel. To make a large push stream stoppable over any transport without
+   new wire models, have the capability pair exchange a `TaskInputMessage` ACK
+   (for example `data={"type": "ack"}`) every N chunks and an explicit
+   `data={"type": "abort"}` on server-side errors. On cancel, the agent stops at the next
+   window boundary and yields cleanly on preemption or timeout.
+
+---
+
+## Built-in HTTP wire binding
+
+The sections below describe the concrete HTTP wire protocol implemented by
+`consortium/extensions/listeners/consortium/http/`.
+
+### The three-message loop
 
 An agent's runtime loop has three phases that repeat for its entire lifetime:
 
@@ -25,9 +119,9 @@ An agent's runtime loop has three phases that repeat for its entire lifetime:
    Agent -> Listener: agent_id
    Listener -> Agent: next pending task message (TaskLaunchMessageModel or TaskInputMessageModel), or 204 No Content when idle
 
-3. Result submission (once per completed task)
+3. Result submission (once per completed task, or per frame in multi-message tasks)
    Agent -> Listener: agent_id + task_id + output
-   Listener -> Agent: acknowledgement
+   Listener -> Agent: acknowledgement (200 OK; late results for ended tasks are dropped server-side)
 ```
 
 ---
@@ -275,14 +369,12 @@ The wire format for each additional message is the same as a normal result submi
 When implementing an agent for a custom listener, ensure the agent:
 
 - [ ] Sends a registration message on startup and stores the returned `agent_id`
-- [ ] Re-registers if the server responds with 401 Unauthorized to a check-in
-- [ ] Polls for tasks at a configurable interval (with optional jitter)
-- [ ] Executes each received task concurrently or sequentially (depending on the
-  capability)
-- [ ] Submits a result for every task received, even on failure
-- [ ] Echoes back the `task_id` from the task message in every result message
-- [ ] Handles multi-message exchanges by submitting multiple results with the same
-  `task_id` until the server capability signals completion
+- [ ] Re-registers if the server rejects the `agent_id` (for example 401 Unauthorized on HTTP)
+- [ ] Polls or listens for downlink messages (`TaskLaunchMessage` and `TaskInputMessage`)
+- [ ] Executes each received task sequentially or concurrently (matching the listener's delivery mode)
+- [ ] Submits `TaskOutputMessage` results echoing back the originating `task_id`, even on failure
+- [ ] For sequential agents: preempts an in-flight input-waiting task and cleans up local resources if a new `TaskLaunchMessage` arrives, and ignores stray `TaskInputMessage` frames while idle
+- [ ] For concurrent agents: routes messages by `task_id`, ignores stray `TaskInputMessage` frames for finished tasks, and optionally exposes a `cancel_job` capability if remote job killing is needed
 - [ ] Disconnects gracefully when the listener stops sending responses
 
 ---
@@ -290,6 +382,11 @@ When implementing an agent for a custom listener, ensure the agent:
 ## Complete HTTP agent loop (pseudocode)
 
 ```python
+class TaskPreemptedError(Exception):
+    def __init__(self, next_launch):
+        self.next_launch = next_launch
+
+
 # Registration
 response = post("/register", {
   "payload_id": PAYLOAD_ID,
@@ -301,37 +398,38 @@ response = post("/register", {
 })
 agent_id = response["agent_id"]
 
-# Main loop
+# Main loop (sequential agent)
+pending_launch = None
 while True:
-    # Poll for the next pending task message
-    status, content_type, body = get("/tasks", headers={"Cookie": agent_id})
-    if status == 204:
-        sleep(SLEEP_TIME + random_jitter(SLEEP_TIME_JITTER))
-        continue
-    if status == 401:
-        # De-registered or invalid agent ID: re-register or exit
-        break
-
-    # Decode either a plain JSON message or a multipart/mixed message with a binary payload
-    if content_type.startswith("multipart/mixed"):
-        message, payload = parse_multipart(content_type, body)
+    if pending_launch is not None:
+        message, payload = pending_launch
+        pending_launch = None
     else:
-        message, payload = json.loads(body), None
+        # Poll for the next pending task message
+        status, content_type, body = get("/tasks", headers={"Cookie": agent_id})
+        if status == 204:
+            sleep(SLEEP_TIME + random_jitter(SLEEP_TIME_JITTER))
+            continue
+        if status == 401:
+            # De-registered or invalid agent ID: re-register or exit
+            break
 
-    # A launch message carries "command"; follow-up TaskInputMessageModel messages carry
-    # only "task_id" and "data" (plus optional binary payload) for an active task.
-    if "command" in message:
-        result = execute(message["command"], message.get("arguments", {}), payload)
-        post(
-            "/results",
-            {
-                "task_id": message["task_id"],
-                "success": result.success,
-                "message": result.message,
-                "data": result.data,
-            },
-            headers={"Cookie": agent_id},
-        )
-    else:
-        deliver_input_to_running_task(message["task_id"], message.get("data", {}), payload)
+        # Decode either a plain JSON message or a multipart/mixed message with a binary payload
+        if content_type.startswith("multipart/mixed"):
+            message, payload = parse_multipart(content_type, body)
+        else:
+            message, payload = json.loads(body), None
+
+        # Ignore stray TaskInputMessage frames that arrive while no task is active
+        if "command" not in message:
+            continue
+
+    # Execute the capability. Inside multi-message capabilities, if a poll for
+    # TaskInputMessage receives a new TaskLaunchMessage instead, raise
+    # TaskPreemptedError(next_launch) so finally-blocks release local resources and the
+    # next task runs immediately without re-registering.
+    try:
+        execute(message["task_id"], message["command"], message.get("arguments", {}), payload)
+    except TaskPreemptedError as exc:
+        pending_launch = exc.next_launch
 ```

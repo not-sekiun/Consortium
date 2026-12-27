@@ -11,6 +11,16 @@ from consortium.framework.agents import (
 )
 from consortium.framework.options import SingleValueOption
 
+# Target uncompressed bytes the agent may send before waiting for a server ACK,
+# converted to a chunk count from `chunk_size` and capped so tiny chunks still stay
+# stoppable on cancellation or error.
+_ACK_WINDOW_BYTES = 8 * 1024 * 1024
+_MAX_ACK_WINDOW_CHUNKS = 64
+
+
+def _ack_window_for_chunk_size(chunk_size: int) -> int:
+    return min(_MAX_ACK_WINDOW_CHUNKS, max(1, _ACK_WINDOW_BYTES // chunk_size))
+
 
 # The agent sends the paths, so one can be absolute or climb out with `..`. Returns `None`
 # for a path that is not strictly inside `directory`, which has to be resolved already.
@@ -95,9 +105,19 @@ class DownloadCapability(BaseAgentCapability):
     async def on_launch(
         self, task_launch_message: TaskLaunchMessageModel
     ) -> TaskLaunchMessageModel:
-        # Remove `name` before sending — it is a server-side concern only
+        # Remove `name` before sending — it is a server-side concern only.
+        # Communicate the ACK window so server and agent stay in lockstep.
         task_launch_message.arguments.pop("name", None)
+        task_launch_message.arguments["ack_window"] = _ack_window_for_chunk_size(
+            chunk_size=task_launch_message.arguments["chunk_size"]
+        )
         return task_launch_message
+
+    # The agent waits for a reply after every ACK window, so it has to be told that the
+    # server gave up on the download.
+    async def _abort(self, reason: str) -> Failure:
+        await self.send_to_agent(data={"type": "abort"})
+        return Failure(message=reason)
 
     async def on_execute(self) -> Success | Failure | None:
         header = await self.recv_from_agent()
@@ -107,11 +127,12 @@ class DownloadCapability(BaseAgentCapability):
         header_type = header.data.get("type")
         full_path = header.data.get("path")
         if header_type not in ("file", "directory") or not isinstance(full_path, str):
-            return Failure(
-                message="The agent sent a malformed download header.",
+            return await self._abort(
+                reason="The agent sent a malformed download header.",
             )
 
         chunk_size = self.task_launch_message.arguments["chunk_size"]
+        ack_window = _ack_window_for_chunk_size(chunk_size=chunk_size)
         with tempfile.TemporaryDirectory() as temp_dir:
             # For a single file the header is also the file announcement.
             is_dir = header_type == "directory"
@@ -129,10 +150,12 @@ class DownloadCapability(BaseAgentCapability):
             else:
                 content_path.touch()
 
-            self.event_logger.update_progress(
+            await self.event_logger.update_progress(
                 message=f"Starting download of {header_type} '{full_path}'",
                 percent_complete=0,
             )
+
+            chunks_since_ack = 0
 
             while True:
                 response = await self.recv_from_agent()
@@ -142,30 +165,30 @@ class DownloadCapability(BaseAgentCapability):
                 match response.data.get("type"):
                     case "file":
                         if not is_dir:
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a file entry during a single-file "
                                     "download."
                                 )
                             )
                         raw_path = response.data.get("path")
                         if not isinstance(raw_path, str):
-                            return Failure(
-                                message="The agent sent a file entry without a valid path."
+                            return await self._abort(
+                                reason="The agent sent a file entry without a valid path."
                             )
                         current_file = _resolve_inside(
                             directory=content_path, path=raw_path
                         )
                         if current_file is None:
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a file path outside the download: "
                                     f"'{raw_path}'"
                                 )
                             )
                         if current_file.is_dir():
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a file path that conflicts with an "
                                     f"existing directory: '{raw_path}'"
                                 )
@@ -173,7 +196,7 @@ class DownloadCapability(BaseAgentCapability):
                         current_name = f"{path_basename}/{raw_path}"
                         current_file_size = response.data.get("size", 0)
                         downloaded_bytes = 0
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=f"Starting download of file '{raw_path}'",
                             percent_complete=0,
                         )
@@ -181,14 +204,14 @@ class DownloadCapability(BaseAgentCapability):
                         current_file.touch()
                     case "chunk":
                         if current_file is None:
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a file chunk without an active file."
                                 )
                             )
                         if response.payload is None:
-                            return Failure(
-                                message="The agent sent a file chunk without a payload."
+                            return await self._abort(
+                                reason="The agent sent a file chunk without a payload."
                             )
                         # A few bytes can decompress into gigabytes, so no more is
                         # decompressed than shows that a chunk is too large.
@@ -198,12 +221,12 @@ class DownloadCapability(BaseAgentCapability):
                                 await response.payload.read(), chunk_size + 1
                             )
                         except zlib.error as exc:
-                            return Failure(
-                                message=f"Failed to decompress file chunk: {exc}"
+                            return await self._abort(
+                                reason=f"Failed to decompress file chunk: {exc}"
                             )
                         if len(chunk) > chunk_size or not decompressor.eof:
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a file chunk that is incomplete or "
                                     f"larger than {chunk_size} bytes."
                                 )
@@ -224,7 +247,7 @@ class DownloadCapability(BaseAgentCapability):
                             and current_file_size > 0
                             else 0
                         )
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=(
                                 f"Downloading {current_name}: "
                                 f"{downloaded_bytes}/{current_file_size} bytes"
@@ -233,18 +256,22 @@ class DownloadCapability(BaseAgentCapability):
                         )
                         with current_file.open("ab") as file:
                             file.write(chunk)
+                        chunks_since_ack += 1
+                        if chunks_since_ack >= ack_window:
+                            await self.send_to_agent(data={"type": "ack"})
+                            chunks_since_ack = 0
                     case "directory":
                         if not is_dir:
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a directory entry during a "
                                     "single-file download."
                                 )
                             )
                         raw_path = response.data.get("path")
                         if not isinstance(raw_path, str):
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a directory entry without a valid "
                                     "path."
                                 )
@@ -253,26 +280,26 @@ class DownloadCapability(BaseAgentCapability):
                             directory=content_path, path=raw_path
                         )
                         if directory is None:
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a directory path outside the "
                                     f"download: '{raw_path}'"
                                 )
                             )
                         if directory.exists() and not directory.is_dir():
-                            return Failure(
-                                message=(
+                            return await self._abort(
+                                reason=(
                                     "The agent sent a directory path that conflicts "
                                     f"with an existing file: '{raw_path}'"
                                 )
                             )
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=f"Created new directory '{raw_path}'",
                             percent_complete=100,
                         )
                         directory.mkdir(parents=True, exist_ok=True)
                     case "end_of_file":
-                        self.event_logger.artifact(
+                        await self.event_logger.artifact(
                             message=f"Downloaded file '{current_name}'"
                         )
                         if is_dir:
@@ -282,7 +309,7 @@ class DownloadCapability(BaseAgentCapability):
                             self.task_launch_message.arguments["name"] or path_basename
                         )
                         if is_dir:
-                            self.event_logger.artifact(
+                            await self.event_logger.artifact(
                                 message=f"Downloaded directory '{full_path}'"
                             )
                             await self.services.agent_file_manager_service.add_artifact_directory(
@@ -296,8 +323,8 @@ class DownloadCapability(BaseAgentCapability):
                             )
                         return Success(message="Download complete")
                     case unknown:
-                        return Failure(
-                            message=(
+                        return await self._abort(
+                            reason=(
                                 f"Unknown message type received during download: {unknown}"
                             )
                         )

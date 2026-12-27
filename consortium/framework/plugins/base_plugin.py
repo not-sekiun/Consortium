@@ -87,8 +87,9 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
             logger_name=f"Plugin - {self}",
             logger_type=LoggerType.PLUGIN_LOGGER,
         )
+        self._event_log: EventLog = EventLog(subject_id=self.plugin_id)
         self.event_logger: EventLogger = EventLogger(
-            event_log=EventLog(subject_id=self.plugin_id),
+            store=self._event_log,
             system_logger=self.logger,
         )
         super().__init__()
@@ -174,7 +175,7 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
         """
         # Recording through the event logger both surfaces the failure in the
         # client-facing event log and mirrors it to the plugin's system logger.
-        self.event_logger.failure(str(error))
+        await self.event_logger.failure(str(error))
 
     async def on_fatal(
         self,
@@ -279,7 +280,7 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
             "autostart": self.autostart,
             "status": self.status.to_json(),
-            "event_log": self.event_logger.to_json(limit=limit, offset=offset),
+            "event_log": self._event_log.to_json(limit=limit, offset=offset),
         }
 
     def to_json_reference(self) -> dict[str, JsonValue]:

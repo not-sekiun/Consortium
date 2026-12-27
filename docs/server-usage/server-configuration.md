@@ -164,6 +164,30 @@ accounts. Default roles are only seeded during this initial setup: individually 
 renamed roles are not recreated on subsequent startups. See
 [User Accounts](user-accounts.md#creating-the-first-account) to create the first one.
 
+### Task history durability
+
+Agent task records and their event logs are stored in the server's SQL database, so
+completed task history survives server restarts **only when a persistent database is
+configured** (such as the shipped file-backed SQLite database or PostgreSQL). When the
+server runs on the in-memory SQLite fallback, task records and event logs are discarded
+when the server stops.
+
+Because agents and task handlers exist only in memory, any tasks that are still `QUEUED`
+or `RUNNING` when the server shuts down are stopped and marked `ERRORED`. If the server
+crashed, or could not end them in time, they are marked `ERRORED` on the next startup with
+a `"Task interrupted by server restart."` event log entry instead. Either way, those tasks
+can then be inspected or deleted normally.
+
+!!! warning
+    Each persistent database is owned by a **single** running server instance at a time.
+    Starting a second server against a database already in use by a live server will run
+    startup recovery and mark the running server's in-flight `QUEUED`/`RUNNING` tasks as
+    `ERRORED`.
+
+Event logs for ephemeral in-memory extensions (listeners, plugins, event hooks, and agent
+generators) are kept in memory for the current server run and mirrored to the server log
+stream.
+
 ## Disabling extensions
 
 Set `server.disabled_extension_types` to keep whole types of extension from loading when the

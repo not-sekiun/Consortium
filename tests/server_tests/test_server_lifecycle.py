@@ -12,7 +12,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.responses import StreamingResponse
 from loguru import logger
 
-from consortium.api.models.enums import EventType, State
+from consortium.api.models.enums import EventType, State, TaskState
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.framework_exceptions import PluginStartError
 from consortium.framework.plugins import BasePlugin
@@ -617,6 +617,106 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
         ("teardown", State.STOPPED, State.STOPPED, 1),
     ]
     assert not services.database_service.is_started
+
+
+# A capability can use any extension, so none of them runs on while they are torn down.
+@pytest.mark.anyio
+async def test_shutdown_ends_the_running_tasks_before_the_extensions(server):
+    server, services = server
+    tasks_at_teardown = []
+
+    class _TaskObservingPlugin(_ParkedPlugin):
+        async def on_teardown(self):
+            tasks_at_teardown.extend(await services.tasks_service.get_all_tasks())
+
+    async def while_serving():
+        listener, _ = await _create_listener_and_generator(services)
+        agent = services.agents_service.register_agent(
+            listener_id=listener.listener_id, agent_type="mock_alpha"
+        )
+        await services.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id, command="mock_blocking_cmd", arguments={}
+        )
+        await services.extensions_service.load_extension(
+            loaded=_TaskObservingPlugin(), kind=services.plugin_kind
+        )
+
+    await run_server(server, services, while_serving)
+
+    [task] = tasks_at_teardown
+    assert task.state == TaskState.ERRORED
+
+
+@pytest.mark.anyio
+async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_path):
+    database = DatabaseConfigModel(
+        url=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
+    )
+    server, services = _build(tmp_path=tmp_path, database=database)
+    late_task_ids: list[uuid.UUID] = []
+    completion_entered = asyncio.Event()
+    release_completion = asyncio.Event()
+
+    async def _on_task_completed(event):
+        if event.data["task"]["task_id"] in {str(tid) for tid in late_task_ids}:
+            completion_entered.set()
+            await release_completion.wait()
+
+    class _LateTaskingPlugin(_ParkedPlugin):
+        label = "tests.server.late_tasking_plugin"
+
+        def __init__(self, agent_id):
+            super().__init__()
+            self._agent_id = agent_id
+
+        async def on_teardown(self):
+            task = await services.agents_service.task_agent_by_agent_id(
+                agent_id=self._agent_id, command="mock_blocking_cmd", arguments={}
+            )
+            late_task_ids.append(task.task_id)
+
+    async def while_serving():
+        listener, _ = await _create_listener_and_generator(services=services)
+        agent = services.agents_service.register_agent(
+            listener_id=listener.listener_id, agent_type="mock_alpha"
+        )
+        services.events_service.register_event_handler_to_event_type(
+            event_type=EventType.AGENT_TASK_COMPLETED,
+            event_handler=_on_task_completed,
+        )
+        await services.extensions_service.load_extension(
+            loaded=_LateTaskingPlugin(agent_id=agent.agent_id),
+            kind=services.plugin_kind,
+        )
+
+    shutdown_run = asyncio.create_task(
+        run_server(server=server, services=services, while_serving=while_serving)
+    )
+    try:
+        await asyncio.wait_for(completion_entered.wait(), timeout=10)
+        # Shutdown must wait for the late task's completion announcement before stopping
+        # the database.
+        assert services.database_service.is_started
+    finally:
+        release_completion.set()
+    await asyncio.wait_for(shutdown_run, timeout=10)
+
+    assert len(late_task_ids) == 1
+    # No public property exposes active execution tasks; verify zero remain after stop.
+    assert not services.task_execution_service._execution_runs
+    assert not services.database_service.is_started
+
+    # Reopen the database directly to confirm the late task was saved as ERRORED before
+    # database shutdown rather than left QUEUED.
+    _, check_services = _build(tmp_path=tmp_path, database=database)
+    await check_services.database_service.start()
+    try:
+        saved = await check_services.tasks_service.get_task_by_task_id(
+            task_id=late_task_ids[0]
+        )
+        assert saved.state == TaskState.ERRORED
+    finally:
+        await check_services.database_service.stop()
 
 
 # `state` is the one they are left in: the stop itself did not happen, or only the run went on.

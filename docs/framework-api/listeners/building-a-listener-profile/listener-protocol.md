@@ -98,7 +98,7 @@ For the complete reader choices and their ordering guarantees, see
 When an agent submits a completed task result:
 
 ```python
-await self.services.connected_agents_service.dispatch_task_output_message(
+delivered = await self.services.connected_agents_service.dispatch_task_output_message(
     agent_id=agent_id,
     task_id=task_id,  # must match a running task for this agent
     success=True,
@@ -108,12 +108,13 @@ await self.services.connected_agents_service.dispatch_task_output_message(
 )
 ```
 
-The service validates that the task ID corresponds to a running task on that agent,
-records a check-in, and routes the result into that task's capability-specific inbox. For
+The service validates that the agent belongs to this listener, records a check-in, and
+routes the result into that task's capability-specific inbox if the task is running. For
 multi-message capabilities the agent submits multiple results with the same `task_id`;
-each call unblocks one `recv_from_agent()` call on the server side. The listener-scoped
-service rejects results for completed or deleted tasks, so translate that validation error
-into the appropriate wire response.
+each call unblocks one `recv_from_agent()` call on the server side. If the task is no
+longer running (for example completed, cancelled, or unknown), the service logs and drops
+the message and returns `False` instead of raising, so listeners can either acknowledge
+the message cleanly or opt in to a protocol-specific response.
 
 Continue to [Task Message Muxing](task-message-muxing.md) for the delivery-reader
 choices, then [Listener Startup](listener-startup.md) to begin building the `Listener`

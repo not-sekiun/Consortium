@@ -109,7 +109,7 @@ class Plugin(BasePlugin):
                 session.get(LATEST_RELEASE_URL) as response,
             ):
                 if response.status != 200:
-                    self.event_logger.failure(
+                    await self.event_logger.failure(
                         "Failed to retrieve the latest release: GitHub answered with "
                         f"HTTP status {response.status}.",
                     )
@@ -118,14 +118,16 @@ class Plugin(BasePlugin):
                 # rather than a decoding error.
                 return parse_release(await response.read())
         except TimeoutError:
-            self.event_logger.failure(
+            await self.event_logger.failure(
                 "Failed to retrieve the latest release: no answer within "
                 f"{REQUEST_TIMEOUT_SECONDS} seconds.",
             )
         except aiohttp.ClientError as exc:
-            self.event_logger.failure(f"Failed to retrieve the latest release: {exc}")
+            await self.event_logger.failure(
+                f"Failed to retrieve the latest release: {exc}"
+            )
         except ValidationError as exc:
-            self.event_logger.failure(
+            await self.event_logger.failure(
                 f"The published release file is not a valid release: {exc}"
             )
         return None
@@ -133,7 +135,7 @@ class Plugin(BasePlugin):
     async def _ask_to_update(self) -> bool:
         manual = f"`{' '.join(PULL_COMMAND)}` then `{' '.join(INSTALL_COMMAND)}`"
         if not _is_interactive():
-            self.event_logger.warning(
+            await self.event_logger.warning(
                 "There is no interactive terminal to ask whether to update. Update "
                 f"manually with {manual}.",
             )
@@ -143,7 +145,7 @@ class Plugin(BasePlugin):
         # Some terminals pass the TTY check but cannot host a prompt (on Windows,
         # prompt_toolkit raises its own NoConsoleScreenBufferError for them).
         except Exception as exc:
-            self.event_logger.warning(
+            await self.event_logger.warning(
                 f"Cannot ask whether to update on this terminal ({exc}). Update "
                 f"manually with {manual}.",
             )
@@ -160,7 +162,7 @@ class Plugin(BasePlugin):
                 return update
 
     async def _run(self, command: list[str], cwd: pathlib.Path) -> bool:
-        self.event_logger.info(f"Running `{' '.join(command)}`...")
+        await self.event_logger.info(f"Running `{' '.join(command)}`...")
         try:
             process = await asyncio.create_subprocess_exec(
                 *command,
@@ -172,7 +174,7 @@ class Plugin(BasePlugin):
                 env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},
             )
         except OSError as exc:
-            self.event_logger.failure(f"Cannot run `{' '.join(command)}`: {exc}")
+            await self.event_logger.failure(f"Cannot run `{' '.join(command)}`: {exc}")
             return False
         try:
             output, _ = await process.communicate()
@@ -185,7 +187,7 @@ class Plugin(BasePlugin):
             await process.wait()
             raise
         if process.returncode != 0:
-            self.event_logger.failure(
+            await self.event_logger.failure(
                 f"`{' '.join(command)}` failed with exit code {process.returncode}: "
                 f"{output.decode(errors='replace').strip()}",
             )
@@ -200,17 +202,17 @@ class Plugin(BasePlugin):
         try:
             newer = is_newer_release(latest=latest_release, current=current_release)
         except InvalidVersion as exc:
-            self.event_logger.failure(f"Cannot compare release versions: {exc}")
+            await self.event_logger.failure(f"Cannot compare release versions: {exc}")
             return
         if not newer:
-            self.event_logger.info(
+            await self.event_logger.info(
                 f"Already on the latest release, {_describe(current_release)}."
             )
             return
 
-        self.event_logger.info("New release found")
-        self.event_logger.info(f"- Current release: {_describe(current_release)}")
-        self.event_logger.info(f"- Latest release: {_describe(latest_release)}")
+        await self.event_logger.info("New release found")
+        await self.event_logger.info(f"- Current release: {_describe(current_release)}")
+        await self.event_logger.info(f"- Latest release: {_describe(latest_release)}")
         # Checked before asking, so an update is never half applied: pulled but with
         # no way to install its dependencies.
         missing = [
@@ -219,7 +221,7 @@ class Plugin(BasePlugin):
             if shutil.which(command[0]) is None
         ]
         if missing:
-            self.event_logger.failure(
+            await self.event_logger.failure(
                 f"Cannot update automatically: {', '.join(missing)} not on PATH."
             )
             return
@@ -230,7 +232,7 @@ class Plugin(BasePlugin):
             return
         if not await self._run(INSTALL_COMMAND, cwd=project_root):
             return
-        self.event_logger.success(
+        await self.event_logger.success(
             "Updated. Restart the server (CTRL-C) to run the new release."
         )
 

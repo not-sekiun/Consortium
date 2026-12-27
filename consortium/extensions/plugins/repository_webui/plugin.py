@@ -45,7 +45,7 @@ class Plugin(BasePlugin):
         host = (
             "127.0.0.1" if config.local_host in ("0.0.0.0", "::") else config.local_host
         )
-        self.event_logger.info(
+        await self.event_logger.info(
             f"Repository Web UI available at {scheme}://{host}:{config.local_port}{UI_MOUNT_PATH}/"
         )
 
@@ -53,4 +53,4 @@ class Plugin(BasePlugin):
         await self.stop_event.wait()
 
     async def on_stopped(self) -> None:
-        self.event_logger.info("Repository Web UI plugin stopped.")
+        await self.event_logger.info("Repository Web UI plugin stopped.")

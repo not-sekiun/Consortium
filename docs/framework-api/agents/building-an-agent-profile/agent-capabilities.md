@@ -69,7 +69,7 @@ class DownloadCapability(BaseAgentCapability):
         received = 0
         chunks = []
 
-        self.event_logger.update_progress(
+        await self.event_logger.update_progress(
             message=f"Starting download of '{filename}'.",
             percent_complete=0,
         )
@@ -88,7 +88,7 @@ class DownloadCapability(BaseAgentCapability):
                 chunks.append(chunk)
                 received += len(chunk)
                 pct = round(received / total_bytes * 100, 1) if total_bytes else 0
-                self.event_logger.update_progress(
+                await self.event_logger.update_progress(
                     message=f"Downloading '{filename}': {received}/{total_bytes} bytes",
                     percent_complete=pct,
                 )
@@ -101,12 +101,12 @@ class DownloadCapability(BaseAgentCapability):
             content=b"".join(chunks),
             name=filename,
         )
-        self.event_logger.artifact(message=f"Downloaded '{filename}'")
+        await self.event_logger.artifact(message=f"Downloaded '{filename}'")
         return Success(message=f"Download of '{filename}' complete.")
 ```
 
 !!! note "Saving artifacts to the repository"
-    Calling `self.event_logger.artifact(...)` records an `ARTIFACT` event in the task's
+    Calling `await self.event_logger.artifact(...)` records an `ARTIFACT` event in the task's
     event log, but it does **not** persist any data in the artifacts repository. To store
     downloaded files or directories as repository artifacts attributed to the agent, use
     `self.services.agent_file_manager_service`: `create_artifact_file(...)` for in-memory or
@@ -152,6 +152,22 @@ communication methods to exchange messages with the agent:
 Call it once per expected message. For multi-message exchanges the agent must submit
 multiple results with the same `task_id` until the exchange is complete.
 
+## Cancellation and cleanup
+
+When an operator cancels a task (`task cancel <task_id>`) or removes the owning agent,
+the framework cancels the capability's asyncio task (`asyncio.CancelledError`), closes
+and discards both task message queues immediately, and allows a short grace period (5
+seconds) for `with`, `async with`, and `try...finally` cleanup blocks to unwind.
+
+- Always release server-side resources (temporary directories, open files, handles) in
+  context managers or `finally` blocks.
+- Always let `asyncio.CancelledError` propagate rather than catching and suppressing it.
+- Do not attempt to send messages to the agent during cancellation cleanup: the task's
+  outbox is already closed. Cancellation is server-side only; if a capability or agent
+  needs cooperative or active remote abort, design it into the capability's own
+  `TaskInputMessage` / `TaskOutputMessage` protocol or as a dedicated capability (see
+  [Agent Protocol](../agent-protocol.md#cancellation-preemption-and-error-recovery)).
+
 ## Emitting task events
 
 Use these methods to record structured output into the task's event stream. They can be
@@ -159,13 +175,17 @@ called from `on_execute()` at any point:
 
 | Method                                                  | When to use                                                                               |
 |---------------------------------------------------------|-------------------------------------------------------------------------------------------|
-| `self.event_logger.update_progress(percent_complete, message, data)` | Ephemeral progress update; overwrites the current status without adding a permanent event |
-| `self.event_logger.success(message, data)`                       | Log a SUCCESS event log entry visible in the task timeline                                |
-| `self.event_logger.info(message, data)`                          | Log an INFO event log entry                                                               |
-| `self.event_logger.failure(message, data)`                       | Log a FAILURE event log entry                                                             |
-| `self.event_logger.warning(message, data)`                       | Log a WARNING event log entry                                                             |
-| `self.event_logger.error(message, data)`                         | Log an ERROR event log entry                                                              |
-| `self.event_logger.artifact(message, data)`                      | Log an ARTIFACT event log entry (does not store a repository artifact; pair with `self.services.agent_file_manager_service`) |
+| `await self.event_logger.update_progress(message, percent_complete, data)` | Ephemeral progress update; overwrites the current status without adding a permanent event |
+| `await self.event_logger.success(message, data)`                       | Log a SUCCESS event log entry visible in the task timeline                                |
+| `await self.event_logger.info(message, data)`                          | Log an INFO event log entry                                                               |
+| `await self.event_logger.failure(message, data)`                       | Log a FAILURE event log entry                                                             |
+| `await self.event_logger.warning(message, data)`                       | Log a WARNING event log entry                                                             |
+| `await self.event_logger.error(message, data)`                         | Log an ERROR event log entry                                                              |
+| `await self.event_logger.artifact(message, data)`                      | Log an ARTIFACT event log entry (does not store a repository artifact; pair with `self.services.agent_file_manager_service`) |
+
+These calls do not fail the task when the server's database is briefly unavailable. A log
+entry is retried for a few seconds and then dropped, and a progress update is skipped. The
+server's log notes both.
 
 ## TaskOutputMessageModel
 

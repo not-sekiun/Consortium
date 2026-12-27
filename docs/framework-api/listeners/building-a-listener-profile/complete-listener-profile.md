@@ -72,7 +72,6 @@ from consortium.server.exceptions.service_exceptions.agents_service_exceptions i
     AgentNotFoundError,
 )
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
-    AgentTaskNotFoundError,
     AgentTypeResolutionError,
 )
 
@@ -178,7 +177,7 @@ class Listener(BaseListener):
 
     async def _handle_result(self, message, writer):
         try:
-            await self.services.connected_agents_service.dispatch_task_output_message(
+            delivered = await self.services.connected_agents_service.dispatch_task_output_message(
                 agent_id=message.get("agent_id", ""),
                 task_id=message["task_id"],
                 success=message["success"],
@@ -189,7 +188,7 @@ class Listener(BaseListener):
             writer.write(b'{"error": "unauthorized"}\n')
             await writer.drain()
             return
-        except AgentTaskNotFoundError:
+        if not delivered:
             writer.write(b'{"error": "invalid task"}\n')
             await writer.drain()
             return

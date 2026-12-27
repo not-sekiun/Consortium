@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, get_type_hints
 
 from pydantic import BaseModel, ConfigDict, JsonValue, ValidationError
 
+from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
 )
@@ -293,23 +294,33 @@ class BaseAgentCapability(
         """System logger for reporting this capability's execution as it runs.
 
         Returns:
-            The system logger shared with the owning task.
+            The system logger bound to this capability's task execution.
         """
-        return self.task.logger
+        bound_logger = getattr(self, "_task_logger", None)
+        if bound_logger is None:
+            raise RuntimeError(
+                f"{type(self).__name__}.logger was accessed before a logger "
+                "was bound to this capability."
+            )
+        return bound_logger
 
     @property
-    def event_logger(self):
+    def event_logger(self) -> EventLogger:
         """Event logger for reporting this capability's execution as it runs.
 
-        Shared with the owning task, so events recorded here (success, failure, info,
-        warning, error, artifact, and progress updates) appear in the task's event log
-        and are surfaced to the client. Entries are also mirrored to the task's system
-        logger.
+        Writes to the owning task's event log store and mirrors entries to the task's
+        system logger.
 
         Returns:
-            The event logger shared with the owning task.
+            The event logger bound to this capability's task execution.
         """
-        return self.task.event_logger
+        bound_event_logger: EventLogger | None = getattr(self, "_event_logger", None)
+        if bound_event_logger is None:
+            raise RuntimeError(
+                f"{type(self).__name__}.event_logger was accessed before an event "
+                "logger was bound to this capability."
+            )
+        return bound_event_logger
 
     async def on_launch(
         self,
@@ -371,105 +382,71 @@ class BaseAgentCapability(
                 anything other than a TaskLaunchMessageModel. The phase identifies which
                 of those stages failed.
         """
+        self.task_launch_message = task_launch_message.model_copy(deep=True)
+
+        # LAUNCH: translate an unexpected exception from on_launch into a phase-tagged
+        # fatal error. A deliberate AgentCapabilityLaunchError (a BaseSignalException)
+        # is passed through untouched so the task handler still reports it as a launch
+        # denial rather than a framework defect.
         try:
-            self.task_launch_message = task_launch_message.model_copy(deep=True)
+            modified_task_launch_message = await self.on_launch(task_launch_message)
+        except asyncio.CancelledError:
+            raise
+        except BaseSignalException:
+            raise
+        except Exception as exc:
+            raise AgentCapabilityFatalError(
+                agent_capability_name=self.name,
+                phase=AgentCapabilityPhase.LAUNCH,
+                underlying_exception=exc,
+            ) from exc
 
-            # LAUNCH: translate an unexpected exception from on_launch into a phase-tagged
-            # fatal error. A deliberate AgentCapabilityLaunchError (a BaseSignalException)
-            # is passed through untouched so the task handler still reports it as a launch
-            # denial rather than a framework defect.
-            try:
-                modified_task_launch_message = await self.on_launch(task_launch_message)
-            except asyncio.CancelledError:
-                raise
-            except BaseSignalException:
-                raise
-            except Exception as exc:
-                raise AgentCapabilityFatalError(
-                    agent_capability_name=self.name,
-                    phase=AgentCapabilityPhase.LAUNCH,
-                    underlying_exception=exc,
-                ) from exc
+        if not isinstance(modified_task_launch_message, TaskLaunchMessageModel):
+            # Returning anything else breaks the hook's contract rather than
+            # deliberately denying the launch, which is what raising
+            # AgentCapabilityLaunchError is for, so it is classified as a launch phase
+            # defect exactly like an exception escaping the hook. There is no
+            # underlying exception to carry, so the contract violation is described as
+            # the TypeError it amounts to.
+            raise AgentCapabilityFatalError(
+                agent_capability_name=self.name,
+                phase=AgentCapabilityPhase.LAUNCH,
+                underlying_exception=TypeError(
+                    "`on_launch` must return a `TaskLaunchMessageModel`, or raise "
+                    "`AgentCapabilityLaunchError` to deny the launch, but it returned "
+                    f"`{type(modified_task_launch_message).__name__}`."
+                ),
+            )
 
-            if not isinstance(modified_task_launch_message, TaskLaunchMessageModel):
-                # Returning anything else breaks the hook's contract rather than
-                # deliberately denying the launch, which is what raising
-                # AgentCapabilityLaunchError is for, so it is classified as a launch phase
-                # defect exactly like an exception escaping the hook. There is no
-                # underlying exception to carry, so the contract violation is described as
-                # the TypeError it amounts to.
-                raise AgentCapabilityFatalError(
-                    agent_capability_name=self.name,
-                    phase=AgentCapabilityPhase.LAUNCH,
-                    underlying_exception=TypeError(
-                        "`on_launch` must return a `TaskLaunchMessageModel`, or raise "
-                        "`AgentCapabilityLaunchError` to deny the launch, but it returned "
-                        f"`{type(modified_task_launch_message).__name__}`."
-                    ),
-                )
+        # DISPATCH: an unexpected failure putting the launch message on the outbox is
+        # infrastructure, not the capability's deliberate failure path, so tag it.
+        try:
+            await self._task_messages_outbox.put(
+                task_message=modified_task_launch_message
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            raise AgentCapabilityFatalError(
+                agent_capability_name=self.name,
+                phase=AgentCapabilityPhase.DISPATCH,
+                underlying_exception=exc,
+            ) from exc
 
-            # DISPATCH: an unexpected failure putting the launch message on the outbox is
-            # infrastructure, not the capability's deliberate failure path, so tag it.
-            try:
-                await self._task_messages_outbox.put(
-                    task_message=modified_task_launch_message
-                )
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                raise AgentCapabilityFatalError(
-                    agent_capability_name=self.name,
-                    phase=AgentCapabilityPhase.DISPATCH,
-                    underlying_exception=exc,
-                ) from exc
-
-            # EXECUTION: translate an unexpected exception from on_execute into a fatal
-            # error while letting a deliberate AgentCapabilityExecutionError pass through.
-            try:
-                return await self.on_execute()
-            except asyncio.CancelledError:
-                raise
-            except BaseSignalException:
-                raise
-            except Exception as exc:
-                raise AgentCapabilityFatalError(
-                    agent_capability_name=self.name,
-                    phase=AgentCapabilityPhase.EXECUTION,
-                    underlying_exception=exc,
-                ) from exc
-        finally:
-            await self._shutdown_task_queues()
-
-    async def _shutdown_task_queues(self) -> None:
-        # Signal end of stream on both queues so any reader still waiting on the outbox is
-        # informed the capability has finished and won't wait forever. `on_execute()` can
-        # return before the outbox is drained (for example a capability that fires messages
-        # without waiting for responses), so we shut down gracefully (`immediate=False`) to
-        # let buffered outbound messages flush before readers see the end of stream
-        # `END_OF_STREAM`.
-        #
-        # Both queues are shut down even if the first fails, so one failing does not leave
-        # the other's readers hanging. A failure is logged rather than raised: raising would
-        # either displace the error already unwinding out of a hook or report a task that
-        # ran fine as ERRORED, and readers of a queue that was not shut down hang either
-        # way, so it would only trade a truthful outcome for a misleading one.
-        for shutdown in (
-            self._task_messages_inbox.shutdown,
-            self._task_messages_outbox.shutdown,
-        ):
-            try:
-                await shutdown(immediate=False)
-            except asyncio.CancelledError:
-                raise
-            except Exception as cleanup_exc:
-                self.logger.critical(
-                    "Agent capability '{}' failed to shut down a task queue. Any reader "
-                    "waiting on that queue will not observe the end of the message "
-                    "stream. {}: {}",
-                    self.name,
-                    type(cleanup_exc).__name__,
-                    cleanup_exc,
-                )
+        # EXECUTION: translate an unexpected exception from on_execute into a fatal
+        # error while letting a deliberate AgentCapabilityExecutionError pass through.
+        try:
+            return await self.on_execute()
+        except asyncio.CancelledError:
+            raise
+        except BaseSignalException:
+            raise
+        except Exception as exc:
+            raise AgentCapabilityFatalError(
+                agent_capability_name=self.name,
+                phase=AgentCapabilityPhase.EXECUTION,
+                underlying_exception=exc,
+            ) from exc
 
     @classmethod
     def to_json(cls) -> dict[str, Any]:

@@ -174,8 +174,9 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
             logger_name=f"Listener - {self}",
             logger_type=LoggerType.LISTENER_LOGGER,
         )
+        self._event_log = EventLog(subject_id=self.listener_id)
         self.event_logger = EventLogger(
-            event_log=EventLog(subject_id=self.listener_id),
+            store=self._event_log,
             system_logger=self.logger,
         )
 
@@ -247,7 +248,7 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
         """
         # Recording through the event logger both surfaces the failure in the
         # client-facing event log and mirrors it to the listener's system logger.
-        self.event_logger.failure(str(error))
+        await self.event_logger.failure(str(error))
 
     async def on_fatal(
         self,
@@ -361,7 +362,7 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
             ],
             "parameters": copy.deepcopy(self.parameters),
             "status": self.status.to_json(),
-            "event_log": self.event_logger.to_json(
+            "event_log": self._event_log.to_json(
                 limit=limit, offset=offset, include_entries=include_event_log_entries
             ),
             "datetime_created": self.datetime_created.isoformat(),

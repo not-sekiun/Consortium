@@ -1,11 +1,14 @@
 import uuid
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, get_type_hints
 
 from loguru import logger
+from pydantic import UUID4, BaseModel, JsonValue, ValidationError, field_validator
+from pydantic_core import to_json
 
 from consortium.api.models.enums import EventType
 from consortium.framework._core.utils import utc_now
+from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
     Payload,
     RegistrationMessageModel,
@@ -13,8 +16,19 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
 )
+from consortium.framework.agents.base_agent_handler import BaseAgentHandler
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentCreationParameterTypeError,
+    AgentTypeResolutionError,
+)
+from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+    AgentHandlerNotFoundError,
+)
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
+)
+from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+    ResourceNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_objects import Agent
@@ -23,8 +37,7 @@ from consortium.server.services.agent_handlers_service import AgentHandlersServi
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
-from consortium.server.services.task_runtime_service import TaskRuntimeService
-from consortium.server.services.tasks_service import TasksService
+from consortium.server.services.task_execution_service import TaskExecutionService
 from consortium.server.utils.background_task_utils import run_async_background_task
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
@@ -32,19 +45,45 @@ from consortium.server.utils.error_utils import (
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 
+class _AgentParametersModel(BaseModel):
+    listener_id: UUID4
+    payload_id: UUID4 | None
+    agent_type: str | None
+    name: str | None
+    description: str
+    endpoint: str
+    user: str | None
+    is_admin: bool | None
+    os: str | None
+    version: str | None
+    arch: str | None
+    pid: int | None
+    locale: str | None
+    remote_ip: str | None
+    local_ip: str | None
+    hostname: str | None
+    agent_data: dict[str, JsonValue]
+
+    # Half of a surrogate pair passes for a string, but an agent with one could not be sent
+    # to any client.
+    @field_validator("*")
+    @classmethod
+    def _require_encodable(cls, value: Any) -> Any:
+        to_json(value)
+        return value
+
+
 class AgentsService:
     def __init__(
         self,
         events_service: EventsService,
-        tasks_service: TasksService,
-        task_runtime_service: TaskRuntimeService,
+        task_execution_service: TaskExecutionService,
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         agent_handlers_service: AgentHandlersService,
     ) -> None:
         self._events_service = events_service
-        self._tasks_service = tasks_service
-        self._task_runtime_service = task_runtime_service
+        self._task_execution_service = task_execution_service
         self._listeners_service = listeners_service
         self._payloads_service = payloads_service
         self._agent_handlers_service = agent_handlers_service
@@ -58,6 +97,37 @@ class AgentsService:
 
     def __repr__(self) -> str:
         return "AgentsService()"
+
+    # An agent cannot be tasked without the handler of its agent type, so one that does not
+    # identify its type is not allowed to exist.
+    def _resolve_agent_handler(
+        self,
+        payload_id: str | uuid.UUID | None,
+        agent_type: str | None,
+    ) -> BaseAgentHandler:
+        if payload_id is None and agent_type is None:
+            raise AgentTypeResolutionError._due_to_no_identifier_provided()
+        if payload_id is not None:
+            payload_id = normalize_uuid(value=payload_id)
+            try:
+                payload = self._payloads_service.get_payload_by_resource_id(
+                    resource_id=payload_id
+                )
+            except ResourceNotFoundError:
+                raise AgentTypeResolutionError._due_to_payload_not_found_error(
+                    payload_id=payload_id,
+                ) from None
+            # An agent type given alongside the payload takes precedence over it.
+            if agent_type is None:
+                agent_type = payload.agent_type
+        try:
+            return self._agent_handlers_service.get_agent_handler_by_agent_type(
+                agent_type=agent_type,
+            )
+        except AgentHandlerNotFoundError:
+            raise AgentTypeResolutionError._due_to_agent_type_not_found_error(
+                agent_type_name=agent_type,
+            ) from None
 
     @log_and_propagate_error_on_service_method
     def register_agent(
@@ -157,16 +227,50 @@ class AgentsService:
             hostname = registration_message.hostname
             agent_data = registration_message.agent_data
 
-        agent = Agent(
-            events_service=self._events_service,
-            tasks_service=self._tasks_service,
-            task_runtime_service=self._task_runtime_service,
-            listeners_service=self._listeners_service,
-            payloads_service=self._payloads_service,
-            agent_handlers_service=self._agent_handlers_service,
-            listener_id=listener_id,
+        if agent_data is None:
+            agent_data = {}
+
+        try:
+            _AgentParametersModel(
+                listener_id=listener_id,
+                payload_id=payload_id,
+                agent_type=agent_type,
+                name=name,
+                description=description,
+                endpoint=endpoint,
+                user=user,
+                is_admin=is_admin,
+                os=os,
+                version=version,
+                arch=arch,
+                pid=pid,
+                locale=locale,
+                remote_ip=remote_ip,
+                local_ip=local_ip,
+                hostname=hostname,
+                agent_data=agent_data,
+            )
+        except ValidationError as exc:
+            raise AgentCreationParameterTypeError(
+                parameter_name=str(exc.errors()[0]["loc"][0]),
+                parameter_type=get_type_hints(_AgentParametersModel)[
+                    exc.errors()[0]["loc"][0]
+                ],
+            ) from None
+
+        # Check if the provided listener ID corresponds to an existing listener. This
+        # will raise `ListenerNotFoundError` if it does not.
+        self._listeners_service.get_listener_by_listener_id(listener_id=listener_id)
+        agent_handler = self._resolve_agent_handler(
             payload_id=payload_id,
             agent_type=agent_type,
+        )
+
+        agent = Agent(
+            listeners_service=self._listeners_service,
+            listener_id=listener_id,
+            agent_handler=agent_handler,
+            payload_id=None if payload_id is None else normalize_uuid(value=payload_id),
             name=name,
             description=description,
             endpoint=endpoint,
@@ -197,8 +301,11 @@ class AgentsService:
         return agent
 
     @log_and_propagate_error_on_service_method
-    def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
         """Removes a registered agent from the service and emits an `AGENT_DEREGISTERED` event.
+
+        The agent's unfinished tasks are stopped and end as `ERRORED` shortly after this
+        returns. Their records are kept.
 
         Args:
             agent_id: The ID of the agent to deregister.
@@ -207,11 +314,12 @@ class AgentsService:
             AgentNotFoundError: If no agent with the given ID is registered.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        self._tasks_service._error_pending_tasks_for_agent(
-            agent=agent,
+        del self._agents[str(agent.agent_id)]
+
+        await self._task_execution_service.stop_tasks_of_removed_agent(
+            agent_id=agent.agent_id,
             error_message="The owning agent deregistered before this task completed.",
         )
-        del self._agents[str(agent.agent_id)]
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -229,7 +337,8 @@ class AgentsService:
 
         Unlike `deregister_agent_by_agent_id`, which reflects an agent that has left of
         its own accord, this is an operator-initiated removal of the agent regardless of
-        whether it is still active.
+        whether it is still active. The agent's unfinished tasks are stopped and end as
+        `ERRORED` shortly after this returns. Their records are kept.
 
         Args:
             agent_id: The ID of the agent to delete.
@@ -238,14 +347,15 @@ class AgentsService:
             AgentNotFoundError: If no agent with the given ID is registered.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        self._tasks_service._error_pending_tasks_for_agent(
-            agent=agent,
+        del self._agents[str(agent.agent_id)]
+
+        await self._task_execution_service.stop_tasks_of_removed_agent(
+            agent_id=agent.agent_id,
             error_message=(
                 "The owning agent was deleted by an operator before this task "
                 "completed."
             ),
         )
-        del self._agents[str(agent.agent_id)]
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -289,7 +399,7 @@ class AgentsService:
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskInputMessageModel | TaskOutputMessageModel | None | object:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
         """Get the next task message produced by a running capability of an agent for a
         specific task.
 
@@ -311,16 +421,16 @@ class AgentsService:
                 found on the agent.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.get_next_task_message_by_task_id(
-            task_id=task_id, timeout=timeout
-        )
+        return await self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).get_next_task_message_by_task_id(task_id=task_id, timeout=timeout)
 
     @log_and_propagate_error_on_service_method
     async def get_next_task_message_sequential(
         self,
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskInputMessageModel | TaskOutputMessageModel | None:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from the earliest running capability of an agent.
 
         Messages are drained from the earliest started capability until it completes
@@ -338,17 +448,22 @@ class AgentsService:
 
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
-                found.
+                found, or is removed while waiting.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.get_next_task_message_sequential(timeout=timeout)
+        task_message = await self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).get_next_task_message_sequential(timeout=timeout)
+        if task_message is END_OF_STREAM:
+            raise AgentNotFoundError(agent_id=str(agent.agent_id))
+        return task_message
 
     @log_and_propagate_error_on_service_method
     async def get_next_task_message_any(
         self,
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskOutputMessageModel | None:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from any running capability of an agent.
 
         Returns the first message produced by any running capability, interleaving
@@ -366,10 +481,15 @@ class AgentsService:
 
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
-                found.
+                found, or is removed while waiting.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        return await agent.get_next_task_message_any(timeout=timeout)
+        task_message = await self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).get_next_task_message_any(timeout=timeout)
+        if task_message is END_OF_STREAM:
+            raise AgentNotFoundError(agent_id=str(agent.agent_id))
+        return task_message
 
     async def drain_task_messages_by_task_id(
         self,
@@ -395,7 +515,9 @@ class AgentsService:
                 found on the agent.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.drain_task_messages_by_task_id(task_id=task_id):
+        async for task_message in self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).drain_task_messages_by_task_id(task_id=task_id):
             yield task_message
 
     async def drain_task_messages_sequential(
@@ -405,8 +527,8 @@ class AgentsService:
         """Drain task messages from an agent one capability at a time.
 
         Yields messages from the earliest started capability until it completes before
-        moving on to the next one, preserving a strict per-capability ordering. Loops
-        indefinitely, waiting for new capabilities to start as needed.
+        moving on to the next one, preserving a strict per-capability ordering. Waits for
+        new capabilities to start as needed, and ends when the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
@@ -419,7 +541,9 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.drain_task_messages_sequential():
+        async for task_message in self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).drain_task_messages_sequential():
             yield task_message
 
     async def drain_task_messages_any(
@@ -429,8 +553,8 @@ class AgentsService:
         """Drain task messages from any running capability of an agent.
 
         Yields messages from any running capability, interleaving (muxing) them in the
-        order they become available. Loops indefinitely, waiting for new capabilities to
-        start as needed.
+        order they become available. Waits for new capabilities to start as needed, and
+        ends when the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
@@ -444,7 +568,9 @@ class AgentsService:
                 found.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        async for task_message in agent.drain_task_messages_any():
+        async for task_message in self._task_execution_service.get_outboxes(
+            agent_id=agent.agent_id
+        ).drain_task_messages_any():
             yield task_message
 
     @log_and_propagate_error_on_service_method
@@ -457,7 +583,7 @@ class AgentsService:
         message: str = "",
         data: dict[str, Any] | None = None,
         payload: Payload | bytes | bytearray | None = None,
-    ) -> None:
+    ) -> bool:
         """Dispatch a task output message for a running task on an agent.
 
         Give the agent's reported result either as a whole `task_output_message` or as
@@ -478,17 +604,17 @@ class AgentsService:
             data: The result data.
             payload: Optional binary payload associated with the result.
 
+        Returns:
+            `True` if the output message was delivered to a running task, or `False` if
+            it was logged and dropped because the task is not running (for example
+            completed, cancelled, or unknown).
+
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
                 and `success` were given, or if a field is invalid, for example a
                 `task_id` that is not a valid UUID or `data` that is not JSON.
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found.
-
-        Note:
-            A task output message whose task ID does not correspond to a running task
-            (the task completed, timed out or was deleted) is a benign lifecycle race,
-            it is logged and dropped rather than raised.
         """
         # A whole message wins over the individual fields rather than merging with them:
         # the two describe the same result, and a merge would silently mix a validated
@@ -510,14 +636,17 @@ class AgentsService:
             )
 
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
-        await agent.dispatch_task_output_message(
+        delivered = await self._task_execution_service.dispatch_task_output_message(
+            agent_id=agent.agent_id,
             task_output_message=task_output_message,
         )
-        self._logger.debug(
-            "Submitted result for task ID {} to agent {!r}",
-            task_output_message.task_id,
-            agent,
-        )
+        if delivered:
+            self._logger.debug(
+                "Submitted result for task ID {} to agent {!r}",
+                task_output_message.task_id,
+                agent,
+            )
+        return delivered
 
     @log_and_propagate_error_on_service_method
     def get_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> Agent:
@@ -567,7 +696,8 @@ class AgentsService:
 
         The tasking is validated before any task is created. When validation rejects it
         no task is registered and no `AGENT_TASKED` event is emitted, the relevant
-        exception below is raised instead.
+        exception below is raised instead. A capability that fails to start is reported
+        through its task, which ends as `ERRORED`.
 
         Args:
             agent_id: The ID of the agent to task.
@@ -590,21 +720,14 @@ class AgentsService:
                 constraint validation.
             AgentCapabilityValidatingFunctionError: If the capability's validating
                 function rejects the resolved argument set.
+            TasksDatabaseError: If the task could not be recorded.
         """
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
 
-        task = await agent.submit_task(command=command, arguments=arguments)
-
-        run_async_background_task(
-            coroutine=self._events_service.trigger_event(
-                event_type=EventType.AGENT_TASKED,
-                message=f"Tasked agent: {agent}",
-                data={
-                    "agent_id": str(agent.agent_id),
-                    "task": task.to_json(),
-                },
-            )
+        task = await self._task_execution_service.submit_task(
+            agent=agent, command=command, arguments=arguments
         )
+
         self._logger.info("Tasked agent {} with task {}", agent, task)
         self._logger.debug("Tasked agent {!r} with task {!r}", agent, task)
         return task

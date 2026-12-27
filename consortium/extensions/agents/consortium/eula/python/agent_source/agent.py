@@ -38,14 +38,25 @@ def ping_capability(context):
         success=True,
     )
     for _ in range(context.arguments["iterations"]):
-        ping = context.connection.get_task_input_message_from_listener()
+        ping = context.connection.get_task_input_message_from_listener(
+            expected_task_id=context.task_id,
+        )
+        if "sequence" not in ping.data:
+            context.connection.post_task_message_to_listener(
+                task_id=context.task_id,
+                success=False,
+                message="Received ping input without a sequence number.",
+            )
+            return
         try:
             context.connection.post_task_message_to_listener(
                 task_id=context.task_id,
                 success=True,
                 data={"sequence": ping.data["sequence"]},
             )
-        except urllib.error.HTTPError:
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                raise
             continue
 
 
@@ -181,6 +192,8 @@ def download_capability(context):
     ignore_empty_dirs = context.arguments["ignore_empty_dirs"]
     compression_level = context.arguments["compression_level"]
     expand = context.arguments["expand"]
+    ack_window = context.arguments.get("ack_window", 8)
+    chunks_since_ack = 0
 
     if expand:
         source = os.path.expandvars(source)
@@ -194,6 +207,7 @@ def download_capability(context):
         return
 
     def send_file(file_path, relative_path=None):
+        nonlocal chunks_since_ack
         try:
             with open(file_path, mode="rb") as file:
                 file_size = os.fstat(file.fileno()).st_size
@@ -222,6 +236,14 @@ def download_capability(context):
                         },
                         payload=chunk,
                     )
+                    chunks_since_ack += 1
+                    if ack_window > 0 and chunks_since_ack >= ack_window:
+                        ack = context.connection.get_task_input_message_from_listener(
+                            expected_task_id=context.task_id,
+                        )
+                        if ack.data.get("type") != "ack":
+                            return False
+                        chunks_since_ack = 0
             context.connection.post_task_message_to_listener(
                 task_id=context.task_id,
                 success=True,
@@ -318,6 +340,8 @@ def upload_capability(context):
     destination = context.arguments["destination"]
     expand = context.arguments["expand"]
     overwrite = context.arguments["overwrite"]
+    ack_window = context.arguments.get("ack_window", 8)
+    chunks_since_ack = 0
 
     if expand:
         destination = os.path.expandvars(destination)
@@ -335,91 +359,137 @@ def upload_capability(context):
         success=True,
     )
 
-    header = context.connection.get_task_input_message_from_listener()
-    if header.data.get("type") == "abort":
-        return
-
-    is_dir = header.data.get("type") == "directory"
     current_file_handle = None
-    error_message = None
-
     try:
-        # Ensure root destination exists if it's meant to be a directory upload
+        header = context.connection.get_task_input_message_from_listener(
+            expected_task_id=context.task_id,
+        )
+        header_type = header.data.get("type")
+        if header_type == "abort":
+            return
+        if header_type not in ("file", "directory"):
+            context.connection.post_task_message_to_listener(
+                task_id=context.task_id,
+                success=False,
+                message=f"Unexpected upload header type: {header_type}",
+            )
+            return
+
+        is_dir = header_type == "directory"
+
         if is_dir:
+            # Ensure root destination exists if it's meant to be a directory upload
             try:
                 os.makedirs(destination, exist_ok=True)
             except OSError as exc:
-                error_message = f"Failed to create directory '{destination}': {exc}"
+                context.connection.post_task_message_to_listener(
+                    task_id=context.task_id,
+                    success=False,
+                    message=f"Failed to create directory '{destination}': {exc}",
+                )
+                return
+        else:
+            # For a single file the header is also the file announcement.
+            relative_path = header.data["path"].replace("/", os.sep)
+            if os.path.isdir(destination):
+                current_file_path = os.path.join(destination, relative_path)
+            else:
+                current_file_path = destination
+            parent_dir = os.path.dirname(current_file_path)
+            try:
+                if parent_dir:
+                    os.makedirs(parent_dir, exist_ok=True)
+                current_file_handle = open(current_file_path, "wb")
+            except OSError as exc:
+                context.connection.post_task_message_to_listener(
+                    task_id=context.task_id,
+                    success=False,
+                    message=f"Failed to open '{current_file_path}' for writing: {exc}",
+                )
+                return
 
         while True:
-            response = context.connection.get_task_input_message_from_listener()
+            response = context.connection.get_task_input_message_from_listener(
+                expected_task_id=context.task_id,
+            )
 
             msg_type = response.data.get("type")
 
             if msg_type == "abort":
-                break
-
-            if msg_type == "end_of_transfer":
-                if current_file_handle:
-                    current_file_handle.close()
-                    current_file_handle = None
-                if error_message is not None:
+                return
+            elif msg_type == "file":
+                if not is_dir:
                     context.connection.post_task_message_to_listener(
                         task_id=context.task_id,
                         success=False,
-                        message=error_message,
+                        message="Received a file entry during a single-file upload.",
                     )
-                else:
-                    context.connection.post_task_message_to_listener(
-                        task_id=context.task_id,
-                        success=True,
-                    )
-                break
+                    return
 
-            if error_message is not None:
-                # Drain remaining messages for this transfer until end_of_transfer or
-                # abort so no orphaned TaskInputMessages remain queued for the next task.
-                continue
-
-            if msg_type == "file":
                 if current_file_handle:
                     current_file_handle.close()
                     current_file_handle = None
 
                 relative_path = response.data["path"].replace("/", os.sep)
+                current_file_path = os.path.join(destination, relative_path)
 
-                if is_dir:
-                    # Uploading a directory: reconstruct path
-                    current_file_path = os.path.join(destination, relative_path)
-                else:
-                    # Uploading a single file: check if destination is meant to be a folder
-                    if os.path.isdir(destination):
-                        current_file_path = os.path.join(destination, relative_path)
-                    else:
-                        current_file_path = destination
-
+                # Ensure the parent directory for the incoming file exists
+                parent_dir = os.path.dirname(current_file_path)
                 try:
-                    # Ensure the parent directory for the incoming file exists
-                    parent_dir = os.path.dirname(current_file_path)
                     if parent_dir:
                         os.makedirs(parent_dir, exist_ok=True)
                     current_file_handle = open(current_file_path, "wb")
                 except OSError as exc:
-                    error_message = (
-                        f"Failed to open '{current_file_path}' for writing: {exc}"
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message=f"Failed to open '{current_file_path}' for writing: {exc}",
                     )
+                    return
             elif msg_type == "chunk":
+                if response.payload is None:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message="Received upload chunk without a binary payload.",
+                    )
+                    return
                 try:
                     # Decode and write the chunk
                     chunk = zlib.decompress(response.payload)
+                except zlib.error as exc:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message=f"Failed to decompress file chunk: {exc}",
+                    )
+                    return
+                try:
                     if current_file_handle:
                         current_file_handle.write(chunk)
-                except (zlib.error, OSError) as exc:
-                    if current_file_handle:
-                        current_file_handle.close()
-                        current_file_handle = None
-                    error_message = f"Failed to write file chunk: {exc}"
+                except OSError as exc:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message=f"Failed to write file chunk: {exc}",
+                    )
+                    return
+                chunks_since_ack += 1
+                if ack_window > 0 and chunks_since_ack >= ack_window:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=True,
+                        data={"type": "ack"},
+                    )
+                    chunks_since_ack = 0
             elif msg_type == "directory":
+                if not is_dir:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message="Received a directory entry during a single-file upload.",
+                    )
+                    return
                 # Reconstruct and create empty/nested directories
                 dir_path = os.path.join(
                     destination, response.data["path"].replace("/", os.sep)
@@ -427,15 +497,32 @@ def upload_capability(context):
                 try:
                     os.makedirs(dir_path, exist_ok=True)
                 except OSError as exc:
-                    error_message = f"Failed to create directory '{dir_path}': {exc}"
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message=f"Failed to create directory '{dir_path}': {exc}",
+                    )
+                    return
             elif msg_type == "end_of_file":
                 if current_file_handle:
                     current_file_handle.close()
                     current_file_handle = None
-            else:
-                error_message = (
-                    f"Unknown message type received during upload: {msg_type}"
+            elif msg_type == "end_of_transfer":
+                if current_file_handle:
+                    current_file_handle.close()
+                    current_file_handle = None
+                context.connection.post_task_message_to_listener(
+                    task_id=context.task_id,
+                    success=True,
                 )
+                break
+            else:
+                context.connection.post_task_message_to_listener(
+                    task_id=context.task_id,
+                    success=False,
+                    message=f"Unknown message type received during upload: {msg_type}",
+                )
+                break
     finally:
         if current_file_handle:
             current_file_handle.close()
@@ -1040,6 +1127,14 @@ class TaskInputMessage:
         self.payload = payload
 
 
+class TaskPreemptedError(Exception):
+    def __init__(self, task_launch_message):
+        super().__init__(
+            f"Task preempted by incoming launch message {task_launch_message.task_id}"
+        )
+        self.task_launch_message = task_launch_message
+
+
 class CapabilityContext:
     def __init__(self, task_launch_message, connection):
         self.task_id = task_launch_message.task_id
@@ -1257,20 +1352,30 @@ class Connection:
         return self._get_task_message_from_listener()
 
     def get_task_launch_message_from_listener(self):
-        task_message = self._get_task_message_from_listener()
-        if not isinstance(task_message, TaskLaunchMessage):
-            raise TypeError(
-                f"Expected TaskLaunchMessage but received {type(task_message).__name__}"
-            )
-        return task_message
+        while True:
+            task_message = self._get_task_message_from_listener()
+            if isinstance(task_message, TaskLaunchMessage):
+                return task_message
+            logging.warning(  # DEBUG
+                f"Ignoring stray {type(task_message).__name__} for task "  # DEBUG
+                f"{task_message.task_id} while waiting for a launch message"  # DEBUG
+            )  # DEBUG
 
-    def get_task_input_message_from_listener(self):
-        task_message = self._get_task_message_from_listener()
-        if not isinstance(task_message, TaskInputMessage):
-            raise TypeError(
-                f"Expected TaskInputMessage but received {type(task_message).__name__}"
-            )
-        return task_message
+    def get_task_input_message_from_listener(self, expected_task_id=None):
+        while True:
+            task_message = self._get_task_message_from_listener()
+            if isinstance(task_message, TaskLaunchMessage):
+                raise TaskPreemptedError(task_launch_message=task_message)
+            if (
+                expected_task_id is not None
+                and task_message.task_id != expected_task_id
+            ):
+                logging.warning(  # DEBUG
+                    f"Ignoring stray TaskInputMessage for task {task_message.task_id} "  # DEBUG
+                    f"while running {expected_task_id}"  # DEBUG
+                )  # DEBUG
+                continue
+            return task_message
 
     def post_task_message_to_listener(
         self, task_id, success, message="", data=None, payload=None
@@ -1433,11 +1538,16 @@ class Agent:
                     except urllib.error.URLError:
                         self._sleep()
 
+                pending_launch = None
                 while True:
                     try:
-                        task_launch_message = (
-                            self.connection.get_task_launch_message_from_listener()
-                        )
+                        if pending_launch is not None:
+                            task_launch_message = pending_launch
+                            pending_launch = None
+                        else:
+                            task_launch_message = (
+                                self.connection.get_task_launch_message_from_listener()
+                            )
                     except urllib.error.HTTPError as exc:
                         if exc.code == 401:
                             break
@@ -1466,6 +1576,13 @@ class Agent:
                                 module_name=command,
                                 context=capability_context,
                             )
+                    except TaskPreemptedError as exc:
+                        logging.info(  # DEBUG
+                            f"Task {capability_context.task_id} preempted by "  # DEBUG
+                            f"incoming launch {exc.task_launch_message.task_id}"  # DEBUG
+                        )  # DEBUG
+                        pending_launch = exc.task_launch_message
+                        continue
                     except urllib.error.HTTPError as exc:
                         if exc.code == 401:
                             break

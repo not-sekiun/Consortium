@@ -8,7 +8,6 @@ from consortium.framework.agents.agent_message_models import (
 from consortium.framework.listeners import BaseListener
 from consortium.framework.signal_exceptions import ListenerStartError
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
-    AgentTaskNotFoundError,
     AgentTypeResolutionError,
 )
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
@@ -25,7 +24,7 @@ class Listener(BaseListener):
     # real ingress endpoint from an unrelated 404, so do not "correct" these into
     # 400/413/422.
     async def on_started(self) -> None:
-        self.event_logger.info("Starting listener...")
+        await self.event_logger.info("Starting listener...")
 
         local_host = self.parameters["local_host"]
         local_port = self.parameters["local_port"]
@@ -199,7 +198,9 @@ class Listener(BaseListener):
             except ValueError, web.HTTPRequestEntityTooLarge:
                 return reject(request, "posted a malformed or oversized result.")
 
-            # Submit the agent result after validation
+            # Submit the agent result after validation. Late results for finished or
+            # cancelled tasks are logged and dropped by the service and still return 200
+            # so a cancelled task never forces the agent to re-register.
             try:
                 await (
                     self.services.connected_agents_service.dispatch_task_output_message(
@@ -212,12 +213,6 @@ class Listener(BaseListener):
                     request,
                     "posted a result with an invalid agent ID: {}.",
                     agent_id,
-                )
-            except AgentTaskNotFoundError:
-                return reject(
-                    request,
-                    "posted a result with an invalid task ID: {}.",
-                    output.task_id,
                 )
 
             return web.Response(status=200)
@@ -234,9 +229,11 @@ class Listener(BaseListener):
             await self.environment.runner.setup()
             site = web.TCPSite(self.environment.runner, local_host, local_port)
             await site.start()
-            self.event_logger.success(f"Listener started on {local_host}:{local_port}")
+            await self.event_logger.success(
+                f"Listener started on {local_host}:{local_port}"
+            )
         except OSError as exc:
-            self.event_logger.error(
+            await self.event_logger.error(
                 f"Listener was unable to bind to {local_host}:{local_port} due to the "
                 f"following error: {exc}.",
             )

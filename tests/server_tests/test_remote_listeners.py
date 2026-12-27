@@ -422,7 +422,7 @@ async def test_a_listener_can_end_by_itself(provider, listener, run_id, result, 
 
 
 async def test_an_agent_registers_and_exchanges_a_task(
-    provider, agents, listener, run_id
+    provider, server_services, agents, listener, run_id
 ):
     agent_id = await provider.register_agent(
         run_id, hostname="WS-1", remote_ip="203.0.113.7", endpoint="203.0.113.7"
@@ -471,10 +471,13 @@ async def test_an_agent_registers_and_exchanges_a_task(
         payload=pb2.AgentPayload(filename="out.txt", content_type="text/plain"),
     )
     assert agent.datetime_last_checked_in > checked_in_before_submit
+    tasks_service = server_services.tasks_service
     async with asyncio.timeout(5):
-        while task.status.state is not TaskState.SUCCEEDED:
+        while task.state is not TaskState.SUCCEEDED:
             await asyncio.sleep(0.01)
-    log = json.dumps(task.event_logger.to_json())
+            task = await tasks_service.get_task_by_task_id(task_id=task.task_id)
+    page = await tasks_service.get_event_log_page(task_id=task.task_id)
+    log = json.dumps(page.to_json())
     expected_digest = hashlib.sha256(TASK_PAYLOAD).hexdigest()
     for value in ("done", str(LARGE_INTEGER), expected_digest, "out.txt", "text/plain"):
         assert value in log
@@ -513,7 +516,9 @@ async def test_a_registration_that_is_not_valid_is_refused(
     assert agents.get_all_agents() == []
 
 
-async def test_task_output_that_is_not_valid_is_refused(provider, agents, run_id):
+async def test_task_output_that_is_not_valid_is_refused(
+    provider, server_services, agents, run_id
+):
     agent_id = await provider.register_agent(run_id)
     task = await agents.task_agent_by_agent_id(
         agent_id=agent_id, command="ping", arguments={}
@@ -529,9 +534,6 @@ async def test_task_output_that_is_not_valid_is_refused(provider, agents, run_id
     await _assert_refused(submit(run_id, agent_id, output, b"a"), invalid)
     await _assert_refused(submit(run_id, UNKNOWN_ID, output), not_found)
     await _assert_refused(
-        submit(run_id, agent_id, {**output, "task_id": UNKNOWN_ID}), not_found
-    )
-    await _assert_refused(
         submit(
             run_id,
             agent_id,
@@ -541,9 +543,33 @@ async def test_task_output_that_is_not_valid_is_refused(provider, agents, run_id
         ),
         grpc.StatusCode.RESOURCE_EXHAUSTED,
     )
-    assert task.status.state is TaskState.RUNNING
+    task = await server_services.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    assert task.state is TaskState.RUNNING
 
-    await submit(run_id, agent_id, output)
+    assert (await submit(run_id, agent_id, output)).delivered
+
+
+# The agent is not told that its task ended, so a late result says nothing against it.
+async def test_output_for_a_task_that_is_not_running_is_dropped_without_an_error(
+    provider, server_services, agents, run_id
+):
+    agent_id = await provider.register_agent(run_id)
+    task = await agents.task_agent_by_agent_id(
+        agent_id=agent_id, command="ping", arguments={}
+    )
+    await provider.get_task(run_id, agent_id, 5)
+    await server_services.task_execution_service.cancel_task(task_id=task.task_id)
+
+    for task_id in (str(task.task_id), UNKNOWN_ID):
+        response = await provider.submit(
+            run_id, agent_id, {"task_id": task_id, "success": True}
+        )
+        assert not response.delivered
+
+    # The agent can still be tasked.
+    await agents.task_agent_by_agent_id(agent_id=agent_id, command="ping", arguments={})
+    message, _ = await provider.get_task(run_id, agent_id, 5)
+    assert message["command"] == "ping"
 
 
 async def test_a_call_about_what_does_not_exist_is_refused(provider, run_id):

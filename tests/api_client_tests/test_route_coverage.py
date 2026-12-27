@@ -79,6 +79,7 @@ ROUTE_METHODS: dict[tuple[str, str], str] = {
     ("POST", "/api/agents/{agent_id}/tasks"): "task_agent_by_agent_id",
     ("GET", "/api/tasks/all"): "get_all_agent_tasks",
     ("GET", "/api/tasks/{task_id}"): "get_agent_task_by_task_id",
+    ("POST", "/api/tasks/{task_id}/cancel"): "cancel_task_by_task_id",
     ("DELETE", "/api/tasks/{task_id}"): "delete_task_by_task_id",
     ("GET", "/api/users/me"): "get_own_user_info",
     ("GET", "/api/users/all"): "get_all_users_info",

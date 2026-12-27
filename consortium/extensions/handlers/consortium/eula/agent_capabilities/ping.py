@@ -3,6 +3,7 @@ from datetime import datetime
 
 from consortium.framework.agents import (
     BaseAgentCapability,
+    Failure,
     OpSec,
 )
 from consortium.framework.options import SingleValueOption
@@ -48,7 +49,9 @@ class PingCapability(BaseAgentCapability):
             )
 
         # Get ready message first from next agent check in before measuring latency
-        await self.recv_from_agent()
+        ready = await self.recv_from_agent()
+        if not ready.success:
+            return Failure(task_output_message=ready)
 
         received = 0
         timed_out = 0
@@ -56,7 +59,7 @@ class PingCapability(BaseAgentCapability):
         for ping_sequence in range(self.task_launch_message.arguments["iterations"]):
             await asyncio.sleep(1)
             started = datetime.now()
-            self.event_logger.info(f"Sending ping {ping_sequence}...")
+            await self.event_logger.info(f"Sending ping {ping_sequence}...")
             try:
                 await self.send_to_agent(data={"sequence": ping_sequence})
 
@@ -71,22 +74,24 @@ class PingCapability(BaseAgentCapability):
                         0, timeout - (datetime.now() - started).total_seconds()
                     )
                     pong = await self.recv_from_agent(timeout=remaining_timeout)
-                    pong_sequence = pong.data["sequence"]
+                    if not pong.success:
+                        return Failure(task_output_message=pong)
+                    pong_sequence = pong.data.get("sequence")
                     if pong_sequence == ping_sequence:
                         delta = datetime.now() - started
                         latencies.append(delta)
                         latency_str = format_latency(delta.total_seconds())
-                        self.event_logger.success(
+                        await self.event_logger.success(
                             message=f"Received pong {pong_sequence}. Latency: {latency_str}"
                         )
                         received += 1
                         break
-                    # We received a late pong response from an earlier ping in time,
-                    # silently discard it and keep waiting for our current pong response
-                    # until the original deadline elapses.
+                    # We received a late or malformed pong response; discard it and keep
+                    # waiting for our current pong response until the original deadline
+                    # elapses.
             except TimeoutError:
                 latency_str = format_latency((datetime.now() - started).total_seconds())
-                self.event_logger.failure(
+                await self.event_logger.failure(
                     message=f"Ping {ping_sequence} timed out after {latency_str}"
                 )
                 timed_out += 1
@@ -101,4 +106,4 @@ class PingCapability(BaseAgentCapability):
             )
             avg_latency_str = format_latency(seconds=avg_latency)
             summary += f" Average latency: {avg_latency_str}"
-        self.event_logger.info(message=summary)
+        await self.event_logger.info(message=summary)

@@ -73,7 +73,7 @@ _PENDING_START_TIMEOUT_SECONDS = 5.0
 _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
 # How long shutdown gives the handlers of the server stop event, which is when extensions
 # save their state, and each listener and agent generator to stop, and to end once it is
-# cancelled for not stopping.
+# cancelled for not stopping. The unfinished tasks get it once, all together.
 _STOP_TIMEOUT_SECONDS = 10.0
 
 
@@ -222,6 +222,13 @@ class Server:
         if self._grpc_server is not None:
             await self._grpc_server.stop(grace=None)
 
+        # Before the extensions, which a capability can use, and while event hooks can
+        # still be told how the tasks ended.
+        self._logger.info("Stopping all unfinished tasks...")
+        await self._services.task_execution_service.stop_all_tasks(
+            timeout=_STOP_TIMEOUT_SECONDS
+        )
+
         # Stop and tear down every extension: every plugin is stopped first, so a
         # running plugin never sees another one torn down, then every extension is torn
         # down, never before one that depends on it, whatever their kinds, and otherwise
@@ -235,6 +242,13 @@ class Server:
                 abandoned_event_tasks
             ),
         )
+
+        # Drain any tasks submitted while plugins were stopping or tearing down, and
+        # their completion announcements, before closing the database.
+        await self._services.task_execution_service.stop_all_tasks(
+            timeout=_PENDING_EVENTS_TIMEOUT_SECONDS
+        )
+        await self._wait_for_pending_events(abandoned_event_tasks)
 
         self._logger.info("Server shutdown complete")
         # Flush and complete the logger.
@@ -407,6 +421,10 @@ class Server:
         await self._services.database_service.start()
         await self._services.authorization_service.load_roles()
         await self._prepare_user_accounts()
+        # Recover any tasks left QUEUED or RUNNING by a previous server lifetime
+        # before extensions load or clients connect, since their owning agents and
+        # in-memory runtimes no longer exist.
+        await self._services.tasks_service.recover_interrupted_tasks()
 
         # Report container networking misconfigurations up front. The server would
         # otherwise start, pass its health check, and be silently unreachable from

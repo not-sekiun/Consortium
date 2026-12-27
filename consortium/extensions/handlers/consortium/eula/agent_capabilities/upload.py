@@ -18,6 +18,16 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceNotFoundError,
 )
 
+# Target uncompressed bytes the server may send before waiting for an agent ACK,
+# converted to a chunk count from `chunk_size` and capped so tiny chunks still stay
+# stoppable on cancellation or error.
+_ACK_WINDOW_BYTES = 8 * 1024 * 1024
+_MAX_ACK_WINDOW_CHUNKS = 64
+
+
+def _ack_window_for_chunk_size(chunk_size: int) -> int:
+    return min(_MAX_ACK_WINDOW_CHUNKS, max(1, _ACK_WINDOW_BYTES // chunk_size))
+
 
 class UploadCapability(BaseAgentCapability):
     name = "upload"
@@ -112,11 +122,15 @@ class UploadCapability(BaseAgentCapability):
                 )
             ) from None
 
-        # Strip server-side-only arguments before sending to agent
+        # Strip server-side-only arguments before sending to agent.
+        # Communicate the ACK window so server and agent stay in lockstep.
         task_launch_message.arguments = {
             "destination": task_launch_message.arguments["destination"] or asset.name,
             "expand": task_launch_message.arguments["expand"],
             "overwrite": task_launch_message.arguments["overwrite"],
+            "ack_window": _ack_window_for_chunk_size(
+                chunk_size=task_launch_message.arguments["chunk_size"]
+            ),
         }
         return task_launch_message
 
@@ -143,7 +157,7 @@ class UploadCapability(BaseAgentCapability):
         is_dir = asset.is_directory
         target_name = asset.name
 
-        self.event_logger.update_progress(
+        await self.event_logger.update_progress(
             message=f"Starting upload of {'directory' if is_dir else 'file'} '{target_name}'",
             percent_complete=0,
         )
@@ -153,18 +167,13 @@ class UploadCapability(BaseAgentCapability):
         if not task_output_message.success:
             return task_output_message.to_outcome()
 
-        # Send the initial header announcement
-        await self.send_to_agent(
-            data={
-                "type": "directory" if is_dir else "file",
-                "path": target_name,
-                **({"size": asset.size} if not is_dir else {}),
-            },
-        )
+        ack_window = _ack_window_for_chunk_size(chunk_size=chunk_size)
+        chunks_since_ack = 0
 
         async def send_file(
             file_path: pathlib.Path, relative_path: str | None = None
-        ) -> bool:
+        ) -> Failure | None:
+            nonlocal chunks_since_ack
             display_path = relative_path if relative_path else target_name
 
             try:
@@ -193,7 +202,7 @@ class UploadCapability(BaseAgentCapability):
                             payload=chunk,
                         )
 
-                        self.event_logger.update_progress(
+                        await self.event_logger.update_progress(
                             message=f"Uploading {display_path}: {uploaded_bytes}/{file_size} bytes",
                             percent_complete=min(
                                 100.0, round(uploaded_bytes / file_size * 100, 2)
@@ -201,24 +210,46 @@ class UploadCapability(BaseAgentCapability):
                             if file_size > 0
                             else 0,
                         )
+
+                        chunks_since_ack += 1
+                        if chunks_since_ack >= ack_window:
+                            ack = await self.recv_from_agent()
+                            if not ack.success:
+                                return Failure(task_output_message=ack)
+                            if ack.data.get("type") != "ack":
+                                await self.send_to_agent(data={"type": "abort"})
+                                return Failure(
+                                    message=(
+                                        "The agent sent an unexpected reply while "
+                                        f"acknowledging upload chunks: {ack.data.get('type')}"
+                                    )
+                                )
+                            chunks_since_ack = 0
                 # Signal file completion
                 await self.send_to_agent(data={"type": "end_of_file"})
-                return True
+                return None
             except OSError as exc:
-                self.event_logger.error(
-                    message=f"Failed to upload asset '{target_name}': {exc}"
-                )
-                return False
+                reason = f"Failed to upload asset '{target_name}': {exc}"
+                await self.event_logger.error(message=reason)
+                await self.send_to_agent(data={"type": "abort"})
+                return Failure(message=reason)
 
-        async def send_directory(directory_path: pathlib.Path) -> bool:
+        async def send_directory(directory_path: pathlib.Path) -> Failure | None:
             if not directory_path.is_dir():
-                self.event_logger.error(
-                    message=(
-                        f"Failed to upload asset '{target_name}': "
-                        f"directory does not exist on disk."
-                    )
+                reason = (
+                    f"Failed to upload asset '{target_name}': "
+                    f"directory does not exist on disk."
                 )
-                return False
+                await self.event_logger.error(message=reason)
+                await self.send_to_agent(data={"type": "abort"})
+                return Failure(message=reason)
+
+            await self.send_to_agent(
+                data={
+                    "type": "directory",
+                    "path": target_name,
+                },
+            )
 
             def has_files(path: pathlib.Path) -> bool:
                 for _, _, walk_files in os.walk(path):
@@ -246,32 +277,35 @@ class UploadCapability(BaseAgentCapability):
                 for file in files:
                     file_path = root_path / file
                     relative_path = file_path.relative_to(directory_path).as_posix()
-                    if not await send_file(
-                        file_path=file_path, relative_path=relative_path
-                    ):
-                        return False
+                    if (
+                        failure := await send_file(
+                            file_path=file_path, relative_path=relative_path
+                        )
+                    ) is not None:
+                        return failure
 
                 if not recursive:
                     break
-            return True
+            return None
 
         # Process File / Directory
         if is_dir:
-            success = await send_directory(directory_path=asset.path)
+            transfer_failure = await send_directory(directory_path=asset.path)
         else:
-            success = await send_file(file_path=asset.path, relative_path=target_name)
-
-        # Finalize
-        if success:
-            await self.send_to_agent(data={"type": "end_of_transfer"})
-            # Wait for summary from agent
-            upload_response = await self.recv_from_agent()
-            if not upload_response.success:
-                return Failure(task_output_message=upload_response)
-            self.event_logger.success(
-                message=f"Uploaded {'directory' if is_dir else 'file'} '{target_name}'"
+            transfer_failure = await send_file(
+                file_path=asset.path, relative_path=target_name
             )
-            return Success(message="Upload complete")
-        else:
-            await self.send_to_agent(data={"type": "abort"})
-            return Failure(message="Upload failed during transfer")
+
+        if transfer_failure is not None:
+            return transfer_failure
+
+        # Finalize and check the agent's final confirmation.
+        await self.send_to_agent(data={"type": "end_of_transfer"})
+        final_reply = await self.recv_from_agent()
+        if not final_reply.success:
+            return Failure(task_output_message=final_reply)
+
+        await self.event_logger.success(
+            message=f"Uploaded {'directory' if is_dir else 'file'} '{target_name}'"
+        )
+        return Success(message="Upload complete")
