@@ -1,3 +1,7 @@
+import base64
+import json
+import tempfile
+
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
@@ -7,6 +11,63 @@ from consortium.framework.utils.container_utils import (
     build_container_image,
     ensure_container_runtime_available,
 )
+
+
+def encode_build_config(parameters: dict) -> str:
+    """Encode generator build parameters into an unpadded base64url JSON string.
+
+    Unpadded base64url contains only ``[A-Za-z0-9_-]``, so arbitrary characters
+    in hosts or HTTP headers pass safely through ``go``/``garble`` ``-ldflags``
+    without whitespace, quote, or ``=`` parsing issues.
+    """
+    payload = {
+        "remote_host": parameters["remote_host"],
+        "remote_port": parameters["remote_port"],
+        "sleep_time": parameters["sleep_time"],
+        "sleep_time_jitter": parameters["sleep_time_jitter"],
+        "tasks_url_paths": parameters["tasks_url_paths"],
+        "results_url_paths": parameters["results_url_paths"],
+        "registration_url_paths": parameters["registration_url_paths"],
+        "extra_headers": parameters["extra_headers"],
+    }
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def build_ldflags(parameters: dict) -> str:
+    encoded = encode_build_config(parameters)
+    flags: list[str] = []
+    if not parameters.get("debug"):
+        flags.extend(["-s", "-w", "-buildid="])
+    flags.append(f"-X eula/config.BuildConfigBase64={encoded}")
+    return " ".join(flags)
+
+
+def build_go_command(
+    parameters: dict,
+    *,
+    compiler: str = "garble",
+    output_path: str = "agent",
+) -> list[str]:
+    debug = bool(parameters.get("debug"))
+    command = [compiler]
+    if not debug and compiler == "garble":
+        command.append("-tiny")
+    command.append("build")
+    if debug:
+        command.extend(["-tags", "debug"])
+    else:
+        command.extend(["-trimpath", "-buildvcs=false"])
+    command.extend(
+        [
+            "-ldflags",
+            build_ldflags(parameters),
+            "-o",
+            output_path,
+            ".",
+        ]
+    )
+    return command
 
 
 class SetupDockerContainer(BaseAgentGeneratorBuildStep):
@@ -28,10 +89,14 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
         # one builder image cross compiles for every target.
         self.environment.agent_binary_path = await build_artifact_in_container(
             image_tag=self.environment.builder_image_tag,
-            command=["garble", "build", "-o", "agent", "."],
+            command=build_go_command(parameters),
             artifact_path="/agent_builder/agent",
-            output_directory=self.root_directory / "agent_source",
-            environment={"GOOS": parameters["os"], "GOARCH": parameters["arch"]},
+            output_directory=tempfile.gettempdir(),
+            environment={
+                "CGO_ENABLED": "0",
+                "GOOS": parameters["os"],
+                "GOARCH": parameters["arch"],
+            },
         )
 
 
@@ -40,12 +105,16 @@ class ExportAgent(BaseAgentGeneratorBuildStep):
     description = "Export the compiled agent binary as a payload"
 
     async def build(self, parameters: dict) -> None:
-        await self.services.agent_templates_payloads_service.add_payload_file(
-            path=self.environment.agent_binary_path,
-            name=parameters["filename"]
-            + (".exe" if parameters["os"] == "windows" else ""),
-            build_parameters=parameters,
-        )  # Moves the file instead of copy so no cleanup is necessary afterwards
+        try:
+            await self.services.agent_templates_payloads_service.add_payload_file(
+                path=self.environment.agent_binary_path,
+                name=parameters["filename"]
+                + (".exe" if parameters["os"] == "windows" else ""),
+                build_parameters=parameters,
+            )  # Moves the file instead of copy so no cleanup is necessary afterwards
+        except BaseException:
+            self.environment.agent_binary_path.unlink(missing_ok=True)
+            raise
 
 
 class AgentGenerator(BaseAgentGenerator):
