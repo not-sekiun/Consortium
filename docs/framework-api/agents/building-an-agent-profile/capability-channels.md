@@ -108,7 +108,7 @@ looking at them, so sending what the type promises is up to the capability.
 | `ChannelContentType` | What a message holds | How the client shows it |
 |---|---|---|
 | `TEXT` | Part of a UTF-8 text. Messages are joined, so one can end anywhere, even within a character | As text, a line once it is complete, with control characters spelled out |
-| `TERMINAL` | Part of what a terminal program and its terminal send each other, as UTF-8 | As is, so colors and cursor movement work |
+| `TERMINAL` | Part of what a terminal program and its terminal send each other, as UTF-8 | As is, so colors and cursor movement work (with [`TEXT` input](#raw-input), only within limits) |
 | `JSON` | One complete JSON value | One value per line |
 | `BINARY` | Any other bytes | As hex. `channel attach --save` writes them to a file |
 
@@ -127,8 +127,14 @@ separately:
 | Input | Output | Suits |
 |---|---|---|
 | `TEXT` | `TEXT` | Commands and plain answers |
-| `TEXT` | `TERMINAL` | Lines typed at a prompt, answers in color |
+| `TEXT` | `TERMINAL` | Lines typed at a prompt, answers in color. See the note below on moving the cursor |
 | `TERMINAL` | `TERMINAL` | A shell or another program that reacts to single keys |
+
+!!! note "Moving the cursor above a prompt"
+    With `TEXT` input, the client draws its prompt again after each output, where the cursor
+    is, and clears what is below. End every message with a complete line and the prompt stays
+    out of the way. To move the cursor, redraw the whole picture in one message. If the output
+    has to stay as it was drawn, use `TERMINAL` input or take none.
 
 On a `TERMINAL` channel that takes input, the client passes on what the terminal sends for each
 key: `b"w"`, `b"\r"` for Enter, `b"\x1b[A"` for the up arrow, `b"\x03"` for Ctrl-C. A message can
