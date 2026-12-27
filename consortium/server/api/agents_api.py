@@ -30,7 +30,6 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
-    EventLogPagination,
     Services,
     requires,
 )
@@ -109,7 +108,6 @@ async def task_agent_by_agent_id(
     agent_id: UUID4,
     agent_task_request_body: AgentTaskRequestBodyModel,
     services: Services,
-    event_log_pagination: EventLogPagination,
 ) -> TaskModel:
     command = agent_task_request_body.command
     arguments = agent_task_request_body.arguments

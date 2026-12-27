@@ -453,7 +453,8 @@ def build_agent_tools(
                 le=_MAX_WAIT_SECONDS,
                 description=(
                     "Maximum seconds to wait for the task to reach a terminal state "
-                    "(SUCCEEDED, FAILED, or ERRORED), up to 300 seconds."
+                    "(SUCCEEDED, FAILED, ERRORED, or CANCELLED), up to 300 "
+                    "seconds."
                 ),
             ),
         ] = _DEFAULT_WAIT_SECONDS,
