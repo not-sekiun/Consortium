@@ -2,6 +2,7 @@ import asyncio
 import codecs
 import io
 import json
+import re
 import sys
 from dataclasses import dataclass
 from typing import BinaryIO, cast
@@ -32,6 +33,14 @@ from consortium.terminal.text import escape_text
 # The server closes with this when no open channel has the ID.
 _NOT_OPEN_CLOSE_CODE = 4404
 _HEX_BYTES_PER_LINE = 16
+# Undoes what a terminal program may have left on: application keys, mouse reporting,
+# bracketed paste, a hidden cursor, extended key reporting, colors and no line wrapping.
+_TERMINAL_RESET = (
+    "\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h"
+    "\x1b[<u\x1b[>4;0m\x1b[0m\x1b[?7h"
+)
+_ENTER_ALTERNATE_SCREEN = "\x1b[?1049h"
+_LEAVE_ALTERNATE_SCREEN = "\x1b[?1049l"
 # How long output is gathered before it is written above the prompt, which is redrawn
 # every time. The default of 0.2 makes anything animated stutter.
 _SECONDS_BETWEEN_WRITES = 0.03
@@ -102,9 +111,22 @@ def _format_hex_lines(message: bytes) -> list[str]:
 def _format_json_lines(message: bytes) -> list[str]:
     try:
         lines = [json.dumps(json.loads(message), ensure_ascii=False)]
-    except ValueError:
+    # Nested too deeply is a RecursionError.
+    except ValueError, RecursionError:
         lines = message.decode("utf-8", errors="replace").splitlines() or [""]
     return [escape_text(line) for line in lines]
+
+
+# What was typed, as UTF-8. Windows hands over an emoji as two surrogates, and on other
+# systems a surrogate stands for a byte that is not UTF-8. Deleting half an emoji at the
+# prompt leaves one that stands for nothing.
+def _encode_typed(text: str) -> bytes:
+    paired = text.encode("utf-16-le", "surrogatepass").decode(
+        "utf-16-le", "surrogatepass"
+    )
+    return re.sub("[\ud800-\udc7f\udd00-\udfff]", "\ufffd", paired).encode(
+        errors="surrogateescape"
+    )
 
 
 def _write(text: str) -> None:
@@ -142,6 +164,10 @@ class _ChannelRenderer:
         self._partial_line: list[str] = []
         self._partial_line_length = 0
         self._ends_mid_line = False
+        # For a TERMINAL channel: the end of what was written, as a sequence may be split
+        # across messages, and whether the program is on the alternate screen.
+        self._terminal_tail = ""
+        self._on_alternate_screen = False
 
     # Raises OSError if the save file cannot be written.
     def render(self, message: bytes) -> None:
@@ -153,8 +179,21 @@ class _ChannelRenderer:
         elif self._content_type is ChannelContentType.JSON:
             self._write_lines(lines=_format_json_lines(message=message))
         else:
-            self._render_stream(text=self._decode(message=message, final=False))
+            text = self._decode(message=message, final=False)
+            if self._content_type is ChannelContentType.TERMINAL:
+                self._follow_screen(text=text)
+            self._render_stream(text=text)
 
+    def _follow_screen(self, text: str) -> None:
+        text = self._terminal_tail + text
+        entered = text.rfind(_ENTER_ALTERNATE_SCREEN)
+        left = text.rfind(_LEAVE_ALTERNATE_SCREEN)
+        if entered != left:
+            self._on_alternate_screen = entered > left
+        self._terminal_tail = text[-len(_ENTER_ALTERNATE_SCREEN) :]
+
+    # Writes what was held back and leaves the terminal as it was. Calling it again does
+    # nothing.
     def finish(self) -> None:
         if (
             self._content_type
@@ -172,6 +211,13 @@ class _ChannelRenderer:
         elif text or self._ends_mid_line:
             # Leave the cursor at the start of a line for what is printed next.
             _write(text=text + "\n")
+            self._ends_mid_line = False
+        if self._terminal_tail:
+            # Leaving a screen that was never entered would move the cursor.
+            leave = _LEAVE_ALTERNATE_SCREEN if self._on_alternate_screen else ""
+            _write(text=leave + _TERMINAL_RESET)
+            self._terminal_tail = ""
+            self._on_alternate_screen = False
 
     def _decode(self, message: bytes, final: bool) -> str:
         text = self._decoder.decode(message, final=final)
@@ -388,7 +434,8 @@ class _AttachSession:
             except KeyboardInterrupt:
                 return
             except EOFError:
-                if input_connection is None:
+                # Ctrl-D, or the terminal is gone and every prompt would end like this.
+                if input_connection is None or prompt_session.input.closed:
                     return
                 if not input_ended:
                     input_ended = True
@@ -399,7 +446,7 @@ class _AttachSession:
             elif input_ended or not input_connection.connected:
                 print_warning(f"'{input_attachment.name}' no longer takes input.")
             else:
-                lines.put_nowait((line + "\n").encode())
+                lines.put_nowait(_encode_typed(text=line + "\n"))
 
     # Returns True once the input was ended, False if the input channel closed first.
     async def _send_input(
@@ -427,10 +474,13 @@ class _AttachSession:
             save_file=self._save_file,
         )
         try:
-            while (message := await connection.receive()) is not None:
-                renderer.render(message=message)
+            try:
+                while (message := await connection.receive()) is not None:
+                    renderer.render(message=message)
+            # Before any notice, and also if the session is cancelled.
+            finally:
+                renderer.finish()
         except WebsocketsChannelClosedError as exc:
-            renderer.finish()
             # What a finished task's channels look like once they have been read.
             if exc.close_code == _NOT_OPEN_CLOSE_CODE:
                 print_info(f"'{attachment.name}' is no longer open.")
@@ -438,7 +488,6 @@ class _AttachSession:
                 print_warning(str(exc))
             return
         except InvalidServerWebsocketAPIResponseError as exc:
-            renderer.finish()
             print_error(f"Detaching from '{attachment.name}'.", exc=exc)
             await connection.disconnect()
             return
@@ -449,7 +498,6 @@ class _AttachSession:
             )
             await connection.disconnect()
             return
-        renderer.finish()
         if self._leaving:
             return
         if (

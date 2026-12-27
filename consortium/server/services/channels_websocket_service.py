@@ -140,7 +140,12 @@ class _ChannelsWebsocketHandler:
             message = await peer.receive()
             if message is END_OF_STREAM:
                 raise _CloseConnection(code=status.WS_1000_NORMAL_CLOSURE)
-            await self._websocket.send_bytes(cast(bytes, message))
+            try:
+                await self._websocket.send_bytes(cast(bytes, message))
+            # The client is gone, but the read loop may still have messages it sent
+            # before, the end of its direction included. That loop ends the connection.
+            except WebSocketDisconnect:
+                return
 
     async def _watch_disposal(self, peer: ChannelPeer) -> None:
         await peer.wait_disposed()
@@ -158,8 +163,8 @@ class _ChannelsWebsocketHandler:
             await self._close(code=status.WS_1000_NORMAL_CLOSURE)
             return
 
-        # Every connection task ends only by raising. The socket is closed at most once,
-        # and a client that disconnected cannot be sent a close at all.
+        # The connection ends when one of its tasks raises. The socket is closed at most
+        # once, and a client that disconnected cannot be sent a close at all.
         socket_ended = False
         try:
             async with asyncio.TaskGroup() as task_group:
