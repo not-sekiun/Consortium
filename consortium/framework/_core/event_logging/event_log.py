@@ -3,6 +3,7 @@ import uuid
 from collections.abc import Mapping
 
 from pydantic import JsonValue
+from pydantic_core import to_jsonable_python
 
 from consortium.api.models.enums import EventLogEntryType
 from consortium.framework._core.event_logging.event_log_records import (
@@ -105,7 +106,7 @@ class EventLog:
             sequence=self._sequence,
             event_type=event_type,
             message=message,
-            data=copy.deepcopy(dict(data)) if data is not None else {},
+            data=to_jsonable_python(dict(data)) if data is not None else {},
         )
         self._events.append(entry)
         self._sequence += 1
@@ -119,7 +120,7 @@ class EventLog:
         self.current_progress = CurrentProgress(
             percent_complete=percent_complete,
             message=message,
-            data=copy.deepcopy(dict(data)) if data is not None else {},
+            data=to_jsonable_python(dict(data)) if data is not None else {},
         )
 
     async def clear_progress(self) -> None:

@@ -357,3 +357,20 @@ async def test_in_memory_store_isolates_caller_and_returned_data_mutations():
     stored_progress = await event_logger.get_current_progress()
     assert stored_progress is not None
     assert stored_progress.data == {"step": [1]}
+
+
+# It used to be stored, and then every read of the log failed.
+async def test_data_that_is_not_json_is_refused_where_it_is_logged():
+    event_logger = EventLogger(store=EventLog(subject_id=uuid.uuid4()))
+    data = {"error": OSError("disk is full")}
+
+    with pytest.raises(ValueError):
+        await event_logger.error(message="Failed", data=data)
+    with pytest.raises(ValueError):
+        await event_logger.update_progress(percent_complete=1.0, data=data)
+
+    artifact_id = uuid.uuid4()
+    await event_logger.info(message="Saved", data={"id": artifact_id})
+    page = await event_logger.to_json()
+    assert page["current_progress"] is None
+    assert [entry["data"] for entry in page["entries"]] == [{"id": str(artifact_id)}]
