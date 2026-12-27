@@ -4,7 +4,6 @@ import functools
 import io
 import os
 import signal
-import sqlite3
 import subprocess
 import sys
 from unittest.mock import AsyncMock, Mock
@@ -205,21 +204,6 @@ def test_the_server_exits_when_the_configured_database_cannot_be_opened(
     assert database.name in output
     # It must not have started on an in-memory database, whose admin has a known password.
     assert "created user account" not in output
-
-
-def test_the_server_exits_when_the_database_schema_is_incompatible(
-    monkeypatch, tmp_path, capsys
-):
-    database = tmp_path / "old.db"
-    connection = sqlite3.connect(database)
-    connection.execute("CREATE TABLE user_accounts (username TEXT, password TEXT)")
-    connection.close()
-
-    with pytest.raises(SystemExit) as exited:
-        _run_with_database(database, monkeypatch, tmp_path)
-
-    assert exited.value.code == 1
-    assert "Failed to start server." in capsys.readouterr().out
 
 
 def test_start_server_uses_default_config_paths(monkeypatch, tmp_path):

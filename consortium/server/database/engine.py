@@ -18,10 +18,8 @@ from sqlalchemy.pool import AsyncAdaptedQueuePool
 from consortium.server.database.database_models import (
     Base,
     RoleDBModel,
-    UserAccountDBModel,
 )
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
-    IncompatibleDatabaseSchemaError,
     PersistentDatabaseUnavailableError,
 )
 from consortium.server.models.logging_models import LoggerType
@@ -125,22 +123,6 @@ async def _populate_database(engine: AsyncEngine) -> None:
         # The roles table marks a database as already initialized, so roles the
         # operators deleted are never recreated.
         is_new_database = RoleDBModel.__tablename__ not in existing_tables
-        if UserAccountDBModel.__tablename__ in existing_tables:
-            account_columns = await conn.run_sync(
-                lambda sync_conn: {
-                    column["name"]
-                    for column in inspect(sync_conn).get_columns(
-                        UserAccountDBModel.__tablename__
-                    )
-                },
-            )
-            if "password" in account_columns and "password_hash" not in account_columns:
-                raise IncompatibleDatabaseSchemaError(
-                    "This database was created by an earlier version that stored "
-                    "plaintext passwords, and it is not supported. Point the server "
-                    "at a new database, or drop the `user_accounts` table and "
-                    "recreate the accounts with `consortium account create`."
-                )
         await conn.run_sync(Base.metadata.create_all)
         if is_new_database:
             await conn.execute(
@@ -193,8 +175,6 @@ async def initialize_database(
     Raises:
         PersistentDatabaseUnavailableError: If the configured database cannot be set up,
             or `require_persistent` is True and the database is in memory.
-        IncompatibleDatabaseSchemaError: If the database has the old plaintext
-            `password` column.
     """
     in_memory = connection_string is None or is_in_memory_sqlite_url(
         url=connection_string
@@ -234,9 +214,6 @@ async def initialize_database(
     try:
         await _populate_database(engine=engine)
         return engine
-    except IncompatibleDatabaseSchemaError:
-        await engine.dispose()
-        raise
     except Exception as exc:
         await engine.dispose()
         if in_memory:

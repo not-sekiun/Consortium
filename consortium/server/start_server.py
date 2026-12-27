@@ -16,7 +16,6 @@ from consortium.server.exceptions.infrastructure_exceptions.config_exceptions im
     ServerConfigLoadError,
 )
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
-    IncompatibleDatabaseSchemaError,
     PersistentDatabaseUnavailableError,
 )
 from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
@@ -216,9 +215,6 @@ def main(arguments: argparse.Namespace) -> None:
         asyncio.run(_run_server(arguments=arguments))
     except KeyboardInterrupt, asyncio.CancelledError:
         pass
-    except (
-        PersistentDatabaseUnavailableError,
-        IncompatibleDatabaseSchemaError,
-    ) as exc:
+    except PersistentDatabaseUnavailableError as exc:
         _print_start_failure(reason=exc.message)
         sys.exit(1)
