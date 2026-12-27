@@ -2,6 +2,9 @@
 # does not flag them during CI/CD and during fresh runs
 exclude: ^tests/services_tests/mocks/plugins/
 
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
@@ -20,3 +23,7 @@ repos:
       - id: ruff-check
         args: ["--fix"]
       - id: ruff-format
+  - repo: https://github.com/commitizen-tools/commitizen
+    rev: v4.20.5
+    hooks:
+      - id: commitizen
