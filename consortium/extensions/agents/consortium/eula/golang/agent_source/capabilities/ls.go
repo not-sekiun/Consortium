@@ -1,48 +1,60 @@
 package capabilities
 
 import (
-	"eula/connection"
+	"fmt"
 	"os"
 	"time"
 )
 
 type DirEntry struct {
-	Name      string    `json:"name"`
-	IsDir     bool      `json:"is_dir"`
-	IsSymlink bool      `json:"is_symlink,omitempty"`
-	Size      int64     `json:"size"`
-	ModTime   time.Time `json:"mod_time"`
-	Mode      string    `json:"mode,omitempty"` // e.g. "-rw-r--r--" if you want it, but keep raw perms too
+	Name      string `json:"name"`
+	IsDir     bool   `json:"is_dir"`
+	IsSymlink bool   `json:"is_symlink"`
+	Size      int64  `json:"size"`
+	ModTime   string `json:"mod_time"`
+	Mode      string `json:"mode"`
 }
 
-type ListResponse struct {
-	Path    string     `json:"path"`
-	Entries []DirEntry `json:"entries"`
-}
+func Ls(ctx *Context) error {
+	path, err := ctx.stringArg("path", ".")
+	if err != nil {
+		return err
+	}
+	expand, err := ctx.boolArg("expand", true)
+	if err != nil {
+		return err
+	}
 
-func Ls(taskData connection.TaskData) (ListResponse, error) {
-	path := "."
+	if expand {
+		path = expandPath(path)
+	}
+
 	entries, err := os.ReadDir(path)
 	if err != nil {
-		return ListResponse{}, err
+		return ctx.PostFailure(fmt.Sprintf("Failed to list directory for '%s'. %v", path, err), nil)
 	}
 
 	dirEntries := make([]DirEntry, 0, len(entries))
 	for _, entry := range entries {
 		info, err := entry.Info()
 		if err != nil {
-			continue // e.g. broken symlink, race where file vanished mid-read
+			continue
 		}
 
+		isSymlink := info.Mode()&os.ModeSymlink != 0
 		dirEntries = append(dirEntries, DirEntry{
 			Name:      entry.Name(),
-			IsDir:     entry.IsDir(),
-			IsSymlink: info.Mode()&os.ModeSymlink != 0,
+			IsDir:     !isSymlink && info.IsDir(),
+			IsSymlink: isSymlink,
 			Size:      info.Size(),
-			ModTime:   info.ModTime(),
+			ModTime:   info.ModTime().UTC().Format(time.RFC3339),
 			Mode:      info.Mode().String(),
 		})
 	}
 
-	return ListResponse{Path: path, Entries: dirEntries}, nil
+	return ctx.PostSuccess(
+		fmt.Sprintf("Successfully listed directory '%s'", path),
+		map[string]any{"entries": dirEntries},
+		nil,
+	)
 }

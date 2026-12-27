@@ -1,0 +1,480 @@
+import asyncio
+import base64
+import json
+import pathlib
+import shutil
+import socket
+import subprocess
+import sys
+import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from consortium.api.models.enums import TaskState
+from consortium.extensions.agents.consortium.eula.golang import (
+    agent_generator as golang_generator_module,
+)
+from consortium.extensions.agents.consortium.eula.golang.agent_generator import (
+    build_go_command,
+    encode_build_config,
+)
+from consortium.extensions.agents.consortium.eula.golang.agent_template import (
+    AgentTemplate,
+)
+from consortium.extensions.handlers.consortium.eula.agent_handler import AgentHandler
+from consortium.extensions.listeners.consortium.http.listener import Listener
+from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
+    AgentTemplateOptionValueValidationError,
+    AgentTemplateValidatingFunctionError,
+)
+from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+    AgentNotFoundError,
+)
+from tests.extension_services_helpers import make_extension_services
+from tests.framework_tests.agents_framework_tests.conftest import running_harness
+
+pytestmark = pytest.mark.anyio
+
+_GOLANG_AGENT_SOURCE = (
+    pathlib.Path(__file__).resolve().parents[2]
+    / "consortium"
+    / "extensions"
+    / "agents"
+    / "consortium"
+    / "eula"
+    / "golang"
+    / "agent_source"
+)
+
+
+@pytest.fixture(scope="session")
+def anyio_backend():
+    return "asyncio"
+
+
+def _decode_b64url(encoded: str) -> dict:
+    padding = "=" * (-len(encoded) % 4)
+    return json.loads(base64.urlsafe_b64decode(encoded + padding).decode("utf-8"))
+
+
+def _free_local_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.mark.parametrize(
+    "bad_parameters",
+    [
+        {"filename": 123},
+        {"filename": ""},
+        {"filename": "."},
+        {"filename": ".."},
+        {"filename": "dir/agent"},
+        {"tasks_url_paths": []},
+        {"results_url_paths": []},
+        {"registration_url_paths": []},
+        {"registration_url_paths": ["/reg", "/reg"]},
+        {"tasks_url_paths": None},
+        {"sleep_time": -1.0},
+        {"sleep_time_jitter": -0.1},
+    ],
+)
+def test_golang_agent_template_rejects_invalid_option_values(bad_parameters):
+    template = AgentTemplate()
+    template._services = make_extension_services()
+
+    with pytest.raises(AgentTemplateOptionValueValidationError):
+        template.create_agent_generator(parameters=bad_parameters)
+
+
+@pytest.mark.parametrize(
+    "bad_parameters",
+    [
+        {"os": "windows", "arch": "mips"},
+        {"os": "darwin", "arch": "386"},
+        {
+            "tasks_url_paths": ["/shared"],
+            "results_url_paths": ["/shared"],
+            "registration_url_paths": ["/register"],
+        },
+    ],
+)
+def test_golang_agent_template_validating_function_rejects_incompatible_options(
+    bad_parameters,
+):
+    template = AgentTemplate()
+    template._services = make_extension_services()
+
+    with pytest.raises(AgentTemplateValidatingFunctionError):
+        template.create_agent_generator(parameters=bad_parameters)
+
+
+def test_encode_build_config_produces_ldflags_safe_base64url():
+    parameters = {
+        "remote_host": "10.0.0.42",
+        "remote_port": 8443,
+        "sleep_time": 0.25,
+        "sleep_time_jitter": 0.1,
+        "tasks_url_paths": ["/api/v1/tasks"],
+        "results_url_paths": ["/api/v1/results"],
+        "registration_url_paths": ["/api/v1/register"],
+        "extra_headers": {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0) 'quoted' \"agent\"",
+            "X-Note": "café",
+        },
+    }
+    encoded = encode_build_config(parameters)
+
+    # Unpadded base64url has no whitespace, quotes, or '=' that could trip ldflags parsing.
+    assert set(encoded) <= set(
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    )
+    assert _decode_b64url(encoded) == parameters
+
+
+async def test_golang_agent_generator_wires_parameters_into_container_build(
+    monkeypatch, tmp_path
+):
+    captured: dict = {}
+    exported: list[dict] = []
+
+    async def _fake_runtime_check():
+        captured["runtime_checked"] = True
+
+    async def _fake_build_image(context_directory):
+        captured["context_directory"] = context_directory
+        return "consortium-builder-test"
+
+    async def _fake_build_artifact(
+        *, image_tag, command, artifact_path, output_directory, environment
+    ):
+        captured["image_tag"] = image_tag
+        captured["command"] = list(command)
+        captured["artifact_path"] = artifact_path
+        captured["output_directory"] = output_directory
+        captured["environment"] = dict(environment)
+        artifact = tmp_path / "built-agent"
+        artifact.write_bytes(b"ELF")
+        return artifact
+
+    class _PayloadsService:
+        async def add_payload_file(self, **kwargs):
+            exported.append(kwargs)
+
+    monkeypatch.setattr(
+        golang_generator_module,
+        "ensure_container_runtime_available",
+        _fake_runtime_check,
+    )
+    monkeypatch.setattr(
+        golang_generator_module, "build_container_image", _fake_build_image
+    )
+    monkeypatch.setattr(
+        golang_generator_module, "build_artifact_in_container", _fake_build_artifact
+    )
+
+    template = AgentTemplate()
+    template._services = make_extension_services(payloads_service=_PayloadsService())
+    generator = template.create_agent_generator(
+        parameters={
+            "remote_host": "192.0.2.10",
+            "remote_port": 8443,
+            "tasks_url_paths": ["/api/v1/tasks"],
+            "results_url_paths": ["/api/v1/results"],
+            "registration_url_paths": ["/api/v1/register"],
+            "sleep_time": 0.25,
+            "sleep_time_jitter": 0.0,
+            "extra_headers": {"User-Agent": "Test Agent", "X-Tag": "café"},
+            "filename": "beacon",
+            "os": "linux",
+            "arch": "arm64",
+            "debug": True,
+        }
+    )
+
+    await generator.start()
+    await generator.wait_until_stopped()
+
+    assert captured["runtime_checked"] is True
+    assert captured["image_tag"] == "consortium-builder-test"
+    assert captured["environment"] == {
+        "CGO_ENABLED": "0",
+        "GOOS": "linux",
+        "GOARCH": "arm64",
+    }
+    cmd = captured["command"]
+    assert cmd[:4] == ["garble", "build", "-tags", "debug"]
+    assert "-tiny" not in cmd
+    assert "-trimpath" not in cmd
+    ldflags_idx = cmd.index("-ldflags")
+    ldflags_val = cmd[ldflags_idx + 1]
+    assert ldflags_val.startswith("-X eula/config.BuildConfigBase64=")
+    decoded = _decode_b64url(ldflags_val.split("=", 1)[1])
+    assert decoded == {
+        "remote_host": "192.0.2.10",
+        "remote_port": 8443,
+        "sleep_time": 0.25,
+        "sleep_time_jitter": 0.0,
+        "tasks_url_paths": ["/api/v1/tasks"],
+        "results_url_paths": ["/api/v1/results"],
+        "registration_url_paths": ["/api/v1/register"],
+        "extra_headers": {"User-Agent": "Test Agent", "X-Tag": "café"},
+    }
+    assert len(exported) == 1
+    assert exported[0]["name"] == "beacon"
+
+
+def test_build_go_command_aggressively_strips_when_debug_is_false():
+    parameters = {
+        "remote_host": "127.0.0.1",
+        "remote_port": 1337,
+        "sleep_time": 1.0,
+        "sleep_time_jitter": 0.5,
+        "tasks_url_paths": ["/tasks"],
+        "results_url_paths": ["/results"],
+        "registration_url_paths": ["/register"],
+        "extra_headers": {},
+        "debug": False,
+    }
+
+    garble_cmd = build_go_command(parameters)
+    assert garble_cmd[:5] == [
+        "garble",
+        "-tiny",
+        "build",
+        "-trimpath",
+        "-buildvcs=false",
+    ]
+    assert "-tags" not in garble_cmd
+    ldflags = garble_cmd[garble_cmd.index("-ldflags") + 1]
+    assert ldflags.startswith("-s -w -buildid= -X eula/config.BuildConfigBase64=")
+
+    go_cmd = build_go_command(parameters, compiler="go")
+    assert go_cmd[:4] == ["go", "build", "-trimpath", "-buildvcs=false"]
+    assert "-tiny" not in go_cmd
+    go_ldflags = go_cmd[go_cmd.index("-ldflags") + 1]
+    assert go_ldflags.startswith("-s -w -buildid= -X eula/config.BuildConfigBase64=")
+
+
+@pytest.mark.skipif(shutil.which("go") is None, reason="Go toolchain not installed")
+async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_path):
+    port = _free_local_port()
+    parameters = {
+        "remote_host": "127.0.0.1",
+        "remote_port": port,
+        "tasks_url_paths": ["/api/v1/tasks"],
+        "results_url_paths": ["/api/v1/results"],
+        "registration_url_paths": ["/api/v1/register"],
+        "sleep_time": 0.05,
+        "sleep_time_jitter": 0.0,
+        "extra_headers": {
+            "User-Agent": "Consortium E2E 'Go' Agent",
+            "X-Consortium-Test": "wired-in",
+        },
+        "debug": False,
+    }
+
+    binary = tmp_path / ("eula_agent.exe" if sys.platform == "win32" else "eula_agent")
+    build_cmd = build_go_command(parameters, compiler="go", output_path=str(binary))
+    build = subprocess.run(
+        build_cmd,
+        cwd=str(_GOLANG_AGENT_SOURCE),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert build.returncode == 0, build.stderr
+
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+
+    async with running_harness(tmp_path=db_dir) as harness:
+        for cap in AgentHandler.capabilities.values():
+            harness.offer(cap)
+        harness.agent_handler.agent_type = "eula_multi"
+
+        downloaded_artifacts: list[tuple[str, bytes]] = []
+
+        async def _capture_artifact(path, name, **kwargs):
+            downloaded_artifacts.append((name, pathlib.Path(path).read_bytes()))
+
+        artifacts_service = AsyncMock()
+        artifacts_service.add_artifact_file.side_effect = _capture_artifact
+
+        upload_src = tmp_path / "upload_source.bin"
+        upload_src.write_bytes(b"consortium-golang-e2e-payload!" * 128)
+        assets_service = MagicMock()
+        assets_service.get_asset_by_resource_id.return_value = SimpleNamespace(
+            name="upload_source.bin",
+            is_directory=False,
+            path=upload_src,
+            size=upload_src.stat().st_size,
+        )
+
+        harness.agent_handler._services = make_extension_services(
+            artifacts_service=artifacts_service,
+            assets_service=assets_service,
+        )
+
+        registered_event = asyncio.Event()
+        registered_agents = []
+        listener_id = uuid.uuid4()
+
+        class _ConnectedAgentsBridge:
+            def register_agent(self, registration_message):
+                agent = harness.agents_service.register_agent(
+                    listener_id=listener_id,
+                    agent_type=registration_message.agent_type,
+                )
+                registered_agents.append(agent)
+                registered_event.set()
+                return agent
+
+            async def get_next_task_message_sequential(self, agent_id, timeout=0):
+                try:
+                    agent_uuid = uuid.UUID(str(agent_id))
+                except ValueError as exc:
+                    raise AgentNotFoundError(agent_id=agent_id) from exc
+                if not any(a.agent_id == agent_uuid for a in registered_agents):
+                    raise AgentNotFoundError(agent_id=agent_id)
+                return await harness.task_execution_service.get_outboxes(
+                    agent_id=agent_uuid
+                ).get_next_task_message_sequential(timeout=timeout)
+
+            async def dispatch_task_output_message(self, agent_id, task_output_message):
+                try:
+                    agent_uuid = uuid.UUID(str(agent_id))
+                except ValueError as exc:
+                    raise AgentNotFoundError(agent_id=agent_id) from exc
+                await harness.agents_service.dispatch_task_output_message(
+                    agent_id=agent_uuid,
+                    task_output_message=task_output_message,
+                )
+
+        listener = Listener(
+            parameters={
+                "local_host": "127.0.0.1",
+                "local_port": port,
+                "tasks_url_paths": parameters["tasks_url_paths"],
+                "results_url_paths": parameters["results_url_paths"],
+                "registration_url_paths": parameters["registration_url_paths"],
+            }
+        )
+        listener._services = SimpleNamespace(
+            connected_agents_service=_ConnectedAgentsBridge()
+        )
+        await listener.start()
+
+        proc = await asyncio.create_subprocess_exec(
+            str(binary),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+
+        async def _wait_terminal(task_id: uuid.UUID, timeout: float = 15.0):
+            deadline = asyncio.get_running_loop().time() + timeout
+            while asyncio.get_running_loop().time() < deadline:
+                task = await harness.tasks_service.find_task(task_id=task_id)
+                if task is not None and task.state not in (
+                    TaskState.QUEUED,
+                    TaskState.RUNNING,
+                ):
+                    return task
+                await asyncio.sleep(0.02)
+            raise TimeoutError(f"Task {task_id} did not finish within {timeout}s")
+
+        async def _run_task(cmd: str, args: dict | None = None):
+            agent = registered_agents[-1]
+            task = await harness.agents_service.task_agent_by_agent_id(
+                agent_id=agent.agent_id,
+                command=cmd,
+                arguments=args or {},
+            )
+            done = await _wait_terminal(task.task_id)
+            page = await harness.tasks_service.get_event_log_page(task_id=task.task_id)
+            return done, page.entries
+
+        try:
+            await asyncio.wait_for(registered_event.wait(), timeout=10.0)
+
+            t, _ = await _run_task("pwd")
+            assert t.state == TaskState.SUCCEEDED
+
+            sample = tmp_path / "sample.txt"
+            sample.write_text("wired-in e2e check", encoding="utf-8")
+
+            t, entries = await _run_task("cat", {"path": str(sample)})
+            assert t.state == TaskState.SUCCEEDED
+            assert any("wired-in e2e check" in e.message for e in entries)
+
+            t, _ = await _run_task("ls", {"path": str(tmp_path)})
+            assert t.state == TaskState.SUCCEEDED
+
+            copied = tmp_path / "copied.txt"
+            t, _ = await _run_task(
+                "cp", {"source": str(sample), "destination": str(copied)}
+            )
+            assert t.state == TaskState.SUCCEEDED
+            assert copied.read_text(encoding="utf-8") == "wired-in e2e check"
+
+            moved = tmp_path / "moved.txt"
+            t, _ = await _run_task(
+                "mv", {"source": str(copied), "destination": str(moved)}
+            )
+            assert t.state == TaskState.SUCCEEDED
+            assert moved.exists() and not copied.exists()
+
+            t, _ = await _run_task("rm", {"path": str(moved)})
+            assert t.state == TaskState.SUCCEEDED
+            assert not moved.exists()
+
+            t, _ = await _run_task("cd", {"path": str(tmp_path)})
+            assert t.state == TaskState.SUCCEEDED
+
+            t, entries = await _run_task("shell", {"command": "echo e2e_ok"})
+            assert t.state == TaskState.SUCCEEDED
+            assert any("e2e_ok" in e.message for e in entries)
+
+            t, _ = await _run_task("ps")
+            assert t.state == TaskState.SUCCEEDED
+
+            t, _ = await _run_task("delay", {"duration": 0.05, "jitter": 0.0})
+            assert t.state == TaskState.SUCCEEDED
+
+            t, _ = await _run_task("sleep", {"duration": 0.02})
+            assert t.state == TaskState.SUCCEEDED
+
+            t, _ = await _run_task("ping", {"iterations": 2, "timeout": 5.0})
+            assert t.state == TaskState.SUCCEEDED
+
+            t, _ = await _run_task("download", {"source": str(sample)})
+            assert t.state == TaskState.SUCCEEDED
+            assert downloaded_artifacts == [("sample.txt", b"wired-in e2e check")]
+
+            uploaded_dest = tmp_path / "uploaded.bin"
+            t, _ = await _run_task(
+                "upload",
+                {"source_asset": "asset-1", "destination": str(uploaded_dest)},
+            )
+            assert t.state == TaskState.SUCCEEDED
+            assert uploaded_dest.read_bytes() == upload_src.read_bytes()
+
+            before_count = len(registered_agents)
+            registered_event.clear()
+            t, _ = await _run_task("disconnect")
+            assert t.state == TaskState.SUCCEEDED
+            await asyncio.wait_for(registered_event.wait(), timeout=10.0)
+            assert len(registered_agents) == before_count + 1
+
+            t, _ = await _run_task("kill")
+            assert t.state == TaskState.SUCCEEDED
+            rc = await asyncio.wait_for(proc.wait(), timeout=5.0)
+            assert rc == 0
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            await listener.stop()

@@ -1,37 +1,42 @@
 package connection
 
-import (
-	"encoding/json"
-)
+import "fmt"
 
-type TaskData struct {
-	Command   string
-	Arguments map[string]any
-	Data      any
-}
-
-type taskLaunchMessage struct {
+type TaskLaunchMessage struct {
 	TaskID    string         `json:"task_id"`
 	Command   string         `json:"command"`
 	Arguments map[string]any `json:"arguments"`
-	Data      any            `json:"data"`
+	Data      map[string]any `json:"data"`
+	Payload   []byte         `json:"-"`
 }
 
-type taskInputMessage struct {
-	TaskID string `json:"task_id"`
-	Data   any    `json:"data"`
+type TaskInputMessage struct {
+	TaskID  string         `json:"task_id"`
+	Data    map[string]any `json:"data"`
+	Payload []byte         `json:"-"`
 }
 
-type taskOutputMessage struct {
-	TaskID  string `json:"task_id"`
-	Success bool   `json:"success"`
-	Message string `json:"message"`
-	Data    any    `json:"data"`
+type TaskOutputMessage struct {
+	TaskID  string         `json:"task_id"`
+	Success bool           `json:"success"`
+	Message string         `json:"message"`
+	Data    map[string]any `json:"data"`
 }
 
-type TaskMessage struct {
-	TaskID    string          `json:"task_id"`
-	Command   string          `json:"command,omitempty"`
-	Arguments json.RawMessage `json:"arguments,omitempty"`
-	Data      json.RawMessage `json:"data"`
+type TaskPreemptedError struct {
+	Launch TaskLaunchMessage
+}
+
+func (e *TaskPreemptedError) Error() string {
+	return fmt.Sprintf("task preempted by incoming launch message %s", e.Launch.TaskID)
+}
+
+type HTTPError struct {
+	StatusCode int
+	Status     string
+	URL        string
+}
+
+func (e *HTTPError) Error() string {
+	return fmt.Sprintf("HTTP %d (%s) for %s", e.StatusCode, e.Status, e.URL)
 }
