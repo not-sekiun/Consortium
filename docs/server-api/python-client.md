@@ -14,6 +14,7 @@ interactive client and the agentic harness.
 |-----------------------------|-----------------------------------------------------------------------------------------------|
 | [`consortium.api.rest`](../reference/api/rest-api-reference.md) | `RestAPI`: typed async client for the `/api` REST endpoints. |
 | [`consortium.api.events`](../reference/api/events-api-reference.md) | `WebsocketsEventsAPI` and `EventHandler`: typed async client for `/api/ws/events`. |
+| [`consortium.api.channels`](../reference/api/channels-api-reference.md) | `WebsocketsChannelAPI`: async client for one channel's websocket, `/api/ws/channels/{channel_id}`. |
 | [`consortium.api.models`](../reference/api/python-client-overview.md#models-and-enums) | Shared Pydantic wire models and enums for requests, responses and events. |
 | [`consortium.api.exceptions`](../reference/api/exceptions-reference.md) | Typed exception hierarchy rooted at `ConsortiumAPIError`. |
 
@@ -244,6 +245,49 @@ raises `WebsocketsAPIReceiverError` or one of its subclasses (see below). For a
 malformed server frame, the underlying `InvalidServerWebsocketAPIResponseError` is
 available as the receiver error's `__cause__`.
 
+## Using `WebsocketsChannelAPI`
+
+`WebsocketsChannelAPI` attaches to one open channel (see the
+[channel websocket](channels-websocket-api/channels-websocket-api-overview.md) for what a channel is and
+how it ends). Construct it with a logged in `RestAPI`, which it mints the connection's
+ticket from and whose TLS settings it uses, and the channel's ID, for example one from a task's `channels`:
+
+```python
+import asyncio
+import codecs
+
+from consortium.api.channels import WebsocketsChannelAPI
+from consortium.api.rest import RestAPI
+
+
+async def main() -> None:
+    async with RestAPI(
+        username="admin",
+        password="admin",
+        remote_host="127.0.0.1",
+        remote_port=9999,
+    ) as rest_api:
+        task = await rest_api.get_agent_task_by_task_id(task_id="<task_id>")
+        stdout = task.channels["stdout"]
+        async with WebsocketsChannelAPI(
+            rest_api=rest_api, channel_id=stdout.channel_id
+        ) as channel:
+            # A text channel may split a character across two messages.
+            decoder = codecs.getincrementaldecoder("utf-8")()
+            while (message := await channel.receive()) is not None:
+                print(decoder.decode(message), end="")
+            print(decoder.decode(b"", final=True))
+
+
+asyncio.run(main())
+```
+
+`receive()` returns each message whole, as `bytes`, and None once the server has ended
+its direction. `send()` sends one message. Leaving the block calls `disconnect()`, which
+detaches and leaves the channel open for the next peer; `end()` also ends the direction
+you send on. Any other close raises `WebsocketsChannelClosedError`, whose `close_code`
+says why (for example `4409` when another peer is attached).
+
 ## Error handling
 
 The client defines the following exception hierarchy in `consortium.api.exceptions`.
@@ -277,6 +321,7 @@ Incorrect usage can also raise built-in exceptions, such as `ValueError` when
         - `InvalidEventTypeError`
         - `EventHandlerNotSubscribedError`
         - `EventTypeNotSubscribedError`
+        - `WebsocketsChannelClosedError`: a channel connection closed abnormally, carrying `.close_code`
 
 Every method in the [`RestAPI` reference](../reference/api/rest-api-reference.md) states
 the permission it requires and the `RestAPIOperationError` status and `code` values
