@@ -123,6 +123,38 @@ async def test_no_agents_still_fetches_and_displays_historical_tasks(
     assert "Disconnected / Historical Agent" in shown
 
 
+async def test_a_removed_agents_tasks_can_be_listed_by_its_id_from_both_prompts(
+    session, fake_server, terminal
+):
+    agent = _agent("a-1", "Alpha")
+    _serve(
+        fake_server,
+        [agent],
+        [_task("t-hist", "old-agent", "SUCCEEDED"), _task("t-1", "a-1", "SUCCEEDED")],
+    )
+    old_agent_id = _id("old-agent")
+    fake_server.respond(
+        "GET",
+        f"/agents/{old_agent_id}",
+        status=404,
+        body={"code": "AGENT_NOT_FOUND_ERROR", "message": "not found", "detail": None},
+    )
+
+    for interpreter in (
+        AgentsInterpreter(client_session=session, repl_state=ReplState()),
+        InteractAgentInterpreter(
+            client_session=session,
+            repl_state=ReplState(),
+            agent=AgentModel.model_validate(agent),
+        ),
+    ):
+        terminal.export_text()
+        await _type(interpreter, f"task list --full-id {old_agent_id}")
+        shown = terminal.export_text()
+        assert _id("t-hist") in shown
+        assert _id("t-1") not in shown
+
+
 _STATES = {
     "t-q": "QUEUED",
     "t-r": "RUNNING",
