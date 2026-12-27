@@ -71,12 +71,6 @@ validation errors on password fields omit the rejected input value. If an existi
 created with weaker Argon2 parameters, the server transparently rehashes it on the next
 successful login.
 
-!!! important "Upgrading from a pre-hashing database"
-    Databases created by an earlier version that stored a plaintext `password` column are
-    rejected by both the server and `consortium account`. Point the
-    server at a new database, or drop the `user_accounts` table and recreate accounts with
-    `consortium account create`.
-
 ## Updating accounts
 
 An update request can change several fields at once: username and password for your own

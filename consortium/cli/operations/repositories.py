@@ -18,7 +18,6 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryResourceFileSystemError,
 )
 from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
-    IncompatibleDatabaseSchemaError,
     PersistentDatabaseUnavailableError,
 )
 from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
@@ -117,7 +116,6 @@ async def _loaded_repository(
         yield service
     except (
         PersistentDatabaseUnavailableError,
-        IncompatibleDatabaseSchemaError,
         RepositoryServiceError,
         RepositoryResourceFileSystemError,
         OSError,
