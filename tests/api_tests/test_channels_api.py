@@ -16,6 +16,7 @@ from consortium.framework.channels import (
     OpenChannel,
 )
 from consortium.server.server_services import ServerServices
+from consortium.server.services import channels_websocket_service
 from tests.api_tests.utils import validate_response
 from tests.api_tests.websocket_helpers import open_with_ticket
 
@@ -424,6 +425,30 @@ async def test_revoking_the_permission_closes_with_1008_at_the_next_message(
     assert await ws.wait_close_code() == 1008
     # Checked before taking: the message stays for whoever attaches next.
     assert channel.outbound_buffered_bytes == len(b"withheld")
+
+
+@pytest.mark.parametrize("direction", [ChannelDirection.INPUT, ChannelDirection.OUTPUT])
+async def test_an_idle_client_that_is_revoked_makes_way_for_another(
+    attach,
+    spectator_client,
+    services,
+    open_channel,
+    spectator_with_channels_permission,
+    monkeypatch,
+    direction,
+):
+    monkeypatch.setattr(
+        channels_websocket_service, "_SECONDS_BETWEEN_AUTHORIZATION_CHECKS", 0.05
+    )
+    channel = open_channel(direction=direction)
+    ws = await attach(channel.channel_id, client=spectator_client)
+
+    await _revoke_channels_permission(
+        services=services, role_id=spectator_with_channels_permission
+    )
+
+    assert await ws.wait_close_code() == 1008
+    await _wait_until(predicate=lambda: not channel.is_attached)
 
 
 @pytest.mark.parametrize(
