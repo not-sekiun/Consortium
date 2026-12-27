@@ -257,13 +257,16 @@ class TaskCommand(BaseConnectedCommand):
                   task attach 123e4567-e89b-12d3-a456-426614174000 --input stdin
 
                 Notes:
-                  Every channel the task's capability sends on is attached to, and
-                  each line it sends is prefixed with the channel's name. Lines you
-                  enter are sent to the channel that takes input, each as one message
-                  ending in a newline; a task with several such channels needs
-                  --input to pick one. Ctrl-D ends that channel's input and detaches,
-                  Ctrl-C detaches and leaves it open. Each channel attached to spends
-                  one websocket ticket, and tickets are limited to 20 per minute.
+                  Every channel the task's capability sends on is attached to. If
+                  there are several, each line is prefixed with the channel's name.
+                  Lines you enter are sent to the channel that takes input, each as one
+                  message ending in a newline; a task with several such channels needs
+                  --input to pick one. Ctrl-D ends that channel's input and goes on
+                  showing the others, Ctrl-C detaches and leaves it open.
+                  If the channel that takes input is a TERMINAL one, every key is sent
+                  as you press it, Ctrl-C and Ctrl-D included, and Ctrl-] detaches.
+                  Each channel attached to spends one websocket ticket, and tickets are
+                  limited to 20 per minute.
                 """,
             ),
         )

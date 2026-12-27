@@ -68,7 +68,8 @@ attach again to read the rest.
 | `await channel.get()` | Returns only the next message, or `END_OF_STREAM` where the loop above would end |
 | `await channel.close()` | Ends the output early. The server does this when the capability finishes |
 
-The client sends each line the operator enters as one message ending in a newline.
+The client sends each line the operator enters as one message ending in a newline. On a
+`TERMINAL` channel it sends every key as it is pressed instead, see [below](#raw-input).
 
 !!! warning "Output that nobody reads holds the capability up"
     Nobody has to be attached. `put` buffers messages up to the channel's `capacity`, then
@@ -107,7 +108,7 @@ looking at them, so sending what the type promises is up to the capability.
 | `ChannelContentType` | What a message holds | How the client shows it |
 |---|---|---|
 | `TEXT` | Part of a UTF-8 text. Messages are joined, so one can end anywhere, even within a character | As text, a line once it is complete, with control characters spelled out |
-| `TERMINAL` | Part of the output of a terminal program, as UTF-8 | As is, so colors and cursor movement work |
+| `TERMINAL` | Part of what a terminal program and its terminal send each other, as UTF-8 | As is, so colors and cursor movement work |
 | `JSON` | One complete JSON value | One value per line |
 | `BINARY` | Any other bytes | As hex. `channel attach --save` writes them to a file |
 
@@ -116,15 +117,38 @@ line, which garbles cursor movement. Let a `TERMINAL` channel be the only one th
 output.
 
 Use the terminal type only for programs that need it: whatever the agent sends then controls
-the operator's terminal. Input is sent a line at a time and the size of the operator's
-terminal is not passed on, so full-screen programs do not work.
+the operator's terminal.
+
+### Raw input
+
+The type also decides how the operator types. Each channel has its own, so choose them
+separately:
+
+| Input | Output | Suits |
+|---|---|---|
+| `TEXT` | `TEXT` | Commands and plain answers |
+| `TEXT` | `TERMINAL` | Lines typed at a prompt, answers in color |
+| `TERMINAL` | `TERMINAL` | A shell or another program that reacts to single keys |
+
+On a `TERMINAL` channel that takes input, the client passes on what the terminal sends for each
+key: `b"w"`, `b"\r"` for Enter, `b"\x1b[A"` for the up arrow, `b"\x03"` for Ctrl-C. A message can
+hold several keys. This is a terminal's raw mode, so what a terminal otherwise does is up to the
+capability or its agent:
+
+- **Showing what is typed.** A program in a pseudo-terminal does this itself.
+- **Ending.** Ctrl-C and Ctrl-D arrive as keys and do not end the input. The operator only has
+  Ctrl-], which detaches.
+
+Every key travels to the agent and back before the operator sees it, so prefer `TEXT` input for
+an agent that checks in rarely. The size of the operator's terminal is not passed on: a
+full-screen program has to assume one, such as 80 by 24.
 
 ## When channels end
 
 - **The capability finishes, fails or is cancelled:** the server ends its channels. `INPUT`
   channels close at once. Output that was not read yet stays until an operator reads it, the
   task is deleted or its agent is removed.
-- **The operator detaches** (Ctrl-C): nothing ends. The capability goes on, and anyone can
+- **The operator detaches** (Ctrl-C, or Ctrl-] with raw input): nothing ends. The capability goes on, and anyone can
   attach and continue.
 - **The operator ends the input** (Ctrl-D): the loop over the input ends once it has
   returned everything sent before.
