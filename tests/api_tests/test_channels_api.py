@@ -119,7 +119,7 @@ async def test_open_channels_are_listed_and_fetched_with_their_metadata(
     assert fetched == {
         "channel_id": str(output.channel_id),
         "direction": "OUTPUT",
-        "content_type": "text/plain",
+        "content_type": "TEXT",
         "capacity": 1024,
         "delivery": "RELIABLE",
         "data": {"opened_by": "test"},

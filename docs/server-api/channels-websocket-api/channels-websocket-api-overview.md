@@ -20,7 +20,7 @@ Everything here requires the `USE_CHANNELS_WEBSOCKET` permission. See
 | `GET` | `/api/ws/channels/{channel_id}` | One open channel's metadata, or 404 `CHANNEL_NOT_FOUND_ERROR` |
 
 The metadata of a channel is its `channel_id`, `direction` (`OUTPUT`, `INPUT` or
-`BIDIRECTIONAL`), `content_type`, `capacity` in bytes, `delivery`, free-form `data`, the
+`BIDIRECTIONAL`), `content_type` (`TEXT`, `TERMINAL`, `JSON` or `BINARY`), `capacity` in bytes, `delivery`, free-form `data`, the
 state of each direction it carries (`outbound_state`, `inbound_state`, `null` for a
 direction it does not carry), whether a peer `is_attached`, and the bytes buffered per
 direction. The list is an inspection view: it shows what is open, attached or backed up.
@@ -39,9 +39,9 @@ channel open for the next peer.
 ## Messages
 
 Every message is one binary websocket message, delivered whole and in order. The server
-never decodes a channel: a JSON channel carries one JSON value per message, a text
-channel carries chunks of text to concatenate. A channel's content type describes its
-data, it does not guarantee it.
+never decodes a channel: a `JSON` channel carries one JSON value per message, a `TEXT` or
+`TERMINAL` channel carries chunks of UTF-8 text to concatenate, and a `BINARY` channel any
+other bytes. A channel's content type describes its data, it does not guarantee it.
 
 - **`OUTPUT`**: the server sends, you receive. Do not send anything.
 - **`INPUT`**: you send, the server receives.

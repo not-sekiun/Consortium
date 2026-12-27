@@ -17,13 +17,12 @@ Everything here requires the `USE_CHANNELS_WEBSOCKET` permission (see
 
 ## While attached
 
-What a channel sends is printed as it arrives: text channels (`text/*`) as text, JSON
-channels one value per line, and any other content type as hex. Control characters are
+What a channel sends is printed as it arrives: `TEXT` channels as text, each line once it is
+complete, `JSON` channels one value per line, and `BINARY` channels as hex. Control characters are
 spelled out, such as `\x1b`. `channel attach <channel_id> --save <path>` appends the raw
 messages to a file instead of printing them.
 
-A channel of the content type `application/vnd.consortium.terminal` holds the output of a
-terminal program. It is printed as is, so your terminal shows its colors and acts on its
+A channel of the content type `TERMINAL` holds the output of a terminal program. It is printed as is, so your terminal shows its colors and acts on its
 other control sequences.
 
 If the channel takes input, each line you enter is sent as one message, ending in a
@@ -52,8 +51,8 @@ task attach <task_id>
 task attach <task_id> --input stdin
 ```
 
-`task attach` attaches to every channel the task's capability sends on, and prefixes
-each line with the channel's name:
+`task attach` attaches to every channel the task's capability sends on. If there are several,
+it prefixes each line with the channel's name:
 
 ```text
 [stdout] listening on 0.0.0.0:8080

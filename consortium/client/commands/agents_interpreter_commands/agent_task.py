@@ -702,7 +702,7 @@ class TaskCommand(BaseConnectedCommand):
 
         attachments_by_name = {
             name: ChannelAttachment(
-                label=name,
+                name=name,
                 channel_id=str(channel.channel_id),
                 direction=channel.direction,
                 content_type=channel.content_type,

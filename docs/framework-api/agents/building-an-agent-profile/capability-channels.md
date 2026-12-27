@@ -22,7 +22,7 @@ operator types to the agent, and shows what the agent answers:
 
 ```python
 from consortium.framework.agents import BaseAgentCapability, Success
-from consortium.framework.channels import END_OF_STREAM, ChannelDirection, ChannelSpec
+from consortium.framework.channels import ChannelDirection, ChannelSpec
 
 
 class EchoCapability(BaseAgentCapability):
@@ -36,7 +36,7 @@ class EchoCapability(BaseAgentCapability):
 
     async def on_execute(self) -> Success:
         stdin, stdout = self.channels["stdin"], self.channels["stdout"]
-        while (line := await stdin.get()) is not END_OF_STREAM:
+        async for line in stdin:
             await self.send_to_agent(data={"text": line.decode()})
             answer = await self.recv_from_agent()
             await stdout.put(answer.data["text"].encode())
@@ -52,7 +52,7 @@ agent, and `task attach <task_id>` attaches to them (see
 |---|---|
 | `name` | Names the channel in `self.channels` and prefixes its output in the client. Unique within the capability |
 | `direction` | `OUTPUT` to the operator, `INPUT` from the operator, or `BIDIRECTIONAL` |
-| `content_type` | What the messages hold, see [below](#content-types). Defaults to `text/plain` |
+| `content_type` | What the messages hold, see [below](#content-types). Defaults to `ChannelContentType.TEXT` |
 | `capacity` | The most bytes buffered in each direction, and the largest message. Defaults to 2 MiB |
 
 Prefer an `INPUT` and an `OUTPUT` channel to one `BIDIRECTIONAL` channel. An operator who
@@ -64,7 +64,8 @@ attach again to read the rest.
 | Call | What it does |
 |---|---|
 | `await channel.put(message)` | Sends `bytes`. Waits while the buffer is full |
-| `await channel.get()` | Returns the next message as `bytes`, or `END_OF_STREAM` once the operator has ended the input and all of it was read |
+| `async for message in channel` | Receives each message as `bytes`, until the operator has ended the input and all of it was read |
+| `await channel.get()` | Returns only the next message, or `END_OF_STREAM` where the loop above would end |
 | `await channel.close()` | Ends the output early. The server does this when the capability finishes |
 
 The client sends each line the operator enters as one message ending in a newline.
@@ -84,7 +85,7 @@ whenever the agent has some. Read the input in a task of its own:
         stdin, stdout = self.channels["stdin"], self.channels["stdout"]
 
         async def forward_input() -> None:
-            while (line := await stdin.get()) is not END_OF_STREAM:
+            async for line in stdin:
                 await self.send_to_agent(data={"stdin": line.decode()})
             await self.send_to_agent(data={"end_of_input": True})
 
@@ -103,12 +104,16 @@ The keys in `data` are this capability's own protocol with its agent.
 `content_type` tells a client how to show a channel. The server passes messages on without
 looking at them, so sending what the type promises is up to the capability.
 
-| Content type | What a message holds | How the client shows it |
+| `ChannelContentType` | What a message holds | How the client shows it |
 |---|---|---|
-| `text/plain`, or any `text/*` | Part of a UTF-8 text. Messages are joined, so one can end anywhere, even within a character | As text, with control characters spelled out |
-| `application/vnd.consortium.terminal` | Part of the output of a terminal program, as UTF-8 | As is, so colors and cursor movement work |
-| `application/json`, or any `*+json` | One complete JSON value | One value per line |
-| Anything else, such as `application/octet-stream` | Bytes | As hex. `channel attach --save` writes them to a file |
+| `TEXT` | Part of a UTF-8 text. Messages are joined, so one can end anywhere, even within a character | As text, a line once it is complete, with control characters spelled out |
+| `TERMINAL` | Part of the output of a terminal program, as UTF-8 | As is, so colors and cursor movement work |
+| `JSON` | One complete JSON value | One value per line |
+| `BINARY` | Any other bytes | As hex. `channel attach --save` writes them to a file |
+
+If a task has several output channels, `task attach` puts the channel's name before every
+line, which garbles cursor movement. Let a `TERMINAL` channel be the only one that sends
+output.
 
 Use the terminal type only for programs that need it: whatever the agent sends then controls
 the operator's terminal. Input is sent a line at a time and the size of the operator's
@@ -121,7 +126,7 @@ terminal is not passed on, so full-screen programs do not work.
   task is deleted or its agent is removed.
 - **The operator detaches** (Ctrl-C): nothing ends. The capability goes on, and anyone can
   attach and continue.
-- **The operator ends the input** (Ctrl-D): `get` returns `END_OF_STREAM` once it has
+- **The operator ends the input** (Ctrl-D): the loop over the input ends once it has
   returned everything sent before.
 - **The server stops:** what was not read is lost, since channels are only kept in memory.
 

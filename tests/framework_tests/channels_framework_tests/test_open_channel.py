@@ -63,6 +63,15 @@ async def test_client_messages_reach_the_server_whole_and_in_order():
     assert await channel.get() == b"second"
 
 
+async def test_iterating_receives_every_message_until_the_client_ends_its_direction():
+    channel, peer = _open(direction=ChannelDirection.INPUT)
+    await peer.send(b"first")
+    await peer.send(b"")
+    await peer.close_inbound()
+
+    assert [message async for message in channel] == [b"first", b""]
+
+
 async def test_a_bytearray_is_copied_rather_than_buffered_by_reference():
     channel, peer = _open(direction=ChannelDirection.OUTPUT)
     message = bytearray(b"original")

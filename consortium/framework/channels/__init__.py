@@ -11,6 +11,7 @@ tells its clients what each channel id means.
 """
 
 from consortium.api.models.enums import (
+    ChannelContentType,
     ChannelDelivery,
     ChannelDirection,
     ChannelInboundState,
@@ -26,6 +27,7 @@ from consortium.framework.channels.open_channel import ChannelPeer, OpenChannel
 __all__ = [
     "CHANNEL_BUFFER_MEMORY_LIMIT",
     "END_OF_STREAM",
+    "ChannelContentType",
     "ChannelDelivery",
     "ChannelDirection",
     "ChannelInboundState",

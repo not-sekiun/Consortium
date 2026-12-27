@@ -62,7 +62,8 @@ class ChannelCommand(BaseConnectedCommand):
                   channel attach 123e4567-e89b-12d3-a456-426614174000 --save output.bin
 
                 Notes:
-                  Text channels are printed as text, other content types as hex.
+                  TEXT, TERMINAL and JSON channels are printed as text, BINARY
+                  ones as hex.
                   On a channel that takes input, each line you enter is sent as one
                   message ending in a newline. Ctrl-D ends the channel's input and
                   detaches, Ctrl-C detaches and leaves it open for the next peer.
@@ -100,7 +101,7 @@ class ChannelCommand(BaseConnectedCommand):
             channel_id=parsed_args.channel_id
         )
         attachment = ChannelAttachment(
-            label=None,
+            name=str(channel.channel_id),
             channel_id=str(channel.channel_id),
             direction=channel.direction,
             content_type=channel.content_type,
