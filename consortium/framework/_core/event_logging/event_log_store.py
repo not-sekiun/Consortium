@@ -5,11 +5,7 @@ from typing import Protocol
 from pydantic import JsonValue
 
 from consortium.api.models.enums import EventLogEntryType
-from consortium.framework._core.event_logging.event_log_records import (
-    CurrentProgress,
-    EventLogEntry,
-    EventLogPage,
-)
+from consortium.framework._core.event_logging.event_log_records import EventLogPage
 
 
 # Storage boundary between EventLogger (framework) and concrete stores (in-memory
@@ -24,14 +20,14 @@ class EventLogStore(Protocol):
         event_type: EventLogEntryType,
         message: str,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> EventLogEntry: ...
+    ) -> None: ...
 
     async def update_progress(
         self,
         message: str | None = None,
         percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> CurrentProgress: ...
+    ) -> None: ...
 
     async def clear_progress(self) -> None: ...
 

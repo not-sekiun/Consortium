@@ -22,6 +22,7 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
     TasksDatabaseError,
 )
 from consortium.server.objects.task_objects import Task, TaskErrorRecord
+from consortium.server.services import tasks_service as tasks_service_module
 from consortium.server.services.tasks_service import TasksService
 
 pytestmark = pytest.mark.anyio
@@ -283,33 +284,31 @@ async def test_concurrent_deletes_destroy_the_record_exactly_once(services):
 
 async def test_sql_task_event_log_store_persists_entries_progress_and_errors(
     services,
-    monkeypatch,
 ):
-    tasks_service, _, tasks_database = services
+    tasks_service, _, _ = services
     agent = _StubAgent()
     task = await _create_task(tasks_service, agent)
     event_logger = tasks_service.create_event_logger_for_task(task_id=task.task_id)
 
-    entry = await event_logger.info("hello", data={"k": 1})
-    assert entry.sequence == 0
-    progress = await event_logger.update_progress(
-        message="working", percent_complete=40.0
-    )
-    assert progress.percent_complete == 40.0
+    await event_logger.info("hello", data={"k": 1})
+    await event_logger.update_progress(message="working", percent_complete=40.0)
 
     page = await event_logger.get_page()
     assert page.total_count == 1
-    assert page.current_progress == progress
-    assert [e.message for e in page.entries] == ["hello"]
+    assert page.current_progress is not None
+    assert page.current_progress.message == "working"
+    assert page.current_progress.percent_complete == 40.0
+    assert [(e.sequence, e.message, e.data) for e in page.entries] == [
+        (0, "hello", {"k": 1})
+    ]
 
     await event_logger.clear_progress()
     assert await event_logger.get_current_progress() is None
 
     # After completing the task, mutations raise TaskAlreadyFinishedError and leave
     # persisted entries and progress unchanged; reading the event log still works.
-    kept_progress = await event_logger.update_progress(
-        message="almost done", percent_complete=80.0
-    )
+    await event_logger.update_progress(message="almost done", percent_complete=80.0)
+    kept_progress = await event_logger.get_current_progress()
     await tasks_service._complete_task(task_id=task.task_id, state=TaskState.SUCCEEDED)
     with pytest.raises(TaskAlreadyFinishedError):
         await event_logger.info(message="too late after finish")
@@ -333,10 +332,73 @@ async def test_sql_task_event_log_store_persists_entries_progress_and_errors(
     with pytest.raises(TaskNotFoundError):
         await event_logger.get_page()
 
-    # Underlying database failures convert to TasksDatabaseError.
-    async def _boom(*_args, **_kwargs):
-        raise BaseDatabaseError(message="db offline")
 
-    monkeypatch.setattr(tasks_database, "append_event_log_entry", _boom)
-    with pytest.raises(TasksDatabaseError):
-        await event_logger.info("fails")
+@pytest.fixture
+def quick_append_retries(monkeypatch):
+    # The real delays would make each of these tests take seconds.
+    monkeypatch.setattr(tasks_service_module, "_APPEND_RETRY_DELAYS", (0.01, 0.01))
+
+
+def _make_unavailable(monkeypatch, tasks_database, name: str, failures: int) -> None:
+    original = getattr(tasks_database, name)
+    remaining = failures
+
+    async def _flaky(*args, **kwargs):
+        nonlocal remaining
+        if remaining > 0:
+            remaining -= 1
+            raise BaseDatabaseError(message="db offline")
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(tasks_database, name, _flaky)
+
+
+# A capability must not lose its task because its log could not be saved.
+async def test_a_log_entry_is_saved_once_a_brief_database_outage_ends(
+    services, monkeypatch, quick_append_retries
+):
+    tasks_service, _, tasks_database = services
+    task = await _create_task(tasks_service, _StubAgent())
+    event_logger = tasks_service.create_event_logger_for_task(task_id=task.task_id)
+
+    _make_unavailable(
+        monkeypatch, tasks_database, name="append_event_log_entry", failures=2
+    )
+    await event_logger.info("saved late")
+
+    assert [e.message for e in await event_logger.get_events()] == ["saved late"]
+
+
+async def test_logging_during_a_long_database_outage_is_dropped_without_raising(
+    services, monkeypatch, quick_append_retries
+):
+    tasks_service, _, tasks_database = services
+    task = await _create_task(tasks_service, _StubAgent())
+    event_logger = tasks_service.create_event_logger_for_task(task_id=task.task_id)
+    await event_logger.info("before")
+    await event_logger.update_progress(message="before", percent_complete=10.0)
+    before = await event_logger.get_page()
+
+    with monkeypatch.context() as outage:
+        for name in ("append_event_log_entry", "update_progress", "clear_progress"):
+            _make_unavailable(outage, tasks_database, name=name, failures=10**9)
+        await event_logger.info("lost")
+        await event_logger.update_progress(message="lost", percent_complete=20.0)
+        await event_logger.clear_progress()
+
+    assert await event_logger.get_page() == before
+    await event_logger.info("after")
+    assert [e.message for e in await event_logger.get_events()] == ["before", "after"]
+
+
+async def test_reading_a_log_during_a_database_outage_raises(services, monkeypatch):
+    tasks_service, _, tasks_database = services
+    task = await _create_task(tasks_service, _StubAgent())
+    event_logger = tasks_service.create_event_logger_for_task(task_id=task.task_id)
+
+    _make_unavailable(
+        monkeypatch, tasks_database, name="get_event_log_page", failures=1
+    )
+    with pytest.raises(TasksDatabaseError) as exc_info:
+        await event_logger.get_page()
+    assert isinstance(exc_info.value.__cause__, BaseDatabaseError)
