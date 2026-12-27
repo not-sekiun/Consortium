@@ -35,6 +35,7 @@ grpc = [
 [dependency-groups]
 dev = [
     "anyio>=4.16.0",
+    "commitizen>=4.20.5",
     "grpcio-tools>=1.86.1",
     "httpx2>=2.16.2",
     "pre-commit>=4.7.0",
@@ -115,6 +116,17 @@ known-first-party = ["consortium"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = ["-n", "auto", "--maxprocesses=8", "--dist", "worksteal"]
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version_scheme = "pep440"
+version_provider = "uv" # Updates uv.lock too, which the Docker build checks.
+tag_format = "v$version"
+annotated_tag = true
+major_version_zero = true # A breaking change does not move 0.x to 1.0.0.
+prerelease_offset = 1 # The first beta is b1, not b0.
+update_changelog_on_bump = true
+ignored_tag_formats = ["framework-*", "q1-*", "q3-*"]
 
 [tool.coverage.report]
 sort = "Cover"
