@@ -390,10 +390,12 @@ def build_server_services(
     tasks_service = TasksService(
         events_service=events_service,
         tasks_database=tasks_database,
+        channels_service=channels_service,
     )
     task_execution_service = TaskExecutionService(
         events_service=events_service,
         tasks_service=tasks_service,
+        channels_service=channels_service,
     )
     repository_database = RepositoryDatabase(
         session_factory=database_service.session_factory

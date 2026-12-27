@@ -238,6 +238,7 @@ def _sample_task(**overrides: Any) -> dict[str, Any]:
         "event_log": _EVENT_LOG,
         "datetime_created": _NOW,
         "datetime_started": None,
+        "channels": {},
         "datetime_completed": None,
     }
     base.update(overrides)

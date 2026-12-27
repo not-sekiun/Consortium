@@ -59,6 +59,7 @@ _CAPABILITIES: dict[str, Any] = {
             "reason": None,
         },
         "options": {},
+        "channels": {},
         "validating_function": None,
     }
 }
@@ -127,6 +128,7 @@ def _sample_task() -> dict[str, Any]:
         "event_log": _EVENT_LOG,
         "datetime_created": _NOW,
         "datetime_started": _NOW,
+        "channels": {},
         "datetime_completed": _NOW,
     }
 
@@ -170,6 +172,7 @@ def _sample_listener_template() -> dict[str, Any]:
         "listener_type": _LISTENER_TYPE,
         "compatible_agent_templates": [],
         "options": {},
+        "channels": {},
         "validating_function": None,
     }
 
@@ -186,6 +189,7 @@ def _sample_agent_template() -> dict[str, Any]:
         "agent_type": _AGENT_TYPE,
         "compatible_listener_types": ["consortium/http"],
         "options": {},
+        "channels": {},
         "validating_function": None,
     }
 

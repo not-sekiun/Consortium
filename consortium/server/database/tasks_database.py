@@ -190,15 +190,18 @@ class TasksDatabase(BaseDatabase):
         agent_id: uuid.UUID,
         command: str,
         arguments: Mapping[str, JsonValue],
+        channels: Mapping[str, dict[str, str]],
         task_id: uuid.UUID | None = None,
     ) -> Task:
         arguments_copy = _storable_json(value=arguments)
+        channels_copy = _storable_json(value=channels)
         async with self._session(action="create the task") as session:
             row = TaskDBModel(
                 task_id=task_id if task_id is not None else uuid.uuid4(),
                 agent_id=agent_id,
                 command=command,
                 arguments=arguments_copy,
+                channels=channels_copy,
                 state=TaskState.QUEUED,
                 error=None,
                 current_progress=None,
