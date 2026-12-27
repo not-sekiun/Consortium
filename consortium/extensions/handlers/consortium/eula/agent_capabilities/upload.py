@@ -18,6 +18,16 @@ from consortium.server.exceptions.service_exceptions.repository_service_exceptio
     ResourceNotFoundError,
 )
 
+# Target uncompressed bytes the server may send before waiting for an agent ACK,
+# converted to a chunk count from `chunk_size` and capped so tiny chunks still stay
+# stoppable on cancellation or error.
+_ACK_WINDOW_BYTES = 8 * 1024 * 1024
+_MAX_ACK_WINDOW_CHUNKS = 64
+
+
+def _ack_window_for_chunk_size(chunk_size: int) -> int:
+    return min(_MAX_ACK_WINDOW_CHUNKS, max(1, _ACK_WINDOW_BYTES // chunk_size))
+
 
 class UploadCapability(BaseAgentCapability):
     name = "upload"
@@ -112,11 +122,15 @@ class UploadCapability(BaseAgentCapability):
                 )
             ) from None
 
-        # Strip server-side-only arguments before sending to agent
+        # Strip server-side-only arguments before sending to agent.
+        # Communicate the ACK window so server and agent stay in lockstep.
         task_launch_message.arguments = {
             "destination": task_launch_message.arguments["destination"] or asset.name,
             "expand": task_launch_message.arguments["expand"],
             "overwrite": task_launch_message.arguments["overwrite"],
+            "ack_window": _ack_window_for_chunk_size(
+                chunk_size=task_launch_message.arguments["chunk_size"]
+            ),
         }
         return task_launch_message
 
@@ -153,20 +167,13 @@ class UploadCapability(BaseAgentCapability):
         if not task_output_message.success:
             return task_output_message.to_outcome()
 
-        async def check_agent_error() -> Failure | None:
-            # Poll the inbox without blocking so a mid-transfer failure reported by the
-            # agent (for example permission denied or corrupt chunk) halts further sends.
-            try:
-                early_reply = await self.recv_from_agent(timeout=0)
-            except TimeoutError:
-                return None
-            if not early_reply.success:
-                return Failure(task_output_message=early_reply)
-            return None
+        ack_window = _ack_window_for_chunk_size(chunk_size=chunk_size)
+        chunks_since_ack = 0
 
         async def send_file(
             file_path: pathlib.Path, relative_path: str | None = None
         ) -> Failure | None:
+            nonlocal chunks_since_ack
             display_path = relative_path if relative_path else target_name
 
             try:
@@ -182,9 +189,6 @@ class UploadCapability(BaseAgentCapability):
                     )
                     uploaded_bytes = 0
                     while True:
-                        if (early_failure := await check_agent_error()) is not None:
-                            return early_failure
-
                         chunk = file.read(chunk_size)
                         if not chunk:
                             break
@@ -206,9 +210,24 @@ class UploadCapability(BaseAgentCapability):
                             if file_size > 0
                             else 0,
                         )
+
+                        chunks_since_ack += 1
+                        if chunks_since_ack >= ack_window:
+                            ack = await self.recv_from_agent()
+                            if not ack.success:
+                                return Failure(task_output_message=ack)
+                            if ack.data.get("type") != "ack":
+                                await self.send_to_agent(data={"type": "abort"})
+                                return Failure(
+                                    message=(
+                                        "The agent sent an unexpected reply while "
+                                        f"acknowledging upload chunks: {ack.data.get('type')}"
+                                    )
+                                )
+                            chunks_since_ack = 0
                 # Signal file completion
                 await self.send_to_agent(data={"type": "end_of_file"})
-                return await check_agent_error()
+                return None
             except OSError as exc:
                 reason = f"Failed to upload asset '{target_name}': {exc}"
                 await self.event_logger.error(message=reason)
@@ -243,8 +262,6 @@ class UploadCapability(BaseAgentCapability):
                 if recursive:
                     kept_dirs = []
                     for directory in dirs:
-                        if (early_failure := await check_agent_error()) is not None:
-                            return early_failure
                         dir_path = root_path / directory
                         if ignore_empty_dirs and not has_files(dir_path):
                             continue
