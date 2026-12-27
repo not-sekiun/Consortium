@@ -331,7 +331,7 @@ class TaskCommand(BaseConnectedCommand):
         if display_running:
             allowed_states.add("RUNNING")
 
-        # Completed covers three terminal states, so fetch once and filter locally.
+        # Completed covers every terminal state, so fetch once and filter locally.
         tasks = await rest_api.get_all_agent_tasks(agent_id=agent_id)
         return [task for task in tasks if task.status.state in allowed_states]
 
