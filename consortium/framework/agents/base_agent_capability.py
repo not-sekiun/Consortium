@@ -22,8 +22,10 @@ from consortium.framework.agents.agent_message_models import (
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
 from consortium.framework.agents.opsec import OpSec
+from consortium.framework.channels import ChannelSpec
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
+    DuplicateAgentCapabilityChannelNameError,
     DuplicateAgentCapabilityOptionNameError,
     EmptyAgentCapabilityNameError,
     InvalidAgentCapabilityConfigurationParameterTypeError,
@@ -118,6 +120,7 @@ class _BaseAgentCapabilityModel(BaseModel):
     mitre_attack_techniques: set[str]
     opsec_level: OpSec | None
     validating_function: Callable[[dict[str, JsonValue]], None] | None
+    channels: set[ChannelSpec]
 
 
 class BaseAgentCapability(
@@ -148,6 +151,9 @@ class BaseAgentCapability(
             not declared.
         validating_function: Optional single-argument callable that validates the full
             resolved option set before execution.
+        channels: Channels this capability offers an attached client. Declared as a set
+            of `ChannelSpec`s at the class level; converted to a name-keyed dict at
+            definition time.
         task_launch_message: A copy of the incoming message captured by the most recent
             execute() call before on_launch runs. Changes or replacement messages
             returned by on_launch are not reflected in this snapshot.
@@ -168,6 +174,7 @@ class BaseAgentCapability(
     mitre_attack_techniques: set[str] | None = None
     opsec_level: OpSec | None = None
     validating_function: Callable[[dict[str, JsonValue]], None] | None = None
+    channels: set[ChannelSpec] = None
     task_launch_message: TaskLaunchMessageModel | None = None
 
     def __init__(self, agent: Agent, task: Task):
@@ -193,6 +200,12 @@ class BaseAgentCapability(
         cls.supported_oses = cls.supported_oses or {SupportedOS.ANY}
         cls.authors = cls.authors or set()
         cls.mitre_attack_techniques = cls.mitre_attack_techniques or set()
+        # A capability subclassing another capability inherits the name-keyed dict this
+        # hook already built for the parent, so the declarations are taken back off it
+        # before the set is validated and rebuilt below.
+        if isinstance(cls.channels, dict):
+            cls.channels = set(cls.channels.values())
+        cls.channels = cls.channels or set()
         try:
             _BaseAgentCapabilityModel(
                 name=cls.name,
@@ -204,6 +217,7 @@ class BaseAgentCapability(
                 mitre_attack_techniques=cls.mitre_attack_techniques,
                 opsec_level=cls.opsec_level,
                 validating_function=cls.validating_function,
+                channels=cls.channels,
             )
         except ValidationError as exc:
             parameter_name, parameter_type = resolve_validation_error_parameter(
@@ -261,6 +275,17 @@ class BaseAgentCapability(
         for option in cls.options:
             options[option.name] = option
         cls.options = options
+
+        # Channels are declared as a set and used by name, like options.
+        channels = {}
+        for channel in cls.channels:
+            if channel.name in channels:
+                raise DuplicateAgentCapabilityChannelNameError(
+                    agent_capability_name=cls.name,
+                    channel_name=channel.name,
+                )
+            channels[channel.name] = channel
+        cls.channels = channels
 
         # Convert mitre attack technique IDs to a list of resolved
         # `MitreAttackTechnique` objects
@@ -454,9 +479,9 @@ class BaseAgentCapability(
 
         Returns:
             A dictionary containing the capability name, description, authors, options
-            (with their validation schemas), MITRE ATT&CK techniques, OPSEC safety
-            classification, supported OSes, admin requirement flag, and any validating
-            function documentation.
+            (with their validation schemas), declared channels, MITRE ATT&CK techniques,
+            OPSEC safety classification, supported OSes, admin requirement flag, and any
+            validating function documentation.
         """
         return {
             "name": cls.name,
@@ -481,6 +506,10 @@ class BaseAgentCapability(
             "options": {
                 option_name: option.to_json()
                 for option_name, option in cls.options.items()
+            },
+            "channels": {
+                channel_name: channel.to_json()
+                for channel_name, channel in cls.channels.items()
             },
             "validating_function": format_docstring_to_single_line(
                 cls.validating_function.__doc__,
