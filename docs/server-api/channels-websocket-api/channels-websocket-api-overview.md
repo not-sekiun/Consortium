@@ -1,69 +1,94 @@
 # Channels WebSocket API Overview
 
-A channel is a typed message queue between code on the server and one attached client.
-It says what travels on it (a content type), which way (to the client, from the client
-or both) and how much it buffers, and nothing about what it is for. Whatever opened the
-channel tells you what its ID means: a task lists the channels opened for its capability
-under `channels`, keyed by the name the capability declared them under. The server's
-OpenAPI schema covers the two REST routes below, but not the websocket. From Python, use
-[`WebsocketsChannelAPI`](../python-client.md#using-websocketschannelapi); from the
-client, [`channel attach` and `task attach`](../../client-usage/agents/attaching-to-channels.md).
+A channel is a typed message queue between server-side code and a single attached client.
+Each channel defines a `content_type`, a `direction` (`OUTPUT`, `INPUT`, or
+`BIDIRECTIONAL`), and a per-direction buffer `capacity`, without imposing application-level
+semantics on the messages it carries. Meaning comes from the component that opened the
+channel: for example, an agent task lists the channels opened by its capability under
+`channels`, keyed by the names declared on the capability.
 
-Everything here requires the `USE_CHANNELS_WEBSOCKET` permission. See
-[Roles and Permissions](../../server-usage/roles-and-permissions.md).
+The server's OpenAPI schema documents the two REST inspection routes below, not the
+WebSocket wire protocol. From the interactive client, use
+[`channel attach` and `task attach`](../../client-usage/agents/attaching-to-channels.md).
 
-## Finding channels
+All channel REST endpoints and WebSocket connections require the `USE_CHANNELS_WEBSOCKET`
+permission. See [Roles and Permissions](../../server-usage/roles-and-permissions.md).
 
-| Method | Path | Returns |
+!!! tip "Calling the Channels WebSocket API from Python"
+    If you want a ready-made async client with automatic ticket minting and credit-based
+    flow control, see
+    [`consortium.api.channels.WebsocketsChannelAPI`](../python-client.md#using-websocketschannelapi).
+
+## Inspecting open channels
+
+| Method | Path | Response |
 |---|---|---|
-| `GET` | `/api/ws/channels` | Every open channel with its metadata |
-| `GET` | `/api/ws/channels/{channel_id}` | One open channel's metadata, or 404 `CHANNEL_NOT_FOUND_ERROR` |
+| `GET` | `/api/ws/channels` | List of all currently open channels and their metadata |
+| `GET` | `/api/ws/channels/{channel_id}` | Metadata for one open channel, or `404` (`CHANNEL_NOT_FOUND_ERROR`) |
 
-The metadata of a channel is its `channel_id`, `direction` (`OUTPUT`, `INPUT` or
-`BIDIRECTIONAL`), `content_type` (`TEXT`, `TERMINAL`, `JSON` or `BINARY`), `capacity` in bytes, `delivery`, free-form `data`, the
-state of each direction it carries (`outbound_state`, `inbound_state`, `null` for a
-direction it does not carry), whether a peer `is_attached`, and the bytes buffered per
-direction. The list is an inspection view: it shows what is open, attached or backed up.
+Each channel metadata object contains:
 
-## Attaching
+| Field | Description |
+|---|---|
+| `channel_id` | UUID identifying the channel |
+| `direction` | `OUTPUT`, `INPUT`, or `BIDIRECTIONAL` |
+| `content_type` | `TEXT`, `TERMINAL`, `JSON`, or `BINARY` |
+| `capacity` | Maximum buffer size per direction, in bytes |
+| `delivery` | Delivery policy when a buffer is full (currently `RELIABLE`) |
+| `data` | Arbitrary JSON metadata attached by the component that opened the channel |
+| `outbound_state` | State of the server-to-client direction, or `null` for `INPUT` channels |
+| `inbound_state` | State of the client-to-server direction, or `null` for `OUTPUT` channels |
+| `is_attached` | Whether a client is currently attached |
+| `outbound_buffered_bytes` | Bytes currently buffered for the client, or `null` for `INPUT` channels |
+| `inbound_buffered_bytes` | Bytes currently buffered for the server, or `null` for `OUTPUT` channels |
 
-1. `POST /api/ws/ticket` for a single-use ticket, exactly as for the
-   [events websocket](../events-websockets-api/authentication.md). A ticket opens one
-   connection, so attaching to three channels spends three tickets, and tickets are
-   rate limited to 20 per minute.
-2. Open a websocket to `/api/ws/channels/{channel_id}?ticket=TICKET`.
+## Connecting
 
-A channel has at most one peer at a time. Detaching (closing your socket) leaves the
-channel open for the next peer.
+1. Obtain a single-use ticket from `POST /api/ws/ticket` using the same flow as the
+   [Events WebSocket API](../events-websockets-api/authentication.md). Each WebSocket
+   connection consumes one ticket (attaching to three channels consumes three tickets),
+   and ticket issuance is rate-limited to 20 requests per minute.
+2. Open a WebSocket connection to `/api/ws/channels/{channel_id}?ticket=TICKET`.
 
-## Sending and receiving
+Only one client can be attached to a channel at a time. Closing the WebSocket detaches
+the client and leaves the channel open so another client can attach later.
 
-A channel's data travels in binary websocket messages, each delivered whole and in order. Text
-messages control the connection: both sides use them to say how much the other may send, and a
-client to say that its input is finished.
+## Framing and directions
 
-- **`OUTPUT`**: the server sends, you receive.
-- **`INPUT`**: you send, the server receives.
-- **`BIDIRECTIONAL`**: both, on one connection.
+Channel payloads are sent as binary WebSocket frames, delivered intact and in order. Text
+WebSocket frames carry JSON control messages for credit-based flow control and for
+signaling end of client input.
 
-A channel buffers up to its `capacity` in each direction, whether or not a client is attached. A
-message larger than that can never be delivered.
+- **`OUTPUT`**: server sends to client.
+- **`INPUT`**: client sends to server.
+- **`BIDIRECTIONAL`**: both directions share one WebSocket connection.
 
-[Writing a Channel Client](writing-a-channel-client.md) specifies the protocol, with every
-message, every close code and an example client.
+Each direction buffers up to `capacity` bytes regardless of whether a client is attached.
+A message larger than `capacity` cannot fit in the buffer and cannot be delivered.
 
-## How channels end
+See [Writing a Channel Client](writing-a-channel-client.md) for the wire protocol,
+flow-control rules, close codes, and a complete client example.
 
-Each direction is ended only by whoever sends on it: the output by the server, the input by a
-client that says so. A client that disconnects ends nothing, so the next one can go on.
+## Lifecycle and disposal
 
-A channel is disposed when a peer detaches and nothing can travel on it any more: the
-server ended its direction, everything was received, and nothing on the server reads the
-other. A finished task's input channels are disposed at once, its output channels when they
-have been read, the task is deleted or its agent is removed. Channels exist only in the
-server's memory. A task still lists the channels it had, but attaching to one that is gone
-closes with `4404`.
+Each direction is closed only by its sender: the server closes outbound output, and a
+client closes inbound input by sending an `end` control message. Disconnecting the
+WebSocket does not close either direction, allowing a subsequent client to resume.
 
-!!! warning "Reliable while attached"
-    A message the server sent just before your socket dropped may be lost in flight, and
-    a channel keeps no history beyond what is still buffered.
+The server disposes of a channel once no client is attached and no further messages can be
+exchanged: the outbound direction (if any) is closed and drained, and no server-side
+consumer remains for the inbound direction (if any).
+
+For task channels:
+
+- `INPUT` channels are disposed immediately when the task finishes.
+- `OUTPUT` channels remain open until their buffered data is drained and the client
+  detaches, the task is deleted, or the owning agent is removed.
+
+Channels exist only in server memory and do not survive a server restart. Task records
+continue to list the channels they opened, but attempting to attach to a disposed channel
+closes the WebSocket with code `4404`.
+
+!!! warning "Message delivery across disconnects"
+    Messages sent by the server immediately before a connection drops may be lost in
+    transit. Channels do not retain history beyond what is currently buffered.

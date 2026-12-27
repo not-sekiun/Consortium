@@ -287,7 +287,7 @@ def get_ticket(jwt: str, ticket_url: str) -> str:
 
 
 async def listen_for_event(jwt: str, event_type: str) -> None:
-    ticket = get_ticket(jwt, TICKET_URL)  # (1)
+    ticket = get_ticket(jwt, TICKET_URL)  # (1)!
 
     async with websockets.connect(f"{EVENTS_API_URL}?ticket={ticket}") as ws:
         await ws.send(json.dumps({"action": "subscribe", "events": [event_type]}))

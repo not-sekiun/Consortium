@@ -195,13 +195,13 @@ import grpc
 
 def open_channel(address: str) -> grpc.aio.Channel:
     ca_file = os.environ.get("PROVIDER_CA_FILE")
-    if ca_file is None:  # (1)
+    if ca_file is None:  # (1)!
         return grpc.aio.insecure_channel(address)
     with open(ca_file, "rb") as file:
         credentials = grpc.ssl_channel_credentials(root_certificates=file.read())
     return grpc.aio.secure_channel(
         address,
-        grpc.composite_channel_credentials(  # (2)
+        grpc.composite_channel_credentials(  # (2)!
             credentials,
             grpc.access_token_call_credentials(os.environ["PROVIDER_TOKEN"]),
         ),
@@ -217,14 +217,14 @@ class Provider:
         self.write_lock = asyncio.Lock()
 
     async def send(self, **event) -> None:
-        async with self.write_lock:  # (3)
+        async with self.write_lock:  # (3)!
             await self.stream.write(pb2.ProviderEvent(**event))
 
     async def run(self) -> None:
         await self.send(
             hello=pb2.ProviderHello(provider_name=self.name, protocol_version="1.0")
         )
-        async with asyncio.TaskGroup() as tasks:  # (4)
+        async with asyncio.TaskGroup() as tasks:  # (4)!
             async for command in self.stream:
                 match command.WhichOneof("payload"):
                     case "welcome":
@@ -237,7 +237,7 @@ class Provider:
                         ack = getattr(command, kind)
                         outcome = "accepted" if ack.accepted else "refused"
                         print(ack.label, outcome, ack.error_message)
-                    case None:  # (5)
+                    case None:  # (5)!
                         pass
                     case kind:
                         await self.handle(kind, getattr(command, kind), tasks)

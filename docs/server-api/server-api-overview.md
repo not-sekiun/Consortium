@@ -1,8 +1,8 @@
 # Server API Overview
 
 The server exposes its functionality to clients through complementary interfaces: a
-request/response REST API, a push-based Events WebSocket API and a Channels WebSocket API
-for the streams of a task. Together they let you drive the framework and react to what
+request/response REST API, a push-based Events WebSocket API, and a Channels WebSocket API
+for streaming task I/O. Together they let you drive the framework and react to what
 happens inside it.
 
 Another interface, the Remote Providers gRPC API, allows external programs to register
@@ -33,9 +33,9 @@ get started with subscriptions and action commands.
 ## Channels WebSocket API
 
 The [Channels WebSocket API](channels-websocket-api/channels-websocket-api-overview.md)
-attaches a client to one channel, such as the output or input of a running task, over a
-WebSocket to `/api/ws/channels/{channel_id}`. To write a client of your own, see the
-[protocol](channels-websocket-api/writing-a-channel-client.md).
+attaches a client to an open channel (such as a running task's output or input stream)
+over a WebSocket at `/api/ws/channels/{channel_id}`. For custom client implementations,
+see [Writing a Channel Client](channels-websocket-api/writing-a-channel-client.md).
 
 ## Remote Providers gRPC API
 
@@ -59,7 +59,8 @@ you need. The server does refuse text that UTF-8 cannot encode.
 ## Python Client (`consortium.api`)
 
 If you are writing automation, tooling, or custom clients in Python, the
-[`consortium.api`](python-client.md) package wraps both the REST API (`RestAPI`) and the
-Events WebSocket API (`WebsocketsEventsAPI`) with typed Pydantic wire models and
-automatic single-use ticket handling. It is the same transport layer used internally by
-the Consortium client and agentic harness.
+[`consortium.api`](python-client.md) package wraps the REST API (`RestAPI`), the Events
+WebSocket API (`WebsocketsEventsAPI`), and the Channels WebSocket API
+(`WebsocketsChannelAPI`) with typed Pydantic wire models and automatic single-use ticket
+handling. It is the same transport layer used internally by the Consortium client and
+agentic harness.

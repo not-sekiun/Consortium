@@ -1,24 +1,26 @@
 # Capability Channels
 
-A channel lets an operator exchange data with a capability while its task runs: output
-that appears as it is produced, input typed at a prompt, or both. Use one for a shell, a
-log that is followed or anything else the operator watches or steers.
+Channels let an operator exchange live data with a running capability: streaming output,
+interactive input, or both. Common uses include interactive shells, live log streams, and
+prompt-driven workflows.
 
-A channel runs between the capability on the server and one attached operator. The agent
-takes no part in it: the capability still talks to the agent with `send_to_agent` and
-`recv_from_agent`, and passes on what it wants to.
+A channel runs between the server-side capability and one attached operator. The agent
+does not interact with channels directly: the capability continues communicating with the
+agent via `send_to_agent()` and `recv_from_agent()` and forwards data between the agent
+and its channels.
 
-| To report | Use |
+| Requirement | Mechanism |
 |---|---|
-| The outcome of the task | `Success` or `Failure` |
-| Something worth keeping with the task | `self.event_logger` |
-| How far along the task is | `self.event_logger.update_progress(...)` |
-| Live output, or input from the operator | A channel. What was read from it is not kept |
+| Final task result | Return `Success` or `Failure` |
+| Persistent task timeline entry | `self.event_logger` |
+| Ephemeral progress update | `self.event_logger.update_progress(...)` |
+| Live output or interactive operator input | Channel (consumed messages are not persisted) |
 
 ## Declaring channels
 
-Declare `channels` as a set of `ChannelSpec` objects. This capability sends each line the
-operator types to the agent, and shows what the agent answers:
+Define `channels` on the capability class as a set of `ChannelSpec` instances. The
+following capability forwards each line typed by the operator to the agent and writes the
+agent's response to an output channel:
 
 ```python
 from consortium.framework.agents import BaseAgentCapability, Success
@@ -43,43 +45,47 @@ class EchoCapability(BaseAgentCapability):
         return Success(message="The operator ended the input.")
 ```
 
-The server opens the channels for each task before the capability runs, and
-`self.channels` holds them by name. The client lists them when the operator tasks the
-agent, and `task attach <task_id>` attaches to them (see
+The server opens the declared channels for each task before `on_execute()` runs and
+exposes them in `self.channels`, keyed by `name`. When an operator tasks the agent, the
+client lists the opened channels and shows the `task attach <task_id>` command (see
 [Attaching to Channels](../../../client-usage/agents/attaching-to-channels.md)).
 
-| `ChannelSpec` parameter | Description |
+| Parameter | Description |
 |---|---|
-| `name` | Names the channel in `self.channels` and prefixes its output in the client. Unique within the capability |
-| `direction` | `OUTPUT` to the operator, `INPUT` from the operator, or `BIDIRECTIONAL` |
-| `content_type` | What the messages hold, see [below](#content-types). Defaults to `ChannelContentType.TEXT` |
-| `capacity` | The most bytes buffered in each direction, and the largest message. Defaults to 2 MiB. A client cannot send more than 16 MiB in one message, whatever the capacity |
+| `name` | Key in `self.channels` and line prefix in the client when multiple output channels are attached. Must be unique within the capability |
+| `direction` | `ChannelDirection.OUTPUT` (capability to operator), `ChannelDirection.INPUT` (operator to capability), or `ChannelDirection.BIDIRECTIONAL` |
+| `content_type` | Payload format hint (see [Content types](#content-types)). Defaults to `ChannelContentType.TEXT` |
+| `capacity` | Maximum buffered bytes per direction and maximum single-message size. Defaults to 2 MiB. Clients cannot send more than 16 MiB in a single frame regardless of `capacity` |
 
-Prefer an `INPUT` and an `OUTPUT` channel to one `BIDIRECTIONAL` channel, unless the input and
-output belong together, as in a terminal program. Closing the output of a `BIDIRECTIONAL`
-channel disconnects the operator, who has to attach again to go on sending.
+Prefer separate `INPUT` and `OUTPUT` channels over a single `BIDIRECTIONAL` channel unless
+input and output belong to the same stream, such as a terminal. Closing the outbound
+direction of a `BIDIRECTIONAL` channel closes the operator's WebSocket connection,
+requiring them to re-attach to continue sending input.
 
 ## Sending and receiving
 
-| Call | What it does |
+| Operation | Description |
 |---|---|
-| `await channel.put(message)` | Sends `bytes`. Waits while the buffer is full |
-| `async for message in channel` | Receives each message as `bytes`, until the operator has ended the input and all of it was read |
-| `await channel.get()` | Returns only the next message, or `END_OF_STREAM` where the loop above would end |
-| `await channel.close()` | Ends the output early. The server does this when the capability finishes |
+| `await channel.put(message)` | Sends `bytes` to the operator. Blocks while the outbound buffer is full |
+| `async for message in channel` | Yields incoming `bytes` messages until the operator ends input and all buffered messages have been read |
+| `await channel.get()` | Returns the next incoming `bytes` message, or `END_OF_STREAM` once input has ended and been drained (or the channel is disposed) |
+| `await channel.close()` | Closes the outbound direction early. The server closes channels automatically when the capability finishes |
 
-The client sends each line the operator enters as one message ending in a newline. On a
-`TERMINAL` channel it sends every key as it is pressed instead, see [below](#raw-input).
+On `TEXT` input channels, the client sends each entered line as one message ending in
+`\n`. On `TERMINAL` input channels, the client sends raw keystrokes as they are pressed
+(see [Raw input](#raw-input)).
 
-!!! warning "Output that nobody reads holds the capability up"
-    Nobody has to be attached. `put` buffers messages up to the channel's `capacity`, then
-    waits until an operator attaches and reads. Do not put output on a channel if the task
-    has to finish without anyone reading it, or limit the wait with `asyncio.timeout`.
+!!! warning "Blocking on unread output"
+    An operator does not need to be attached before `put()` is called. Messages buffer up
+    to `capacity`, after which `put()` blocks until an operator attaches and reads. Avoid
+    writing to a channel if the task must complete without an attached operator, or guard
+    `put()` calls with `asyncio.timeout`.
 
-## Input and output at the same time
+## Concurrent input and output
 
-The capability above waits for an answer to every line. A shell cannot: output arrives
-whenever the agent has some. Read the input in a task of its own:
+The `EchoCapability` example above waits for an agent reply after every input line. An
+interactive shell cannot block in lockstep because output can arrive at any time. Run the
+input loop in a separate asyncio task:
 
 ```python
     async def on_execute(self) -> Success:
@@ -98,68 +104,77 @@ whenever the agent has some. Read the input in a task of its own:
         return Success(message=f"Exited with code {output.data['exit_code']}.")
 ```
 
-The keys in `data` are this capability's own protocol with its agent.
+The keys in `data` are defined by the capability's own protocol with its agent.
 
 ## Content types
 
-`content_type` tells a client how to show a channel. The server passes messages on without
-looking at them, so sending what the type promises is up to the capability.
+`content_type` tells clients how to display outbound data and capture inbound input. The
+server forwards messages without inspecting or validating them, so the capability is
+responsible for producing bytes that match its declared type.
 
-| `ChannelContentType` | What a message holds | How the client shows it |
+| `ChannelContentType` | Payload format | Client rendering |
 |---|---|---|
-| `TEXT` | Part of a UTF-8 text. Messages are joined, so one can end anywhere, even within a character | As text, a line once it is complete, with control characters spelled out |
-| `TERMINAL` | Part of what a terminal program and its terminal send each other, as UTF-8 | As is, so colors and cursor movement work (with [`TEXT` input](#raw-input), only within limits) |
-| `JSON` | One complete JSON value | One value per line |
-| `BINARY` | Any other bytes | As hex. `channel attach --save` writes them to a file |
+| `TEXT` | Chunk of a UTF-8 text stream; messages are concatenated, so a message may end mid-line or mid-character | Rendered line by line once each line completes, with control characters escaped |
+| `TERMINAL` | UTF-8 terminal byte stream (program output or raw keystrokes) | Written directly to the terminal so colors and cursor movement work (with caveats when paired with [`TEXT` input](#raw-input)) |
+| `JSON` | One complete JSON value per message | One JSON value per line |
+| `BINARY` | Arbitrary bytes | Hex dump; `channel attach --save` writes raw bytes to a file |
 
-If a task has several output channels, `task attach` puts the channel's name before every
-line, which garbles cursor movement. Let a `TERMINAL` channel be the only one that sends
-output.
+When a task has multiple output channels, `task attach` prefixes every line with the
+channel's name, which breaks terminal cursor-positioning sequences. Avoid pairing a
+`TERMINAL` output channel with other output channels.
 
-Use the terminal type only for programs that need it: whatever the agent sends then controls
-the operator's terminal.
+!!! warning "Terminal escape sequences"
+    Use `ChannelContentType.TERMINAL` only for capabilities that require terminal control
+    sequences. Raw output from the agent is written directly to the operator's terminal
+    without escaping.
 
 ### Raw input
 
-The type also decides how the operator types. Each channel has its own, so choose them
-separately:
+The `content_type` of an input channel controls how the client captures operator input.
+Because each channel specifies its own `content_type`, input and output types can be
+chosen independently:
 
-| Input | Output | Suits |
+| Input type | Output type | Use case |
 |---|---|---|
-| `TEXT` | `TEXT` | Commands and plain answers |
-| `TEXT` | `TERMINAL` | Lines typed at a prompt, answers in color. See the note below on moving the cursor |
-| `TERMINAL` | `TERMINAL` | A shell or another program that reacts to single keys |
+| `TEXT` | `TEXT` | Line-oriented commands and plain text output |
+| `TEXT` | `TERMINAL` | Line-oriented prompt with colored or formatted output (see note below on cursor movement) |
+| `TERMINAL` | `TERMINAL` | Interactive shells and full-screen programs that react to single keypresses |
 
-!!! note "Moving the cursor above a prompt"
-    With `TEXT` input, the client draws its prompt again after each output, where the cursor
-    is, and clears what is below. End every message with a complete line and the prompt stays
-    out of the way. To move the cursor, redraw the whole picture in one message. If the output
-    has to stay as it was drawn, use `TERMINAL` input or take none.
+!!! note "Cursor movement with `TEXT` input"
+    When paired with `TEXT` input, the client redraws its input prompt at the current
+    cursor position after each output write and clears everything below it. End messages
+    with complete lines so output stays above the prompt. If cursor positioning is needed,
+    redraw the entire frame in a single message. If output must remain undisturbed on
+    screen, use `TERMINAL` input or an output-only channel.
 
-On a `TERMINAL` channel that takes input, the client passes on what the terminal sends for each
-key: `b"w"`, `b"\r"` for Enter, `b"\x1b[A"` for the up arrow, `b"\x03"` for Ctrl-C. A message can
-hold several keys. This is a terminal's raw mode, so what a terminal otherwise does is up to the
-capability or its agent:
+On a `TERMINAL` input channel, the client places the operator's terminal in raw mode and
+forwards raw key bytes as they are pressed: for example, `b"w"`, `b"\r"` for Enter,
+`b"\x1b[A"` for Up arrow, and `b"\x03"` for `Ctrl-C`. A single message may contain multiple
+keystrokes. In raw mode, standard terminal behaviors are the responsibility of the
+capability or agent:
 
-- **Showing what is typed.** A program in a pseudo-terminal does this itself.
-- **Ending.** Ctrl-C and Ctrl-D arrive as keys and do not end the input. The operator only has
-  Ctrl-], which detaches.
+- **Echo:** typed characters are not echoed locally (programs running inside a PTY echo
+  input themselves).
+- **Control keys:** `Ctrl-C` and `Ctrl-D` are forwarded as raw bytes and do not close
+  input or detach the client. The operator detaches with `Ctrl-]`.
 
-Every key travels to the agent and back before the operator sees it, so prefer `TEXT` input for
-an agent that checks in rarely. The size of the operator's terminal is not passed on: a
-full-screen program has to assume one, such as 80 by 24.
+Because every keypress must round-trip to the agent before appearing, `TEXT` input is
+better suited to agents with long check-in intervals. The operator's terminal dimensions
+are not sent to the capability, so full-screen programs must assume a default size (such
+as 80x24).
 
-## When channels end
+## Channel lifecycle
 
-- **The capability finishes, fails or is cancelled:** the server ends its channels. `INPUT`
-  channels close at once. Output that was not read yet stays until an operator reads it, the
-  task is deleted or its agent is removed.
-- **The operator detaches** (Ctrl-C, or Ctrl-] with raw input): nothing ends. The capability goes on, and anyone can
-  attach and continue.
-- **The operator ends the input** (Ctrl-D): the loop over the input ends once it has
-  returned everything sent before.
-- **The server stops:** what was not read is lost, since channels are only kept in memory.
+- **Capability completes, fails, or is cancelled:** the server ends the task's channels.
+  `INPUT` channels close immediately. Unread outbound data remains buffered until an
+  operator reads it, the task is deleted, or the owning agent is removed.
+- **Operator detaches (`Ctrl-C`, or `Ctrl-]` on `TERMINAL` input):** neither direction
+  closes. The capability continues running and another operator can attach later.
+- **Operator ends input (`Ctrl-D` on `TEXT` input):** the capability's input iterator
+  ends once all previously sent messages have been yielded.
+- **Server stops:** channels exist only in memory, so unread buffered data is lost.
 
-One operator can be attached to a channel at a time.
+Only one operator can be attached to a channel at a time.
 
-For every member, see the [Channels reference](../../../reference/framework/channels-reference.md).
+For full API details, see the
+[Channels reference](../../../reference/framework/channels-reference.md).

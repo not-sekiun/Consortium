@@ -317,6 +317,7 @@ features = [
     "navigation.tabs",
     "navigation.tabs.sticky",
     "navigation.instant",
+    "content.code.annotate",
 ]
 
 # Color mode settings
