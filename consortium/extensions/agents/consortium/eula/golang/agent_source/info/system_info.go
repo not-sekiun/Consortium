@@ -9,16 +9,16 @@ import (
 )
 
 type SystemInfo struct {
-	AgentType        string `json:"agent_type"`
-	User             string `json:"user"`
-	IsAdmin          bool   `json:"is_admin"`
-	OS               string `json:"os"`
-	Version          string `json:"version"`
-	Arch             string `json:"arch"`
-	PID              int    `json:"pid"`
-	Locale           string `json:"locale"`
-	LocalIP string `json:"local_ip"`
-	Hostname         string `json:"hostname"`
+	AgentType string `json:"agent_type"`
+	User      string `json:"user"`
+	IsAdmin   bool   `json:"is_admin"`
+	OS        string `json:"os"`
+	Version   string `json:"version"`
+	Arch      string `json:"arch"`
+	PID       int    `json:"pid"`
+	Locale    string `json:"locale"`
+	LocalIP   string `json:"local_ip"`
+	Hostname  string `json:"hostname"`
 }
 
 func getLocalIP() string {
@@ -50,15 +50,15 @@ func getHostname() string {
 
 func GetSystemInfo() SystemInfo {
 	return SystemInfo{
-		AgentType:        config.AgentType,
-		User:             getUser(),
-		IsAdmin:          IsAdmin(),
-		OS:               runtime.GOOS,
-		Version:          GetVersion(),
-		Arch:             runtime.GOARCH,
-		PID:              os.Getpid(),
-		Locale:           GetLocale(),
-		LocalIP: getLocalIP(),
-		Hostname:         getHostname(),
+		AgentType: config.ResolvedAgentType(),
+		User:      getUser(),
+		IsAdmin:   IsAdmin(),
+		OS:        runtime.GOOS,
+		Version:   GetVersion(),
+		Arch:      runtime.GOARCH,
+		PID:       os.Getpid(),
+		Locale:    GetLocale(),
+		LocalIP:   getLocalIP(),
+		Hostname:  getHostname(),
 	}
 }
