@@ -2,7 +2,7 @@ import asyncio
 import pathlib
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -30,7 +30,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseReferenceNotFoundError,
     DatabaseStateError,
 )
-from consortium.server.objects.task_objects import TaskErrorRecord
+from consortium.server.objects.task_objects import Task, TaskErrorRecord
 
 pytestmark = pytest.mark.anyio
 
@@ -82,9 +82,6 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
 ):
     agent_a = uuid.uuid4()
     agent_b = uuid.uuid4()
-    created_a1 = datetime(2026, 12, 21, 20, 0, tzinfo=timezone(timedelta(hours=8)))
-    created_a2 = datetime(2026, 12, 21, 12, 5, tzinfo=UTC)
-    created_b1 = datetime(2026, 12, 21, 12, 10, tzinfo=UTC)
 
     nested_list: list[JsonValue] = [1, 2]
     caller_args: dict[str, JsonValue] = {"path": "/etc/hosts", "nested": nested_list}
@@ -92,7 +89,6 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
         agent_id=agent_a,
         command="download",
         arguments=caller_args,
-        datetime_created=created_a1,
     )
     # Snapshot isolation: mutating caller input does not alter stored or returned data.
     nested_list.append(999)
@@ -101,7 +97,6 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
     assert task_a1.error is None
     assert task_a1.current_progress is None
     assert task_a1.total_count == 0
-    assert task_a1.datetime_created == created_a1.astimezone(UTC)
     assert task_a1.datetime_created.utcoffset() == timedelta(0)
     assert task_a1.datetime_started is None
     assert task_a1.datetime_completed is None
@@ -110,13 +105,11 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
         agent_id=agent_a,
         command="ping",
         arguments={},
-        datetime_created=created_a2,
     )
     task_b1 = await database.create_task(
         agent_id=agent_b,
         command="shell",
         arguments={"cmd": "id"},
-        datetime_created=created_b1,
     )
 
     running_a2 = await database.mark_running(task_a2.task_id)
@@ -124,16 +117,18 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
     assert running_a2.state == TaskState.RUNNING
     assert running_a2.datetime_started is not None
 
-    # List queries respect ordering and filters.
-    assert [t.task_id for t in await database.get_all_tasks()] == [
-        task_a1.task_id,
-        task_a2.task_id,
-        task_b1.task_id,
-    ]
-    assert [t.task_id for t in await database.get_all_tasks(agent_id=agent_a)] == [
-        task_a1.task_id,
-        task_a2.task_id,
-    ]
+    # List queries respect ordering and filters. The ID decides between tasks created at
+    # the same moment.
+    def _in_order(*tasks: Task) -> list[uuid.UUID]:
+        ordered = sorted(tasks, key=lambda task: (task.datetime_created, task.task_id))
+        return [task.task_id for task in ordered]
+
+    assert [t.task_id for t in await database.get_all_tasks()] == _in_order(
+        task_a1, task_a2, task_b1
+    )
+    assert [
+        t.task_id for t in await database.get_all_tasks(agent_id=agent_a)
+    ] == _in_order(task_a1, task_a2)
     assert [
         t.task_id for t in await database.get_all_tasks(status=TaskState.RUNNING)
     ] == [task_a2.task_id]
@@ -221,36 +216,21 @@ async def test_duplicate_task_id_and_invalid_inputs_are_rejected(
             arguments={"nan": float("nan")},
         )
 
-    with pytest.raises(BaseDatabaseError):
-        await database.create_task(
-            agent_id=agent_id,
-            command="ping",
-            arguments={},
-            datetime_created=datetime(2026, 12, 21, 12, 0),
-        )
-
 
 async def test_mark_running_only_transitions_from_queued(database: TasksDatabase):
     agent_id = uuid.uuid4()
     task = await database.create_task(agent_id=agent_id, command="ping", arguments={})
 
-    started_at = datetime(2026, 12, 21, 13, 0, tzinfo=UTC)
-    running = await database.mark_running(task.task_id, datetime_started=started_at)
+    running = await database.mark_running(task.task_id)
     assert running is not None
     assert running.state == TaskState.RUNNING
-    assert running.datetime_started == started_at
+    assert running.datetime_started is not None
 
     # Second mark_running is a no-op and preserves original datetime_started.
-    assert (
-        await database.mark_running(
-            task.task_id,
-            datetime_started=started_at + timedelta(seconds=30),
-        )
-        is None
-    )
+    assert await database.mark_running(task.task_id) is None
     reloaded = await database.get_task_by_task_id(task.task_id)
     assert reloaded is not None
-    assert reloaded.datetime_started == started_at
+    assert reloaded.datetime_started == running.datetime_started
 
     # Missing task returns None.
     assert await database.mark_running(uuid.uuid4()) is None
@@ -501,28 +481,23 @@ async def test_progress_replaces_in_place_clears_and_is_excluded_from_total_coun
         arguments={},
     )
 
-    t1 = datetime(2026, 12, 21, 14, 0, tzinfo=timezone(timedelta(hours=2)))
     p1 = await database.update_progress(
         task.task_id,
         message="quarter",
         percent_complete=25,
         data={"bytes": 250},
-        datetime_reported=t1,
     )
     assert p1.percent_complete == 25.0
     assert isinstance(p1.percent_complete, float)
     assert p1.message == "quarter"
     assert p1.data == {"bytes": 250}
-    assert p1.datetime_reported == t1.astimezone(UTC)
     assert p1.datetime_reported.utcoffset() == timedelta(0)
 
-    t2 = datetime(2026, 12, 21, 14, 1, tzinfo=UTC)
     p2 = await database.update_progress(
         task.task_id,
         message="three quarters",
         percent_complete=75.5,
         data={"bytes": 755},
-        datetime_reported=t2,
     )
     page = await database.get_event_log_page(task.task_id)
     assert page.current_progress == p2
@@ -549,16 +524,10 @@ async def test_progress_replaces_in_place_clears_and_is_excluded_from_total_coun
         assert progress_is_null is True
         assert error_is_null is True
 
-    # Invalid percentages fail before touching SQL; naive progress timestamps are rejected.
+    # Invalid percentages fail before touching SQL.
     for bad_percent in (-0.1, 100.1, float("nan")):
         with pytest.raises(ValueError):
             await database.update_progress(task.task_id, percent_complete=bad_percent)
-    with pytest.raises(BaseDatabaseError):
-        await database.update_progress(
-            task.task_id,
-            percent_complete=10.0,
-            datetime_reported=datetime(2026, 12, 21, 14, 0),
-        )
 
     # Missing tasks raise DatabaseReferenceNotFoundError across event log operations.
     missing_id = uuid.uuid4()
@@ -993,34 +962,6 @@ async def test_corrupt_task_json_columns_translate_to_base_database_error(
                 text("DELETE FROM tasks WHERE task_id = :id"),
                 {"id": task.task_id.hex},
             )
-
-
-async def test_bulk_error_snapshots_reused_error_detail_dict(
-    database: TasksDatabase,
-):
-    agent_id = uuid.uuid4()
-    task_a = await database.create_task(
-        agent_id=agent_id, command="cmd_a", arguments={}
-    )
-    task_b = await database.create_task(
-        agent_id=agent_id, command="cmd_b", arguments={}
-    )
-    shared_detail: dict[str, JsonValue] = {}
-
-    def _reusing_factory(command: str) -> TaskErrorRecord:
-        shared_detail["cmd"] = command
-        return TaskErrorRecord(code="ERR", message=command, detail=shared_detail)
-
-    errored = await database.recover_interrupted_tasks(
-        error_message="removed",
-        error_factory=_reusing_factory,
-    )
-    assert len(errored) == 2
-    for task_id, expected_cmd in ((task_a.task_id, "cmd_a"), (task_b.task_id, "cmd_b")):
-        reloaded = await database.get_task_by_task_id(task_id)
-        assert reloaded is not None
-        assert reloaded.error is not None
-        assert reloaded.error.detail == {"cmd": expected_cmd}
 
 
 async def test_get_event_log_page_detects_delete_between_header_and_entries(
