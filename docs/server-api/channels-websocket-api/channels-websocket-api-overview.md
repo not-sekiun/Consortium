@@ -17,7 +17,7 @@ permission. See [Roles and Permissions](../../server-usage/roles-and-permissions
 !!! tip "Calling the Channels WebSocket API from Python"
     If you want a ready-made async client with automatic ticket minting and credit-based
     flow control, see
-    [`consortium.api.channels.WebsocketsChannelAPI`](../python-client.md#using-websocketschannelapi).
+    [`consortium.api.channels.WebsocketsChannelAPI`](../python-client/channel-client.md).
 
 ## Inspecting open channels
 

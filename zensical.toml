@@ -98,7 +98,13 @@ nav = [
     ] },
     { "Server API" = [
         "server-api/server-api-overview.md",
-        "server-api/python-client.md",
+        { "Python Client (consortium.api)" = [
+            "server-api/python-client/python-client-overview.md",
+            "server-api/python-client/rest-client.md",
+            "server-api/python-client/events-client.md",
+            "server-api/python-client/channel-client.md",
+            "server-api/python-client/handling-errors.md"
+        ] },
         { "REST API" = [
             "server-api/rest-api/rest-api-overview.md",
             "server-api/rest-api/authentication.md",

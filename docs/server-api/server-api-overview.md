@@ -59,7 +59,7 @@ you need. The server does refuse text that UTF-8 cannot encode.
 ## Python Client (`consortium.api`)
 
 If you are writing automation, tooling, or custom clients in Python, the
-[`consortium.api`](python-client.md) package wraps the REST API (`RestAPI`), the Events
+[`consortium.api`](python-client/python-client-overview.md) package wraps the REST API (`RestAPI`), the Events
 WebSocket API (`WebsocketsEventsAPI`), and the Channels WebSocket API
 (`WebsocketsChannelAPI`) with typed Pydantic wire models and automatic single-use ticket
 handling. It is the same transport layer used internally by the Consortium client and

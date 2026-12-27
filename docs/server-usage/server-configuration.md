@@ -335,7 +335,7 @@ Setting `tls_ca_file` alone does not enable TLS.
 |---|---|---|
 | [Interactive client](../client-usage/client-usage-overview.md#connecting-over-tls) | `connection.use_tls: true` or `--tls` | Project root in the file, current working directory for `--tls-ca-file` |
 | [Harness](../harness-usage/configuration.md#servers-section-optional) | `use_tls: true` for the server | Project root |
-| [Python client](../server-api/python-client.md#connecting-over-tls) | `use_tls=True` | Current working directory |
+| [Python client](../server-api/python-client/python-client-overview.md#connecting-over-tls) | `use_tls=True` | Current working directory |
 
 Leave `tls_ca_file` unset to use the system trust store. For a private certificate
 authority (CA), use its CA certificate bundle. For a self-signed certificate, use a

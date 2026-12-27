@@ -2,7 +2,7 @@
 
 `consortium.api` is the Python client for driving a Consortium server from scripts and
 tools. For a walkthrough with examples, see the [Python client
-guide](../../server-api/python-client.md).
+guide](../../server-api/python-client/python-client-overview.md).
 
 | Page | Contents |
 |---|---|
@@ -15,7 +15,7 @@ guide](../../server-api/python-client.md).
 All three clients support `connect()` and `disconnect()`. To use `async with` across them,
 pass the connected `RestAPI` instance to the `WebsocketsEventsAPI` and
 `WebsocketsChannelAPI` constructors. See
-[Connecting over TLS](../../server-api/python-client.md#connecting-over-tls) for how
+[Connecting over TLS](../../server-api/python-client/python-client-overview.md#connecting-over-tls) for how
 certificate settings are shared.
 
 ## Models and enums

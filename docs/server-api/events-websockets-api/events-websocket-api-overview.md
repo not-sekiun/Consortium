@@ -30,4 +30,4 @@ up.
 !!! tip "Calling the Events WebSocket API from Python"
     If you want a ready-made typed async client with automatic ticket minting and
     `EventMessageModel` validation, see
-    [`consortium.api.events.WebsocketsEventsAPI`](../python-client.md#using-websocketseventsapi).
+    [`consortium.api.events.WebsocketsEventsAPI`](../python-client/events-client.md).
