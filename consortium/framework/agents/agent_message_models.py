@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import tempfile
+import threading
 import weakref
 from collections.abc import AsyncIterable, AsyncIterator, Mapping
 from pathlib import Path
@@ -72,6 +73,8 @@ class Payload:
             raise ValueError("Payload must be backed by exactly one of data or spool.")
         self._data = data
         self._spool = spool
+        # Readers share the position of the spool, and read it in worker threads.
+        self._spool_lock = threading.Lock()
         # Bytes held in memory: all of a from_bytes payload, and a received one that
         # stayed under the spill threshold; zero once the spool has rolled to disk.
         #
@@ -300,14 +303,10 @@ class Payload:
         """
         if self._data is not None:
             return self._data
-        return await asyncio.to_thread(self._read_spool_fully)
+        return await asyncio.to_thread(self._read_spool, 0, -1)
 
     def __aiter__(self) -> AsyncIterator[bytes]:
-        """Stream the payload as byte chunks: `async for chunk in payload`.
-
-        A single reader consumes the payload from start to end, so do not iterate the
-        same payload concurrently.
-        """
+        """Stream the payload as byte chunks: `async for chunk in payload`."""
         return self._stream()
 
     async def _stream(self) -> AsyncIterator[bytes]:
@@ -315,12 +314,11 @@ class Payload:
             yield self._data
             return
 
-        # Rewind so each read starts from the beginning; the spool is re-readable.
-        await asyncio.to_thread(self._spool.seek, 0)
-        while True:
-            chunk = await asyncio.to_thread(self._spool.read, _DEFAULT_CHUNK_SIZE)
-            if not chunk:
-                break
+        offset = 0
+        while chunk := await asyncio.to_thread(
+            self._read_spool, offset, _DEFAULT_CHUNK_SIZE
+        ):
+            offset += len(chunk)
             yield chunk
 
     @classmethod
@@ -371,9 +369,10 @@ class Payload:
             spool.write(chunk)
         return total
 
-    def _read_spool_fully(self) -> bytes:
-        self._spool.seek(0)
-        return self._spool.read()
+    def _read_spool(self, offset: int, size: int) -> bytes:
+        with self._spool_lock:
+            self._spool.seek(offset)
+            return self._spool.read(size)
 
     @staticmethod
     def _close_quietly(fileobj) -> None:
