@@ -1,9 +1,8 @@
 import copy
 import json
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Any, NoReturn
 
 from pydantic import JsonValue
@@ -73,24 +72,6 @@ def _require_json_serializable(value: Any) -> None:
     # Fail before opening a transaction so non-serializable caller payloads propagate
     # as caller defects (TypeError / ValueError for NaN/Inf) rather than database errors.
     json.dumps(value, allow_nan=False)
-
-
-def _normalize_utc(value: datetime) -> datetime:
-    # Normalize timezone-aware instants to UTC; leave naive values for UTCDateTime to
-    # reject so naive inputs fail consistently across all database models.
-    return value.astimezone(UTC) if value.tzinfo is not None else value
-
-
-def _default_error_factory(error_message: str) -> Callable[[str], TaskErrorRecord]:
-    def _build(command: str) -> TaskErrorRecord:
-        return TaskErrorRecord.from_framework_error(
-            error=AgentCapabilityExecutionError(
-                agent_capability_name=command,
-                error_message=error_message,
-            )
-        )
-
-    return _build
 
 
 async def _raise_missing_or_finished(
@@ -198,13 +179,9 @@ class TasksDatabase(BaseDatabase):
         command: str,
         arguments: Mapping[str, JsonValue],
         task_id: uuid.UUID | None = None,
-        datetime_created: datetime | None = None,
     ) -> Task:
         arguments_copy = copy.deepcopy(dict(arguments))
         _require_json_serializable(arguments_copy)
-        created_at = _normalize_utc(
-            datetime_created if datetime_created is not None else utc_now()
-        )
         async with self._session(action="create the task") as session:
             row = TaskDBModel(
                 task_id=task_id if task_id is not None else uuid.uuid4(),
@@ -215,7 +192,7 @@ class TasksDatabase(BaseDatabase):
                 error=None,
                 current_progress=None,
                 last_sequence=-1,
-                datetime_created=created_at,
+                datetime_created=utc_now(),
                 datetime_started=None,
                 datetime_completed=None,
             )
@@ -242,20 +219,16 @@ class TasksDatabase(BaseDatabase):
     async def get_task_with_event_log_page(
         self,
         task_id: uuid.UUID,
-        agent_id: uuid.UUID | None = None,
-        status: TaskState | None = None,
         limit: int = 10,
         offset: int | None = None,
         include_entries: bool = True,
     ) -> tuple[Task, EventLogPage] | None:
-        statement = select(TaskDBModel).where(TaskDBModel.task_id == task_id)
-        if agent_id is not None:
-            statement = statement.where(TaskDBModel.agent_id == agent_id)
-        if status is not None:
-            statement = statement.where(TaskDBModel.state == status)
-
         async with self._session(action="get the task and event log page") as session:
-            row = (await session.scalars(statement)).one_or_none()
+            row = (
+                await session.scalars(
+                    select(TaskDBModel).where(TaskDBModel.task_id == task_id)
+                )
+            ).one_or_none()
             if row is None:
                 return None
             task_snapshot = row.to_domain_model()
@@ -290,14 +263,7 @@ class TasksDatabase(BaseDatabase):
             rows = (await session.scalars(statement)).all()
             return [row.to_domain_model() for row in rows]
 
-    async def mark_running(
-        self,
-        task_id: uuid.UUID,
-        datetime_started: datetime | None = None,
-    ) -> Task | None:
-        started_at = _normalize_utc(
-            datetime_started if datetime_started is not None else utc_now()
-        )
+    async def mark_running(self, task_id: uuid.UUID) -> Task | None:
         async with self._session(action="mark the task as running") as session:
             row = (
                 await session.scalars(
@@ -308,7 +274,7 @@ class TasksDatabase(BaseDatabase):
                     )
                     .values(
                         state=TaskState.RUNNING,
-                        datetime_started=started_at,
+                        datetime_started=utc_now(),
                     )
                     .returning(TaskDBModel)
                 )
@@ -323,8 +289,6 @@ class TasksDatabase(BaseDatabase):
         event_type: EventLogEntryType | None = None,
         entry_message: str | None = None,
         entry_data: Mapping[str, JsonValue] | None = None,
-        datetime_completed: datetime | None = None,
-        entry_datetime_reported: datetime | None = None,
         clear_started: bool = False,
     ) -> TaskCompletionResult | None:
         if state not in _TERMINAL_TASK_STATES:
@@ -374,14 +338,7 @@ class TasksDatabase(BaseDatabase):
             )
             _require_json_serializable(entry_payload)
 
-        completed_at = _normalize_utc(
-            datetime_completed if datetime_completed is not None else utc_now()
-        )
-        reported_at = _normalize_utc(
-            entry_datetime_reported
-            if entry_datetime_reported is not None
-            else completed_at
-        )
+        completed_at = utc_now()
 
         update_values: dict[str, Any] = {
             "state": state,
@@ -423,7 +380,7 @@ class TasksDatabase(BaseDatabase):
                     event_type=event_type,
                     message=entry_message,
                     data=entry_payload,
-                    datetime_reported=reported_at,
+                    datetime_reported=completed_at,
                 )
                 session.add(entry_row)
                 await session.flush()
@@ -435,24 +392,8 @@ class TasksDatabase(BaseDatabase):
                 entry=entry,
             )
 
-    async def recover_interrupted_tasks(
-        self,
-        error_message: str = DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
-        error_factory: Callable[[str], TaskErrorRecord] | None = None,
-        entry_data: Mapping[str, JsonValue] | None = None,
-        datetime_completed: datetime | None = None,
-    ) -> list[Task]:
-        payload = copy.deepcopy(dict(entry_data)) if entry_data is not None else {}
-        _require_json_serializable(payload)
-        completed_at = _normalize_utc(
-            datetime_completed if datetime_completed is not None else utc_now()
-        )
-        factory = (
-            error_factory
-            if error_factory is not None
-            else _default_error_factory(error_message=error_message)
-        )
-
+    async def recover_interrupted_tasks(self) -> list[Task]:
+        completed_at = utc_now()
         async with self._session(action="recover interrupted tasks") as session:
             updated_rows = list(
                 (
@@ -476,23 +417,16 @@ class TasksDatabase(BaseDatabase):
             records: list[Task] = []
 
             for row in updated_rows:
-                error_record = factory(row.command)
-                detail_copy = (
-                    copy.deepcopy(error_record.detail)
-                    if error_record.detail is not None
-                    else None
-                )
-                if detail_copy is not None:
-                    _require_json_serializable(detail_copy)
-                error_snapshot = TaskErrorRecord(
-                    code=error_record.code,
-                    message=error_record.message,
-                    detail=detail_copy,
+                error = TaskErrorRecord.from_framework_error(
+                    error=AgentCapabilityExecutionError(
+                        agent_capability_name=row.command,
+                        error_message=DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
+                    )
                 )
                 error_updates.append(
                     {
                         "task_id": row.task_id,
-                        "error": error_snapshot,
+                        "error": error,
                     }
                 )
                 entry_inserts.append(
@@ -500,8 +434,8 @@ class TasksDatabase(BaseDatabase):
                         "task_id": row.task_id,
                         "sequence": row.last_sequence,
                         "event_type": EventLogEntryType.ERROR,
-                        "message": error_message,
-                        "data": copy.deepcopy(payload),
+                        "message": DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
+                        "data": {},
                         "datetime_reported": completed_at,
                     }
                 )
@@ -512,13 +446,7 @@ class TasksDatabase(BaseDatabase):
                         command=row.command,
                         arguments=copy.deepcopy(row.arguments),
                         state=row.state,
-                        error=TaskErrorRecord(
-                            code=error_snapshot.code,
-                            message=error_snapshot.message,
-                            detail=copy.deepcopy(detail_copy)
-                            if detail_copy is not None
-                            else None,
-                        ),
+                        error=error,
                         current_progress=(
                             CurrentProgress(
                                 percent_complete=row.current_progress.percent_complete,
@@ -548,7 +476,6 @@ class TasksDatabase(BaseDatabase):
         event_type: EventLogEntryType,
         message: str | None = None,
         data: Mapping[str, JsonValue] | None = None,
-        datetime_reported: datetime | None = None,
     ) -> EventLogEntry:
         if message is not None and not isinstance(message, str):
             raise TypeError(
@@ -556,9 +483,7 @@ class TasksDatabase(BaseDatabase):
             )
         payload = copy.deepcopy(dict(data)) if data is not None else {}
         _require_json_serializable(payload)
-        reported_at = _normalize_utc(
-            datetime_reported if datetime_reported is not None else utc_now()
-        )
+        reported_at = utc_now()
 
         async with self._session(action="append the task event log entry") as session:
             next_sequence = (
@@ -593,7 +518,6 @@ class TasksDatabase(BaseDatabase):
         message: str | None = None,
         percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
-        datetime_reported: datetime | None = None,
     ) -> CurrentProgress:
         if message is not None and not isinstance(message, str):
             raise TypeError(
@@ -601,14 +525,10 @@ class TasksDatabase(BaseDatabase):
             )
         payload = copy.deepcopy(dict(data)) if data is not None else {}
         _require_json_serializable(payload)
-        reported_at = _normalize_utc(
-            datetime_reported if datetime_reported is not None else utc_now()
-        )
         progress = CurrentProgress(
             percent_complete=percent_complete,
             message=message,
             data=payload,
-            datetime_reported=reported_at,
         )
 
         async with self._session(action="update the task progress") as session:
