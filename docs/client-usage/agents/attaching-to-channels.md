@@ -26,12 +26,20 @@ A channel of the content type `TERMINAL` holds the output of a terminal program.
 other control sequences.
 
 If the channel takes input, each line you enter is sent as one message, ending in a
-newline. To leave:
+newline:
 
 | Key | Effect |
 |---|---|
-| Ctrl-D | Ends the channel's input and detaches |
+| Ctrl-D | Ends the channel's input. Goes on showing the task's other channels, or detaches if there are none |
 | Ctrl-C | Detaches and leaves the channel open for the next peer |
+
+If the channel that takes input is a `TERMINAL` one, there is no prompt, and every key is
+sent as you press it. Ctrl-C and Ctrl-D go to the program too, and you see what you type only
+if it answers with it:
+
+| Key | Effect |
+|---|---|
+| Ctrl-] | Detaches and leaves the channel open for the next peer |
 
 The session also ends by itself once every channel attached to has closed. A channel
 has at most one peer at a time, so attaching to a channel someone else is attached to is

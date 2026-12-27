@@ -8,6 +8,9 @@ from dataclasses import dataclass
 from typing import BinaryIO, cast
 
 from prompt_toolkit import PromptSession
+from prompt_toolkit.application.current import get_app_session
+from prompt_toolkit.key_binding import KeyPress
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.patch_stdout import StdoutProxy, patch_stdout
 from rich.table import Table
 from rich.text import Text
@@ -42,6 +45,10 @@ _TERMINAL_RESET = (
 )
 _ENTER_ALTERNATE_SCREEN = "\x1b[?1049h"
 _LEAVE_ALTERNATE_SCREEN = "\x1b[?1049l"
+# What Ctrl-] sends. The other keys belong to the program, Ctrl-C and Ctrl-D included.
+_DETACH_KEY = "\x1d"
+# How long Escape waits for the rest of a sequence, as the arrow keys start with it too.
+_SECONDS_BEFORE_LONE_ESCAPE = 0.05
 # How long output is gathered before it is written above the prompt, which is redrawn
 # every time. The default of 0.2 makes anything animated stutter.
 _SECONDS_BETWEEN_WRITES = 0.03
@@ -252,9 +259,11 @@ class _ChannelRenderer:
         _write(text="".join(f"{self._prefix}{line}\n" for line in lines))
 
 
-# Attaches to every channel in `attachments` until they all end or the user leaves. Lines
-# typed at the prompt go to `input_attachment`, one of `attachments`. Ctrl-D ends its
-# input once every line typed is sent, then leaves; Ctrl-C leaves at once. `save_file`
+# Attaches to every channel in `attachments` until they all end or the user leaves. What is
+# typed goes to `input_attachment`, one of `attachments`. If that is a TERMINAL channel,
+# every key is sent as it is pressed and Ctrl-] leaves. Otherwise each line typed at a
+# prompt is sent, Ctrl-D ends the input once they all are, which leaves only if there is no
+# other channel to show, and Ctrl-C leaves at once. `save_file`
 # receives the raw messages instead of the terminal. A channel that cannot be attached to
 # raises its `WebsocketsAPIConnectionError`, after what the channels already attached to
 # had sent is shown.
@@ -273,6 +282,13 @@ async def attach_to_channels(
         await session.run(rest_api=rest_api, attachments=attachments)
 
 
+# The characters the terminal sent for a key. Those around a paste are not kept in it.
+def _key_text(key_press: KeyPress) -> str:
+    if key_press.key == Keys.BracketedPaste:
+        return f"\x1b[200~{key_press.data}\x1b[201~"
+    return key_press.data
+
+
 class _AttachSession:
     def __init__(
         self,
@@ -286,6 +302,8 @@ class _AttachSession:
         self._prefixes_output = False
         # Set once the user leaves, after which a channel closing is not announced.
         self._leaving = False
+        # Set once the user ends the input, after which its closing is not announced.
+        self._input_ended = False
 
     async def run(
         self, rest_api: RestAPI, attachments: list[ChannelAttachment]
@@ -332,13 +350,19 @@ class _AttachSession:
             + ", ".join(f"'{attachment.name}'" for attachment in attachments)
             + "."
         )
-        if self._input_attachment is not None:
+        if self._input_attachment is None:
+            print_info("Press Ctrl-C or Ctrl-D to detach.")
+        elif self._input_attachment.content_type is ChannelContentType.TERMINAL:
             print_info(
-                f"Each line you enter is sent to '{self._input_attachment.name}'. "
-                "Ctrl-D ends its input and detaches, Ctrl-C detaches and leaves it open."
+                f"Every key you press is sent to '{self._input_attachment.name}'. "
+                "Ctrl-] detaches and leaves it open."
             )
         else:
-            print_info("Press Ctrl-C or Ctrl-D to detach.")
+            print_info(
+                f"Each line you enter is sent to '{self._input_attachment.name}'. "
+                f"Ctrl-D ends its input{' and detaches' if len(attachments) == 1 else ''}"
+                ", Ctrl-C detaches and leaves it open."
+            )
 
     # Detaches from every channel, then lets the receivers drain what was already sent.
     async def _leave(self) -> None:
@@ -360,17 +384,21 @@ class _AttachSession:
             if self._input_attachment is None
             else self._connections[self._input_attachment]
         )
-        # Lines are sent by one task, in order, so that the prompt keeps reading keys
-        # (Ctrl-C included) while a send waits for the server to take it.
-        lines: asyncio.Queue[bytes | None] = asyncio.Queue()
+        # Messages are sent by one task, in order, so that keys are still read (Ctrl-C and
+        # Ctrl-] included) while a send waits for the server to take it.
+        messages: asyncio.Queue[bytes | None] = asyncio.Queue()
         reader = asyncio.create_task(
-            self._read_input(lines=lines, input_connection=input_connection)
+            self._read_keys(messages=messages, input_connection=input_connection)
+            if self._input_attachment is not None
+            and input_connection is not None
+            and self._input_attachment.content_type is ChannelContentType.TERMINAL
+            else self._read_lines(messages=messages, input_connection=input_connection)
         )
         sender = (
             None
             if input_connection is None
             else asyncio.create_task(
-                self._send_input(lines=lines, input_connection=input_connection)
+                self._send_input(messages=messages, input_connection=input_connection)
             )
         )
         all_received = asyncio.create_task(self._wait_for_receivers())
@@ -387,14 +415,15 @@ class _AttachSession:
                 if reader in done:
                     reader.result()
                     break
+                # The input ended or its channel closed, but the outputs may still be
+                # running.
                 if sender in done:
-                    if sender.result():
-                        break
-                    # The sender stops early only when the input channel closed, which
-                    # its receiver reports: the outputs may still be running.
+                    sender.result()
                     waiting.discard(sender)
                 if all_received in done:
                     all_received.result()
+                    if self._input_ended and len(self._receivers) == 1:
+                        break
                     print_info("Every channel has closed.")
                     return
             # The prompt stops before anything else, so a line typed ahead reaches the
@@ -420,9 +449,9 @@ class _AttachSession:
     # Returns on Ctrl-C, or on Ctrl-D when there is no input channel. With one, Ctrl-D
     # queues the end of input and keeps prompting, so Ctrl-C can still leave while lines
     # wait to be sent.
-    async def _read_input(
+    async def _read_lines(
         self,
-        lines: asyncio.Queue[bytes | None],
+        messages: asyncio.Queue[bytes | None],
         input_connection: WebsocketsChannelAPI | None,
     ) -> None:
         prompt_session = PromptSession()
@@ -440,34 +469,68 @@ class _AttachSession:
                     return
                 if not input_ended:
                     input_ended = True
-                    lines.put_nowait(None)
+                    messages.put_nowait(None)
+                    prompt = "> "
                 continue
             if input_attachment is None or input_connection is None:
                 print_warning("None of the attached channels takes input.")
             elif input_ended or not input_connection.connected:
                 print_warning(f"'{input_attachment.name}' no longer takes input.")
             else:
-                lines.put_nowait(_encode_typed(text=line + "\n"))
+                messages.put_nowait(_encode_typed(text=line + "\n"))
 
-    # Returns True once the input was ended, False if the input channel closed first.
+    # Returns on Ctrl-], or once the terminal is gone.
+    async def _read_keys(
+        self,
+        messages: asyncio.Queue[bytes | None],
+        input_connection: WebsocketsChannelAPI,
+    ) -> None:
+        terminal = get_app_session().input
+        ready = asyncio.Event()
+        may_hold_escape = False
+        with terminal.raw_mode(), terminal.attach(ready.set):
+            while not terminal.closed:
+                try:
+                    async with asyncio.timeout(
+                        _SECONDS_BEFORE_LONE_ESCAPE if may_hold_escape else None
+                    ):
+                        await ready.wait()
+                except TimeoutError:
+                    key_presses = terminal.flush_keys()
+                    may_hold_escape = False
+                else:
+                    ready.clear()
+                    key_presses = terminal.read_keys()
+                    may_hold_escape = True
+                typed = [_key_text(key_press=key_press) for key_press in key_presses]
+                detaches = _DETACH_KEY in typed
+                if detaches:
+                    typed = typed[: typed.index(_DETACH_KEY)]
+                message = "".join(typed).encode(errors="surrogateescape")
+                if message and input_connection.connected:
+                    messages.put_nowait(message)
+                if detaches:
+                    return
+
+    # Returns once the input was ended, or if its channel closed first, which its receiver
+    # reports.
     async def _send_input(
         self,
-        lines: asyncio.Queue[bytes | None],
+        messages: asyncio.Queue[bytes | None],
         input_connection: WebsocketsChannelAPI,
-    ) -> bool:
-        while (line := await lines.get()) is not None:
+    ) -> None:
+        while (message := await messages.get()) is not None:
             try:
-                await input_connection.send(message=line)
+                await input_connection.send(message=message)
             except WebsocketsChannelClosedError:
-                return False
+                return
             except WebsocketsChannelInputNotAcceptedError as exc:
                 print_warning(str(exc))
-                return False
+                return
         # Set before the server closes an INPUT channel in answer, so that its receiver
         # does not announce that.
-        self._leaving = True
+        self._input_ended = True
         await input_connection.end()
-        return True
 
     async def _receive_until_closed(
         self, attachment: ChannelAttachment, connection: WebsocketsChannelAPI
@@ -502,7 +565,9 @@ class _AttachSession:
             )
             await connection.disconnect()
             return
-        if self._leaving:
+        if self._leaving or (
+            self._input_ended and attachment == self._input_attachment
+        ):
             return
         if (
             attachment == self._input_attachment

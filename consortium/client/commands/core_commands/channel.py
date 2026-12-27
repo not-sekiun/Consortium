@@ -67,6 +67,8 @@ class ChannelCommand(BaseConnectedCommand):
                   On a channel that takes input, each line you enter is sent as one
                   message ending in a newline. Ctrl-D ends the channel's input and
                   detaches, Ctrl-C detaches and leaves it open for the next peer.
+                  On a TERMINAL channel that takes input, every key is sent as you press
+                  it, Ctrl-C and Ctrl-D included, and Ctrl-] detaches.
                 """,
             ),
         )

@@ -26,6 +26,7 @@ pytestmark = pytest.mark.anyio
 
 _CTRL_C = "\x03"
 _CTRL_D = "\x04"
+_CTRL_SQUARE_CLOSE = "\x1d"
 # What a session prints once every channel it attached to has closed, or once the user
 # left it. Used only to wait for the session to hand the prompt back.
 _ALL_CLOSED = "Every channel has closed."
@@ -379,6 +380,43 @@ async def test_a_channel_whose_input_was_ended_says_so(session, fake_server, ter
     assert socket.received == []
 
 
+async def test_a_terminal_channel_gets_every_key_as_it_is_pressed(
+    session, fake_server, terminal
+):
+    channel_id = _serve_channel(
+        fake_server=fake_server,
+        label="screen",
+        direction="BIDIRECTIONAL",
+        content_type="TERMINAL",
+    )
+
+    async with _running(_home(session=session), f"channel attach {channel_id}"):
+        await _wait_until(predicate=lambda: fake_server.channel_sockets)
+        [socket] = fake_server.channel_sockets
+        keyboard = get_app_session().input
+        sent = b""
+        # None is followed by Enter: a letter, up, Ctrl-C, Ctrl-D, Escape alone, a paste.
+        for keys in (
+            "w",
+            "\u00e9",
+            "\x1b[A",
+            _CTRL_C,
+            _CTRL_D,
+            "\x1b",
+            "\x1b[200~a\rb\x1b[201~",
+        ):
+            keyboard.send_text(keys)
+            sent += keys.encode()
+            await _wait_until(
+                predicate=lambda expected=sent: b"".join(socket.received) == expected
+            )
+        assert socket.close_code is None
+        keyboard.send_text(f"q{_CTRL_SQUARE_CLOSE}")
+        await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+
+    assert socket.close_code == 1001
+
+
 async def test_ctrl_c_detaches_while_a_line_waits_for_the_server_to_take_it(
     session, fake_server, terminal, client_sessions
 ):
@@ -440,7 +478,7 @@ async def test_task_attach_prefixes_each_channel_and_sends_input_to_the_input_ch
         stdin = _socket_of(fake_server=fake_server, label="stdin")
         await _wait_until(predicate=lambda: "[stderr] err" in _shown(terminal=terminal))
         type_lines("hello", _CTRL_D)
-        await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+        await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
 
     shown = _shown(terminal=terminal)
     assert "[stdout] out\n" in shown
@@ -448,6 +486,34 @@ async def test_task_attach_prefixes_each_channel_and_sends_input_to_the_input_ch
     assert "[stdout] part\n" in shown
     assert stdin.received == [b"hello\n"]
     assert stdin.input_ended
+
+
+async def test_ending_the_input_goes_on_showing_the_output(
+    session, fake_server, terminal
+):
+    task_id = _serve_task(
+        fake_server=fake_server,
+        label="task",
+        channels={"stdin": ("stdin", "INPUT"), "stdout": ("stdout", "OUTPUT")},
+    )
+
+    async with _running(
+        _agents(session=session), f"task attach {task_id}"
+    ) as type_lines:
+        await _wait_until(predicate=lambda: len(fake_server.channel_sockets) == 2)
+        stdin = _socket_of(fake_server=fake_server, label="stdin")
+        stdout = _socket_of(fake_server=fake_server, label="stdout")
+        type_lines("hello", _CTRL_D)
+        await _wait_until(predicate=lambda: stdin.close_code == 1000)
+        stdout.push(b"after the input\n")
+        await _wait_until(
+            predicate=lambda: "after the input\n" in _shown(terminal=terminal)
+        )
+        assert stdout.close_code is None
+        stdout.close_from_server(1000)
+        await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
+
+    assert stdin.received == [b"hello\n"]
 
 
 async def test_task_attach_leaves_the_only_output_as_it_is(
