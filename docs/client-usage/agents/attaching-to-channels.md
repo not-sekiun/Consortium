@@ -59,5 +59,6 @@ channels needs `--input <name>` to pick one; the others are left free.
 Each channel attached to spends one websocket ticket, and tickets are limited to 20 per
 minute, so attaching to a task with three channels spends three.
 
-A finished task's output channels stay readable until the task is deleted, its agent is
-removed or the server stops. Its input channels close when its capability finishes.
+A finished task's output can still be read until the task is deleted, its agent is removed
+or the server stops. Once you have read all of a channel and detached, the channel is gone.
+The task's input channels close when its capability finishes.

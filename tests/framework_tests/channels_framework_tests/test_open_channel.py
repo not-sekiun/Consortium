@@ -260,7 +260,7 @@ async def test_waiting_until_sendable_sends_nothing():
 async def test_a_detached_peer_can_no_longer_use_the_channel(operation):
     channel, peer = _open(direction=ChannelDirection.BIDIRECTIONAL)
     await channel.put(b"for the next peer")
-    peer.detach()
+    peer._detach()
 
     with pytest.raises(ChannelPeerDetachedError):
         await operation(peer)

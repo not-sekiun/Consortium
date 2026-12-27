@@ -342,6 +342,25 @@ async def test_task_attach_shows_what_was_sent_before_a_later_channel_failed(
     assert client_sessions.get_all_client_sessions() == [session]
 
 
+async def test_task_attach_goes_on_with_the_channels_that_are_still_open(
+    session, fake_server, terminal
+):
+    task_id = _serve_task(
+        fake_server=fake_server,
+        label="task",
+        channels={"stdout": ("stdout", "OUTPUT"), "stderr": ("stderr", "OUTPUT")},
+    )
+    fake_server.channel_scripts[_id(label="stdout")] = [4404]
+    fake_server.channel_scripts[_id(label="stderr")] = [b"err\n", 1000]
+
+    async with _running(_agents(session=session), f"task attach {task_id}"):
+        await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
+
+    shown = _shown(terminal=terminal)
+    assert "is no longer open" in shown
+    assert "[stderr] err\n" in shown
+
+
 @pytest.mark.parametrize("arguments", ["", "--input stdout", "--input missing"])
 async def test_task_attach_without_one_input_channel_to_send_to_attaches_nothing(
     session, fake_server, terminal, arguments

@@ -3,7 +3,11 @@ import uuid
 from loguru import logger
 from pydantic import JsonValue
 
-from consortium.api.models.enums import EventType
+from consortium.api.models.enums import (
+    ChannelInboundState,
+    ChannelOutboundState,
+    EventType,
+)
 from consortium.framework.channels import ChannelPeer, ChannelSpec, OpenChannel
 from consortium.server.exceptions.service_exceptions.channels_service_exceptions import (
     ChannelAlreadyAttachedError,
@@ -48,7 +52,9 @@ class ChannelsService:
         """Open a channel from a spec and register it so a peer can attach.
 
         A `RELIABLE` channel that nobody drains blocks its sender once `capacity` bytes
-        are buffered. The opener disposes the channel when it no longer needs it.
+        are buffered. The opener disposes the channel when it no longer needs it. One it
+        has closed is disposed without it when a peer detaches after reading everything,
+        so look the channel up with `find_channel` before disposing it.
 
         Args:
             spec: The spec to open.
@@ -104,7 +110,7 @@ class ChannelsService:
             channel_id: The ID of the channel to attach to.
 
         Returns:
-            The client-side end of the channel. Release it with `detach()`.
+            The client-side end of the channel. Release it with `detach`.
 
         Raises:
             ChannelNotFoundError: If no open channel has the given ID.
@@ -116,6 +122,32 @@ class ChannelsService:
         peer = channel._attach()
         self._logger.debug("Attached a peer to channel {}", channel)
         return peer
+
+    @log_and_propagate_error_on_service_method
+    def detach(self, peer: ChannelPeer) -> None:
+        """Release a peer's attachment, so another peer may attach. Idempotent.
+
+        Detach once no operation of the peer is pending. This disposes the channel if it
+        is finished: the server closed its direction, the client received everything, and
+        nothing on the server reads what a client sends.
+
+        Args:
+            peer: The peer that `attach` returned.
+        """
+        peer._detach()
+        self._dispose_if_finished(channel=peer.channel)
+
+    # Only once the server is done with both directions: a channel must not go while the
+    # code that opened it still uses it. Not while a peer is attached either, which would
+    # see the channel vanish instead of ending normally.
+    def _dispose_if_finished(self, channel: OpenChannel) -> None:
+        if (
+            not channel.is_disposed
+            and not channel.is_attached
+            and channel.outbound_state in (None, ChannelOutboundState.DRAINED)
+            and channel.inbound_state in (None, ChannelInboundState.RECEIVER_GONE)
+        ):
+            self.dispose(channel_id=channel.channel_id)
 
     @log_and_propagate_error_on_service_method
     def list_channels(self) -> list[OpenChannel]:

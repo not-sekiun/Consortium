@@ -226,7 +226,7 @@ class _ChannelsWebsocketHandler:
         try:
             await self._serve(peer=peer)
         finally:
-            peer.detach()
+            self._channels_service.detach(peer=peer)
 
 
 class ChannelsWebsocketService:

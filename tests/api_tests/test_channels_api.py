@@ -228,6 +228,9 @@ async def test_server_messages_arrive_whole_then_close_with_1000_once_drained(
     assert await ws.receive_bytes() == b""
     assert await ws.receive_bytes() == b"after attaching"
     assert await ws.wait_close_code() == 1000
+    # Everything was read, so nothing is left to attach to.
+    again = await attach(channel.channel_id)
+    assert await again.wait_close_code() == 4404
 
 
 async def test_client_messages_arrive_whole_and_a_client_1000_closes_inbound(

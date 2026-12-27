@@ -30,6 +30,8 @@ from consortium.client.utils.lifecycle_utils import run_cleanup_steps
 from consortium.terminal.text import escape_text
 
 _TERMINAL_CONTENT_TYPE = "application/vnd.consortium.terminal"
+# The server closes with this when no open channel has the ID.
+_NOT_OPEN_CLOSE_CODE = 4404
 _HEX_BYTES_PER_LINE = 16
 # A prefixed stream that never sends a newline is written out in lines of this many
 # characters, so that holding back a partial line cannot grow without bound.
@@ -429,7 +431,11 @@ class _AttachSession:
                 renderer.render(message=message)
         except WebsocketsChannelClosedError as exc:
             renderer.finish()
-            print_warning(str(exc))
+            # What a finished task's channels look like once they have been read.
+            if exc.close_code == _NOT_OPEN_CLOSE_CODE:
+                print_info(f"'{attachment.name}' is no longer open.")
+            else:
+                print_warning(str(exc))
             return
         except InvalidServerWebsocketAPIResponseError as exc:
             renderer.finish()
