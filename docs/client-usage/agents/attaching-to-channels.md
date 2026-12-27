@@ -32,7 +32,7 @@ newline:
 
 | Key | Effect |
 |---|---|
-| Ctrl-D | Ends the channel's input. Goes on showing the task's other channels, or detaches if there are none |
+| Ctrl-D | Ends the channel's input. Goes on showing the output, or detaches if there is none |
 | Ctrl-C | Detaches and leaves the channel open for the next peer |
 
 If the channel that takes input is a `TERMINAL` one, there is no prompt, and every key is

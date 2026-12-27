@@ -539,6 +539,30 @@ async def test_task_attach_prefixes_each_channel_and_sends_input_to_the_input_ch
     assert stdin.input_ended
 
 
+async def test_ending_the_input_of_one_channel_goes_on_showing_its_output(
+    session, fake_server, terminal
+):
+    channel_id = _serve_channel(
+        fake_server=fake_server, label="both", direction="BIDIRECTIONAL"
+    )
+
+    async with _running(
+        _home(session=session), f"channel attach {channel_id}"
+    ) as type_lines:
+        await _wait_until(predicate=lambda: fake_server.channel_sockets)
+        [socket] = fake_server.channel_sockets
+        type_lines("hello", _CTRL_D)
+        await _wait_until(predicate=lambda: socket.input_ended)
+        socket.push(b"the answer\n")
+        await _wait_until(predicate=lambda: "the answer" in _shown(terminal=terminal))
+        assert socket.close_code is None
+        socket.close_from_server(1000)
+        await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
+
+    assert socket.received == [b"hello\n"]
+    assert "attach again" not in _shown(terminal=terminal)
+
+
 async def test_ending_the_input_goes_on_showing_the_output(
     session, fake_server, terminal
 ):
@@ -555,7 +579,7 @@ async def test_ending_the_input_goes_on_showing_the_output(
         stdin = _socket_of(fake_server=fake_server, label="stdin")
         stdout = _socket_of(fake_server=fake_server, label="stdout")
         type_lines("hello", _CTRL_D)
-        await _wait_until(predicate=lambda: stdin.close_code == 1000)
+        await _wait_until(predicate=lambda: stdin.input_ended)
         stdout.push(b"after the input\n")
         await _wait_until(
             predicate=lambda: "after the input\n" in _shown(terminal=terminal)
