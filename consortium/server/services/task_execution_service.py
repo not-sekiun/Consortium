@@ -161,6 +161,8 @@ class TaskExecutionService:
             )
         return outboxes
 
+    # Takes the agent itself, as the capability runs with it and with its handler. It cannot
+    # be looked up here: AgentsService is built on top of this service.
     async def submit_task(
         self,
         agent: Agent,
@@ -309,26 +311,26 @@ class TaskExecutionService:
         await asyncio.wait(still_running, timeout=_ABANDON_UNWIND_TIMEOUT_SECONDS)
 
     async def stop_tasks_of_removed_agent(
-        self, agent: Agent, error_message: str
+        self, agent_id: uuid.UUID, error_message: str
     ) -> None:
         for execution in self._executions.values():
-            if execution.agent is agent:
+            if execution.agent.agent_id == agent_id:
                 execution.stop(
                     outcome=outcome_of_agent_removal(
                         capability_name=execution.capability_name,
-                        agent_id=agent.agent_id,
+                        agent_id=agent_id,
                         error_message=error_message,
                     )
                 )
         # Nothing can collect these once the agent is gone.
-        outboxes = self._outboxes.pop(agent.agent_id, None)
+        outboxes = self._outboxes.pop(agent_id, None)
         if outboxes is not None:
             await outboxes.close()
 
     # A task counts as running from the moment its agent collected the launch message
     # until its capability is done.
     def _find_running_execution(
-        self, agent: Agent, task_id: str | uuid.UUID
+        self, agent_id: uuid.UUID, task_id: str | uuid.UUID
     ) -> TaskExecution | None:
         canonical_task_id = canonicalize_uuid(value=task_id)
         if canonical_task_id is None:
@@ -336,7 +338,7 @@ class TaskExecutionService:
         execution = self._executions.get(uuid.UUID(canonical_task_id))
         if (
             execution is None
-            or execution.agent is not agent
+            or execution.agent.agent_id != agent_id
             or not execution.outbox.launch_delivered
         ):
             return None
@@ -344,14 +346,14 @@ class TaskExecutionService:
 
     async def dispatch_task_output_message(
         self,
-        agent: Agent,
+        agent_id: uuid.UUID,
         task_output_message: TaskOutputMessageModel,
     ) -> bool:
         # Results can arrive late: the task may have finished or been deleted between
         # being tasked and the agent posting its result. That is a benign lifecycle race
         # rather than a caller error, so the result is logged and dropped.
         execution = self._find_running_execution(
-            agent=agent, task_id=task_output_message.task_id
+            agent_id=agent_id, task_id=task_output_message.task_id
         )
         try:
             if execution is None:
@@ -362,7 +364,7 @@ class TaskExecutionService:
             self._logger.warning(
                 "Agent {} sent a task output message for task {}, which it is not "
                 "running. The message was dropped.",
-                agent,
+                agent_id,
                 task_output_message.task_id,
             )
             return False

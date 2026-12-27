@@ -317,7 +317,7 @@ class AgentsService:
         del self._agents[str(agent.agent_id)]
 
         await self._task_execution_service.stop_tasks_of_removed_agent(
-            agent=agent,
+            agent_id=agent.agent_id,
             error_message="The owning agent deregistered before this task completed.",
         )
 
@@ -350,7 +350,7 @@ class AgentsService:
         del self._agents[str(agent.agent_id)]
 
         await self._task_execution_service.stop_tasks_of_removed_agent(
-            agent=agent,
+            agent_id=agent.agent_id,
             error_message=(
                 "The owning agent was deleted by an operator before this task "
                 "completed."
@@ -637,7 +637,7 @@ class AgentsService:
 
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
         delivered = await self._task_execution_service.dispatch_task_output_message(
-            agent=agent,
+            agent_id=agent.agent_id,
             task_output_message=task_output_message,
         )
         if delivered:
