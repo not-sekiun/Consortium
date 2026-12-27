@@ -177,7 +177,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
 
     async def on_completed(self) -> None:
         await self.event_logger.update_progress(
-            percent_complete=100.0, message="All build steps completed"
+            message="All build steps completed", percent_complete=100.0
         )
         await self.event_logger.success("All build steps completed successfully")
 

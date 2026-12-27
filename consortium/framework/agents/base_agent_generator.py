@@ -601,8 +601,8 @@ class BaseAgentGenerator(
             # and hand each step a child logger over that same log so any events the
             # step records itself land alongside these orchestration events.
             await self.event_logger.update_progress(
-                percent_complete=((build_step_number - 1) / total_build_steps) * 100,
                 message=f"Running build step '{agent_generator_build_step.name}'",
+                percent_complete=((build_step_number - 1) / total_build_steps) * 100,
             )
             await self.event_logger.info(
                 f"Running build step '{agent_generator_build_step.name}' "
@@ -650,8 +650,8 @@ class BaseAgentGenerator(
         else:
             # Every build step ran without the pipeline being stopped early.
             await self.event_logger.update_progress(
-                percent_complete=100.0,
                 message="All build steps completed",
+                percent_complete=100.0,
             )
             await self.event_logger.success("All build steps completed successfully")
 

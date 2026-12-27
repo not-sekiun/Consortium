@@ -256,8 +256,8 @@ class EventLogger:
 
     async def update_progress(
         self,
-        percent_complete: float = 0.0,
         message: str | None = None,
+        percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
     ) -> CurrentProgress:
         """Report a partial progress update on the event log.
@@ -266,8 +266,8 @@ class EventLogger:
         increment the total entry count.
 
         Args:
-            percent_complete: Completion percentage as a value from 0.0 to 100.0.
             message: Optional human-readable status message to accompany the update.
+            percent_complete: Completion percentage as a value from 0.0 to 100.0.
             data: Optional structured data to include with the progress update.
 
         Returns:
@@ -277,8 +277,8 @@ class EventLogger:
             ValueError: If `percent_complete` is outside the range `0.0` to `100.0`.
         """
         return await self._store.update_progress(
-            percent_complete=percent_complete,
             message=message,
+            percent_complete=percent_complete,
             data=data,
         )
 

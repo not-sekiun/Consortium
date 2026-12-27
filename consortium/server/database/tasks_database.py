@@ -590,8 +590,8 @@ class TasksDatabase(BaseDatabase):
     async def update_progress(
         self,
         task_id: uuid.UUID,
-        percent_complete: float = 0.0,
         message: str | None = None,
+        percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
         datetime_reported: datetime | None = None,
     ) -> CurrentProgress:

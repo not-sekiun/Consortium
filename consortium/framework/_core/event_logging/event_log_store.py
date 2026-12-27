@@ -28,8 +28,8 @@ class EventLogStore(Protocol):
 
     async def update_progress(
         self,
-        percent_complete: float = 0.0,
         message: str | None = None,
+        percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
     ) -> CurrentProgress: ...
 

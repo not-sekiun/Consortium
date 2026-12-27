@@ -91,15 +91,15 @@ class SqlTaskEventLogStore:
 
     async def update_progress(
         self,
-        percent_complete: float = 0.0,
         message: str | None = None,
+        percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
     ) -> CurrentProgress:
         try:
             return await self._tasks_database.update_progress(
                 task_id=self._task_id,
-                percent_complete=percent_complete,
                 message=message,
+                percent_complete=percent_complete,
                 data=data,
             )
         except DatabaseReferenceNotFoundError as exc:

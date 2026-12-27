@@ -137,10 +137,10 @@ class RemoteGeneratorRun:
             f"have: '{step_name}'."
         )
 
-    async def update_progress(self, percent_complete: float, message: str) -> None:
+    async def update_progress(self, message: str, percent_complete: float) -> None:
         try:
             await self.event_logger.update_progress(
-                percent_complete=percent_complete, message=message
+                message=message, percent_complete=percent_complete
             )
         except ValueError as exc:
             await self.event_logger.warning(

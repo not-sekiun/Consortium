@@ -175,7 +175,7 @@ called from `on_execute()` at any point:
 
 | Method                                                  | When to use                                                                               |
 |---------------------------------------------------------|-------------------------------------------------------------------------------------------|
-| `await self.event_logger.update_progress(percent_complete, message, data)` | Ephemeral progress update; overwrites the current status without adding a permanent event |
+| `await self.event_logger.update_progress(message, percent_complete, data)` | Ephemeral progress update; overwrites the current status without adding a permanent event |
 | `await self.event_logger.success(message, data)`                       | Log a SUCCESS event log entry visible in the task timeline                                |
 | `await self.event_logger.info(message, data)`                          | Log an INFO event log entry                                                               |
 | `await self.event_logger.failure(message, data)`                       | Log a FAILURE event log entry                                                             |
