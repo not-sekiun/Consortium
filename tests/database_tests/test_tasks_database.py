@@ -200,10 +200,10 @@ async def test_duplicate_task_id_and_invalid_inputs_are_rejected(
 
     with pytest.raises(DatabaseIntegrityError) as exc_info:
         await database.create_task(
-            task_id=task.task_id,
             agent_id=agent_id,
             command="ping",
             arguments={},
+            task_id=task.task_id,
         )
     assert isinstance(exc_info.value.__cause__, IntegrityError)
 
@@ -299,7 +299,7 @@ async def test_complete_task_outcomes_and_previous_state_tracking(
         )
         is None
     )
-    page_after_noop = await database.read_event_log_page(queued_task.task_id)
+    page_after_noop = await database.get_event_log_page(queued_task.task_id)
     assert page_after_noop.total_count == 1
 
     # Completing from RUNNING without a terminal entry (log-only capability pattern).
@@ -482,7 +482,7 @@ async def test_concurrent_appends_produce_unique_contiguous_sequences(
         fresh_db = TasksDatabase(
             session_factory=create_session_factory(engine=fresh_engine)
         )
-        page = await fresh_db.read_event_log_page(
+        page = await fresh_db.get_event_log_page(
             task.task_id, limit=total_appends, offset=0
         )
         assert page.total_count == total_appends
@@ -524,13 +524,13 @@ async def test_progress_replaces_in_place_clears_and_is_excluded_from_total_coun
         data={"bytes": 755},
         datetime_reported=t2,
     )
-    page = await database.read_event_log_page(task.task_id)
+    page = await database.get_event_log_page(task.task_id)
     assert page.current_progress == p2
     assert page.total_count == 0
     assert page.entries == ()
 
     await database.clear_progress(task.task_id)
-    cleared_page = await database.read_event_log_page(task.task_id)
+    cleared_page = await database.get_event_log_page(task.task_id)
     assert cleared_page.current_progress is None
     assert cleared_page.total_count == 0
 
@@ -571,7 +571,7 @@ async def test_progress_replaces_in_place_clears_and_is_excluded_from_total_coun
     with pytest.raises(DatabaseReferenceNotFoundError):
         await database.clear_progress(missing_id)
     with pytest.raises(DatabaseReferenceNotFoundError):
-        await database.read_event_log_page(missing_id)
+        await database.get_event_log_page(missing_id)
 
 
 @pytest.mark.parametrize("entry_count", [0, 1, 3, 10])
@@ -621,7 +621,7 @@ async def test_pagination_matches_in_memory_event_log_across_all_ranges(
                     offset=offset,
                     include_entries=include_entries,
                 )
-                actual = await database.read_event_log_page(
+                actual = await database.get_event_log_page(
                     task.task_id,
                     limit=limit,
                     offset=offset,
@@ -782,7 +782,7 @@ async def test_recover_interrupted_tasks_across_restart_lifetime(
             assert DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE in rec.error.message
             assert rec.datetime_completed is not None
 
-        running_page = await db_2.read_event_log_page(running.task_id)
+        running_page = await db_2.get_event_log_page(running.task_id)
         assert running_page.total_count == 2
         assert [e.message for e in running_page.entries] == [
             "before crash",
@@ -793,7 +793,7 @@ async def test_recover_interrupted_tasks_across_restart_lifetime(
         finished_reloaded = await db_2.get_task_by_task_id(finished.task_id)
         assert finished_reloaded is not None
         assert finished_reloaded.state == TaskState.SUCCEEDED
-        finished_page = await db_2.read_event_log_page(finished.task_id)
+        finished_page = await db_2.get_event_log_page(finished.task_id)
         assert finished_page.total_count == 1
         assert finished_page.entries[0].message == "completed cleanly"
 
@@ -835,7 +835,7 @@ async def test_concurrent_transitions_and_deletes_have_single_winner(
     assert len(complete_winners) == 1
     assert complete_winners[0].previous_state == TaskState.RUNNING
     assert complete_winners[0].task.total_count == 1
-    page = await database.read_event_log_page(run_task.task_id)
+    page = await database.get_event_log_page(run_task.task_id)
     assert page.total_count == 1
     assert len(page.entries) == 1
 
@@ -897,7 +897,7 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
     with pytest.raises(BaseDatabaseError):
         await db.clear_progress(task_id)
     with pytest.raises(BaseDatabaseError):
-        await db.read_event_log_page(task_id)
+        await db.get_event_log_page(task_id)
     with pytest.raises(BaseDatabaseError):
         await db.delete_task_by_task_id(task_id)
 
@@ -1023,7 +1023,7 @@ async def test_bulk_error_snapshots_reused_error_detail_dict(
         assert reloaded.error.detail == {"cmd": expected_cmd}
 
 
-async def test_read_event_log_page_detects_delete_between_header_and_entries(
+async def test_get_event_log_page_detects_delete_between_header_and_entries(
     engine: AsyncEngine,
     database: TasksDatabase,
 ):
@@ -1150,7 +1150,7 @@ async def test_terminal_tasks_reject_event_log_and_progress_mutations(
     assert clear_exc.value.detail == {"state": terminal_state.value}
 
     # Persisted entries and progress must remain completely untouched.
-    page = await database.read_event_log_page(task_id=task.task_id)
+    page = await database.get_event_log_page(task_id=task.task_id)
     assert page.total_count == 1
     assert [entry.message for entry in page.entries] == ["before finish"]
     assert page.current_progress == progress
