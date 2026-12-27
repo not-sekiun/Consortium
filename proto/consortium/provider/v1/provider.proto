@@ -38,7 +38,7 @@ service GeneratorBridge {
 //
 // Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
 // INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-// agent or the agent no such running task.
+// agent.
 service ListenerBridge {
   rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
   // Returns the next message for an agent, and nothing if there is none. Counts as a
@@ -494,4 +494,8 @@ message AgentPayload {
   optional string content_type = 2;
 }
 
-message SubmitTaskOutputResponse {}
+message SubmitTaskOutputResponse {
+  // False if the output was dropped because the agent has no such task running: it has
+  // finished, was cancelled or never existed. The agent itself is fine.
+  bool delivered = 1;
+}

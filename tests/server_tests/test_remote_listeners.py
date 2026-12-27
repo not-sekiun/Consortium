@@ -534,9 +534,6 @@ async def test_task_output_that_is_not_valid_is_refused(
     await _assert_refused(submit(run_id, agent_id, output, b"a"), invalid)
     await _assert_refused(submit(run_id, UNKNOWN_ID, output), not_found)
     await _assert_refused(
-        submit(run_id, agent_id, {**output, "task_id": UNKNOWN_ID}), not_found
-    )
-    await _assert_refused(
         submit(
             run_id,
             agent_id,
@@ -549,7 +546,30 @@ async def test_task_output_that_is_not_valid_is_refused(
     task = await server_services.tasks_service.get_task_by_task_id(task_id=task.task_id)
     assert task.state is TaskState.RUNNING
 
-    await submit(run_id, agent_id, output)
+    assert (await submit(run_id, agent_id, output)).delivered
+
+
+# The agent is not told that its task ended, so a late result says nothing against it.
+async def test_output_for_a_task_that_is_not_running_is_dropped_without_an_error(
+    provider, server_services, agents, run_id
+):
+    agent_id = await provider.register_agent(run_id)
+    task = await agents.task_agent_by_agent_id(
+        agent_id=agent_id, command="ping", arguments={}
+    )
+    await provider.get_task(run_id, agent_id, 5)
+    await server_services.task_execution_service.cancel_task(task_id=task.task_id)
+
+    for task_id in (str(task.task_id), UNKNOWN_ID):
+        response = await provider.submit(
+            run_id, agent_id, {"task_id": task_id, "success": True}
+        )
+        assert not response.delivered
+
+    # The agent can still be tasked.
+    await agents.task_agent_by_agent_id(agent_id=agent_id, command="ping", arguments={})
+    message, _ = await provider.get_task(run_id, agent_id, 5)
+    assert message["command"] == "ping"
 
 
 async def test_a_call_about_what_does_not_exist_is_refused(provider, run_id):

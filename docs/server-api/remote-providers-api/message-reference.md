@@ -70,7 +70,7 @@ listeners are multiplexed on the same control stream and correlated by identifie
 | `SubmitTaskOutputRequest`   | One of 1 `header`, 2 `chunk` |
 | `SubmitTaskOutputHeader`    | 1 `run_id`, 2 `agent_id`, 3 `message_json`, 4 `payload` |
 | `AgentPayload`              | 1 `filename`, 2 `content_type` |
-| `SubmitTaskOutputResponse`  | None |
+| `SubmitTaskOutputResponse`  | 1 `delivered` |
 
 ## Options and values
 
@@ -145,7 +145,7 @@ Invalid template registrations do not terminate `Connect`; inspect
 |----------------------|-------|
 | `PERMISSION_DENIED`  | No active listener run matches `run_id`, or the run ended while the RPC was in flight. |
 | `INVALID_ARGUMENT`   | `message_json` failed validation, `timeout_seconds` is negative or NaN, or `SubmitTaskOutput` sent messages out of order (including chunks without `payload` in the header). |
-| `NOT_FOUND`          | The listener has no agent with `agent_id`, or the agent has no running task matching `task_id`. |
+| `NOT_FOUND`          | The listener has no agent with `agent_id`. |
 | `RESOURCE_EXHAUSTED` | Task output binary payload exceeds `max_payload_bytes`, or a single gRPC message exceeds 4 MiB. |
 | `DEADLINE_EXCEEDED`  | Pause between incoming `SubmitTaskOutput` messages exceeded `heartbeat_timeout_seconds`. |
 

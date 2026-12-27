@@ -195,11 +195,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
             )
         except AgentNotFoundError as exc:
             await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
-        if not delivered:
-            await context.abort(
-                grpc.StatusCode.NOT_FOUND, "The agent has no such task running."
-            )
-        return pb2.SubmitTaskOutputResponse()
+        return pb2.SubmitTaskOutputResponse(delivered=delivered)
 
     async def _get_run(
         self, run_id: str, context: grpc.aio.ServicerContext

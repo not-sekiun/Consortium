@@ -187,7 +187,7 @@ class ListenerBridgeStub:
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
     INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-    agent or the agent no such running task.
+    agent.
     """
 
     def __init__(self, channel):
@@ -224,7 +224,7 @@ class ListenerBridgeServicer:
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
     INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-    agent or the agent no such running task.
+    agent.
     """
 
     def RegisterAgent(self, request, context):
@@ -286,7 +286,7 @@ class ListenerBridge:
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
     INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-    agent or the agent no such running task.
+    agent.
     """
 
     @staticmethod
