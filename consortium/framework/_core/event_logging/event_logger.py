@@ -90,6 +90,9 @@ class EventLogger:
             message: Human-readable message to record.
             data: Optional structured data to include with the event.
             mirror_to_logger: Overrides the instance default for this call.
+
+        Raises:
+            TypeError, ValueError: If `data` cannot be converted to JSON.
         """
         await self._store.append(
             event_type=event_type,
@@ -249,6 +252,7 @@ class EventLogger:
 
         Raises:
             ValueError: If `percent_complete` is outside the range `0.0` to `100.0`.
+            TypeError, ValueError: If `data` cannot be converted to JSON.
         """
         await self._store.update_progress(
             message=message,
