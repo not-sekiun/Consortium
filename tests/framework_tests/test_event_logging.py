@@ -44,7 +44,7 @@ class _CustomAsyncStore:
         event_type: EventLogEntryType,
         message: str,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         await asyncio.sleep(0)
         entry = EventLogEntry(
             sequence=len(self.entries),
@@ -53,21 +53,19 @@ class _CustomAsyncStore:
             data=dict(data) if data is not None else {},
         )
         self.entries.append(entry)
-        return entry
 
     async def update_progress(
         self,
         message: str | None = None,
         percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> CurrentProgress:
+    ) -> None:
         await asyncio.sleep(0)
         self.progress = CurrentProgress(
             percent_complete=percent_complete,
             message=message,
             data=dict(data) if data is not None else {},
         )
-        return self.progress
 
     async def clear_progress(self) -> None:
         await asyncio.sleep(0)
@@ -102,7 +100,7 @@ class _FailingAppendStore(_CustomAsyncStore):
         event_type: EventLogEntryType,
         message: str,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         raise RuntimeError("store unavailable")
 
 
@@ -129,18 +127,18 @@ async def test_typed_methods_record_entry_and_mirror_at_mapped_level(
         system_logger=system_logger,
     )
 
-    entry = await getattr(event_logger, method_name)(
+    await getattr(event_logger, method_name)(
         message=f"recorded {method_name}",
         data={"key": "value"},
     )
 
     assert event_logger.subject_id == subject_id
+    (entry,) = await event_logger.get_events()
     assert entry.sequence == 0
     assert entry.event_type is expected_type
     assert entry.message == f"recorded {method_name}"
     assert entry.data == {"key": "value"}
     assert await event_logger.get_total_count() == 1
-    assert await event_logger.get_events() == [entry]
     assert system_logger.records == [(expected_level, f"recorded {method_name}")]
 
 
@@ -177,22 +175,25 @@ async def test_failed_store_append_does_not_mirror_to_system_logger():
 async def test_progress_replaces_clears_validates_and_is_excluded_from_count():
     event_logger = EventLogger(store=EventLog(subject_id=uuid.uuid4()))
 
-    first = await event_logger.update_progress(
+    await event_logger.update_progress(
         message="quarter done",
         percent_complete=25,
         data={"step": 1},
     )
+    first = await event_logger.get_current_progress()
+    assert first is not None
+    assert first.message == "quarter done"
+    assert first.data == {"step": 1}
     assert isinstance(first.percent_complete, float)
     assert first.percent_complete == 25.0
-    assert await event_logger.get_current_progress() == first
     assert await event_logger.get_total_count() == 0
     assert await event_logger.get_events() == []
 
-    second = await event_logger.update_progress(
-        message="almost done",
-        percent_complete=75.5,
-    )
-    assert await event_logger.get_current_progress() == second
+    await event_logger.update_progress(message="almost done", percent_complete=75.5)
+    second = await event_logger.get_current_progress()
+    assert second is not None
+    assert second.message == "almost done"
+    assert second.data == {}
 
     # Invalid progress leaves the existing snapshot intact.
     with pytest.raises(ValueError):
@@ -285,13 +286,17 @@ async def test_child_logger_shares_store_with_independent_mirroring():
         mirror_to_logger=False,
     )
 
-    first = await parent.info(message="from parent")
-    second = await child.success(message="from child")
-    third = await silent_child.warning(message="from silent child")
+    await parent.info(message="from parent")
+    await child.success(message="from child")
+    await silent_child.warning(message="from silent child")
 
-    assert [first.sequence, second.sequence, third.sequence] == [0, 1, 2]
-    assert await parent.get_events() == [first, second, third]
-    assert await child.get_events() == [first, second, third]
+    entries = await parent.get_events()
+    assert [(entry.sequence, entry.message) for entry in entries] == [
+        (0, "from parent"),
+        (1, "from child"),
+        (2, "from silent child"),
+    ]
+    assert await child.get_events() == entries
     assert parent_system_logger.records == [("INFO", "from parent")]
     assert child_system_logger.records == [("SUCCESS", "from child")]
 
@@ -326,20 +331,23 @@ async def test_in_memory_store_isolates_caller_and_returned_data_mutations():
 
     nested_entry_list: list[JsonValue] = ["a"]
     input_entry_data: dict[str, JsonValue] = {"nested": nested_entry_list}
-    entry = await event_logger.info(message="snapshot test", data=input_entry_data)
+    await event_logger.info(message="snapshot test", data=input_entry_data)
     nested_entry_list.append("mutated-input")
+    (entry,) = await event_logger.get_events()
     returned_entry_list = entry.data["nested"]
     assert isinstance(returned_entry_list, list)
     returned_entry_list.append("mutated-returned")
 
     nested_progress_list: list[JsonValue] = [1]
     input_progress_data: dict[str, JsonValue] = {"step": nested_progress_list}
-    progress = await event_logger.update_progress(
+    await event_logger.update_progress(
         message="working",
         percent_complete=50.0,
         data=input_progress_data,
     )
     nested_progress_list.append(2)
+    progress = await event_logger.get_current_progress()
+    assert progress is not None
     returned_progress_list = progress.data["step"]
     assert isinstance(returned_progress_list, list)
     returned_progress_list.append(3)

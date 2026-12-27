@@ -22,17 +22,6 @@ def _clone_entry(entry: EventLogEntry) -> EventLogEntry:
     )
 
 
-def _clone_progress(progress: CurrentProgress | None) -> CurrentProgress | None:
-    if progress is None:
-        return None
-    return CurrentProgress(
-        percent_complete=progress.percent_complete,
-        message=progress.message,
-        data=copy.deepcopy(progress.data),
-        datetime_reported=progress.datetime_reported,
-    )
-
-
 # In-memory implementation of EventLogStore. Extensions whose logs are not persisted
 # keep an instance of this store so their synchronous to_json() can read directly while
 # EventLogger talks to every store through the async EventLogStore protocol.
@@ -84,7 +73,7 @@ class EventLog:
         include_entries: bool = True,
     ) -> EventLogPage:
         return EventLogPage(
-            current_progress=_clone_progress(progress=self.current_progress),
+            current_progress=copy.deepcopy(self.current_progress),
             total_count=len(self._events),
             # Collection endpoints pass include_entries=False so the potentially large
             # per-resource entry list is dropped; total_count still reports how many
@@ -111,7 +100,7 @@ class EventLog:
         event_type: EventLogEntryType,
         message: str,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         entry = EventLogEntry(
             sequence=self._sequence,
             event_type=event_type,
@@ -120,23 +109,18 @@ class EventLog:
         )
         self._events.append(entry)
         self._sequence += 1
-        return _clone_entry(entry=entry)
 
     async def update_progress(
         self,
         message: str | None = None,
         percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> CurrentProgress:
-        progress = CurrentProgress(
+    ) -> None:
+        self.current_progress = CurrentProgress(
             percent_complete=percent_complete,
             message=message,
             data=copy.deepcopy(dict(data)) if data is not None else {},
         )
-        self.current_progress = progress
-        cloned = _clone_progress(progress=progress)
-        assert cloned is not None
-        return cloned
 
     async def clear_progress(self) -> None:
         self.current_progress = None

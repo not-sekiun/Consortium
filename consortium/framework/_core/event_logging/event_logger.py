@@ -81,7 +81,7 @@ class EventLogger:
         message: str,
         data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         """Log an event of any type to the event log and optionally mirror it to the
         system logger.
 
@@ -90,12 +90,8 @@ class EventLogger:
             message: Human-readable message to record.
             data: Optional structured data to include with the event.
             mirror_to_logger: Overrides the instance default for this call.
-
-        Returns:
-            The recorded event log entry with its assigned sequence number and
-            timestamp.
         """
-        entry = await self._store.append(
+        await self._store.append(
             event_type=event_type,
             message=message,
             data=data,
@@ -105,14 +101,13 @@ class EventLogger:
             message=message,
             mirror_to_logger=mirror_to_logger,
         )
-        return entry
 
     async def success(
         self,
         message: str,
         data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         """Log a SUCCESS event to the event log and optionally mirror it to the
         system logger.
 
@@ -120,11 +115,8 @@ class EventLogger:
             message: Human-readable description of the successful action or result.
             data: Optional structured data to include with the event.
             mirror_to_logger: Overrides the instance default for this call.
-
-        Returns:
-            The recorded event log entry.
         """
-        return await self.log_event(
+        await self.log_event(
             event_type=EventLogEntryType.SUCCESS,
             message=message,
             data=data,
@@ -136,7 +128,7 @@ class EventLogger:
         message: str,
         data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         """Log a FAILURE event to the event log and optionally mirror it to the
         system logger.
 
@@ -144,11 +136,8 @@ class EventLogger:
             message: Human-readable description of the failure condition.
             data: Optional structured diagnostic data to include with the event.
             mirror_to_logger: Overrides the instance default for this call.
-
-        Returns:
-            The recorded event log entry.
         """
-        return await self.log_event(
+        await self.log_event(
             event_type=EventLogEntryType.FAILURE,
             message=message,
             data=data,
@@ -160,7 +149,7 @@ class EventLogger:
         message: str,
         data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         """Log an INFO event to the event log and optionally mirror it to the
         system logger.
 
@@ -168,11 +157,8 @@ class EventLogger:
             message: Human-readable informational message to record.
             data: Optional structured data to include with the event.
             mirror_to_logger: Overrides the instance default for this call.
-
-        Returns:
-            The recorded event log entry.
         """
-        return await self.log_event(
+        await self.log_event(
             event_type=EventLogEntryType.INFO,
             message=message,
             data=data,
@@ -184,7 +170,7 @@ class EventLogger:
         message: str,
         data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         """Log a WARNING event to the event log and optionally mirror it to the
         system logger.
 
@@ -192,11 +178,8 @@ class EventLogger:
             message: Human-readable warning message to record.
             data: Optional structured data to include with the event.
             mirror_to_logger: Overrides the instance default for this call.
-
-        Returns:
-            The recorded event log entry.
         """
-        return await self.log_event(
+        await self.log_event(
             event_type=EventLogEntryType.WARNING,
             message=message,
             data=data,
@@ -208,7 +191,7 @@ class EventLogger:
         message: str,
         data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         """Log an ARTIFACT event to the event log and optionally mirror it to the
         system logger.
 
@@ -219,11 +202,8 @@ class EventLogger:
             message: Human-readable description or filename of the artifact.
             data: Optional structured metadata to attach to the event.
             mirror_to_logger: Overrides the instance default for this call.
-
-        Returns:
-            The recorded event log entry.
         """
-        return await self.log_event(
+        await self.log_event(
             event_type=EventLogEntryType.ARTIFACT,
             message=message,
             data=data,
@@ -235,7 +215,7 @@ class EventLogger:
         message: str,
         data: Mapping[str, JsonValue] | None = None,
         mirror_to_logger: bool | None = None,
-    ) -> EventLogEntry:
+    ) -> None:
         """Log an ERROR event to the event log and optionally mirror it to the
         system logger.
 
@@ -243,11 +223,8 @@ class EventLogger:
             message: Human-readable error message to record.
             data: Optional structured data to include with the event.
             mirror_to_logger: Overrides the instance default for this call.
-
-        Returns:
-            The recorded event log entry.
         """
-        return await self.log_event(
+        await self.log_event(
             event_type=EventLogEntryType.ERROR,
             message=message,
             data=data,
@@ -259,7 +236,7 @@ class EventLogger:
         message: str | None = None,
         percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> CurrentProgress:
+    ) -> None:
         """Report a partial progress update on the event log.
 
         Progress replaces any previous progress snapshot and does not add an entry or
@@ -270,13 +247,10 @@ class EventLogger:
             percent_complete: Completion percentage as a value from 0.0 to 100.0.
             data: Optional structured data to include with the progress update.
 
-        Returns:
-            The recorded progress snapshot.
-
         Raises:
             ValueError: If `percent_complete` is outside the range `0.0` to `100.0`.
         """
-        return await self._store.update_progress(
+        await self._store.update_progress(
             message=message,
             percent_complete=percent_complete,
             data=data,

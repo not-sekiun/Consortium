@@ -183,6 +183,10 @@ called from `on_execute()` at any point:
 | `await self.event_logger.error(message, data)`                         | Log an ERROR event log entry                                                              |
 | `await self.event_logger.artifact(message, data)`                      | Log an ARTIFACT event log entry (does not store a repository artifact; pair with `self.services.agent_file_manager_service`) |
 
+These calls do not fail the task when the server's database is briefly unavailable. A log
+entry is retried for a few seconds and then dropped, and a progress update is skipped. The
+server's log notes both.
+
 ## TaskOutputMessageModel
 
 The object returned by `recv_from_agent()`:

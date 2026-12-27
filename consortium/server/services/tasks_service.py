@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import Mapping
 from typing import Any
@@ -7,8 +8,6 @@ from pydantic import JsonValue
 
 from consortium.api.models.enums import EventLogEntryType, EventType, TaskState
 from consortium.framework._core.event_logging.event_log_records import (
-    CurrentProgress,
-    EventLogEntry,
     EventLogPage,
 )
 from consortium.framework._core.event_logging.event_logger import EventLogger
@@ -36,6 +35,9 @@ from consortium.server.utils.error_utils import (
 )
 from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
 
+# How long to wait before each new attempt to save a log entry.
+_APPEND_RETRY_DELAYS = (0.5, 1.0, 2.0)
+
 
 def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
     canonical = canonicalize_uuid(value=value)
@@ -44,6 +46,8 @@ def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
     return uuid.UUID(canonical)
 
 
+# A capability only reports through its log, so a database that is briefly unavailable must
+# not fail the task: what cannot be saved is dropped and noted in the server's log.
 class SqlTaskEventLogStore:
     """SQL-backed `EventLogStore` bound to one task's ID and `TasksDatabase`."""
 
@@ -51,9 +55,11 @@ class SqlTaskEventLogStore:
         self,
         task_id: uuid.UUID,
         tasks_database: TasksDatabase,
+        logger: Any,
     ) -> None:
         self._task_id = task_id
         self._tasks_database = tasks_database
+        self._logger = logger
 
     @property
     def subject_id(self) -> uuid.UUID:
@@ -71,32 +77,36 @@ class SqlTaskEventLogStore:
         event_type: EventLogEntryType,
         message: str,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> EventLogEntry:
-        try:
-            return await self._tasks_database.append_event_log_entry(
-                task_id=self._task_id,
-                event_type=event_type,
-                message=message,
-                data=data,
-            )
-        except DatabaseReferenceNotFoundError as exc:
-            raise TaskNotFoundError(task_id=str(self._task_id)) from exc
-        except DatabaseStateError as exc:
-            raise self._convert_state_error(exc=exc) from exc
-        except BaseDatabaseError as exc:
-            raise TasksDatabaseError(
-                operation="append a task event log entry",
-                underlying_error=exc.message,
-            ) from exc
+    ) -> None:
+        for delay in (*_APPEND_RETRY_DELAYS, None):
+            try:
+                await self._tasks_database.append_event_log_entry(
+                    task_id=self._task_id,
+                    event_type=event_type,
+                    message=message,
+                    data=data,
+                )
+                return
+            except DatabaseReferenceNotFoundError as exc:
+                raise TaskNotFoundError(task_id=str(self._task_id)) from exc
+            except DatabaseStateError as exc:
+                raise self._convert_state_error(exc=exc) from exc
+            except BaseDatabaseError as exc:
+                if delay is None:
+                    self._logger.error(
+                        "Dropped a log entry of task {}. {}", self._task_id, exc
+                    )
+                    return
+                await asyncio.sleep(delay)
 
     async def update_progress(
         self,
         message: str | None = None,
         percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
-    ) -> CurrentProgress:
+    ) -> None:
         try:
-            return await self._tasks_database.update_progress(
+            await self._tasks_database.update_progress(
                 task_id=self._task_id,
                 message=message,
                 percent_complete=percent_complete,
@@ -107,10 +117,9 @@ class SqlTaskEventLogStore:
         except DatabaseStateError as exc:
             raise self._convert_state_error(exc=exc) from exc
         except BaseDatabaseError as exc:
-            raise TasksDatabaseError(
-                operation="update task progress",
-                underlying_error=exc.message,
-            ) from exc
+            self._logger.warning(
+                "Skipped a progress update of task {}. {}", self._task_id, exc
+            )
 
     async def clear_progress(self) -> None:
         try:
@@ -120,10 +129,9 @@ class SqlTaskEventLogStore:
         except DatabaseStateError as exc:
             raise self._convert_state_error(exc=exc) from exc
         except BaseDatabaseError as exc:
-            raise TasksDatabaseError(
-                operation="clear task progress",
-                underlying_error=exc.message,
-            ) from exc
+            self._logger.warning(
+                "Could not clear the progress of task {}. {}", self._task_id, exc
+            )
 
     async def read_page(
         self,
@@ -175,6 +183,7 @@ class TasksService:
             store=SqlTaskEventLogStore(
                 task_id=task_id,
                 tasks_database=self._tasks_database,
+                logger=self._logger,
             ),
             system_logger=system_logger,
         )
