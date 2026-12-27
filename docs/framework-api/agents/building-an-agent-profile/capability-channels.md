@@ -55,9 +55,9 @@ agent, and `task attach <task_id>` attaches to them (see
 | `content_type` | What the messages hold, see [below](#content-types). Defaults to `ChannelContentType.TEXT` |
 | `capacity` | The most bytes buffered in each direction, and the largest message. Defaults to 2 MiB. A client cannot send more than 16 MiB in one message, whatever the capacity |
 
-Prefer an `INPUT` and an `OUTPUT` channel to one `BIDIRECTIONAL` channel. An operator who
-ends the input of a `BIDIRECTIONAL` channel is disconnected from its output too, and has to
-attach again to read the rest.
+Prefer an `INPUT` and an `OUTPUT` channel to one `BIDIRECTIONAL` channel, unless the input and
+output belong together, as in a terminal program. Closing the output of a `BIDIRECTIONAL`
+channel disconnects the operator, who has to attach again to go on sending.
 
 ## Sending and receiving
 

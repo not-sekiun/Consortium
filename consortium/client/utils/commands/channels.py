@@ -397,9 +397,12 @@ class _AttachSession:
                 "Ctrl-] detaches and leaves it open."
             )
         else:
+            shows_output = any(
+                attachment.direction.has_outbound for attachment in attachments
+            )
             print_info(
                 f"Each line you enter is sent to '{self._input_attachment.name}'. "
-                f"Ctrl-D ends its input{' and detaches' if len(attachments) == 1 else ''}"
+                f"Ctrl-D ends its input{'' if shows_output else ' and detaches'}"
                 ", Ctrl-C detaches and leaves it open."
             )
 
@@ -457,7 +460,11 @@ class _AttachSession:
                     waiting.discard(sender)
                 if all_received in done:
                     all_received.result()
-                    if self._input_ended and len(self._receivers) == 1:
+                    # Only the input was attached to, and the user ended it.
+                    if self._input_ended and not any(
+                        attachment.direction.has_outbound
+                        for attachment in self._connections
+                    ):
                         break
                     print_info("Every channel has closed.")
                     return
@@ -604,13 +611,15 @@ class _AttachSession:
             )
             await connection.disconnect()
             return
+        ended_by_user = self._input_ended and attachment == self._input_attachment
         if self._leaving or (
-            self._input_ended and attachment == self._input_attachment
+            ended_by_user and attachment.direction is ChannelDirection.INPUT
         ):
             return
         if (
             attachment == self._input_attachment
             and attachment.direction is ChannelDirection.BIDIRECTIONAL
+            and not ended_by_user
         ):
             print_info(
                 f"The server ended the output of '{attachment.name}'. If it still takes "
