@@ -1,56 +1,64 @@
 # Attaching to Channels
 
-A channel is a message queue between code on the server and one attached client: a
-capability's output stream, an input it reads, or both. The client can list open
-channels, attach to one by its ID, or attach to every channel of a task at once.
-Everything here requires the `USE_CHANNELS_WEBSOCKET` permission (see
+A channel is a typed message queue between server-side code (such as a running capability)
+and one attached client, carrying output, input, or both. From the client, you can list
+open channels, attach to a single channel by ID, or attach to all channels opened by a
+task.
+
+Channel commands require the `USE_CHANNELS_WEBSOCKET` permission (see
 [Roles and Permissions](../../server-usage/roles-and-permissions.md)).
 
 | Command | Description |
 |---|---|
-| `channel list` | List every open channel with its direction, content type and state. `-f/--full-id` shows whole IDs |
-| `channel attach <channel_id>` | Attach to one channel |
-| `task attach <task_id>` | Attach to every channel of a task |
+| `channel list` | List all open channels with their direction, content type, and state. Pass `-f`/`--full-id` to show full UUIDs |
+| `channel attach <channel_id>` | Attach to a single channel. Pass `-s`/`--save <path>` to append raw output to a file instead of printing it |
+| `task attach <task_id>` | Attach to all channels of a task |
 
-`channel` works in every connected interpreter. `task attach` is a sub-command of
-`task`, in the Agents and Interact Agent interpreters.
+`channel` is available in every connected interpreter. `task attach` is a sub-command of
+`task`, available in the **Agents** and **Interact Agent** interpreters.
 
-## While attached
+## Interactive sessions
 
-What a channel sends is printed as it arrives: `TEXT` channels as text, each line once it is
-complete, `JSON` channels one value per line, and `BINARY` channels as hex. Control characters are
-spelled out, such as `\x1b`. `channel attach <channel_id> --save <path>` appends the raw
-messages to a file instead of printing them.
+Outbound messages are rendered as they arrive according to the channel's `content_type`:
 
-A channel of the content type `TERMINAL` holds the output of a terminal program. It is printed as is, so your terminal shows its colors and acts on its
-other control sequences.
+- **`TEXT`**: printed line by line once each line is complete, with control characters
+  escaped (such as `\x1b`).
+- **`JSON`**: printed one JSON value per line, with control characters escaped.
+- **`BINARY`**: printed as a hex dump.
+- **`TERMINAL`**: written directly to your terminal without escaping so ANSI colors and
+  cursor control sequences work normally.
 
-If none of the channels takes input, Ctrl-C or Ctrl-D detaches.
+Passing `--save <path>` to `channel attach <channel_id>` appends the raw incoming messages
+to `<path>` instead of printing them.
 
-If the channel takes input, each line you enter is sent as one message, ending in a
-newline:
+### Keyboard controls
 
-| Key | Effect |
+When none of the attached channels accepts input, press `Ctrl-C` or `Ctrl-D` to detach.
+
+When an attached channel accepts `TEXT` (line-oriented) input, each entered line is sent
+as a single message ending in `\n`:
+
+| Key | Behavior |
 |---|---|
-| Ctrl-D | Ends the channel's input. Goes on showing the output, or detaches if there is none |
-| Ctrl-C | Detaches and leaves the channel open for the next peer |
+| `Ctrl-D` | Closes the channel's input stream. Continues displaying remaining output, or detaches if there is no output channel |
+| `Ctrl-C` | Detaches and leaves the channel open so another client can attach |
 
-If the channel that takes input is a `TERMINAL` one, there is no prompt, and every key is
-sent as you press it. Ctrl-C and Ctrl-D go to the program too, and you see what you type only
-if it answers with it:
+When an attached input channel has content type `TERMINAL`, the client hides its prompt
+and sends each keypress immediately in raw mode. `Ctrl-C` and `Ctrl-D` are forwarded to
+the remote program, and typed characters appear only if the remote program echoes them:
 
-| Key | Effect |
+| Key | Behavior |
 |---|---|
-| Ctrl-] | Detaches and leaves the channel open for the next peer |
+| `Ctrl-]` | Detaches and leaves the channel open so another client can attach |
 
-The session also ends by itself once every channel attached to has closed. A channel
-has at most one peer at a time, so attaching to a channel someone else is attached to is
+An attach session also exits automatically once all attached channels close. Only one
+client can attach to a channel at a time; attaching to an already-attached channel is
 refused.
 
 ## Attaching to a task
 
-When you task an agent and the capability opens channels, the client lists them with the
-command to attach:
+When you task an agent and the capability opens channels, the client prints them along
+with the attach command:
 
 ```text
 [*] Opened channels: 'stdin' (INPUT), 'stdout' (OUTPUT). Attach to them with: task attach <task_id>
@@ -61,20 +69,22 @@ task attach <task_id>
 task attach <task_id> --input stdin
 ```
 
-`task attach` attaches to every channel the task's capability sends on. If there are several,
-it prefixes each line with the channel's name:
+`task attach` attaches to every outbound channel opened by the task. When a task has
+multiple outbound channels, each line is prefixed with the channel's name:
 
 ```text
 [stdout] listening on 0.0.0.0:8080
 [stderr] warning: certificate is self-signed
 ```
 
-Lines you enter go to the task's channel that takes input. A task with several such
-channels needs `--input <name>` to pick one; the others are left free.
+Typed input is sent to the task's inbound channel. If a task opens multiple channels that
+accept input, pass `--input <name>` to select one; the other input channels remain
+unattached.
 
-Each channel attached to spends one websocket ticket, and tickets are limited to 20 per
-minute, so attaching to a task with three channels spends three.
+Each attached channel consumes one WebSocket ticket, and ticket issuance is rate-limited
+to 20 requests per minute. Attaching to a task with three channels therefore uses three
+tickets.
 
-A finished task's output can still be read until the task is deleted, its agent is removed
-or the server stops. Once you have read all of a channel and detached, the channel is gone.
-The task's input channels close when its capability finishes.
+Output buffered by a finished task remains readable until the task is deleted, its agent
+is removed, or the server stops. Once all output has been read and the client detaches,
+the channel is disposed. Input channels close as soon as the capability finishes.

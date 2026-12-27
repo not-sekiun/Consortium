@@ -8,14 +8,15 @@ guide](../../server-api/python-client.md).
 |---|---|
 | [REST API](rest-api-reference.md) | `RestAPI`: one method per REST route, each stating the permission it requires and the errors specific to it |
 | [Events WebSocket API](events-api-reference.md) | `WebsocketsEventsAPI` connects to the server and manages event subscriptions |
-| [Channels WebSocket API](channels-api-reference.md) | `WebsocketsChannelAPI` sends and receives the messages of one channel |
+| [Channels WebSocket API](channels-api-reference.md) | `WebsocketsChannelAPI` attaches to an open channel to send and receive messages |
 | [Exceptions](exceptions-reference.md) | Every error the clients raise, rooted at `ConsortiumAPIError` |
 | [Models and enums](#models-and-enums) | Pydantic models for requests, responses and events, and the enums they use |
 
-Every client supports `connect()` and `disconnect()`. To use `async with` for all of
-them, pass the connected `RestAPI` to the constructors of the other two. See
-[Connecting over TLS](../../server-api/python-client.md#connecting-over-tls) for
-how the clients share certificate settings.
+All three clients support `connect()` and `disconnect()`. To use `async with` across them,
+pass the connected `RestAPI` instance to the `WebsocketsEventsAPI` and
+`WebsocketsChannelAPI` constructors. See
+[Connecting over TLS](../../server-api/python-client.md#connecting-over-tls) for how
+certificate settings are shared.
 
 ## Models and enums
 

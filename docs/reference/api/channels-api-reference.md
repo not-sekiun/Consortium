@@ -1,4 +1,4 @@
-# Channel Websocket API (`WebsocketsChannelAPI`)
+# Channels WebSocket API (`WebsocketsChannelAPI`)
 
 ::: consortium.api.channels
     options:

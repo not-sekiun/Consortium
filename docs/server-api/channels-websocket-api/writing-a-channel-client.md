@@ -1,22 +1,24 @@
 # Writing a Channel Client
 
-This page specifies what travels over `/api/ws/channels/{channel_id}`, for a client in any
-language. In Python, [`WebsocketsChannelAPI`](../python-client.md#using-websocketschannelapi)
-does all of this for you. Read the
-[overview](channels-websocket-api-overview.md) first for what a channel is.
+This page specifies the wire protocol for `/api/ws/channels/{channel_id}` for custom
+clients in any language. From Python,
+[`WebsocketsChannelAPI`](../python-client.md#using-websocketschannelapi) implements this
+protocol directly. See the [Channels WebSocket API overview](channels-websocket-api-overview.md)
+for channel concepts and REST discovery endpoints.
 
-## The connection at a glance
+## Wire protocol
 
-A channel's data travels in **binary** messages. **Text** messages control the connection and
-hold one JSON object each. There are two:
+Channel data travels in **binary** WebSocket frames. Connection control messages travel in
+**text** WebSocket frames, with one JSON object per frame:
 
-| Control message | Sent by | Meaning |
+| Control message | Sender | Description |
 |---|---|---|
-| `{"type": "credit", "bytes": 65536}` | Client and server | You may send me this many more bytes of data |
-| `{"type": "end"}` | Client | My input is finished |
+| `{"type": "credit", "bytes": 65536}` | Client and server | Grants the peer permission to send `bytes` additional bytes of binary data (`bytes > 0`) |
+| `{"type": "end"}` | Client | Signals that the client will send no more inbound data |
 
-Nobody sends data without credit. This is a whole session on a `BIDIRECTIONAL` channel with a
-capacity of 2 MiB, whose capability reverses what it reads:
+Both sides start with zero send credit and must receive credit before sending binary
+frames. The following diagram shows a complete exchange on a `BIDIRECTIONAL` channel with
+a 2 MiB capacity whose capability reverses each input line:
 
 ```mermaid
 sequenceDiagram
@@ -24,72 +26,80 @@ sequenceDiagram
     participant S as Server
     C->>S: {"type": "credit", "bytes": 2097152}
     S->>C: {"type": "credit", "bytes": 2097152}
-    Note over C,S: Both may now send 2 MiB
-    C->>S: data: "hello" and a newline, 6 bytes
-    Note right of S: The capability reads it
+    Note over C,S: Each side has 2 MiB of send credit
+    C->>S: binary: "hello" + newline (6 bytes)
+    Note right of S: Capability reads message
     S->>C: {"type": "credit", "bytes": 6}
-    S->>C: data: "olleh" and a newline, 6 bytes
-    Note left of C: The client shows it
+    S->>C: binary: "olleh" + newline (6 bytes)
+    Note left of C: Client processes message
     C->>S: {"type": "credit", "bytes": 6}
     C->>S: {"type": "end"}
-    Note over C,S: No more input, but the output goes on
-    S->>C: data: "Reversed 1 line" and a newline
-    S->>C: close with 1000
+    Note over C,S: Inbound closed, outbound remains open
+    S->>C: binary: "Reversed 1 line" + newline
+    S->>C: close (1000)
 ```
 
-## Connecting
+## Connection sequence
 
-1. `GET /api/ws/channels/{channel_id}` for the channel's `direction` and `capacity`.
-2. `POST /api/ws/ticket` for a single-use ticket.
-3. Open the websocket: `ws://localhost:9999/api/ws/channels/{channel_id}?ticket=TICKET`, or
-   `wss://` for a server that uses TLS.
-4. Unless the channel is `INPUT`, send credit for the output: the channel's `capacity`.
-5. Start reading, and keep reading until the connection closes.
+1. Request `GET /api/ws/channels/{channel_id}` to retrieve the channel's `direction`,
+   `capacity`, and direction states (`inbound_state`, `outbound_state`).
+2. Request `POST /api/ws/ticket` to obtain a single-use WebSocket ticket.
+3. Connect to `ws://localhost:9999/api/ws/channels/{channel_id}?ticket=TICKET` (use
+   `wss://` when the server is configured for TLS).
+4. If the channel has an outbound direction (`OUTPUT` or `BIDIRECTIONAL`), send an
+   initial `credit` message equal to the channel's `capacity`.
+5. Start reading frames immediately and continue reading until the connection closes.
 
-The requests in steps 1 and 2 are authenticated as every REST request is, see
+Steps 1 and 2 authenticate with a REST Bearer token; see
 [Authentication](../rest-api/authentication.md).
 
-## Data
+## Binary data frames
 
-Each binary message is one message of the channel, whole and in order. What it holds depends on
-the channel's `content_type`:
+Each binary frame carries one channel message, delivered intact and in order. The
+channel's `content_type` describes how to interpret the payload:
 
-| `content_type` | A message holds |
+| `content_type` | Payload format |
 |---|---|
-| `TEXT` | Part of a UTF-8 text. Join the messages: a line, and even a character, may continue in the next one |
-| `TERMINAL` | The same, for the output of a terminal program, or the keys typed into one |
-| `JSON` | One complete JSON value |
-| `BINARY` | Any other bytes |
+| `TEXT` | Chunk of a UTF-8 text stream. Concatenate consecutive messages; lines and multi-byte UTF-8 sequences may span message boundaries |
+| `TERMINAL` | Chunk of a UTF-8 terminal byte stream (terminal program output or raw keystrokes). Follows the same concatenation rules as `TEXT` |
+| `JSON` | One complete JSON value per message |
+| `BINARY` | Arbitrary binary data |
 
-The server passes data on without looking at it, so do not rely on it being valid.
+The server forwards binary frames without inspecting or validating their contents.
+Validate and sanitize payloads before parsing or rendering them.
 
-## Credit
+## Flow control
 
-Credit says how much more data one side may send. It keeps a fast sender from filling the
-memory of a slow receiver, without holding up anything else on the connection. The two
-directions are counted separately and work alike:
+Credit-based flow control prevents a fast sender from exhausting the receiver's memory
+without blocking control frames or the opposite direction. Inbound and outbound credit are
+tracked independently and follow the same rules:
 
-- A sender starts with no credit. Credit messages **add** to what it has.
-- Each data message uses its length in bytes, before any websocket compression. An **empty
-  message uses 1**.
-- A sender without enough credit for a message waits for more. It does not split the message or
-  send part of it.
-- Control messages use no credit and need none.
+- Both sides begin with `0` credit. Each received `credit` message adds to the available
+  balance.
+- Each binary frame consumes `max(len(message), 1)` bytes of credit, measured before any
+  WebSocket compression. An empty (0-byte) binary frame consumes `1` byte of credit.
+- If the available credit is smaller than the cost of the next message, the sender must
+  wait for more credit rather than splitting the message.
+- Text control messages neither consume nor require credit.
 
-### When you send
+### Sending (client to server)
 
-- Wait for the server's first credit message. It says how much space the channel has, which can
-  be less than its capacity if earlier input was not read yet.
-- Afterwards the server sends credit as the capability reads. It is not an answer to your
-  messages: one credit message can cover many of them, and it can take minutes if the capability
-  is busy. How much it sends at a time may change, so only count.
-- Sending more than your credit closes the connection with `1009`. So does a message of more than
-  16 MiB, whatever the credit.
-- A message larger than the channel's `capacity` can never be sent. Split it if the content type
-  allows that.
+- Wait for the server's initial `credit` message before sending data. Its value reflects
+  the currently available space in the inbound buffer, which may be less than `capacity`
+  if unread input from a prior attachment is still buffered.
+- The server issues additional `credit` messages as the capability reads from the buffer.
+  Credit messages do not correspond one-to-one with sent messages: a single grant may
+  cover multiple messages, grant sizes may vary, and grants may pause while the capability
+  is busy. Maintain a running credit balance rather than assuming fixed grant sizes.
+- Sending more bytes than your available credit closes the connection with `1009`. Sending
+  a single binary frame larger than 16 MiB also closes the connection with `1009`,
+  regardless of available credit.
+- A message larger than the channel's `capacity` can never fit in the server buffer and
+  cannot be sent. Split large payloads into smaller messages where the content type allows
+  it.
 
-This client has 5 MiB to send to a channel with a capacity of 2 MiB, in messages of 512 KiB
-(524288 bytes):
+The following sequence sends 5 MiB in 512 KiB (524,288-byte) messages over a channel with a
+2 MiB capacity:
 
 ```mermaid
 sequenceDiagram
@@ -97,80 +107,87 @@ sequenceDiagram
     participant S as Server
     participant P as Capability
     S->>C: {"type": "credit", "bytes": 2097152}
-    C->>S: 4 data messages of 512 KiB
-    Note over C: No credit left, so it waits
-    Note over P: Busy for a minute
-    S->>P: first message
+    C->>S: 4 binary messages (512 KiB each)
+    Note over C: Credit exhausted, waiting for more
+    Note over P: Processing previous work
+    S->>P: delivers 1st message
     S->>C: {"type": "credit", "bytes": 524288}
-    C->>S: 1 data message of 512 KiB
-    Note over C,S: And so on, until everything was sent
+    C->>S: 1 binary message (512 KiB)
+    Note over C,S: Continues until all messages are sent
     C->>S: {"type": "end"}
-    S->>P: the remaining messages, then the end of the input
+    S->>P: delivers remaining messages, then end of stream
 ```
 
-No credit comes at all if the input was already ended. The channel's `inbound_state` is `OPEN`
-while it takes input.
+If the inbound direction has already been closed, the server does not send any credit.
+Check `inbound_state == "OPEN"` in the channel metadata to determine whether the channel
+still accepts input.
 
-### When you receive
+### Receiving (server to client)
 
-- Grant the channel's `capacity` when you connect. With less, a message larger than what you
-  granted never arrives, and nothing tells you.
-- When you are done with a message, grant its length again (1 for an empty one). You can add up
-  several messages, but grant everything you owe once you have nothing left to handle.
-- `bytes` must be greater than 0. Credit on an `INPUT` channel is refused.
+- Send an initial `credit` equal to the channel's `capacity` upon connecting. Granting
+  less than `capacity` can stall delivery if the server has a message larger than the
+  granted credit.
+- After handling a received binary frame, grant its cost (`max(len(message), 1)`) back to
+  the server. You may batch credit across multiple messages, but flush all accumulated
+  credit once caught up so subsequent large messages are not blocked.
+- `bytes` must be greater than `0`. Sending `credit` on an `INPUT`-only channel closes the
+  connection with `1003`.
 
-!!! warning "Read while you send"
-    Credit arrives on the same connection as data, so a client has to read and send at the same
-    time. One that sends everything first and reads afterwards stops once its first credit is
-    used up. One that stops reading while it waits misses the server's pings, and is
-    disconnected.
+!!! warning "Read and write concurrently"
+    Because `credit` frames arrive on the same WebSocket connection as outbound data,
+    clients must read and write concurrently. A client that waits to finish sending before
+    reading will deadlock as soon as its initial credit runs out. A client that stops
+    reading while waiting will also miss server pings and be disconnected.
 
-## Ending and detaching
+## Closing and detaching
 
-| What happens | How | Effect |
+| Action | Mechanism | Behavior |
 |---|---|---|
-| You finish the input | Send `{"type": "end"}` after your last message | The capability reads what you sent before, then sees the end. You stay connected for the rest of the output. An `INPUT` channel has nothing left to do, so the server closes it with `1000` |
-| You detach | Close the websocket, with any code | Nothing ends. You or someone else can attach later and go on |
-| The server finishes the output | It closes with `1000` | You have received everything |
+| End client input | Send `{"type": "end"}` after the last binary frame | The capability receives all prior messages followed by end of stream. On `BIDIRECTIONAL` channels, the connection stays open for remaining output; on `INPUT` channels, the server closes with `1000` |
+| Detach | Close the WebSocket with any close code | Neither direction is closed; the same or another client can attach later and resume |
+| Server finishes output | Server closes the WebSocket with `1000` | All outbound messages have been delivered |
 
-`end` arrives even if the capability has not read your data yet, so you can send it and
-disconnect right away.
+The server processes `end` in order behind any previously sent binary frames even if the
+capability has not yet read them, so a client may send `end` and disconnect immediately.
 
-Losing the connection is the same as detaching. An upload that was cut off is therefore never
-mistaken for a complete one: only `end` completes it.
+An unexpected connection drop is treated the same as detaching. An interrupted transfer is
+not treated as complete unless `end` is received.
 
-If the server finishes the output of a `BIDIRECTIONAL` channel that still takes input, attach
-again to go on sending. A message you were sending at that moment may be lost.
+On a `BIDIRECTIONAL` channel, if the server closes the outbound direction while inbound is
+still `OPEN`, the server closes the WebSocket with `1000`. Attach again to continue
+sending input. An inbound message in transit when the connection closes may be lost.
 
 ## Close codes
 
-| Code | Why the server closed the connection |
+| Code | Reason |
 |---|---|
-| `1000` | Everything is done: you received all output, or ended the input of an `INPUT` channel |
-| `1003` | You sent a text message that is not a valid control message, or data, credit or `end` for a direction the channel does not have |
-| `1008` | Your session ended or lost the `USE_CHANNELS_WEBSOCKET` permission |
-| `1009` | You sent more than your credit, or a message of more than 16 MiB |
-| `1011` | The server failed, or got no answer to its pings |
-| `1012` | The server is shutting down |
-| `4404` | No open channel has this ID |
-| `4409` | Someone else is attached |
-| `4410` | The channel was disposed while you were attached, or you sent data although nothing reads it any more or the input was already ended |
+| `1000` | Normal completion: all outbound data was delivered, or inbound input ended on an `INPUT` channel |
+| `1003` | Invalid JSON control frame, or data, `credit`, or `end` sent for a direction the channel does not support |
+| `1008` | User session ended or lost the `USE_CHANNELS_WEBSOCKET` permission |
+| `1009` | Sent binary data exceeded available credit, or a single frame exceeded 16 MiB |
+| `1011` | Internal server error, or no pong received in response to server pings |
+| `1012` | Server is shutting down |
+| `4404` | No open channel exists with the requested ID |
+| `4409` | Another client is already attached to the channel |
+| `4410` | Channel was disposed while attached, or binary data was sent after inbound closed or after the server-side consumer exited |
 
-A missing or invalid ticket, or a user without the permission, is refused before the websocket
-opens, with HTTP status 403.
+A missing or invalid ticket, or a user lacking `USE_CHANNELS_WEBSOCKET`, is rejected
+before the WebSocket upgrade completes with HTTP `403`.
 
-The server checks your session and permission at every message in either direction, so a
-connection that is idle is closed at the next one.
+The server re-verifies the user's session and `USE_CHANNELS_WEBSOCKET` permission on every
+message in either direction, so an idle connection whose authorization has been revoked is
+closed on the next message.
 
-The server pings every 20 seconds and closes the connection if no reply arrives within 20 more.
-Websocket libraries answer pings by themselves, as long as you keep reading. A client that takes
-nothing off the connection for a minute while the server has something to send is dropped without
-a close code.
+The server sends WebSocket pings every 20 seconds and closes the connection (`1011`) if no
+pong arrives within 20 seconds. Most WebSocket libraries reply to pings automatically as
+long as the read loop stays active. If a client stops reading for 60 seconds while the
+server has data to write, the server drops the connection without sending a close frame.
 
-## Example
+## Example client
 
-This client works for every channel. It prints the output, and sends two lines if the channel
-takes input. It needs `requests` and `websockets`.
+The following example works with any channel direction. It writes received outbound bytes
+to `stdout` and sends two lines if the channel accepts input. It requires `requests` and
+`websockets`.
 
 ```py title="channel_client.py"
 import asyncio
@@ -204,7 +221,7 @@ def prepare() -> tuple[dict, str]:
 
 async def main() -> None:
     channel, ticket = prepare()
-    credit = 0  # (1)
+    credit = 0  # (1)!
     credit_changed = asyncio.Condition()
 
     async with websockets.connect(
@@ -217,19 +234,19 @@ async def main() -> None:
         async def send_input() -> None:
             nonlocal credit
             for message in INPUT:
-                async with credit_changed:  # (2)
+                async with credit_changed:  # (2)!
                     await credit_changed.wait_for(lambda: credit >= cost(message))
                     credit -= cost(message)
                 await websocket.send(message)
             await websocket.send(json.dumps({"type": "end"}))
 
         if channel["direction"] != "INPUT":
-            await grant(channel["capacity"])  # (3)
+            await grant(channel["capacity"])  # (3)!
         sender = None
         if channel["inbound_state"] == "OPEN":
             sender = asyncio.create_task(send_input())
 
-        async for message in websocket:  # (4)
+        async for message in websocket:  # (4)!
             if isinstance(message, str):
                 async with credit_changed:
                     credit += json.loads(message)["bytes"]
@@ -237,20 +254,20 @@ async def main() -> None:
             else:
                 sys.stdout.buffer.write(message)
                 sys.stdout.buffer.flush()
-                await grant(cost(message))  # (5)
+                await grant(cost(message))  # (5)!
 
         if sender is not None:
-            sender.cancel()  # (6)
+            sender.cancel()  # (6)!
 
 
 asyncio.run(main())
 ```
 
-1. What the server allows this client to send.
-2. Waits until the server has space for the whole message.
-3. The server may now send as much as the channel can hold.
-4. Reads for as long as the connection is open, while `send_input` runs in a task of its own.
-   The loop ends when the server closes with `1000`, and raises `ConnectionClosedError` for the
-   other codes.
-5. The message was handled, so the server may send as much again.
-6. The server can close the connection while the client still waits for credit.
+1. Remaining send credit granted by the server.
+2. Wait until the server has granted enough credit for the entire message.
+3. Grant initial receive credit equal to the channel's `capacity`.
+4. Read frames until the connection closes while `send_input` runs concurrently. The loop
+   exits normally on close code `1000` and raises `ConnectionClosedError` for other codes.
+5. Replenish credit after processing the message.
+6. Cancel the sender task if the server closes the connection while `send_input` is still
+   waiting for credit.

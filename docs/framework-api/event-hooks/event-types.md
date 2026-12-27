@@ -66,12 +66,12 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 
 ## Channel events
 
-Each carries the channel's metadata, as `GET /api/ws/channels/{channel_id}` returns it.
+Each event carries the channel metadata returned by `GET /api/ws/channels/{channel_id}`.
 
-| EventType          | Fires when                                                     |
-|--------------------|----------------------------------------------------------------|
-| `CHANNEL_OPENED`   | A channel is opened, for example for a capability's new task   |
-| `CHANNEL_DISPOSED` | A channel is disposed, for example when its task is deleted    |
+| EventType          | Fires when                                                |
+|--------------------|-----------------------------------------------------------|
+| `CHANNEL_OPENED`   | A channel is opened (for example, when a task starts)     |
+| `CHANNEL_DISPOSED` | A channel is disposed (for example, when its task finishes or is deleted) |
 
 ## User events
 

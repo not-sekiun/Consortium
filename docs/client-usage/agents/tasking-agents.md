@@ -61,9 +61,8 @@ task info --help     # show the arguments and examples for one sub-command
 it to one. Inside the interact context it defaults to the agent you are interacting
 with. The `-q/--queued`, `-r/--running`, and `-c/--completed` filters can be combined.
 
-`task attach <task_id>` streams what a task's capability sends on its channels and
-sends what you type to the channel that takes input. See
-[Attaching to Channels](attaching-to-channels.md).
+`task attach <task_id>` attaches to a task's channels to display live output and send
+interactive input. See [Attaching to Channels](attaching-to-channels.md).
 
 `task cancel <task_id>` stops a **QUEUED** or **RUNNING** task on the server. The task
 ends in the terminal **CANCELLED** state, which carries no error, and can then be
