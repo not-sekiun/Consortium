@@ -31,7 +31,7 @@ authentication (unauthenticated remote requests receive an empty `401 Unauthoriz
     have separate documentation for their protocols.
 
 !!! tip "Calling the REST API from Python"
-    You can use the typed async [`consortium.api.rest.RestAPI`](../python-client.md)
+    You can use the typed async [`consortium.api.rest.RestAPI`](../python-client/rest-client.md)
     client instead of constructing HTTP requests manually.
 
 ## Guide structure

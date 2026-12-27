@@ -2,7 +2,7 @@
 
 This page specifies the wire protocol for `/api/ws/channels/{channel_id}` for custom
 clients in any language. From Python,
-[`WebsocketsChannelAPI`](../python-client.md#using-websocketschannelapi) implements this
+[`WebsocketsChannelAPI`](../python-client/channel-client.md) implements this
 protocol directly. See the [Channels WebSocket API overview](channels-websocket-api-overview.md)
 for channel concepts and REST discovery endpoints.
 
