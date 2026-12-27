@@ -1,3 +1,4 @@
+import asyncio
 import io
 import uuid
 from collections.abc import AsyncIterator
@@ -280,3 +281,26 @@ async def test_every_constructor_produces_the_same_payload_for_the_same_bytes(tm
     for payload in payloads:
         assert payload.size == len(data)
         assert await payload.read() == data
+
+
+# One payload can be in two messages, and so be read by two requests at the same time.
+async def test_a_spilled_payload_can_be_read_from_several_places_at_once():
+    content = _content(1024 * 1024)
+    payload = await Payload.from_async_iterable(
+        _source(content), spool_to_disk_above=1024
+    )
+
+    async def _stream() -> bytes:
+        return b"".join([chunk async for chunk in payload])
+
+    for _ in range(10):
+        results = await asyncio.gather(
+            payload.read(), _stream(), payload.read(), _stream()
+        )
+        assert [result == content for result in results] == [True] * 4
+
+    chunks = []
+    async for chunk in payload:
+        chunks.append(chunk)
+        assert await payload.read() == content
+    assert b"".join(chunks) == content
