@@ -25,7 +25,7 @@ sequenceDiagram
         P-->>A: Task message
         A->>P: Send task output
         P->>S: ListenerBridge.SubmitTaskOutput (header, chunks)
-        S-->>P: SubmitTaskOutputResponse
+        S-->>P: SubmitTaskOutputResponse (delivered)
     end
     S->>P: StopListener (run_id)
     P->>S: StopListenerAck (accepted)
@@ -115,6 +115,11 @@ Client-streaming RPC that submits a task result from an agent:
 ```
 
 Each call updates the agent's last check-in timestamp.
+
+The response's `delivered` is `false` if the server dropped the output because the agent has
+no such task running: the task has finished, was cancelled or never existed. This is normal
+after an operator cancels a task, because the agent is not told and may still send its
+result. Keep serving the agent.
 
 ## Stopping, cancelling, and termination
 
