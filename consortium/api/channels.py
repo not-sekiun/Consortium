@@ -11,6 +11,7 @@ import asyncio
 import ssl
 import urllib.parse
 import uuid
+from collections.abc import AsyncIterator
 from types import TracebackType
 from typing import Self
 
@@ -64,6 +65,8 @@ class WebsocketsChannelAPI:
     for the next peer. `end()` ends the input and stays attached, to receive the rest of
     the output. When the server ends the output of a `BIDIRECTIONAL` channel it closes the
     connection: attach again to go on sending.
+
+    `async for message in channel` receives every message until the output has ended.
 
     `send()` waits while the server has no space for the message. Output is received in
     the background, up to the channel's capacity, and waits there for `receive()`.
@@ -270,6 +273,19 @@ class WebsocketsChannelAPI:
         if self._space >= self._capacity // 4 or self._received.empty():
             self._space_worth_granting.set()
         return message
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        """Receive each message the server sends, until `receive()` returns None.
+
+        Raises:
+            WebsocketsAPINotConnectedError: If `connect()` was never called.
+            WebsocketsChannelClosedError: If the connection closed with any other code
+                than a normal end, after the messages received before it.
+            InvalidServerWebsocketAPIResponseError: If the server sent a text message
+                that is not a valid control message.
+        """
+        while (message := await self.receive()) is not None:
+            yield message
 
     async def send(self, message: bytes) -> None:
         """Send one message to the server.
