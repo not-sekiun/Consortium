@@ -175,8 +175,8 @@ A missing or invalid ticket, or a user lacking `USE_CHANNELS_WEBSOCKET`, is reje
 before the WebSocket upgrade completes with HTTP `403`.
 
 The server re-verifies the user's session and `USE_CHANNELS_WEBSOCKET` permission on every
-message in either direction, so an idle connection whose authorization has been revoked is
-closed on the next message.
+message in either direction and every 5 seconds, so a connection whose authorization has
+been revoked is closed even if it is idle.
 
 The server sends WebSocket pings every 20 seconds and closes the connection (`1011`) if no
 pong arrives within 20 seconds. Most WebSocket libraries reply to pings automatically as

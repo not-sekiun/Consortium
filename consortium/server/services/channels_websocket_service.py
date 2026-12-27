@@ -44,6 +44,10 @@ CHANNEL_GONE_CLOSE_CODE = 4410
 # send. Pings do not end such a connection: closing it waits for the client as well.
 _SEND_TIMEOUT_SECONDS = 60
 
+# A client that sends and receives nothing would otherwise keep the channel, which has only
+# one peer, after its access was revoked.
+_SECONDS_BETWEEN_AUTHORIZATION_CHECKS = 5
+
 _client_control_message_adapter: TypeAdapter[ClientChannelControlMessageModel] = (
     TypeAdapter(ClientChannelControlMessageModel)
 )
@@ -188,6 +192,11 @@ class _ChannelsWebsocketHandler:
             if not await self._send(message={"type": "websocket.send", "text": text}):
                 return
 
+    async def _watch_authorization(self) -> None:
+        while self._is_authorized():
+            await asyncio.sleep(_SECONDS_BETWEEN_AUTHORIZATION_CHECKS)
+        raise _CloseConnection(code=status.WS_1008_POLICY_VIOLATION)
+
     async def _watch_disposal(self, peer: ChannelPeer) -> None:
         await peer.wait_disposed()
         raise _CloseConnection(code=CHANNEL_GONE_CLOSE_CODE)
@@ -222,6 +231,7 @@ class _ChannelsWebsocketHandler:
                 else:
                     task_group.create_task(self._watch_receiver_gone(peer=peer))
                 task_group.create_task(self._watch_disposal(peer=peer))
+                task_group.create_task(self._watch_authorization())
         except* _ClientDisconnected:
             socket_ended = True
         except* _CloseConnection as close_group:
@@ -307,9 +317,10 @@ class ChannelsWebsocketService:
         Each binary message from the client is one message delivered to the server, and
         each message the server sends is one binary message to the client. Text messages
         control the connection: either side allows the other to send more, and the client
-        ends its input. Before every message taken for the client and every message the
-        client sends, the handler verifies that the user's session is still active and
-        still holds `USE_CHANNELS_WEBSOCKET`; if not, it closes the socket with `1008`.
+        ends its input. Before every message taken for the client, on every message the
+        client sends and every 5 seconds, the handler verifies that the user's session is
+        still active and still holds `USE_CHANNELS_WEBSOCKET`; if not, it closes the socket
+        with `1008`.
 
         The caller is responsible for authenticating, authorizing and accepting the
         websocket before calling this method.
