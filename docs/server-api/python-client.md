@@ -275,7 +275,7 @@ async def main() -> None:
         ) as channel:
             # A TEXT channel may split a multi-byte UTF-8 character across messages.
             decoder = codecs.getincrementaldecoder("utf-8")()
-            while (message := await channel.receive()) is not None:
+            async for message in channel:
                 print(decoder.decode(message), end="")
             print(decoder.decode(b"", final=True))
 
@@ -285,14 +285,15 @@ asyncio.run(main())
 
 | Method | Description |
 |---|---|
+| `async for message in channel` | Yields each message as `bytes` until the server closes the outbound direction |
 | `await channel.receive()` | Returns the next complete message as `bytes`, or `None` once the server closes the outbound direction |
 | `await channel.send(message)` | Sends one binary message; waits if the server has not yet granted enough credit |
 | `await channel.end()` | Closes the client's inbound direction while remaining attached to receive any remaining output |
 | `await channel.disconnect()` | Detaches and leaves the channel open for another client (called automatically on exiting `async with`) |
 
-When using a `BIDIRECTIONAL` channel, run `send()` and `receive()` in separate asyncio
-tasks: `send()` may block waiting for server-side credit while the server is blocked
-waiting for the client to drain outbound messages.
+When using a `BIDIRECTIONAL` channel, send and receive in separate asyncio tasks:
+`send()` may block waiting for server-side credit while the server is blocked waiting for
+the client to drain outbound messages.
 
 If the server closes the connection abnormally, these methods raise
 `WebsocketsChannelClosedError` with the close code in `.close_code` (for example `4409`

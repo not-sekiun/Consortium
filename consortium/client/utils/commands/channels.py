@@ -588,7 +588,7 @@ class _AttachSession:
         )
         try:
             try:
-                while (message := await connection.receive()) is not None:
+                async for message in connection:
                     renderer.render(message=message)
             # Before any notice, and also if the session is cancelled.
             finally:

@@ -114,7 +114,7 @@ async def test_a_connection_outlives_both_ends_not_reading(app, open_channel):
         # Long enough for several pings to go unanswered.
         await asyncio.sleep(0.6)
         assert [message async for message in channel] == messages
-        assert [await channel_api.receive() for _ in messages] == messages
+        assert [message async for message in channel_api] == messages
         assert await channel_api.receive() is None
 
 
@@ -220,7 +220,7 @@ async def test_input_arrives_in_full_while_the_server_answers_it(
             await channel.put(b"answer")
 
     async def read_answers(channel_api: WebsocketsChannelAPI) -> None:
-        while await channel_api.receive() is not None:
+        async for _ in channel_api:
             pass
 
     async with asyncio.timeout(20), asyncio.TaskGroup() as task_group:
@@ -262,8 +262,10 @@ async def test_a_connection_given_up_on_is_not_a_normal_end(admin_api):
         admin_api.remote_port = server.sockets[0].getsockname()[1]
         channel_api = WebsocketsChannelAPI(rest_api=admin_api, channel_id=uuid.uuid4())
         await channel_api.connect()
-        assert await channel_api.receive() == b"part1"
+        received = []
         with pytest.raises(WebsocketsChannelClosedError) as error:
-            await channel_api.receive()
+            async for message in channel_api:
+                received.append(message)
 
+    assert received == [b"part1"]
     assert error.value.close_code == 1006
