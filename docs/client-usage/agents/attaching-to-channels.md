@@ -25,6 +25,8 @@ messages to a file instead of printing them.
 A channel of the content type `TERMINAL` holds the output of a terminal program. It is printed as is, so your terminal shows its colors and acts on its
 other control sequences.
 
+If none of the channels takes input, Ctrl-C or Ctrl-D detaches.
+
 If the channel takes input, each line you enter is sent as one message, ending in a
 newline:
 

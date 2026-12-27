@@ -4,6 +4,8 @@ import io
 import json
 import re
 import sys
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import BinaryIO, cast
 
@@ -45,8 +47,6 @@ _TERMINAL_RESET = (
 )
 _ENTER_ALTERNATE_SCREEN = "\x1b[?1049h"
 _LEAVE_ALTERNATE_SCREEN = "\x1b[?1049l"
-# What Ctrl-] sends. The other keys belong to the program, Ctrl-C and Ctrl-D included.
-_DETACH_KEY = "\x1d"
 # How long Escape waits for the rest of a sequence, as the arrow keys start with it too.
 _SECONDS_BEFORE_LONE_ESCAPE = 0.05
 # How long output is gathered before it is written above the prompt, which is redrawn
@@ -289,6 +289,45 @@ def _key_text(key_press: KeyPress) -> str:
     return key_press.data
 
 
+# Where the first of the Ctrl keys for `characters` is in what was typed, or None. A
+# program may have turned on extended key reporting, which spells them out, together with
+# Caps Lock and Num Lock. What was pasted is not a key.
+def _find_control_key(text: str, characters: str) -> int | None:
+    keys = "|".join(
+        rf"\x{ord(character) & 0x1F:02x}"
+        rf"|\x1b\[{ord(character)};(?:5|69|133|197)(?::1)?u"
+        rf"|\x1b\[27;5;{ord(character)}~"
+        for character in characters
+    )
+    for match in re.finditer(rf"\x1b\[200~.*?\x1b\[201~|({keys})", text, re.DOTALL):
+        if match[1] is not None:
+            return match.start()
+    return None
+
+
+# Yields what the terminal sends as keys are pressed, without a prompt, until the terminal
+# is gone.
+async def _typed_text() -> AsyncGenerator[str]:
+    terminal = get_app_session().input
+    ready = asyncio.Event()
+    may_hold_escape = False
+    with terminal.raw_mode(), terminal.attach(ready.set):
+        while not terminal.closed:
+            try:
+                async with asyncio.timeout(
+                    _SECONDS_BEFORE_LONE_ESCAPE if may_hold_escape else None
+                ):
+                    await ready.wait()
+            except TimeoutError:
+                key_presses = terminal.flush_keys()
+                may_hold_escape = False
+            else:
+                ready.clear()
+                key_presses = terminal.read_keys()
+                may_hold_escape = True
+            yield "".join(_key_text(key_press=key_press) for key_press in key_presses)
+
+
 class _AttachSession:
     def __init__(
         self,
@@ -388,11 +427,7 @@ class _AttachSession:
         # Ctrl-] included) while a send waits for the server to take it.
         messages: asyncio.Queue[bytes | None] = asyncio.Queue()
         reader = asyncio.create_task(
-            self._read_keys(messages=messages, input_connection=input_connection)
-            if self._input_attachment is not None
-            and input_connection is not None
-            and self._input_attachment.content_type is ChannelContentType.TERMINAL
-            else self._read_lines(messages=messages, input_connection=input_connection)
+            self._read_input(messages=messages, input_connection=input_connection)
         )
         sender = (
             None
@@ -446,38 +481,55 @@ class _AttachSession:
                 return_exceptions=True,
             )
 
-    # Returns on Ctrl-C, or on Ctrl-D when there is no input channel. With one, Ctrl-D
-    # queues the end of input and keeps prompting, so Ctrl-C can still leave while lines
-    # wait to be sent.
-    async def _read_lines(
+    # Returns once the user leaves, or once the terminal is gone.
+    async def _read_input(
         self,
         messages: asyncio.Queue[bytes | None],
         input_connection: WebsocketsChannelAPI | None,
     ) -> None:
+        # Without input there is no prompt, which would be drawn over the output.
+        if self._input_attachment is None or input_connection is None:
+            await self._wait_for_control_key(characters="cd")
+        elif self._input_attachment.content_type is ChannelContentType.TERMINAL:
+            await self._read_keys(messages=messages, input_connection=input_connection)
+        elif await self._read_lines(
+            name=self._input_attachment.name,
+            messages=messages,
+            input_connection=input_connection,
+        ):
+            # Lines may still wait to be sent, so a second Ctrl-D does not leave.
+            await self._wait_for_control_key(characters="c")
+
+    async def _wait_for_control_key(self, characters: str) -> None:
+        async with aclosing(_typed_text()) as batches:
+            async for typed in batches:
+                if _find_control_key(text=typed, characters=characters) is not None:
+                    return
+
+    # Returns True on Ctrl-D, once the end of the input is queued. False on Ctrl-C, or once
+    # the terminal is gone.
+    async def _read_lines(
+        self,
+        name: str,
+        messages: asyncio.Queue[bytes | None],
+        input_connection: WebsocketsChannelAPI,
+    ) -> bool:
         prompt_session = PromptSession()
-        input_attachment = self._input_attachment
-        prompt = "> " if input_attachment is None else f"{input_attachment.name}> "
-        input_ended = False
         while True:
             try:
-                line = await prompt_session.prompt_async(message=prompt)
+                line = await prompt_session.prompt_async(message=f"{name}> ")
             except KeyboardInterrupt:
-                return
+                return False
             except EOFError:
-                # Ctrl-D, or the terminal is gone and every prompt would end like this.
-                if input_connection is None or prompt_session.input.closed:
-                    return
-                if not input_ended:
-                    input_ended = True
-                    messages.put_nowait(None)
-                    prompt = "> "
-                continue
-            if input_attachment is None or input_connection is None:
-                print_warning("None of the attached channels takes input.")
-            elif input_ended or not input_connection.connected:
-                print_warning(f"'{input_attachment.name}' no longer takes input.")
-            else:
+                # Without a terminal, every prompt would end like this.
+                if prompt_session.input.closed:
+                    return False
+                messages.put_nowait(None)
+                return True
+            if input_connection.connected:
                 messages.put_nowait(_encode_typed(text=line + "\n"))
+            else:
+                print_warning(f"'{name}' no longer takes input.")
 
     # Returns on Ctrl-], or once the terminal is gone.
     async def _read_keys(
@@ -485,31 +537,18 @@ class _AttachSession:
         messages: asyncio.Queue[bytes | None],
         input_connection: WebsocketsChannelAPI,
     ) -> None:
-        terminal = get_app_session().input
-        ready = asyncio.Event()
-        may_hold_escape = False
-        with terminal.raw_mode(), terminal.attach(ready.set):
-            while not terminal.closed:
-                try:
-                    async with asyncio.timeout(
-                        _SECONDS_BEFORE_LONE_ESCAPE if may_hold_escape else None
-                    ):
-                        await ready.wait()
-                except TimeoutError:
-                    key_presses = terminal.flush_keys()
-                    may_hold_escape = False
-                else:
-                    ready.clear()
-                    key_presses = terminal.read_keys()
-                    may_hold_escape = True
-                typed = [_key_text(key_press=key_press) for key_press in key_presses]
-                detaches = _DETACH_KEY in typed
-                if detaches:
-                    typed = typed[: typed.index(_DETACH_KEY)]
-                message = "".join(typed).encode(errors="surrogateescape")
-                if message and input_connection.connected:
-                    messages.put_nowait(message)
-                if detaches:
+        # The first half of an emoji, which Windows may hand over before the second.
+        held = ""
+        async with aclosing(_typed_text()) as batches:
+            async for typed in batches:
+                detach_key = _find_control_key(text=typed, characters="]")
+                text = held + typed[:detach_key]
+                held = ""
+                if detach_key is None and "\ud800" <= text[-1:] <= "\udbff":
+                    text, held = text[:-1], text[-1]
+                if text and input_connection.connected:
+                    messages.put_nowait(_encode_typed(text=text))
+                if detach_key is not None:
                     return
 
     # Returns once the input was ended, or if its channel closed first, which its receiver

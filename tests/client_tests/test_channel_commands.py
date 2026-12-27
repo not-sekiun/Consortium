@@ -410,11 +410,62 @@ async def test_a_terminal_channel_gets_every_key_as_it_is_pressed(
             await _wait_until(
                 predicate=lambda expected=sent: b"".join(socket.received) == expected
             )
+        # The two halves of an emoji, as Windows may hand them over.
+        for half in "\ud83d\ude00":
+            keyboard.send_text(half)
+            await asyncio.sleep(0.02)
+        sent += "\U0001f600".encode()
+        await _wait_until(predicate=lambda: b"".join(socket.received) == sent)
+        # Ctrl-] in a paste is text.
+        keyboard.send_text(f"\x1b[200~{_CTRL_SQUARE_CLOSE}\x1b[201~")
+        await _wait_until(predicate=lambda: socket.received[-1].endswith(b"\x1b[201~"))
         assert socket.close_code is None
         keyboard.send_text(f"q{_CTRL_SQUARE_CLOSE}")
         await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
 
+    assert socket.received[-1] == b"q"
     assert socket.close_code == 1001
+
+
+# How terminals spell out Ctrl-] once a program asked for it, the second with Num Lock on.
+@pytest.mark.parametrize("keys", ["\x1b[93;5u", "\x1b[93;133u", "\x1b[27;5;93~"])
+async def test_ctrl_square_bracket_detaches_with_extended_key_reporting(
+    session, fake_server, terminal, keys
+):
+    channel_id = _serve_channel(
+        fake_server=fake_server,
+        label="in",
+        direction="INPUT",
+        content_type="TERMINAL",
+    )
+
+    async with _running(_home(session=session), f"channel attach {channel_id}"):
+        await _wait_until(predicate=lambda: fake_server.channel_sockets)
+        get_app_session().input.send_text(keys)
+        await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+
+    assert fake_server.channel_sockets[0].received == []
+
+
+@pytest.mark.parametrize("key", [_CTRL_C, _CTRL_D])
+async def test_an_output_is_shown_without_a_prompt_until_ctrl_c_or_ctrl_d(
+    session, fake_server, terminal, key
+):
+    channel_id = _serve_channel(
+        fake_server=fake_server,
+        label="out",
+        direction="OUTPUT",
+        content_type="TERMINAL",
+        script=(b"box\x1b[2;3H*",),
+    )
+
+    async with _running(_home(session=session), f"channel attach {channel_id}"):
+        await _wait_until(predicate=lambda: "*" in _shown(terminal=terminal))
+        assert get_app_session().app is None
+        get_app_session().input.send_text(f"ignored\r{key}")
+        await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+
+    assert fake_server.channel_sockets[0].close_code == 1001
 
 
 async def test_ctrl_c_detaches_while_a_line_waits_for_the_server_to_take_it(
