@@ -135,10 +135,13 @@ server:
 When a session drops, the provider should cancel and clean up all local builds and listeners
 immediately, because their `run_id` identifiers are no longer valid.
 
-After reconnecting, register all templates again. Existing generators and listeners rebind to
-their template by `label`. If a template's option definitions have changed, starting an
-existing generator or listener fails until the operator updates its parameters to match the
-new schema.
+After reconnecting, register all templates again. The server may not have noticed yet that
+the old session is gone, and refuses a label which that session still holds. Try again until
+it is accepted, which can take up to `heartbeat_timeout_seconds`.
+
+Existing generators and listeners rebind to their template by `label`. If a template's
+option definitions have changed, starting an existing generator or listener fails until the
+operator updates its parameters to match the new schema.
 
 ## Verifying connectivity with `grpcurl`
 
@@ -235,9 +238,10 @@ class Provider:
                         "register_agent_template_ack" | "register_listener_template_ack"
                     ) as kind:
                         ack = getattr(command, kind)
-                        outcome = "accepted" if ack.accepted else "refused"
-                        print(ack.label, outcome, ack.error_message)
-                    case None:  # (5)!
+                        if not ack.accepted:  # (5)!
+                            raise ConnectionError(ack.error_message)
+                        print(ack.label, "accepted")
+                    case None:  # (6)!
                         pass
                     case kind:
                         await self.handle(kind, getattr(command, kind), tasks)
@@ -274,7 +278,9 @@ if __name__ == "__main__":
 2. Attaches bearer token credentials to every RPC issued on the channel.
 3. Serializes concurrent writes from background tasks and the heartbeat loop.
 4. Cancels all session-scoped background tasks automatically if the stream terminates.
-5. Ignores commands from newer protocol minor versions that are unknown to this client.
+5. Reconnects to register again. After a dropped connection, the server may still hold the
+   old session, and refuses its labels until that ends.
+6. Ignores commands from newer protocol minor versions that are unknown to this client.
 
 Run the base provider directly to verify that it appears in `remote_provider list`:
 
