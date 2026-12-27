@@ -96,16 +96,7 @@ async def _read_page_for_task_row(
     include_entries: bool = True,
 ) -> EventLogPage:
     total_count = task_row.last_sequence + 1
-    current_progress = (
-        CurrentProgress(
-            percent_complete=task_row.current_progress.percent_complete,
-            message=task_row.current_progress.message,
-            data=copy.deepcopy(task_row.current_progress.data),
-            datetime_reported=task_row.current_progress.datetime_reported,
-        )
-        if task_row.current_progress is not None
-        else None
-    )
+    current_progress = copy.deepcopy(task_row.current_progress)
 
     if not include_entries or limit <= 0 or total_count <= 0:
         return EventLogPage(
@@ -412,22 +403,13 @@ class TasksDatabase(BaseDatabase):
             if not updated_rows:
                 return []
 
-            error_updates: list[dict[str, Any]] = []
             entry_inserts: list[dict[str, Any]] = []
-            records: list[Task] = []
-
             for row in updated_rows:
-                error = TaskErrorRecord.from_framework_error(
+                row.error = TaskErrorRecord.from_framework_error(
                     error=AgentCapabilityExecutionError(
                         agent_capability_name=row.command,
                         error_message=DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
                     )
-                )
-                error_updates.append(
-                    {
-                        "task_id": row.task_id,
-                        "error": error,
-                    }
                 )
                 entry_inserts.append(
                     {
@@ -439,34 +421,10 @@ class TasksDatabase(BaseDatabase):
                         "datetime_reported": completed_at,
                     }
                 )
-                records.append(
-                    Task(
-                        task_id=row.task_id,
-                        agent_id=row.agent_id,
-                        command=row.command,
-                        arguments=copy.deepcopy(row.arguments),
-                        state=row.state,
-                        error=error,
-                        current_progress=(
-                            CurrentProgress(
-                                percent_complete=row.current_progress.percent_complete,
-                                message=row.current_progress.message,
-                                data=copy.deepcopy(row.current_progress.data),
-                                datetime_reported=row.current_progress.datetime_reported,
-                            )
-                            if row.current_progress is not None
-                            else None
-                        ),
-                        total_count=row.last_sequence + 1,
-                        datetime_created=row.datetime_created,
-                        datetime_started=row.datetime_started,
-                        datetime_completed=row.datetime_completed,
-                    )
-                )
-
-            await session.execute(update(TaskDBModel), error_updates)
+            await session.flush()
             await session.execute(insert(TaskEventLogEntryDBModel), entry_inserts)
 
+            records = [row.to_domain_model() for row in updated_rows]
             records.sort(key=lambda record: (record.datetime_created, record.task_id))
             return records
 

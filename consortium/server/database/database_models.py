@@ -375,27 +375,8 @@ class TaskDBModel(Base):
             command=self.command,
             arguments=copy.deepcopy(self.arguments),
             state=self.state,
-            error=(
-                TaskErrorRecord(
-                    code=self.error.code,
-                    message=self.error.message,
-                    detail=copy.deepcopy(self.error.detail)
-                    if self.error.detail is not None
-                    else None,
-                )
-                if self.error is not None
-                else None
-            ),
-            current_progress=(
-                CurrentProgress(
-                    percent_complete=self.current_progress.percent_complete,
-                    message=self.current_progress.message,
-                    data=copy.deepcopy(self.current_progress.data),
-                    datetime_reported=self.current_progress.datetime_reported,
-                )
-                if self.current_progress is not None
-                else None
-            ),
+            error=copy.deepcopy(self.error),
+            current_progress=copy.deepcopy(self.current_progress),
             total_count=self.last_sequence + 1,
             datetime_created=self.datetime_created,
             datetime_started=self.datetime_started,
