@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
-from consortium.api.models.enums import EventType, State
+from consortium.api.models.enums import EventType, State, UserPermissions
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
@@ -342,6 +342,25 @@ async def test_use_events_websocket_permission_enforced_on_ticket_and_handshake(
     assert await ws_factory().open(
         headers=_bearer(_extract_token(spectator_client)),
         query_params={"ticket": await _issue_ticket_over_http(admin_client)},
+    )
+
+
+async def test_the_channels_websocket_permission_alone_also_issues_a_ticket(
+    spectator_client,
+    services,
+    spectator_role_without_events_websocket_permission,
+):
+    role_id = spectator_role_without_events_websocket_permission
+    role = await services.authorization_service.get_role_by_role_id(role_id=role_id)
+    await services.authorization_service.update_role_by_role_id(
+        role_id=role_id,
+        permissions=[*role.permissions, UserPermissions.USE_CHANNELS_WEBSOCKET],
+    )
+
+    validate_response(
+        test_response=await spectator_client.post(_TICKET_PATH),
+        expected_model=WebsocketTicketModel,
+        expected_status_code=200,
     )
 
 
