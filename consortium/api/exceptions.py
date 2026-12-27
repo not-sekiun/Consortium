@@ -136,7 +136,7 @@ class RestAPIOperationError(RestAPIError):
 
 
 class WebsocketsAPIError(ConsortiumAPIError):
-    """Base class of errors raised by the events websocket client."""
+    """Base class of errors raised by the events and channel websocket clients."""
 
 
 class WebsocketsAPIConnectionError(WebsocketsAPIError):
@@ -270,4 +270,43 @@ class EventTypeNotSubscribedError(WebsocketsAPIError):
         super().__init__(
             "Failed to unsubscribe from the requested event. The provided event type "
             f"'{event_type}' is not subscribed to by any event handlers at all.",
+        )
+
+
+_CHANNEL_CLOSE_REASONS = {
+    1000: "the server ended its direction",
+    1003: (
+        "the server refused a message (text messages, and any message on an OUTPUT "
+        "channel, are not accepted)"
+    ),
+    1006: "the connection was lost",
+    1008: "the session ended or no longer holds the USE_CHANNELS_WEBSOCKET permission",
+    1009: "a message was larger than the channel's capacity",
+    1011: "the server failed",
+    1012: "the server is shutting down",
+    4404: "no open channel has this ID",
+    4409: "another peer is already attached",
+    4410: (
+        "the channel was disposed, nothing on the server reads its input any more, or "
+        "its input was already ended"
+    ),
+}
+
+
+class WebsocketsChannelClosedError(WebsocketsAPIError):
+    """Raised when a channel connection is closed abnormally, or when sending after it closed.
+
+    Attributes:
+        channel_id: The ID of the channel.
+        close_code: The websocket close code, `1006` if the connection was lost without
+            one.
+    """
+
+    def __init__(self, channel_id: str, close_code: int):
+        self.channel_id = channel_id
+        self.close_code = close_code
+        reason = _CHANNEL_CLOSE_REASONS.get(close_code, "no reason is known for it")
+        super().__init__(
+            f"The connection to channel '{channel_id}' closed with code {close_code}: "
+            f"{reason}."
         )

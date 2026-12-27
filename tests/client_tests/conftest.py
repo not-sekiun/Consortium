@@ -19,8 +19,9 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 from pydantic import SecretStr
 from rich.console import Console
-from websockets.exceptions import ConnectionClosedError
+from websockets.exceptions import ConnectionClosed, ConnectionClosedError
 from websockets.frames import Close
+from websockets.protocol import State
 
 import consortium.api.events as websocket_module
 import consortium.client.client_config as client_config
@@ -390,10 +391,56 @@ class FakeServerSocket:
         return +counts
 
 
+class FakeChannelSocket:
+    # The server end of a channel websocket. `push` queues a binary message for the
+    # client, `close_from_server` queues the server's close. Clearing `sends_taken`
+    # holds every send, as a server whose inbound buffer is full does.
+
+    def __init__(self, channel_id: str) -> None:
+        self.channel_id = channel_id
+        self.received: list[bytes] = []
+        self.close_code: int | None = None
+        self.state = State.OPEN
+        self.sends_taken = asyncio.Event()
+        self.sends_taken.set()
+        self._outgoing: asyncio.Queue[bytes | int] = asyncio.Queue()
+
+    def push(self, message: bytes) -> None:
+        self._outgoing.put_nowait(message)
+
+    def close_from_server(self, code: int) -> None:
+        self._outgoing.put_nowait(code)
+
+    async def recv(self) -> bytes:
+        item = await self._outgoing.get()
+        if isinstance(item, int):
+            self.state = State.CLOSED
+            raise ConnectionClosed(rcvd=Close(item, ""), sent=None)
+        return item
+
+    async def send(self, message: bytes) -> None:
+        await self.sends_taken.wait()
+        if self.state is not State.OPEN:
+            raise ConnectionClosed(rcvd=None, sent=None)
+        self.received.append(message)
+
+    async def close(self, code: int = 1000) -> None:
+        self.close_code = code
+        self.state = State.CLOSED
+        self._outgoing.put_nowait(code)
+        self.sends_taken.set()
+
+
 class FakeServer:
     def __init__(self) -> None:
         self.http_sessions: list[FakeHTTPSession] = []
         self.sockets: list[FakeServerSocket] = []
+        self.channel_sockets: list[FakeChannelSocket] = []
+        # Messages (bytes) and a close code (int) each channel's socket sends as soon
+        # as it opens, by channel ID.
+        self.channel_scripts: dict[str, list[bytes | int]] = {}
+        # Handshake failures for single channels, by channel ID.
+        self.channel_open_errors: dict[str, BaseException] = {}
         self.requests: list[tuple[str, str, str | None]] = []
         self.logins: list[dict] = []
         self.responses: list[FakeResponse] = []
@@ -509,10 +556,26 @@ class FakeServer:
             return 200, []
         return 204, None
 
-    async def open_socket(self, url: str, **_kwargs) -> FakeServerSocket:
+    async def open_socket(
+        self, url: str, **_kwargs
+    ) -> FakeServerSocket | FakeChannelSocket:
         if self.socket_open_error is not None:
             raise self.socket_open_error
-        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        split_url = urllib.parse.urlsplit(url)
+        query = urllib.parse.parse_qs(split_url.query)
+        channel_id = split_url.path.removeprefix(f"{_API_PREFIX}/ws/channels/")
+        if channel_id != split_url.path:
+            self._tickets.pop(query["ticket"][0])
+            if channel_id in self.channel_open_errors:
+                raise self.channel_open_errors[channel_id]
+            channel_socket = FakeChannelSocket(channel_id)
+            for item in self.channel_scripts.get(channel_id, ()):
+                if isinstance(item, int):
+                    channel_socket.close_from_server(item)
+                else:
+                    channel_socket.push(item)
+            self.channel_sockets.append(channel_socket)
+            return channel_socket
         socket = FakeServerSocket(
             self._tickets.pop(query["ticket"][0], None),
             send_error=self.socket_send_error,
@@ -648,6 +711,7 @@ def make_rest_stub(**overrides) -> SimpleNamespace:
             "get_all_payloads",
             "get_all_agents",
             "get_all_agent_tasks",
+            "get_all_channels",
             "get_all_listeners",
             "get_all_listener_templates",
             "get_all_agent_generators",

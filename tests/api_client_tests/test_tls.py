@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
+from consortium.api.channels import WebsocketsChannelAPI
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import (
     RestAPITLSError,
@@ -10,6 +11,7 @@ from consortium.api.exceptions import (
 )
 from consortium.api.models.enums import EventType
 from consortium.api.rest import RestAPI
+from consortium.framework.channels import ChannelDirection, ChannelSpec
 from tests.api_client_tests.conftest import serve_app
 from tests.tls_helpers import TLS_CERTIFICATE, TLS_KEY
 
@@ -35,15 +37,28 @@ def _rest_api(port: int, use_tls: bool, tls_ca_file: str | None) -> RestAPI:
     )
 
 
-async def test_both_transports_connect_over_tls(tls_server_port):
+async def test_every_transport_connects_over_tls(app, tls_server_port):
+    channel = app.state.services.channels_service.open(
+        spec=ChannelSpec(name="test", direction=ChannelDirection.BIDIRECTIONAL),
+        data={},
+    )
     async with (
         _rest_api(
             port=tls_server_port, use_tls=True, tls_ca_file=TLS_CERTIFICATE
         ) as rest_api,
         WebsocketsEventsAPI(rest_api=rest_api) as events_api,
+        WebsocketsChannelAPI(
+            rest_api=rest_api, channel_id=channel.channel_id
+        ) as channel_api,
     ):
         assert (await rest_api.get_own_user_info()).username == "admin"
         assert set(await events_api.get_all_events()) == set(EventType)
+        await channel_api.send(b"to the server")
+        assert await asyncio.wait_for(channel.get(), timeout=5) == b"to the server"
+        await channel.put(b"to the client")
+        await channel.close()
+        assert await channel_api.receive() == b"to the client"
+        assert await channel_api.receive() is None
 
 
 async def test_an_untrusted_certificate_is_refused_by_both_transports(tls_server_port):
