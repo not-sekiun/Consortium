@@ -24,6 +24,12 @@ QUEUE_MEMORY_LIMIT = 4 * 1024 * 1024
 # below this a received payload stays resident; above it, it rolls over to disk.
 SPOOL_TO_DISK_ABOVE = 512 * 1024
 
+# Per-queue (inbox or outbox) cap on buffered messages regardless of resident memory
+# size. Payloads above `SPOOL_TO_DISK_ABOVE` spill to temporary files and charge zero
+# resident bytes against `QUEUE_MEMORY_LIMIT`, so without an item cap thousands of
+# spooled payloads could accumulate and exhaust OS file descriptors.
+QUEUE_MAX_ITEMS = 256
+
 
 def validate_size_limits(
     *,

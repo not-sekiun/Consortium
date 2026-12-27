@@ -79,3 +79,17 @@ class TaskNotDeletableError(TasksServiceError):
                 "and only a finished task can be deleted."
             )
         )
+
+
+class TaskAlreadyFinishedError(TasksServiceError):
+    """Raised when an event log or progress mutation targets a finished task."""
+
+    code = "TASK_ALREADY_FINISHED_ERROR"
+
+    def __init__(self, task_id: str, state: TaskState) -> None:
+        super().__init__(
+            message=(
+                f"Failed to modify task '{task_id}'. Its current state is '{state}', "
+                "and only a queued or running task can be modified."
+            )
+        )

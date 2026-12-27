@@ -16,6 +16,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     BaseDatabaseError,
 )
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
+    TaskAlreadyFinishedError,
     TaskNotDeletableError,
     TaskNotFoundError,
     TasksDatabaseError,
@@ -302,8 +303,24 @@ async def test_sql_task_event_log_store_persists_entries_progress_and_errors(
     await event_logger.clear_progress()
     assert await event_logger.get_current_progress() is None
 
-    # After deleting the task, store operations surface TaskNotFoundError.
+    # After completing the task, mutations raise TaskAlreadyFinishedError and leave
+    # persisted entries and progress unchanged; reading the event log still works.
+    kept_progress = await event_logger.update_progress(
+        percent_complete=80.0, message="almost done"
+    )
     await tasks_service._complete_task(task_id=task.task_id, state=TaskState.SUCCEEDED)
+    with pytest.raises(TaskAlreadyFinishedError):
+        await event_logger.info(message="too late after finish")
+    with pytest.raises(TaskAlreadyFinishedError):
+        await event_logger.update_progress(percent_complete=90.0)
+    with pytest.raises(TaskAlreadyFinishedError):
+        await event_logger.clear_progress()
+    page_after_finish = await event_logger.get_page()
+    assert page_after_finish.total_count == 1
+    assert [e.message for e in page_after_finish.entries] == ["hello"]
+    assert page_after_finish.current_progress == kept_progress
+
+    # After deleting the task, store operations surface TaskNotFoundError.
     await tasks_service.delete_task_by_task_id(task_id=task.task_id)
     with pytest.raises(TaskNotFoundError):
         await event_logger.info("too late")

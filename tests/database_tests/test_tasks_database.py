@@ -28,6 +28,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     BaseDatabaseError,
     DatabaseIntegrityError,
     DatabaseReferenceNotFoundError,
+    DatabaseStateError,
 )
 from consortium.server.objects.task_objects import TaskErrorRecord
 
@@ -1074,3 +1075,82 @@ async def test_read_event_log_page_detects_delete_between_header_and_entries(
     )
 
     assert await wrapped_db.get_task_with_event_log_page(task.task_id) is None
+
+
+async def test_complete_task_clear_started_clears_timestamp_and_reports_queued(
+    database: TasksDatabase,
+):
+    task = await database.create_task(
+        agent_id=uuid.uuid4(), command="ping", arguments={}
+    )
+    running = await database.mark_running(task_id=task.task_id)
+    assert running is not None
+    assert running.datetime_started is not None
+
+    completed = await database.complete_task(
+        task_id=task.task_id,
+        state=TaskState.CANCELLED,
+        clear_started=True,
+    )
+    assert completed is not None
+    assert completed.previous_state == TaskState.QUEUED
+    assert completed.task.state == TaskState.CANCELLED
+    assert completed.task.datetime_started is None
+
+
+@pytest.mark.parametrize(
+    "terminal_state",
+    [
+        TaskState.SUCCEEDED,
+        TaskState.FAILED,
+        TaskState.ERRORED,
+        TaskState.CANCELLED,
+    ],
+)
+async def test_terminal_tasks_reject_event_log_and_progress_mutations(
+    database: TasksDatabase,
+    terminal_state: TaskState,
+):
+    task = await database.create_task(
+        agent_id=uuid.uuid4(), command="immutable", arguments={}
+    )
+    await database.append_event_log_entry(
+        task_id=task.task_id,
+        event_type=EventLogEntryType.INFO,
+        message="before finish",
+    )
+    progress = await database.update_progress(
+        task_id=task.task_id, percent_complete=50.0, message="halfway"
+    )
+    error = (
+        None
+        if terminal_state in (TaskState.SUCCEEDED, TaskState.CANCELLED)
+        else TaskErrorRecord(code="ERR", message="failed")
+    )
+    await database.complete_task(
+        task_id=task.task_id, state=terminal_state, error=error
+    )
+
+    with pytest.raises(DatabaseStateError) as append_exc:
+        await database.append_event_log_entry(
+            task_id=task.task_id,
+            event_type=EventLogEntryType.INFO,
+            message="too late",
+        )
+    assert append_exc.value.detail == {"state": terminal_state.value}
+
+    with pytest.raises(DatabaseStateError) as progress_exc:
+        await database.update_progress(
+            task_id=task.task_id, percent_complete=99.0, message="too late"
+        )
+    assert progress_exc.value.detail == {"state": terminal_state.value}
+
+    with pytest.raises(DatabaseStateError) as clear_exc:
+        await database.clear_progress(task_id=task.task_id)
+    assert clear_exc.value.detail == {"state": terminal_state.value}
+
+    # Persisted entries and progress must remain completely untouched.
+    page = await database.read_event_log_page(task_id=task.task_id)
+    assert page.total_count == 1
+    assert [entry.message for entry in page.entries] == ["before finish"]
+    assert page.current_progress == progress

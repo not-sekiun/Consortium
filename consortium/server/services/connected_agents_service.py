@@ -185,7 +185,7 @@ class ConnectedAgentsService:
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskInputMessageModel | TaskOutputMessageModel | None | object:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
         """Get the next task message produced by a running capability for a specific task
         on an agent connected to this listener.
 
@@ -223,7 +223,7 @@ class ConnectedAgentsService:
         self,
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskInputMessageModel | TaskOutputMessageModel | None:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from the earliest running capability of an agent
         connected to this listener.
 
@@ -260,7 +260,7 @@ class ConnectedAgentsService:
         self,
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskOutputMessageModel | None:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from any running capability of an agent connected to
         this listener.
 

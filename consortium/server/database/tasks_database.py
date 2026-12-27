@@ -4,7 +4,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NoReturn
 
 from pydantic import JsonValue
 from sqlalchemy import delete, insert, select, update
@@ -27,6 +27,7 @@ from consortium.server.database.database_models import (
 from consortium.server.database.sessions import BaseDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     DatabaseReferenceNotFoundError,
+    DatabaseStateError,
 )
 from consortium.server.objects.task_objects import Task, TaskErrorRecord
 
@@ -92,10 +93,23 @@ def _default_error_factory(error_message: str) -> Callable[[str], TaskErrorRecor
     return _build
 
 
+async def _raise_missing_or_finished(
+    session: AsyncSession, task_id: uuid.UUID
+) -> NoReturn:
+    existing_state = await session.scalar(
+        select(TaskDBModel.state).where(TaskDBModel.task_id == task_id)
+    )
+    if existing_state is None:
+        raise DatabaseReferenceNotFoundError(message=f"No task has the ID '{task_id}'.")
+    raise DatabaseStateError(
+        message=f"Task '{task_id}' is already finished with state '{existing_state}'.",
+        detail={"state": existing_state.value},
+    )
+
+
 async def _read_page_for_task_row(
     session: AsyncSession,
     task_row: TaskDBModel,
-    *,
     limit: int = 10,
     offset: int | None = None,
     include_entries: bool = True,
@@ -180,7 +194,6 @@ class TasksDatabase(BaseDatabase):
 
     async def create_task(
         self,
-        *,
         agent_id: uuid.UUID,
         command: str,
         arguments: Mapping[str, JsonValue],
@@ -213,7 +226,6 @@ class TasksDatabase(BaseDatabase):
     async def get_task_by_task_id(
         self,
         task_id: uuid.UUID,
-        *,
         agent_id: uuid.UUID | None = None,
         status: TaskState | None = None,
     ) -> Task | None:
@@ -230,7 +242,6 @@ class TasksDatabase(BaseDatabase):
     async def get_task_with_event_log_page(
         self,
         task_id: uuid.UUID,
-        *,
         agent_id: uuid.UUID | None = None,
         status: TaskState | None = None,
         limit: int = 10,
@@ -262,7 +273,6 @@ class TasksDatabase(BaseDatabase):
 
     async def get_all_tasks(
         self,
-        *,
         agent_id: uuid.UUID | None = None,
         status: TaskState | None = None,
     ) -> list[Task]:
@@ -283,7 +293,6 @@ class TasksDatabase(BaseDatabase):
     async def mark_running(
         self,
         task_id: uuid.UUID,
-        *,
         datetime_started: datetime | None = None,
     ) -> Task | None:
         started_at = _normalize_utc(
@@ -309,7 +318,6 @@ class TasksDatabase(BaseDatabase):
     async def complete_task(
         self,
         task_id: uuid.UUID,
-        *,
         state: TaskState,
         error: TaskErrorRecord | None = None,
         event_type: EventLogEntryType | None = None,
@@ -317,6 +325,7 @@ class TasksDatabase(BaseDatabase):
         entry_data: Mapping[str, JsonValue] | None = None,
         datetime_completed: datetime | None = None,
         entry_datetime_reported: datetime | None = None,
+        clear_started: bool = False,
     ) -> TaskCompletionResult | None:
         if state not in _TERMINAL_TASK_STATES:
             raise ValueError(
@@ -332,9 +341,21 @@ class TasksDatabase(BaseDatabase):
             raise ValueError(
                 "entry_message and entry_data require event_type to be provided."
             )
+        if entry_message is not None and not isinstance(entry_message, str):
+            raise TypeError(
+                f"entry_message must be a string or None, got {type(entry_message).__name__}."
+            )
 
         error_snapshot: TaskErrorRecord | None = None
         if error is not None:
+            if not isinstance(error.code, str):
+                raise TypeError(
+                    f"error.code must be a string, got {type(error.code).__name__}."
+                )
+            if not isinstance(error.message, str):
+                raise TypeError(
+                    f"error.message must be a string, got {type(error.message).__name__}."
+                )
             detail_copy = (
                 copy.deepcopy(error.detail) if error.detail is not None else None
             )
@@ -367,6 +388,8 @@ class TasksDatabase(BaseDatabase):
             "error": error_snapshot,
             "datetime_completed": completed_at,
         }
+        if clear_started:
+            update_values["datetime_started"] = None
         if event_type is not None:
             update_values["last_sequence"] = TaskDBModel.last_sequence + 1
 
@@ -387,7 +410,7 @@ class TasksDatabase(BaseDatabase):
 
             previous_state = (
                 TaskState.QUEUED
-                if updated_row.datetime_started is None
+                if clear_started or updated_row.datetime_started is None
                 else TaskState.RUNNING
             )
 
@@ -414,7 +437,6 @@ class TasksDatabase(BaseDatabase):
 
     async def recover_interrupted_tasks(
         self,
-        *,
         error_message: str = DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
         error_factory: Callable[[str], TaskErrorRecord] | None = None,
         entry_data: Mapping[str, JsonValue] | None = None,
@@ -523,12 +545,15 @@ class TasksDatabase(BaseDatabase):
     async def append_event_log_entry(
         self,
         task_id: uuid.UUID,
-        *,
         event_type: EventLogEntryType,
         message: str | None = None,
         data: Mapping[str, JsonValue] | None = None,
         datetime_reported: datetime | None = None,
     ) -> EventLogEntry:
+        if message is not None and not isinstance(message, str):
+            raise TypeError(
+                f"message must be a string or None, got {type(message).__name__}."
+            )
         payload = copy.deepcopy(dict(data)) if data is not None else {}
         _require_json_serializable(payload)
         reported_at = _normalize_utc(
@@ -539,15 +564,16 @@ class TasksDatabase(BaseDatabase):
             next_sequence = (
                 await session.scalars(
                     update(TaskDBModel)
-                    .where(TaskDBModel.task_id == task_id)
+                    .where(
+                        TaskDBModel.task_id == task_id,
+                        TaskDBModel.state.in_(_PENDING_TASK_STATES),
+                    )
                     .values(last_sequence=TaskDBModel.last_sequence + 1)
                     .returning(TaskDBModel.last_sequence)
                 )
             ).one_or_none()
             if next_sequence is None:
-                raise DatabaseReferenceNotFoundError(
-                    message=f"No task has the ID '{task_id}'."
-                )
+                await _raise_missing_or_finished(session=session, task_id=task_id)
 
             entry_row = TaskEventLogEntryDBModel(
                 task_id=task_id,
@@ -564,12 +590,15 @@ class TasksDatabase(BaseDatabase):
     async def update_progress(
         self,
         task_id: uuid.UUID,
-        *,
         percent_complete: float = 0.0,
         message: str | None = None,
         data: Mapping[str, JsonValue] | None = None,
         datetime_reported: datetime | None = None,
     ) -> CurrentProgress:
+        if message is not None and not isinstance(message, str):
+            raise TypeError(
+                f"message must be a string or None, got {type(message).__name__}."
+            )
         payload = copy.deepcopy(dict(data)) if data is not None else {}
         _require_json_serializable(payload)
         reported_at = _normalize_utc(
@@ -586,15 +615,16 @@ class TasksDatabase(BaseDatabase):
             updated_progress = (
                 await session.scalars(
                     update(TaskDBModel)
-                    .where(TaskDBModel.task_id == task_id)
+                    .where(
+                        TaskDBModel.task_id == task_id,
+                        TaskDBModel.state.in_(_PENDING_TASK_STATES),
+                    )
                     .values(current_progress=progress)
                     .returning(TaskDBModel.current_progress)
                 )
             ).one_or_none()
             if updated_progress is None:
-                raise DatabaseReferenceNotFoundError(
-                    message=f"No task has the ID '{task_id}'."
-                )
+                await _raise_missing_or_finished(session=session, task_id=task_id)
             return updated_progress
 
     async def clear_progress(self, task_id: uuid.UUID) -> None:
@@ -602,20 +632,20 @@ class TasksDatabase(BaseDatabase):
             updated_id = (
                 await session.scalars(
                     update(TaskDBModel)
-                    .where(TaskDBModel.task_id == task_id)
+                    .where(
+                        TaskDBModel.task_id == task_id,
+                        TaskDBModel.state.in_(_PENDING_TASK_STATES),
+                    )
                     .values(current_progress=None)
                     .returning(TaskDBModel.task_id)
                 )
             ).one_or_none()
             if updated_id is None:
-                raise DatabaseReferenceNotFoundError(
-                    message=f"No task has the ID '{task_id}'."
-                )
+                await _raise_missing_or_finished(session=session, task_id=task_id)
 
     async def read_event_log_page(
         self,
         task_id: uuid.UUID,
-        *,
         limit: int = 10,
         offset: int | None = None,
         include_entries: bool = True,

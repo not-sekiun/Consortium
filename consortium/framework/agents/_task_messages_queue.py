@@ -85,12 +85,16 @@ class TaskMessagesQueue[T: TaskMessage]:
     def __init__(
         self,
         maximum_memory_size: int | None = None,
+        maximum_items: int | None = None,
         queue_activity_notifier: asyncio.Condition | None = None,
     ):
         self._queue: deque[_QueueEntry] = deque()
         if maximum_memory_size is not None and maximum_memory_size <= 0:
             raise ValueError("maximum_memory_size must be greater than 0")
+        if maximum_items is not None and maximum_items <= 0:
+            raise ValueError("maximum_items must be greater than 0")
         self._maximum_memory_size = maximum_memory_size
+        self._maximum_items = maximum_items
         self._current_memory_size = 0
         # Coordinates producers waiting for space and consumers waiting for
         # messages. notify_all is used whenever either side changes state.
@@ -99,6 +103,9 @@ class TaskMessagesQueue[T: TaskMessage]:
         # buffered messages, then `get` returns END_OF_STREAM. This is the single signal
         # the `drain_*` loops use to know a producer has finished.
         self._shutdown = False
+        # Set synchronously by `shutdown(immediate=True)` so an in-flight `get()` inside
+        # `before_dequeue` aborts delivery without `_queue` being mutated locklessly.
+        self._discarded = False
         # Whether the launch message has been handed to a reader, which is when an agent
         # has picked the task up.
         self.launch_delivered = False
@@ -108,6 +115,8 @@ class TaskMessagesQueue[T: TaskMessage]:
         self._queue_activity_notifier = queue_activity_notifier
 
     def _can_fit(self, size: int) -> bool:
+        if self._maximum_items is not None and len(self._queue) >= self._maximum_items:
+            return False
         if self._maximum_memory_size is None:
             return True
         if self._current_memory_size + size <= self._maximum_memory_size:
@@ -116,17 +125,28 @@ class TaskMessagesQueue[T: TaskMessage]:
         # anywhere, so admit it regardless of size to avoid blocking forever.
         return not self._queue
 
+    @property
+    def is_shut_down(self) -> bool:
+        return self._shutdown
+
+    @property
+    def is_discarded(self) -> bool:
+        return self._discarded
+
     def is_at_end_of_stream(self) -> bool:
-        # True once the queue is shut down and fully drained: no more messages will ever
-        # be produced (put is closed) and none remain buffered. Readers use this to know
-        # an outbox can be discarded. Both reads are plain and lock free; once shut down
-        # and empty the state is terminal, so observing it without the lock is safe.
-        return self._shutdown and not self._queue
+        # True once the queue is shut down and fully drained, or discarded immediately:
+        # no more messages will ever be produced (put is closed) and none remain
+        # deliverable. Readers use this to know an outbox can be discarded. All reads
+        # are plain and lock free; once ended the state is terminal, so observing it
+        # without the lock is safe.
+        return (self._shutdown and not self._queue) or self._discarded
 
     def empty(self) -> bool:
-        return not self._queue
+        return self._discarded or not self._queue
 
     def full(self) -> bool:
+        if self._maximum_items is not None and len(self._queue) >= self._maximum_items:
+            return True
         if self._maximum_memory_size is None:
             return False
         return self._current_memory_size >= self._maximum_memory_size
@@ -207,19 +227,22 @@ class TaskMessagesQueue[T: TaskMessage]:
                     raise TimeoutError
                 await asyncio.wait_for(self._condition.wait(), remaining)
 
+            if self._discarded:
+                return END_OF_STREAM
+
             json_blob, payload, message_type = self._queue[0]
+            decoded_message: TaskMessage | None = None
             if before_dequeue is not None:
-                await before_dequeue(
-                    _decode_task_message(
-                        json_blob=json_blob,
-                        message_type=message_type,
-                        payload=payload,
-                    )
+                decoded_message = _decode_task_message(
+                    json_blob=json_blob,
+                    message_type=message_type,
+                    payload=payload,
                 )
-                if not self._queue:
+                await before_dequeue(decoded_message)
+                if self._discarded:
                     return END_OF_STREAM
-            # Only an immediate shutdown changes the queue without holding the condition,
-            # and it empties it, so this is still the entry read above.
+            # `_queue` is only mutated under `_condition`, so `_queue[0]` is still the
+            # entry read above.
             self._queue.popleft()
             if issubclass(message_type, TaskLaunchMessageModel):
                 self.launch_delivered = True
@@ -229,10 +252,13 @@ class TaskMessagesQueue[T: TaskMessage]:
             self._current_memory_size -= _task_message_entry_size(json_blob, payload)
             self._condition.notify_all()
 
-        # Decoded after releasing the condition. It is synchronous work with no await in
-        # it, so holding the lock across it would change nothing about correctness, but
-        # there is no reason for one reader's decode to sit inside the lock every other
-        # producer and consumer of this queue has to take.
+        if decoded_message is not None:
+            return decoded_message
+        # Decoded after releasing the condition when `before_dequeue` did not need it.
+        # It is synchronous work with no await in it, so holding the lock across it
+        # would change nothing about correctness, but there is no reason for one
+        # reader's decode to sit inside the lock every other producer and consumer of
+        # this queue has to take.
         return _decode_task_message(
             json_blob=json_blob,
             message_type=message_type,
@@ -244,13 +270,14 @@ class TaskMessagesQueue[T: TaskMessage]:
         # long as its `before_dequeue` runs, and must not get a message dropped here.
         self._shutdown = True
         if immediate:
-            # Drop any buffered messages so consumers see end of stream at once
-            # instead of draining the backlog first.
-            self._queue.clear()
-            self._current_memory_size = 0
+            self._discarded = True
         # Waiters block on `self._condition`, so they must be woken via notify_all while
-        # holding the condition lock. This is why shutdown is async.
+        # holding the condition lock. Clearing `_queue` under `_condition` avoids
+        # mutating it concurrently while a reader holds `_condition` in `before_dequeue`.
         async with self._condition:
+            if immediate:
+                self._queue.clear()
+                self._current_memory_size = 0
             self._condition.notify_all()
 
         # A shared reader has to notice the end of this stream just like a put, or it would
