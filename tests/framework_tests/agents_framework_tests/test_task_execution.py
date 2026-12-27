@@ -423,7 +423,7 @@ async def test_a_stop_ends_the_task_whatever_the_capability_does(
 
     assert errored.state == TaskState.ERRORED
     assert "deleted by an operator" in errored.error.message
-    page = await harness.tasks_service.read_event_log_page(task_id=task.task_id)
+    page = await harness.tasks_service.get_event_log_page(task_id=task.task_id)
     assert [entry.event_type for entry in page.entries] == [EventLogEntryType.ERROR]
     await harness.wait_for_completions()
     # The entry that ends the task is logged too, without naming the task.
@@ -508,7 +508,7 @@ async def test_cancelling_ends_a_task_as_cancelled(harness, agent, launched):
     assert cancelled.state == TaskState.CANCELLED
     assert cancelled.error is None
     assert cancelled.datetime_completed is not None
-    page = await harness.tasks_service.read_event_log_page(task_id=task.task_id)
+    page = await harness.tasks_service.get_event_log_page(task_id=task.task_id)
     assert [entry.event_type for entry in page.entries] == [EventLogEntryType.WARNING]
     await harness.wait_for_completions()
     # A cancelled task is finished, so it can now be deleted.
@@ -1000,7 +1000,7 @@ async def test_a_slow_completion_event_handler_does_not_pin_the_execution(
 async def test_deleting_a_task_as_soon_as_it_finishes_keeps_its_completion_event(
     harness: AgentHarness, agent, monkeypatch
 ):
-    paused, resume = _pause(monkeypatch, harness.tasks_service, "read_event_log_page")
+    paused, resume = _pause(monkeypatch, harness.tasks_service, "get_event_log_page")
     task, _ = await harness.submit(
         agent, _ReturningCapability, outcome=Success(message="done")
     )

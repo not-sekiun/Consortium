@@ -132,7 +132,7 @@ class SqlTaskEventLogStore:
         include_entries: bool = True,
     ) -> EventLogPage:
         try:
-            return await self._tasks_database.read_event_log_page(
+            return await self._tasks_database.get_event_log_page(
                 task_id=self._task_id,
                 limit=limit,
                 offset=offset,
@@ -160,7 +160,7 @@ class TasksService:
         )
 
     def __str__(self) -> str:
-        return "TasksService"
+        return "Tasks Service"
 
     def __repr__(self) -> str:
         return "TasksService()"
@@ -289,20 +289,20 @@ class TasksService:
         return task, page
 
     @log_and_propagate_error_on_service_method
-    async def read_event_log_page(
+    async def get_event_log_page(
         self,
         task_id: str | uuid.UUID,
         limit: int = 10,
         offset: int | None = None,
         include_entries: bool = True,
     ) -> EventLogPage:
-        """Reads a page of event log entries for a task."""
+        """Returns a page of event log entries for a task."""
         parsed_task_id = _parse_uuid(value=task_id)
         if parsed_task_id is None:
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
         try:
-            return await self._tasks_database.read_event_log_page(
+            return await self._tasks_database.get_event_log_page(
                 task_id=parsed_task_id,
                 limit=limit,
                 offset=offset,

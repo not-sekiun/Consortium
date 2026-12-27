@@ -483,7 +483,7 @@ class TaskExecution:
         if task.total_count <= 0:
             return task.to_json()
         try:
-            page = await self._tasks_service.read_event_log_page(task_id=task.task_id)
+            page = await self._tasks_service.get_event_log_page(task_id=task.task_id)
         except TaskNotFoundError, TasksDatabaseError:
             # The task may be deleted as soon as it is finished. The completion is still
             # announced, without its log.

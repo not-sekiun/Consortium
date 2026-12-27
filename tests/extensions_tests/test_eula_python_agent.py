@@ -134,7 +134,7 @@ async def _run_capability(harness, capability_cls, agent_fn, **arguments):
 
 
 async def _events(harness, task):
-    page = await harness.tasks_service.read_event_log_page(task_id=task.task_id)
+    page = await harness.tasks_service.get_event_log_page(task_id=task.task_id)
     return page.entries
 
 

@@ -643,7 +643,7 @@ class TasksDatabase(BaseDatabase):
             if updated_id is None:
                 await _raise_missing_or_finished(session=session, task_id=task_id)
 
-    async def read_event_log_page(
+    async def get_event_log_page(
         self,
         task_id: uuid.UUID,
         limit: int = 10,
