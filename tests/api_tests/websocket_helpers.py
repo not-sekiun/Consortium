@@ -47,8 +47,9 @@ class WebSocketSession:
     used by the rest of the test suite.
     """
 
-    def __init__(self, app):
+    def __init__(self, app, path: str = "/api/ws/events"):
         self._app = app
+        self._path = path
         self._to_app: asyncio.Queue = asyncio.Queue()
         self._from_app: asyncio.Queue = asyncio.Queue()
         self._task: asyncio.Task | None = None
@@ -64,7 +65,7 @@ class WebSocketSession:
             "asgi": {"version": "3.0"},
             "http_version": "1.1",
             "scheme": "ws",
-            "path": "/api/ws/events",
+            "path": self._path,
             # Percent-encoded exactly as a real client would send it, so the handshake
             # credential carried in the query string (a websocket ticket) reaches the
             # endpoint through the same parsing a browser's handshake would go through.
@@ -137,6 +138,32 @@ class WebSocketSession:
         _server_message_adapter.validate_python(frame)
         return frame
 
+    async def send_bytes(self, data: bytes) -> None:
+        await self._to_app.put({"type": "websocket.receive", "bytes": data})
+
+    async def send_text(self, text: str) -> None:
+        await self._to_app.put({"type": "websocket.receive", "text": text})
+
+    async def receive_bytes(self) -> bytes:
+        message = await asyncio.wait_for(self._from_app.get(), timeout=5.0)
+        if message["type"] == "websocket.close":
+            raise ConnectionError(
+                f"WebSocket closed unexpectedly (code={message.get('code', 1000)})"
+            )
+        return message["bytes"]
+
+    async def wait_close_code(self) -> int:
+        # Reads past any messages still in flight and returns the server's close code.
+        while True:
+            message = await asyncio.wait_for(self._from_app.get(), timeout=5.0)
+            if message["type"] == "websocket.close":
+                await self.wait_closed()
+                return message.get("code", 1000)
+
+    async def disconnect(self, code: int) -> None:
+        await self._to_app.put({"type": "websocket.disconnect", "code": code})
+        await self.wait_closed()
+
     def has_pending_messages(self) -> bool:
         return not self._from_app.empty()
 
@@ -145,8 +172,7 @@ class WebSocketSession:
             await asyncio.wait_for(self._task, timeout=2.0)
 
     async def close(self) -> None:
-        await self._to_app.put({"type": "websocket.disconnect", "code": 1000})
-        await self.wait_closed()
+        await self.disconnect(code=1000)
 
 
 # ---------------------------------------------------------------------------

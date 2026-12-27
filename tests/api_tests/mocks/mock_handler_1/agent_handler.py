@@ -1,6 +1,10 @@
 from consortium.framework.agents import BaseAgentHandler
 
-from .mock_capability import MockBlockingCapability, MockCapability
+from .mock_capability import (
+    MockBlockingCapability,
+    MockCapability,
+    MockStreamingCapability,
+)
 
 
 class AgentHandler(BaseAgentHandler):
@@ -11,4 +15,4 @@ class AgentHandler(BaseAgentHandler):
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
     agent_type = "mock_alpha"
-    capabilities = {MockCapability, MockBlockingCapability}
+    capabilities = {MockCapability, MockBlockingCapability, MockStreamingCapability}

@@ -30,6 +30,9 @@ from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
 from consortium.server.services.channels_service import ChannelsService
+from consortium.server.services.channels_websocket_service import (
+    ChannelsWebsocketService,
+)
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
@@ -182,6 +185,7 @@ class ServerServices:
     users_service: UsersService
     user_accounts_service: UserAccountsService
     events_websocket_service: EventsWebsocketService
+    channels_websocket_service: ChannelsWebsocketService
     websocket_tickets_service: WebsocketTicketsService
     event_hooks_service: EventHooksService
     agent_handlers_service: AgentHandlersService
@@ -386,6 +390,11 @@ def build_server_services(
     )
 
     channels_service = ChannelsService(events_service=events_service)
+    channels_websocket_service = ChannelsWebsocketService(
+        channels_service=channels_service,
+        users_service=users_service,
+        authorization_service=authorization_service,
+    )
     tasks_database = TasksDatabase(session_factory=database_service.session_factory)
     tasks_service = TasksService(
         events_service=events_service,
@@ -466,6 +475,7 @@ def build_server_services(
         users_service=users_service,
         user_accounts_service=user_accounts_service,
         events_websocket_service=events_websocket_service,
+        channels_websocket_service=channels_websocket_service,
         websocket_tickets_service=websocket_tickets_service,
         event_hooks_service=event_hooks_service,
         agent_handlers_service=agent_handlers_service,

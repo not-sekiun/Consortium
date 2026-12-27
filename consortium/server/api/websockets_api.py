@@ -1,11 +1,16 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, WebSocket
+from pydantic import UUID4
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
+from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
+from consortium.server.exceptions.api_exceptions import (
+    channels_api_exceptions as api_excs,
+)
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
     InternalServerError,
@@ -13,8 +18,14 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ServiceUnavailableError,
     TooManyRequestsError,
 )
+from consortium.server.exceptions.service_exceptions import (
+    channels_service_exceptions as svc_excs,
+)
 from consortium.server.exceptions.service_exceptions.websocket_tickets_service_exceptions import (
     TooManyOutstandingWebsocketTicketsError,
+)
+from consortium.server.models.union_response_models import (
+    RequestValidationErrorResponse,
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
@@ -22,6 +33,7 @@ from consortium.server.server_dependencies import (
     get_current_user,
     is_rate_limiting_disabled,
     requires,
+    requires_any,
 )
 from consortium.server.services.websocket_tickets_service import (
     TICKET_TIME_TO_LIVE_SECONDS,
@@ -50,6 +62,9 @@ _TICKET_STORE_FULL_MESSAGE = (
 _ticket_store_full_error = ServiceUnavailableError(
     message=_TICKET_STORE_FULL_MESSAGE,
 )
+_channel_not_found_error = api_excs.ChannelNotFoundError.from_consortium_exception(
+    consortium_exception=svc_excs.ChannelNotFoundError(channel_id="string")
+)
 
 
 # The rate limit here is not about CPU: issuing a ticket is one random token and one dict
@@ -61,9 +76,19 @@ _ticket_store_full_error = ServiceUnavailableError(
 # `TICKET_TIME_TO_LIVE_SECONDS`), which is orders of magnitude below the cap, while staying
 # far above legitimate demand: a client needs exactly one ticket per handshake, so only page
 # reloads and reconnect attempts spend from the budget.
+#
+# Either websocket permission lets a caller in: a ticket opens one connection to any
+# websocket route, and each route checks its own permission again.
 @router.post(
     "/ticket",
-    dependencies=[requires(UserPermissions.USE_EVENTS_WEBSOCKET)],
+    dependencies=[
+        requires_any(
+            user_permissions=(
+                UserPermissions.USE_EVENTS_WEBSOCKET,
+                UserPermissions.USE_CHANNELS_WEBSOCKET,
+            )
+        )
+    ],
     responses={
         200: {"model": WebsocketTicketModel},
         429: {"model": TooManyRequestsError().to_pydantic_model()},
@@ -71,7 +96,11 @@ _ticket_store_full_error = ServiceUnavailableError(
     },
     tags=["Websocket Tickets"],
     summary="Issue Websocket Ticket",
-    description="Issue a short-lived, single-use ticket for the current session to connect to the events websocket.",
+    description=(
+        "Issue a short-lived, single-use ticket for the current session to connect to "
+        "the events websocket or a channel websocket. Requires `USE_EVENTS_WEBSOCKET` "
+        "or `USE_CHANNELS_WEBSOCKET`."
+    ),
 )
 @limiter.limit("20/minute", exempt_when=is_rate_limiting_disabled)
 async def issue_websocket_ticket(
@@ -112,4 +141,69 @@ async def websocket_endpoint(
     # logging of its own.
     await services.events_websocket_service.handle_connection(
         websocket=websocket, user=user
+    )
+
+
+@router.get(
+    "/channels",
+    dependencies=[requires(UserPermissions.USE_CHANNELS_WEBSOCKET)],
+    responses={200: {"model": list[ChannelModel]}},
+    tags=["Channels"],
+    summary="Get All Channels",
+    description=(
+        "List every open channel with its metadata: what is open, attached or backed "
+        "up, never what a channel is for."
+    ),
+)
+async def get_all_channels(services: Services) -> list[ChannelModel]:
+    return [
+        ChannelModel(**channel.to_json())
+        for channel in services.channels_service.list_channels()
+    ]
+
+
+@router.get(
+    "/channels/{channel_id}",
+    dependencies=[requires(UserPermissions.USE_CHANNELS_WEBSOCKET)],
+    responses={
+        200: {"model": ChannelModel},
+        404: {"model": _channel_not_found_error.to_pydantic_model()},
+        422: {"model": RequestValidationErrorResponse},
+    },
+    tags=["Channels"],
+    summary="Get Channel By ID",
+    description="Return the metadata of the specified open channel.",
+)
+async def get_channel_by_channel_id(
+    channel_id: UUID4,
+    services: Services,
+) -> ChannelModel:
+    try:
+        channel = services.channels_service.get_channel(channel_id=channel_id)
+    except svc_excs.ChannelNotFoundError as exc:
+        raise api_excs.ChannelNotFoundError.from_consortium_exception(
+            consortium_exception=exc
+        ) from None
+    return ChannelModel(**channel.to_json())
+
+
+# Starlette dispatches by scope type, so this shares its path with the GET route above.
+# The channel ID is taken as a plain string so that an unknown or malformed ID reaches the
+# client as close code 4404 after accept, rather than as a handshake rejection.
+@router.websocket(
+    "/channels/{channel_id}",
+    dependencies=[requires(UserPermissions.USE_CHANNELS_WEBSOCKET)],
+)
+async def channel_websocket_endpoint(
+    websocket: WebSocket,
+    channel_id: str,
+    user: Annotated[User, Depends(get_current_user)],
+    services: Services,
+):
+    await websocket.accept()
+
+    await services.channels_websocket_service.handle_connection(
+        websocket=websocket,
+        user=user,
+        channel_id=channel_id,
     )
