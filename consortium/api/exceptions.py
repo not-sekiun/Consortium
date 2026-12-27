@@ -276,12 +276,15 @@ class EventTypeNotSubscribedError(WebsocketsAPIError):
 _CHANNEL_CLOSE_REASONS = {
     1000: "the server ended its direction",
     1003: (
-        "the server refused a message (text messages, and any message on an OUTPUT "
-        "channel, are not accepted)"
+        "the server refused a message (it was not a valid control message, or the "
+        "channel does not carry that direction)"
     ),
     1006: "the connection was lost",
     1008: "the session ended or no longer holds the USE_CHANNELS_WEBSOCKET permission",
-    1009: "a message was larger than the channel's capacity or than 16 MiB",
+    1009: (
+        "a message was larger than the channel's capacity, than the credit left or "
+        "than 16 MiB"
+    ),
     1011: "the server failed",
     1012: "the server is shutting down",
     4404: "no open channel has this ID",
@@ -291,6 +294,20 @@ _CHANNEL_CLOSE_REASONS = {
         "its input was already ended"
     ),
 }
+
+
+class WebsocketsChannelInputNotAcceptedError(WebsocketsAPIError):
+    """Raised when sending on a channel that takes no input from this client: its
+    direction is `OUTPUT`, nothing on the server reads its input any more, or the input
+    was already ended.
+
+    Attributes:
+        channel_id: The ID of the channel.
+    """
+
+    def __init__(self, channel_id: str):
+        self.channel_id = channel_id
+        super().__init__(f"Channel '{channel_id}' does not take input.")
 
 
 class WebsocketsChannelClosedError(WebsocketsAPIError):

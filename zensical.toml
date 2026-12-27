@@ -116,7 +116,8 @@ nav = [
             "server-api/events-websockets-api/server-messages.md"
         ] },
         { "Channels WebSocket API" = [
-            "server-api/channels-websocket-api/channels-websocket-api-overview.md"
+            "server-api/channels-websocket-api/channels-websocket-api-overview.md",
+            "server-api/channels-websocket-api/writing-a-channel-client.md"
         ] },
         { "Remote Providers gRPC API" = [
             "server-api/remote-providers-api/remote-providers-grpc-api-overview.md",

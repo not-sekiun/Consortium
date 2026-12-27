@@ -34,7 +34,8 @@ get started with subscriptions and action commands.
 
 The [Channels WebSocket API](channels-websocket-api/channels-websocket-api-overview.md)
 attaches a client to one channel, such as the output or input of a running task, over a
-WebSocket to `/api/ws/channels/{channel_id}`.
+WebSocket to `/api/ws/channels/{channel_id}`. To write a client of your own, see the
+[protocol](channels-websocket-api/writing-a-channel-client.md).
 
 ## Remote Providers gRPC API
 

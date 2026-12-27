@@ -36,38 +36,26 @@ direction. The list is an inspection view: it shows what is open, attached or ba
 A channel has at most one peer at a time. Detaching (closing your socket) leaves the
 channel open for the next peer.
 
-## Messages
+## Sending and receiving
 
-Every message is one binary websocket message, delivered whole and in order. The server
-never decodes a channel: a `JSON` channel carries one JSON value per message, a `TEXT` or
-`TERMINAL` channel carries chunks of UTF-8 text to concatenate, and a `BINARY` channel any
-other bytes. A channel's content type describes its data, it does not guarantee it.
+A channel's data travels in binary websocket messages, each delivered whole and in order. Text
+messages control the connection: both sides use them to say how much the other may send, and a
+client to say that its input is finished.
 
-- **`OUTPUT`**: the server sends, you receive. Do not send anything.
+- **`OUTPUT`**: the server sends, you receive.
 - **`INPUT`**: you send, the server receives.
-- **`BIDIRECTIONAL`**: both, on one socket.
+- **`BIDIRECTIONAL`**: both, on one connection.
 
-A message larger than the channel's `capacity` can never be delivered, and the server accepts
-at most 16 MiB from you in one message. When the server's
-buffer for your direction is full, the server stops reading your socket until there is
-space, so back pressure reaches you through TCP.
+A channel buffers up to its `capacity` in each direction, whether or not a client is attached. A
+message larger than that can never be delivered.
 
-## Ending a direction
+[Writing a Channel Client](writing-a-channel-client.md) specifies the protocol, with every
+message, every close code and an example client.
 
-Only the sender of a direction ends it.
+## How channels end
 
-- The server ends its direction by closing the socket with `1000` once you have received
-  everything it buffered.
-- You end your direction by closing the socket with `1000`. On an `OUTPUT` channel a
-  `1000` is simply a detach, since you were not sending.
-- Closing with any other code (`1001` for example) only detaches.
-- A connection whose session ended or whose permission was revoked only detaches,
-  whatever code it closes with.
-
-A websocket cannot half-close, so on a `BIDIRECTIONAL` channel the socket ends when
-either direction ends. To continue the other direction, attach again. Attaching to a
-channel with nothing left to do in any direction is accepted and closed with `1000` at
-once.
+Each direction is ended only by whoever sends on it: the output by the server, the input by a
+client that says so. A client that disconnects ends nothing, so the next one can go on.
 
 A channel is disposed when a peer detaches and nothing can travel on it any more: the
 server ended its direction, everything was received, and nothing on the server reads the
@@ -75,27 +63,6 @@ other. A finished task's input channels are disposed at once, its output channel
 have been read, the task is deleted or its agent is removed. Channels exist only in the
 server's memory. A task still lists the channels it had, but attaching to one that is gone
 closes with `4404`.
-
-## Close codes
-
-| Situation | Code |
-|---|---|
-| Missing or invalid ticket, or no `USE_CHANNELS_WEBSOCKET` | Handshake refused (HTTP 403) |
-| Permission revoked or session ended while connected | `1008` |
-| The server's direction is drained | `1000` from the server |
-| You ended your direction | `1000` from you |
-| You detached | `1001` (or any code but `1000`) from you |
-| The server is shutting down | `1012` |
-| You sent a text message, or a binary message on an `OUTPUT` channel | `1003` |
-| You sent a message larger than the channel's capacity or 16 MiB | `1009` |
-| Server error | `1011` |
-| No open channel has this ID | `4404` |
-| Another peer is attached | `4409` |
-| The channel was disposed, nothing on the server reads your direction any more, or your direction was already ended | `4410` |
-
-Authorization is checked again before every message the server hands you and before
-every message you send is delivered, once there is space for it, so a revoked connection
-that is idle closes at its next message.
 
 !!! warning "Reliable while attached"
     A message the server sent just before your socket dropped may be lost in flight, and

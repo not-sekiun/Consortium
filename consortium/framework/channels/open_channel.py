@@ -5,12 +5,14 @@ from typing import cast
 
 from pydantic import JsonValue
 
+from consortium.api.models.channel_models import channel_message_cost
 from consortium.api.models.enums import ChannelInboundState, ChannelOutboundState
 from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
 from consortium.framework.channels._channel_buffer import ChannelBuffer
 from consortium.framework.channels.channel_spec import ChannelSpec
 from consortium.framework.framework_exceptions.channels_framework_exceptions import (
     ChannelClosedError,
+    ChannelCreditExceededError,
     ChannelDirectionError,
     ChannelPeerDetachedError,
     ChannelReceiverGoneError,
@@ -23,8 +25,8 @@ class OpenChannel:
     Opened from a `ChannelSpec` through the channels service, which assigns its
     `channel_id`. A client reaches it as the channel's peer through the channels
     websocket. Only the sender of a direction ends it: the server ends the outbound
-    direction with `close()`, the client ends the inbound direction by closing its
-    socket normally. Disposal ends the whole channel. Its opener does it through the
+    direction with `close()`, the client ends the inbound direction by saying so.
+    Disposal ends the whole channel. Its opener does it through the
     channels service, which also disposes a channel by itself once it is finished.
 
     Attributes:
@@ -286,22 +288,27 @@ class ChannelPeer:
         """
         self._channel = channel
         self._detached = False
+        # What the client was told it may send and has not sent yet.
+        self._credit = 0
 
     @property
     def channel(self) -> OpenChannel:
         """The channel this is the peer of."""
         return self._channel
 
-    async def wait_readable(self) -> None:
+    async def wait_readable(self) -> int:
         """Wait until a message from the server is available or the server to client
         direction has ended, without taking anything.
+
+        Returns:
+            The credit the next message uses, or 0 once the direction has ended.
 
         Raises:
             ChannelDirectionError: If the channel carries no server to client direction.
             ChannelPeerDetachedError: If this peer has detached.
         """
         outbound = self._require_outbound(operation="wait for a message")
-        await outbound.wait_readable()
+        return await outbound.wait_readable()
 
     async def receive(self) -> bytes | object:
         """Take the next message the server sent.
@@ -323,27 +330,30 @@ class ChannelPeer:
         # A receive woken just before disposal must not hand out a discarded message.
         return END_OF_STREAM if self._channel.is_disposed else message
 
-    async def wait_sendable(self, message: bytes) -> None:
-        """Wait until the inbound buffer has space for `message` or the client to server
-        direction has ended, without sending it.
+    async def wait_credit(self) -> int:
+        """Wait until the client may send more, or the client to server direction has
+        ended.
 
-        While nothing else sends on the peer, a `send` of the same message that follows
-        does not wait.
+        Credit stands for free space in the inbound buffer. It adds up over calls, and
+        each message sent uses some. Together it never exceeds the free space, so a
+        message within it can always be sent at once.
 
-        Args:
-            message: The message to make space for.
+        Returns:
+            How many more bytes the client may send, or 0 once the direction has ended.
 
         Raises:
             ChannelDirectionError: If the channel carries no client to server direction.
             ChannelPeerDetachedError: If this peer has detached.
         """
-        inbound = self._require_inbound(operation="wait for space to send")
-        await inbound.wait_writable(entry=message)
+        inbound = self._require_inbound(operation="wait for credit")
+        credit = await inbound.wait_space(reserved=lambda: self._credit)
+        self._credit += credit
+        return credit
 
     async def send(self, message: bytes) -> None:
         """Deliver one client message to the server.
 
-        Blocks while the inbound buffer is full.
+        The message uses credit, which `wait_credit` returns.
 
         Args:
             message: The message.
@@ -351,10 +361,9 @@ class ChannelPeer:
         Raises:
             ChannelDirectionError: If the channel carries no client to server direction.
             ChannelReceiverGoneError: If nothing on the server reads the direction any
-                more or the channel is disposed, including while waiting for space.
+                more or the channel is disposed.
             ChannelClosedError: If the client already closed the direction.
-            ChannelMessageTooLargeError: If the message is larger than the channel's
-                capacity.
+            ChannelCreditExceededError: If the message needs more credit than is left.
             ChannelPeerDetachedError: If this peer has detached.
         """
         channel = self._channel
@@ -363,8 +372,16 @@ class ChannelPeer:
             raise ChannelReceiverGoneError(channel_id=channel.channel_id)
         if channel._inbound_closed:
             raise ChannelClosedError(channel_id=channel.channel_id)
+        cost = channel_message_cost(message)
+        if cost > self._credit:
+            raise ChannelCreditExceededError(
+                channel_id=channel.channel_id, message_cost=cost, credit=self._credit
+            )
         try:
             await inbound.put(entry=message)
+            # Nothing else runs between the message landing in the buffer and this, so
+            # `wait_credit` never counts its space twice or not at all.
+            self._credit -= cost
         except asyncio.QueueShutDown:
             if channel.is_disposed or channel._receiver_gone.is_set():
                 raise ChannelReceiverGoneError(channel_id=channel.channel_id) from None

@@ -282,11 +282,20 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
-`receive()` returns each message whole, as `bytes`, and None once the server has ended
-its direction. `send()` sends one message. Leaving the block calls `disconnect()`, which
-detaches and leaves the channel open for the next peer; `end()` also ends the direction
-you send on. Any other close raises `WebsocketsChannelClosedError`, whose `close_code`
-says why (for example `4409` when another peer is attached).
+| Call | What it does |
+|---|---|
+| `await channel.receive()` | Returns the next message whole, as `bytes`, or None once the server has ended the output |
+| `await channel.send(message)` | Sends one message. Waits while the server has no space for it |
+| `await channel.end()` | Ends the input. You stay attached and can receive the rest of the output |
+| `await channel.disconnect()` | Detaches and leaves the channel open for the next peer. Leaving the block does this |
+
+To send and receive on a `BIDIRECTIONAL` channel, run the two in separate tasks: `send()` can
+wait for the server to read, which may in turn wait for you to receive its answers.
+
+If the server closes the connection for another reason, these raise
+`WebsocketsChannelClosedError`, whose `close_code` says why (for example `4409` when another
+peer is attached). Sending on a channel that takes no input raises
+`WebsocketsChannelInputNotAcceptedError`.
 
 ## Error handling
 
@@ -322,6 +331,7 @@ Incorrect usage can also raise built-in exceptions, such as `ValueError` when
         - `EventHandlerNotSubscribedError`
         - `EventTypeNotSubscribedError`
         - `WebsocketsChannelClosedError`: a channel connection closed abnormally, carrying `.close_code`
+        - `WebsocketsChannelInputNotAcceptedError`: the channel takes no input, or it was already ended
 
 Every method in the [`RestAPI` reference](../reference/api/rest-api-reference.md) states
 the permission it requires and the `RestAPIOperationError` status and `code` values

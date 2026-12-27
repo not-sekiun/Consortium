@@ -17,6 +17,7 @@ from consortium.api.exceptions import (
     InvalidServerWebsocketAPIResponseError,
     WebsocketsAPIConnectionError,
     WebsocketsChannelClosedError,
+    WebsocketsChannelInputNotAcceptedError,
 )
 from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.enums import ChannelContentType, ChannelDirection
@@ -459,8 +460,11 @@ class _AttachSession:
                 await input_connection.send(message=line)
             except WebsocketsChannelClosedError:
                 return False
-        # Set before the socket closes, so its receiver does not announce the close as
-        # the server's.
+            except WebsocketsChannelInputNotAcceptedError as exc:
+                print_warning(str(exc))
+                return False
+        # Set before the server closes an INPUT channel in answer, so that its receiver
+        # does not announce that.
         self._leaving = True
         await input_connection.end()
         return True

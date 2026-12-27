@@ -144,13 +144,13 @@ class WebSocketSession:
     async def send_text(self, text: str) -> None:
         await self._to_app.put({"type": "websocket.receive", "text": text})
 
-    async def receive_bytes(self) -> bytes:
+    async def receive_frame(self) -> str | bytes:
         message = await asyncio.wait_for(self._from_app.get(), timeout=5.0)
         if message["type"] == "websocket.close":
             raise ConnectionError(
                 f"WebSocket closed unexpectedly (code={message.get('code', 1000)})"
             )
-        return message["bytes"]
+        return message["text"] if "text" in message else message["bytes"]
 
     async def wait_close_code(self) -> int:
         # Reads past any messages still in flight and returns the server's close code.

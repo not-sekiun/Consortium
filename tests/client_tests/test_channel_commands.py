@@ -7,6 +7,7 @@ from prompt_toolkit.application.current import get_app_session
 from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatus
 from websockets.http11 import Response
+from websockets.protocol import State
 
 from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.task_models import TaskModel
@@ -55,6 +56,7 @@ def _serve_channel(
     direction: str,
     content_type: str = "TEXT",
     script: tuple[bytes | int, ...] = (),
+    inbound_state: str = "OPEN",
 ) -> str:
     channel_id = _id(label=label)
     fake_server.respond(
@@ -65,6 +67,8 @@ def _serve_channel(
             channel_id=channel_id,
             direction=direction,
             content_type=content_type,
+            capacity=1024,
+            inbound_state=None if direction == "OUTPUT" else inbound_state,
         ),
     )
     fake_server.channel_scripts[channel_id] = list(script)
@@ -73,6 +77,10 @@ def _serve_channel(
 
 def _serve_task(fake_server, label: str, channels: dict[str, tuple[str, str]]) -> str:
     task_id = _id(label=label)
+    for channel_label, direction in channels.values():
+        _serve_channel(
+            fake_server=fake_server, label=channel_label, direction=direction
+        )
     fake_server.respond(
         "GET",
         f"/tasks/{task_id}",
@@ -257,9 +265,9 @@ async def test_channel_attach_save_writes_the_raw_messages_to_the_file(
     assert "00 01" not in _shown(terminal=terminal)
 
 
-@pytest.mark.parametrize(("key", "close_code"), [(_CTRL_D, 1000), (_CTRL_C, 1001)])
+@pytest.mark.parametrize(("key", "ends_input"), [(_CTRL_D, True), (_CTRL_C, False)])
 async def test_channel_attach_sends_each_line_and_leaves_on_ctrl_d_or_ctrl_c(
-    session, fake_server, terminal, key, close_code
+    session, fake_server, terminal, key, ends_input
 ):
     channel_id = _serve_channel(fake_server=fake_server, label="in", direction="INPUT")
 
@@ -274,7 +282,8 @@ async def test_channel_attach_sends_each_line_and_leaves_on_ctrl_d_or_ctrl_c(
         await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
 
     assert socket.received == [b"one\n", b"two\n"]
-    assert socket.close_code == close_code
+    assert socket.input_ended is ends_input
+    assert socket.state is not State.OPEN
 
 
 # Windows hands over an emoji as two surrogates. Elsewhere one stands for a byte that is
@@ -342,18 +351,45 @@ async def test_the_terminal_is_restored_after_a_program_that_did_not(
         assert sequence in after
 
 
-async def test_ctrl_c_detaches_while_a_line_waits_for_the_server_to_take_it(
-    session, fake_server, terminal, client_sessions
-):
-    channel_id = _serve_channel(fake_server=fake_server, label="in", direction="INPUT")
+# Someone else ended the input before. The output goes on.
+async def test_a_channel_whose_input_was_ended_says_so(session, fake_server, terminal):
+    channel_id = _serve_channel(
+        fake_server=fake_server,
+        label="both",
+        direction="BIDIRECTIONAL",
+        inbound_state="CLOSED",
+    )
 
     async with _running(
         _home(session=session), f"channel attach {channel_id}"
     ) as type_lines:
         await _wait_until(predicate=lambda: fake_server.channel_sockets)
         [socket] = fake_server.channel_sockets
-        # The server's inbound buffer is full: the line is never taken.
-        socket.sends_taken.clear()
+        type_lines("too late")
+        await _wait_until(
+            predicate=lambda: "does not take input" in _shown(terminal=terminal)
+        )
+        socket.push(b"still running\n")
+        await _wait_until(
+            predicate=lambda: "still running" in _shown(terminal=terminal)
+        )
+        type_lines(_CTRL_C)
+        await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+
+    assert socket.received == []
+
+
+async def test_ctrl_c_detaches_while_a_line_waits_for_the_server_to_take_it(
+    session, fake_server, terminal, client_sessions
+):
+    channel_id = _serve_channel(fake_server=fake_server, label="in", direction="INPUT")
+    fake_server.grants_channel_credit = False
+
+    async with _running(
+        _home(session=session), f"channel attach {channel_id}"
+    ) as type_lines:
+        await _wait_until(predicate=lambda: fake_server.channel_sockets)
+        [socket] = fake_server.channel_sockets
         type_lines("stuck", _CTRL_C)
         await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
 
@@ -411,7 +447,7 @@ async def test_task_attach_prefixes_each_channel_and_sends_input_to_the_input_ch
     # A last line without a newline is still written once its channel ends.
     assert "[stdout] part\n" in shown
     assert stdin.received == [b"hello\n"]
-    assert stdin.close_code == 1000
+    assert stdin.input_ended
 
 
 async def test_task_attach_leaves_the_only_output_as_it_is(

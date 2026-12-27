@@ -1,6 +1,7 @@
 """E2E tests for the channels routes (/api/ws/channels) and the channel websocket."""
 
 import asyncio
+import json
 import uuid
 
 import pytest
@@ -45,11 +46,14 @@ async def open_channel(services: ServerServices):
 
 @pytest.fixture
 def attach(ws_factory, admin_client):
-    """Attach a websocket to a channel as the admin, returning it once accepted."""
+    """Attach a websocket to a channel as the admin, returning it once accepted. With
+    `credit`, the server may send that many bytes."""
 
-    async def _attach(channel_id, client=admin_client):
+    async def _attach(channel_id, client=admin_client, credit=0):
         ws = ws_factory(path=f"{_CHANNELS_PATH}/{channel_id}")
         assert await open_with_ticket(ws, client)
+        if credit:
+            await _grant(ws=ws, credit=credit)
         return ws
 
     return _attach
@@ -72,6 +76,10 @@ async def spectator_with_channels_permission(spectator_client, services):
     await authorization_service.update_role_by_role_id(
         role_id=role_id, permissions=role.permissions
     )
+
+
+async def _grant(ws, credit: int) -> None:
+    await ws.send_json({"type": "credit", "bytes": credit})
 
 
 async def _revoke_channels_permission(services: ServerServices, role_id) -> None:
@@ -176,14 +184,14 @@ async def test_a_second_peer_closes_with_4409_and_leaves_the_first_attached(
     attach, open_channel
 ):
     channel = open_channel(direction=ChannelDirection.OUTPUT)
-    first = await attach(channel.channel_id)
+    first = await attach(channel.channel_id, credit=1024)
 
     second = await attach(channel.channel_id)
 
     assert await second.wait_close_code() == 4409
     assert channel.is_attached
     await channel.put(b"still delivered")
-    assert await first.receive_bytes() == b"still delivered"
+    assert await first.receive_frame() == b"still delivered"
 
 
 async def test_attaching_to_a_channel_with_nothing_left_closes_with_1000(
@@ -218,42 +226,62 @@ async def test_server_messages_arrive_whole_then_close_with_1000_once_drained(
 ):
     channel = open_channel(direction=ChannelDirection.OUTPUT)
     await channel.put(b"before attaching")
-    ws = await attach(channel.channel_id)
+    ws = await attach(channel.channel_id, credit=1024)
 
     await channel.put(b"")
     await channel.put(b"after attaching")
     await channel.close()
 
-    assert await ws.receive_bytes() == b"before attaching"
-    assert await ws.receive_bytes() == b""
-    assert await ws.receive_bytes() == b"after attaching"
+    assert await ws.receive_frame() == b"before attaching"
+    assert await ws.receive_frame() == b""
+    assert await ws.receive_frame() == b"after attaching"
     assert await ws.wait_close_code() == 1000
     # Everything was read, so nothing is left to attach to.
     again = await attach(channel.channel_id)
     assert await again.wait_close_code() == 4404
 
 
-async def test_client_messages_arrive_whole_and_a_client_1000_closes_inbound(
+async def test_client_messages_arrive_whole_until_the_client_ends_its_input(
     attach, open_channel
 ):
     channel = open_channel(direction=ChannelDirection.INPUT)
     ws = await attach(channel.channel_id)
+    await ws.receive_frame()
 
     await ws.send_bytes(b"first")
     await ws.send_bytes(b"second")
-    await ws.disconnect(code=1000)
+    await ws.send_json({"type": "end"})
 
+    # Nothing is left to do on an INPUT channel.
+    assert await ws.wait_close_code() == 1000
     assert channel.inbound_state is ChannelInboundState.CLOSED
     assert await channel.get() == b"first"
     assert await channel.get() == b"second"
     assert await channel.get() is END_OF_STREAM
 
 
-async def test_a_client_detaching_with_1001_leaves_inbound_open(attach, open_channel):
+async def test_ending_the_input_leaves_the_output_running(attach, open_channel):
+    channel = open_channel(direction=ChannelDirection.BIDIRECTIONAL)
+    ws = await attach(channel.channel_id, credit=1024)
+    await ws.receive_frame()
+
+    await ws.send_json({"type": "end"})
+    assert await asyncio.wait_for(channel.get(), timeout=2) is END_OF_STREAM
+    await channel.put(b"the answer")
+    await channel.close()
+
+    assert await ws.receive_frame() == b"the answer"
+    assert await ws.wait_close_code() == 1000
+
+
+@pytest.mark.parametrize("code", [1000, 1001])
+async def test_a_client_closing_its_socket_leaves_inbound_open(
+    attach, open_channel, code
+):
     channel = open_channel(direction=ChannelDirection.INPUT)
     ws = await attach(channel.channel_id)
 
-    await ws.disconnect(code=1001)
+    await ws.disconnect(code=code)
 
     assert channel.inbound_state is ChannelInboundState.OPEN
     assert not channel.is_attached
@@ -268,6 +296,7 @@ async def test_a_bidirectional_channel_continues_inbound_after_outbound_drains(
     assert await ws.wait_close_code() == 1000
 
     again = await attach(channel.channel_id)
+    await again.receive_frame()
     await again.send_bytes(b"still listening")
 
     assert await asyncio.wait_for(channel.get(), timeout=2) == b"still listening"
@@ -276,10 +305,19 @@ async def test_a_bidirectional_channel_continues_inbound_after_outbound_drains(
 @pytest.mark.parametrize(
     ("direction", "send"),
     [
-        (ChannelDirection.INPUT, lambda ws: ws.send_text("text is not a message")),
+        (ChannelDirection.INPUT, lambda ws: ws.send_text("not a control message")),
+        (ChannelDirection.OUTPUT, lambda ws: _grant(ws=ws, credit=0)),
+        (ChannelDirection.INPUT, lambda ws: _grant(ws=ws, credit=1)),
+        (ChannelDirection.OUTPUT, lambda ws: ws.send_json({"type": "end"})),
         (ChannelDirection.OUTPUT, lambda ws: ws.send_bytes(b"not a sender here")),
     ],
-    ids=["text-message", "binary-on-output-only"],
+    ids=[
+        "invalid-control-message",
+        "no-credit",
+        "credit-on-input-only",
+        "end-on-output-only",
+        "binary-on-output-only",
+    ],
 )
 async def test_unsupported_client_messages_close_with_1003(
     attach, open_channel, direction, send
@@ -292,16 +330,38 @@ async def test_unsupported_client_messages_close_with_1003(
     assert await ws.wait_close_code() == 1003
 
 
-async def test_a_client_message_larger_than_the_capacity_closes_with_1009(
+async def test_a_client_is_told_what_it_may_send_and_closed_with_1009_beyond_it(
     attach, open_channel
 ):
     channel = open_channel(direction=ChannelDirection.INPUT, capacity=4)
     ws = await attach(channel.channel_id)
 
-    await ws.send_bytes(b"12345")
+    assert json.loads(await ws.receive_frame()) == {"type": "credit", "bytes": 4}
+    await ws.send_bytes(b"1234")
+    assert await asyncio.wait_for(channel.get(), timeout=2) == b"1234"
+    assert json.loads(await ws.receive_frame()) == {"type": "credit", "bytes": 4}
+    await ws.send_bytes(b"567")
+    await ws.send_bytes(b"89")
 
     assert await ws.wait_close_code() == 1009
-    assert channel.inbound_buffered_bytes == 0
+    # What was within the credit is still delivered.
+    assert channel.inbound_buffered_bytes == len(b"567")
+
+
+async def test_the_server_sends_no_more_than_the_client_allows(attach, open_channel):
+    channel = open_channel(direction=ChannelDirection.OUTPUT)
+    await channel.put(b"1234")
+    await channel.put(b"5678")
+    ws = await attach(channel.channel_id, credit=6)
+
+    assert await ws.receive_frame() == b"1234"
+    await asyncio.sleep(0.05)
+    assert not ws.has_pending_messages()
+    # Left in the channel, for the next client if this one goes.
+    assert channel.outbound_buffered_bytes == len(b"5678")
+
+    await _grant(ws=ws, credit=2)
+    assert await ws.receive_frame() == b"5678"
 
 
 async def test_disposing_an_attached_channel_closes_with_4410(
@@ -352,9 +412,9 @@ async def test_revoking_the_permission_closes_with_1008_at_the_next_message(
     spectator_with_channels_permission,
 ):
     channel = open_channel(direction=ChannelDirection.OUTPUT)
-    ws = await attach(channel.channel_id, client=spectator_client)
+    ws = await attach(channel.channel_id, client=spectator_client, credit=1024)
     await channel.put(b"delivered")
-    assert await ws.receive_bytes() == b"delivered"
+    assert await ws.receive_frame() == b"delivered"
 
     await _revoke_channels_permission(
         services=services, role_id=spectator_with_channels_permission
@@ -366,51 +426,18 @@ async def test_revoking_the_permission_closes_with_1008_at_the_next_message(
     assert channel.outbound_buffered_bytes == len(b"withheld")
 
 
-async def test_a_full_inbound_buffer_holds_the_client_until_the_server_reads(
-    attach, open_channel
-):
-    channel = open_channel(direction=ChannelDirection.INPUT, capacity=4)
-    ws = await attach(channel.channel_id)
-
-    await ws.send_bytes(b"1234")
-    await ws.send_bytes(b"5678")
-    await _wait_until(lambda: channel.inbound_buffered_bytes == 4)
-    await asyncio.sleep(0.05)
-    assert channel.inbound_buffered_bytes == 4
-
-    assert await channel.get() == b"1234"
-    assert await asyncio.wait_for(channel.get(), timeout=2) == b"5678"
-
-
-async def test_a_revocation_while_a_message_waits_for_space_withholds_it(
+@pytest.mark.parametrize(
+    "send",
+    [lambda ws: ws.send_bytes(b"withheld"), lambda ws: ws.send_json({"type": "end"})],
+    ids=["message", "end"],
+)
+async def test_a_revoked_client_can_neither_send_nor_end_the_input(
     attach,
     spectator_client,
     services,
     open_channel,
     spectator_with_channels_permission,
-):
-    channel = open_channel(direction=ChannelDirection.INPUT, capacity=4)
-    ws = await attach(channel.channel_id, client=spectator_client)
-    await ws.send_bytes(b"1234")
-    await ws.send_bytes(b"5678")
-    await _wait_until(lambda: channel.inbound_buffered_bytes == 4)
-
-    await _revoke_channels_permission(
-        services=services, role_id=spectator_with_channels_permission
-    )
-    assert await channel.get() == b"1234"
-
-    assert await ws.wait_close_code() == 1008
-    assert channel.inbound_buffered_bytes == 0
-    assert channel.inbound_state is ChannelInboundState.OPEN
-
-
-async def test_a_revoked_client_closing_with_1000_only_detaches(
-    attach,
-    spectator_client,
-    services,
-    open_channel,
-    spectator_with_channels_permission,
+    send,
 ):
     channel = open_channel(direction=ChannelDirection.INPUT)
     ws = await attach(channel.channel_id, client=spectator_client)
@@ -418,7 +445,8 @@ async def test_a_revoked_client_closing_with_1000_only_detaches(
     await _revoke_channels_permission(
         services=services, role_id=spectator_with_channels_permission
     )
-    await ws.disconnect(code=1000)
+    await send(ws)
 
+    assert await ws.wait_close_code() == 1008
     assert channel.inbound_state is ChannelInboundState.OPEN
-    assert not channel.is_attached
+    assert channel.inbound_buffered_bytes == 0
