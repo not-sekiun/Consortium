@@ -98,6 +98,23 @@ class DuplicateAgentCapabilityOptionNameError(AgentCapabilityConfigurationError)
         )
 
 
+class DuplicateAgentCapabilityChannelNameError(AgentCapabilityConfigurationError):
+    """Raised when duplicate channel names are declared in an agent capability's
+    definition during agent capability configuration.
+    """
+
+    code = "DUPLICATE_AGENT_CAPABILITY_CHANNEL_NAME_ERROR"
+
+    def __init__(self, agent_capability_name: str, channel_name: str):
+        super().__init__(
+            message=(
+                f"Failed to configure the agent capability '{agent_capability_name}'. "
+                f"The channels declared by the agent capability must not have duplicate "
+                f"names but the name '{channel_name}' was duplicated."
+            ),
+        )
+
+
 class CustomOSStringAlreadyRegisteredError(AgentCapabilityConfigurationError):
     """Raised when the provided custom OS string has already been registered in the agent
     capabilities framework during agent capability configuration.
