@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from argparse import ArgumentParser
 
 import pytest
@@ -219,6 +220,38 @@ async def test_interpreter_skips_blank_input_and_returns_command_signal(capsys):
         )
     # Blank lines are skipped silently rather than dispatched as commands.
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize("has_channels", [True, False])
+async def test_tasking_says_how_to_attach_to_the_channels_it_opened(
+    session, fake_server, terminal, has_channels
+):
+    channels = {
+        name: {
+            "channel_id": str(uuid.uuid4()),
+            "direction": direction,
+            "content_type": "text/plain",
+        }
+        for name, direction in (("stdout", "OUTPUT"), ("stdin", "INPUT"))
+    }
+    task_id = str(uuid.uuid4())
+    fake_server.respond(
+        "POST",
+        "/agents/agent/tasks",
+        body=wire_payload(
+            TaskModel,
+            task_id=task_id,
+            command="shell",
+            channels=channels if has_channels else {},
+        ),
+    )
+    with typed_input() as keyboard:
+        await _type(keyboard, _interaction(session, ["shell"]), "shell")
+
+    shown = " ".join(terminal.export_text().split())
+    assert "Tasked agent 'Agent'" in shown
+    assert (f"task attach {task_id}" in shown) is has_channels
+    assert ("'stdin' (INPUT), 'stdout' (OUTPUT)" in shown) is has_channels
 
 
 async def test_capability_collisions_leave_builtin_commands_isolated(
