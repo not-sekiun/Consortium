@@ -1,6 +1,7 @@
 import asyncio
 import random
 import uuid
+from collections import Counter
 
 import pytest
 from loguru import logger
@@ -25,6 +26,7 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
     TasksDatabaseError,
 )
 from consortium.server.objects import task_execution
+from consortium.server.utils.background_task_utils import wait_for_background_tasks
 from tests.framework_tests.agents_framework_tests.conftest import (
     AgentHarness,
     ParkedCapability,
@@ -417,9 +419,12 @@ async def test_a_stop_ends_the_task_whatever_the_capability_does(
     agent = harness.register_agent()
     task, _ = await harness.submit(agent, capability, release=release)
 
-    await harness.agents_service.delete_agent_by_agent_id(agent_id=agent.agent_id)
-    errored = await harness.wait_for_terminal(task.task_id)
-    release.set()
+    # The unstoppable capability would hang the test runner if a failure left it running.
+    try:
+        await harness.agents_service.delete_agent_by_agent_id(agent_id=agent.agent_id)
+        errored = await harness.wait_for_terminal(task.task_id)
+    finally:
+        release.set()
 
     assert errored.state == TaskState.ERRORED
     assert "deleted by an operator" in errored.error.message
@@ -1082,6 +1087,7 @@ async def test_a_late_error_from_a_stopped_capability_is_logged(
         release.set()
         await asyncio.wait_for(logged.wait(), timeout=2)
     finally:
+        release.set()
         logger.remove(sink_id)
 
     assert errored.state == TaskState.ERRORED
@@ -1156,3 +1162,8 @@ async def test_no_sequence_of_events_leaves_a_task_unfinished(
     for task in tasks:
         await harness.wait_for_terminal(task.task_id)
     await harness.wait_for_completions(len(tasks))
+    assert not await wait_for_background_tasks(timeout=2)
+    announced = harness.events.events_of_type(EventType.AGENT_TASK_COMPLETED)
+    assert Counter(event.data["task"]["task_id"] for event in announced) == Counter(
+        str(task.task_id) for task in tasks
+    )
