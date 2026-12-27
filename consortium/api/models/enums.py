@@ -265,7 +265,7 @@ class EventLogEntryType(StrEnum):
 
 
 class TaskState(StrEnum):
-    """Task lifecycle state. `SUCCEEDED`, `FAILED` and `ERRORED` are terminal."""
+    """Task lifecycle state. All but `QUEUED` and `RUNNING` are terminal."""
 
     QUEUED = "QUEUED"
     RUNNING = "RUNNING"

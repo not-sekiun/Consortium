@@ -1156,7 +1156,7 @@ class RestAPI:
             RestAPIOperationError: 404 `TASK_NOT_FOUND_ERROR` if no task has the given
                 ID.
             RestAPIOperationError: 409 `TASK_NOT_DELETABLE_ERROR` if the task is
-                `RUNNING`.
+                `QUEUED` or `RUNNING`.
         """
         await self._delete(f"/tasks/{_path_segment(task_id, 'task_id')}")
 
