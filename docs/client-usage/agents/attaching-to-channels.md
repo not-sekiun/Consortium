@@ -1,0 +1,63 @@
+# Attaching to Channels
+
+A channel is a message queue between code on the server and one attached client: a
+capability's output stream, an input it reads, or both. The client can list open
+channels, attach to one by its ID, or attach to every channel of a task at once.
+Everything here requires the `USE_CHANNELS_WEBSOCKET` permission (see
+[Roles and Permissions](../../server-usage/roles-and-permissions.md)).
+
+| Command | Description |
+|---|---|
+| `channel list` | List every open channel with its direction, content type and state. `-f/--full-id` shows whole IDs |
+| `channel attach <channel_id>` | Attach to one channel |
+| `task attach <task_id>` | Attach to every channel of a task |
+
+`channel` works in every connected interpreter. `task attach` is a sub-command of
+`task`, in the Agents and Interact Agent interpreters.
+
+## While attached
+
+What a channel sends is printed as it arrives: text channels (`text/*`) as text, JSON
+channels one value per line, and any other content type as hex. Control characters are
+spelled out, such as `\x1b`. `channel attach <channel_id> --save <path>` appends the raw
+messages to a file instead of printing them.
+
+A channel of the content type `application/vnd.consortium.terminal` holds the output of a
+terminal program. It is printed as is, so your terminal shows its colors and acts on its
+other control sequences.
+
+If the channel takes input, each line you enter is sent as one message, ending in a
+newline. To leave:
+
+| Key | Effect |
+|---|---|
+| Ctrl-D | Ends the channel's input and detaches |
+| Ctrl-C | Detaches and leaves the channel open for the next peer |
+
+The session also ends by itself once every channel attached to has closed. A channel
+has at most one peer at a time, so attaching to a channel someone else is attached to is
+refused.
+
+## Attaching to a task
+
+```text
+task attach <task_id>
+task attach <task_id> --input stdin
+```
+
+`task attach` attaches to every channel the task's capability sends on, and prefixes
+each line with the channel's name:
+
+```text
+[stdout] listening on 0.0.0.0:8080
+[stderr] warning: certificate is self-signed
+```
+
+Lines you enter go to the task's channel that takes input. A task with several such
+channels needs `--input <name>` to pick one; the others are left free.
+
+Each channel attached to spends one websocket ticket, and tickets are limited to 20 per
+minute, so attaching to a task with three channels spends three.
+
+A finished task's output channels stay readable until the task is deleted, its agent is
+removed or the server stops. Its input channels close when its capability finishes.

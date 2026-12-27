@@ -1,10 +1,11 @@
 # Server API Overview
 
-The server exposes its functionality to clients through two complementary interfaces: a
-request/response REST API and a push-based Events WebSocket API. Together they let you
-drive the framework and react to what happens inside it.
+The server exposes its functionality to clients through complementary interfaces: a
+request/response REST API, a push-based Events WebSocket API and a Channels WebSocket API
+for the streams of a task. Together they let you drive the framework and react to what
+happens inside it.
 
-A third interface, the Remote Providers gRPC API, allows external programs to register
+Another interface, the Remote Providers gRPC API, allows external programs to register
 remote agent generators and remote listeners with the server.
 
 ## REST API
@@ -28,6 +29,12 @@ standalone scripts for automation.
 
 See the [Events WebSocket API overview](events-websockets-api/events-websocket-api-overview.md) to
 get started with subscriptions and action commands.
+
+## Channels WebSocket API
+
+The [Channels WebSocket API](channels-websocket-api/channels-websocket-api-overview.md)
+attaches a client to one channel, such as the output or input of a running task, over a
+WebSocket to `/api/ws/channels/{channel_id}`.
 
 ## Remote Providers gRPC API
 
