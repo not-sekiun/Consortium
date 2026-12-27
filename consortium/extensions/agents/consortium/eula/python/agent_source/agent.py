@@ -340,6 +340,8 @@ def upload_capability(context):
     destination = context.arguments["destination"]
     expand = context.arguments["expand"]
     overwrite = context.arguments["overwrite"]
+    ack_window = context.arguments.get("ack_window", 8)
+    chunks_since_ack = 0
 
     if expand:
         destination = os.path.expandvars(destination)
@@ -472,6 +474,14 @@ def upload_capability(context):
                         message=f"Failed to write file chunk: {exc}",
                     )
                     return
+                chunks_since_ack += 1
+                if ack_window > 0 and chunks_since_ack >= ack_window:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=True,
+                        data={"type": "ack"},
+                    )
+                    chunks_since_ack = 0
             elif msg_type == "directory":
                 if not is_dir:
                     context.connection.post_task_message_to_listener(

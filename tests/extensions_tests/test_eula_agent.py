@@ -244,6 +244,45 @@ def test_upload_abort_and_corrupt_chunk_recovery(tmp_path):
     corrupt_dest.unlink()
 
 
+def test_upload_windowed_ack_sends_ack_per_window(tmp_path):
+    eula = _load_eula_agent_module()
+    dest = tmp_path / "windowed.bin"
+    launch = eula.TaskLaunchMessage(
+        "t-ul-ack",
+        "upload",
+        {
+            "destination": str(dest),
+            "expand": False,
+            "overwrite": True,
+            "ack_window": 2,
+        },
+        {},
+        None,
+    )
+    conn = _ScriptedConnection(
+        eula,
+        [
+            eula.TaskInputMessage("t-ul-ack", {"type": "file", "path": "w.bin"}, None),
+            *[
+                eula.TaskInputMessage(
+                    "t-ul-ack", {"type": "chunk"}, zlib.compress(bytes([b]))
+                )
+                for b in b"ABCDE"
+            ],
+            eula.TaskInputMessage("t-ul-ack", {"type": "end_of_file"}, None),
+            eula.TaskInputMessage("t-ul-ack", {"type": "end_of_transfer"}, None),
+        ],
+    )
+
+    eula.upload_capability(eula.CapabilityContext(launch, conn))
+
+    ack_posts = [p for p in conn.posted if p["data"].get("type") == "ack"]
+    assert len(ack_posts) == 2
+    assert all(p["success"] is True for p in conn.posted)
+    assert len(conn.posted) == 4  # ready + 2 ACKs + final confirmation
+    assert dest.read_bytes() == b"ABCDE"
+
+
 def test_ping_preemption_and_error_recovery():
     eula = _load_eula_agent_module()
     ping_launch = eula.TaskLaunchMessage("t-ping", "ping", {"iterations": 3}, {}, None)
@@ -589,6 +628,111 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
     assert abort.data == {"type": "abort"}
     failed2 = await eula_harness.wait_for_terminal(task2.task_id)
     assert failed2.state == TaskState.FAILED
+
+
+async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
+    eula_harness, tmp_path
+):
+    eula_harness.offer(UploadCapability)
+    agent = eula_harness.register_agent()
+    chunk_size = 4 * 1024 * 1024
+    # 2 full chunks + 1 trailing byte -> ack_window=2 pauses after chunk 2.
+    asset_file = tmp_path / "windowed.bin"
+    asset_file.write_bytes(b"\x00" * (chunk_size * 2) + b"!")
+    asset = SimpleNamespace(
+        name="windowed.bin",
+        is_directory=False,
+        path=asset_file,
+        size=asset_file.stat().st_size,
+    )
+    eula_harness.agent_handler.services.assets_service.get_asset_by_resource_id.return_value = asset
+
+    # Happy path: chunk 3 is withheld until the agent acknowledges chunks 1-2.
+    task = await eula_harness.agents_service.task_agent_by_agent_id(
+        agent_id=agent.agent_id,
+        command="upload",
+        arguments={
+            "source_asset": "asset-w1",
+            "destination": "/tmp/windowed.bin",
+            "chunk_size": chunk_size,
+        },
+    )
+    launch = await _next_outbox_message(eula_harness, agent)
+    assert isinstance(launch, TaskLaunchMessageModel)
+    assert launch.arguments["ack_window"] == 2
+    await eula_harness.agents_service.dispatch_task_output_message(
+        agent_id=agent.agent_id,
+        task_output_message=TaskOutputMessageModel(task_id=task.task_id, success=True),
+    )
+
+    header = await _next_outbox_message(eula_harness, agent)
+    chunk1 = await _next_outbox_message(eula_harness, agent)
+    chunk2 = await _next_outbox_message(eula_harness, agent)
+    assert [header.data["type"], chunk1.data["type"], chunk2.data["type"]] == [
+        "file",
+        "chunk",
+        "chunk",
+    ]
+    # Server must wait for the window ACK before sending chunk 3.
+    paused = await eula_harness.outboxes(agent).get_next_task_message_sequential(
+        timeout=0.05
+    )
+    assert paused is None
+
+    await eula_harness.agents_service.dispatch_task_output_message(
+        agent_id=agent.agent_id,
+        task_output_message=TaskOutputMessageModel(
+            task_id=task.task_id, success=True, data={"type": "ack"}
+        ),
+    )
+    chunk3 = await _next_outbox_message(eula_harness, agent)
+    eof = await _next_outbox_message(eula_harness, agent)
+    eot = await _next_outbox_message(eula_harness, agent)
+    assert [chunk3.data["type"], eof.data["type"], eot.data["type"]] == [
+        "chunk",
+        "end_of_file",
+        "end_of_transfer",
+    ]
+    await eula_harness.agents_service.dispatch_task_output_message(
+        agent_id=agent.agent_id,
+        task_output_message=TaskOutputMessageModel(task_id=task.task_id, success=True),
+    )
+    assert (await eula_harness.wait_for_terminal(task.task_id)).state == (
+        TaskState.SUCCEEDED
+    )
+
+    # Error at window boundary halts transfer without sending chunk 3.
+    task_err = await eula_harness.agents_service.task_agent_by_agent_id(
+        agent_id=agent.agent_id,
+        command="upload",
+        arguments={
+            "source_asset": "asset-w2",
+            "destination": "/tmp/windowed.bin",
+            "chunk_size": chunk_size,
+        },
+    )
+    await _next_outbox_message(eula_harness, agent)
+    await eula_harness.agents_service.dispatch_task_output_message(
+        agent_id=agent.agent_id,
+        task_output_message=TaskOutputMessageModel(
+            task_id=task_err.task_id, success=True
+        ),
+    )
+    for _ in range(3):  # file header + 2 chunks
+        await _next_outbox_message(eula_harness, agent)
+    await eula_harness.agents_service.dispatch_task_output_message(
+        agent_id=agent.agent_id,
+        task_output_message=TaskOutputMessageModel(
+            task_id=task_err.task_id, success=False, message="No space left on device"
+        ),
+    )
+    assert (await eula_harness.wait_for_terminal(task_err.task_id)).state == (
+        TaskState.FAILED
+    )
+    trailing = await eula_harness.outboxes(agent).get_next_task_message_sequential(
+        timeout=0
+    )
+    assert trailing is None
 
 
 async def test_ping_capability_handles_failed_and_malformed_pongs(
