@@ -80,8 +80,9 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         self.logger = logger.bind(
             logger_name=f"Event Hook - {self}",
         )
+        self._event_log: EventLog = EventLog(subject_id=self.event_hook_id)
         self.event_logger: EventLogger = EventLogger(
-            event_log=EventLog(subject_id=self.event_hook_id),
+            store=self._event_log,
             system_logger=self.logger,
         )
         self.environment: types.SimpleNamespace = types.SimpleNamespace()
@@ -289,7 +290,7 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
                 str(event_type) for event_type in self.subscribed_event_types
             ),
             "third_party_dependencies": list(map(str, self.third_party_dependencies)),
-            "event_log": self.event_logger.to_json(limit=limit, offset=offset),
+            "event_log": self._event_log.to_json(limit=limit, offset=offset),
         }
 
     def to_json_reference(self) -> dict[str, JsonValue]:

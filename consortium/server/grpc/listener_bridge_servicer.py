@@ -13,7 +13,6 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
 )
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentCreationError,
-    AgentTaskNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
@@ -182,7 +181,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
         # The listener may have ended meanwhile.
         run = await self._get_run(run_id=header.run_id, context=context)
         try:
-            await run.listener.services.connected_agents_service.dispatch_task_output_message(
+            delivered = await run.listener.services.connected_agents_service.dispatch_task_output_message(
                 agent_id=header.agent_id,
                 task_output_message=TaskOutputMessageModel.from_json(
                     message_json=header.message_json,
@@ -194,9 +193,9 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
                 grpc.StatusCode.INVALID_ARGUMENT,
                 f"The task output message is not valid: {exc}",
             )
-        except (AgentNotFoundError, AgentTaskNotFoundError) as exc:
+        except AgentNotFoundError as exc:
             await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
-        return pb2.SubmitTaskOutputResponse()
+        return pb2.SubmitTaskOutputResponse(delivered=delivered)
 
     async def _get_run(
         self, run_id: str, context: grpc.aio.ServicerContext

@@ -54,6 +54,7 @@ def listener_id():
 def agents_service():
     service = MagicMock()
     for name in (
+        "deregister_agent_by_agent_id",
         "get_next_task_message_by_task_id",
         "get_next_task_message_sequential",
         "get_next_task_message_any",
@@ -153,8 +154,7 @@ async def test_task_output_can_be_given_as_fields(service, agents_service, liste
         data={"key": "val"},
     )
 
-    # Output is only accepted for a task the agent is running, and checks the agent in.
-    agent.get_running_task_by_task_id.assert_called_once_with(task_id=_TASK_ID)
+    # Output checks the agent in.
     agents_service.check_in_agent_by_agent_id.assert_called_with(
         agent_id=agent.agent_id
     )
@@ -170,6 +170,27 @@ async def test_task_output_can_be_given_as_fields(service, agents_service, liste
 
     with pytest.raises(ValueError):
         await service.dispatch_task_output_message(agent_id=agent.agent_id)
+
+
+@pytest.mark.parametrize("delivered", [True, False])
+async def test_dispatch_task_output_returns_delivery_status_and_checks_in(
+    service, agents_service, listener_id, delivered
+):
+    agent = _agent(listener_id)
+    agents_service.get_agent_by_agent_id.return_value = agent
+    agents_service.dispatch_task_output_message.return_value = delivered
+
+    result = await service.dispatch_task_output_message(
+        agent_id=agent.agent_id, task_output_message=_OUTPUT
+    )
+
+    assert result is delivered
+    agents_service.check_in_agent_by_agent_id.assert_called_once_with(
+        agent_id=agent.agent_id
+    )
+    agents_service.dispatch_task_output_message.assert_called_once_with(
+        agent_id=agent.agent_id, task_output_message=_OUTPUT
+    )
 
 
 async def test_a_result_given_as_fields_is_cleaned_like_a_whole_message(

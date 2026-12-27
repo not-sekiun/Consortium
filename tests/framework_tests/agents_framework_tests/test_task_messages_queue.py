@@ -4,6 +4,7 @@ import uuid
 import orjson
 import pytest
 
+from consortium.framework.agents import _task_messages_queue
 from consortium.framework.agents._task_messages_queue import (
     END_OF_STREAM,
     TaskMessagesQueue,
@@ -150,6 +151,28 @@ async def test_an_immediate_shutdown_drops_buffered_messages():
     assert await queue.get() is END_OF_STREAM
 
 
+# What confirms a delivery can take a while. A message dropped in the meantime is not
+# delivered, and does not count as one.
+async def test_a_message_dropped_while_its_delivery_is_confirmed_is_not_delivered():
+    queue = TaskMessagesQueue()
+    await queue.put(TaskLaunchMessageModel(task_id=uuid.uuid4(), command="ping"))
+    confirming, confirm = asyncio.Event(), asyncio.Event()
+
+    async def _confirm(_):
+        confirming.set()
+        await confirm.wait()
+
+    getter = asyncio.create_task(queue.get(before_dequeue=_confirm))
+    await confirming.wait()
+    shutdown = asyncio.create_task(queue.shutdown(immediate=True))
+    await asyncio.sleep(0)
+    confirm.set()
+
+    assert await asyncio.wait_for(getter, timeout=1) is END_OF_STREAM
+    await asyncio.wait_for(shutdown, timeout=1)
+    assert not queue.launch_delivered
+
+
 # A consumer already blocked in get() is woken by the next put, or by a shutdown out from
 # under it, rather than hanging forever.
 @pytest.mark.parametrize("wake_with", ["put", "shutdown"])
@@ -210,3 +233,73 @@ async def test_only_resident_payload_bytes_count_against_the_budget(spooled):
     await queue.put(TaskInputMessageModel(task_id=uuid.uuid4(), payload=payload))
 
     assert queue.full() is not spooled
+
+
+async def test_maximum_items_bounds_spooled_payloads_and_rejects_non_positive():
+    with pytest.raises(ValueError):
+        TaskMessagesQueue(maximum_items=0)
+    with pytest.raises(ValueError):
+        TaskMessagesQueue(maximum_items=-1)
+
+    async def _chunks():
+        yield b"x" * 1024
+
+    queue = TaskMessagesQueue(maximum_memory_size=32 * 1024, maximum_items=2)
+    first = TaskInputMessageModel(
+        task_id=uuid.uuid4(),
+        payload=await Payload.from_async_iterable(
+            source=_chunks(), spool_to_disk_above=1
+        ),
+    )
+    second = TaskInputMessageModel(
+        task_id=uuid.uuid4(),
+        payload=await Payload.from_async_iterable(
+            source=_chunks(), spool_to_disk_above=1
+        ),
+    )
+    third = TaskInputMessageModel(
+        task_id=uuid.uuid4(),
+        payload=await Payload.from_async_iterable(
+            source=_chunks(), spool_to_disk_above=1
+        ),
+    )
+    assert first.payload._resident_size == 0
+
+    await queue.put(task_message=first, timeout=0)
+    assert not queue.full()
+    await queue.put(task_message=second, timeout=0)
+    assert queue.full()
+    with pytest.raises(TimeoutError):
+        await queue.put(task_message=third, timeout=0)
+
+    assert await queue.get(timeout=0) == first
+    assert not queue.full()
+    await queue.put(task_message=third, timeout=0)
+    assert queue.full()
+
+
+async def test_get_with_before_dequeue_decodes_each_message_once(monkeypatch):
+    queue = TaskMessagesQueue()
+    message = _launch()
+    await queue.put(task_message=message)
+
+    # No public surface exposes internal decode count, so wrap the module helper.
+    decode_calls = 0
+    original_decode = _task_messages_queue._decode_task_message
+
+    def _counting_decode(*args, **kwargs):
+        nonlocal decode_calls
+        decode_calls += 1
+        return original_decode(*args, **kwargs)
+
+    monkeypatch.setattr(_task_messages_queue, "_decode_task_message", _counting_decode)
+    seen = []
+
+    async def _confirm(decoded):
+        seen.append(decoded)
+
+    received = await queue.get(before_dequeue=_confirm)
+
+    assert decode_calls == 1
+    assert seen == [message]
+    assert received is seen[0]

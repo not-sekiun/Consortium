@@ -108,4 +108,4 @@ class Plugin(BasePlugin):
         await self.stop_event.wait()
 
     async def on_stopped(self) -> None:
-        self.event_logger.info(message="Consortium MCP plugin stopped.")
+        await self.event_logger.info(message="Consortium MCP plugin stopped.")

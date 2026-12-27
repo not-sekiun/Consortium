@@ -136,8 +136,6 @@ Let extensions trigger, and anyone subscribe to, events of their own. A custom e
 
 **Touches:** `consortium/server` (`TasksDatabase`, `TaskExecution`, the tasks service); `consortium/framework` (`EventLogger` / `EventLogStore`).
 
-**Depends on:** merging `refactor/task-execution`, which adds the `TasksDatabase` and `TaskExecution` described below. Neither is on `dev` yet.
-
 #### Current State & Limitations
 
 A task's event-log writes (`TasksDatabase.append_event_log_entry`, `update_progress`, `clear_progress`, reached through the capability's `EventLogger`) filter only on task ID, not on task state. A capability that violates its contract — suppressing its `CancelledError` and continuing to run past the stop grace period, or leaving a background task running after it returns — can therefore still append entries or overwrite progress on a task whose terminal outcome has already been saved and announced, corrupting the durable history of a finished task.
@@ -152,6 +150,32 @@ Guarantee that once a task is terminal, nothing can mutate its event log or prog
 
 1. **Persistence-boundary guard:** have the three event-log write methods refuse writes to a task not in a pending state, which needs a new infrastructure error type and its mapping through the event-log store and service layers (see `docs/agents/layers-and-errors.md`).
 2. **Logger detachment:** have `TaskExecution` neuter the capability's `EventLogger` when it abandons the capability. Lighter, but does not cover writes from a background task the capability spawned after a normal completion.
+
+### Standardize Serialized UTC Datetimes on `Z`
+
+#### Current State & Limitations
+
+Object `to_json()` methods format datetimes by hand with `.isoformat()` (`2026-12-23T10:00:00+00:00`), while event log records go through `to_jsonable_python` (`2026-12-23T10:00:00Z`). Tasks, listeners and agent generators embed an event log, so a single payload can contain both formats.
+
+REST responses built from a Pydantic model always come out as `Z`. The mix is visible where `to_json()` output is used directly, such as event payloads delivered to event hooks and the Events WebSocket.
+
+#### Goal
+
+Every datetime in the server's API and event payloads uses the `Z` suffix.
+
+#### What It Will Take
+
+1. Replace the 15 `.isoformat()` calls in these `to_json()` methods with `to_jsonable_python(...)`, which also passes `None` through, so the `if ... is not None else None` guards can go:
+   * `consortium/server/objects/repository_objects.py` (4)
+   * `consortium/framework/agents/base_agent_generator.py` (3)
+   * `consortium/server/objects/task_objects.py` (3)
+   * `consortium/server/objects/agent_objects.py` (2)
+   * `consortium/server/objects/user_objects.py` (2)
+   * `consortium/framework/listeners/base_listener.py` (1)
+2. Change all six files together, after `feat/durable-task-history` merges.
+3. Note the change for event hook authors: a hook that compares or slices raw timestamp strings would be affected.
+
+Database storage, local logs, CLI output and standalone components (web UI previews, auto updater, agent source) are out of scope.
 
 ---
 
@@ -318,7 +342,7 @@ Apply either consistently across the affected base classes rather than one spot 
 
 #### Current State & Limitations
 
-* **No `to_json()` / `is_agent_type_registered()`.** Unlike the listener and agent templates, `BaseAgentHandler` has no `to_json()` and `AgentHandlersService` has no `is_agent_type_registered()`. Neither has a caller today: handlers are not serialized over any API route (templates are, which is why they carry `to_json`), and agent-type uniqueness and ownership are checked inline in the registration hooks (`agent_handler_kind`, `agent_template_kind`) and in `agent_objects`. Adding either now would be dead code, which `AGENTS.md` forbids.
+* **No `to_json()` / `is_agent_type_registered()`.** Unlike the listener and agent templates, `BaseAgentHandler` has no `to_json()` and `AgentHandlersService` has no `is_agent_type_registered()`. Neither has a caller today: handlers are not serialized over any API route (templates are, which is why they carry `to_json`), and agent-type uniqueness and ownership are checked inline in the registration hooks (`agent_handler_kind`, `agent_template_kind`) and in `agents_service`. Adding either now would be dead code, which `AGENTS.md` forbids.
 * **Registration errors in a service reference.** `DuplicateAgentTypeNameError` and `UndeclaredAgentHandlerError` appear in the agent-handlers service-error reference, but both are raised only in the loader's `on_register` hooks, never by a public service method. Whether a load-time registration error belongs in a *service* reference, per the public-surface rule in `writing-documentation.md`, is unresolved — the same question applies to the other kinds' registration errors.
 
 #### What It Will Take

@@ -1,10 +1,11 @@
-import asyncio
 import uuid
 from types import SimpleNamespace
 
 import pytest
 
+from consortium.framework._core.extensions import construct_bound
 from consortium.framework.agents._agent_communicator import _AgentCommunicator
+from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
 from consortium.framework.agents.agent_message_models import TaskOutputMessageModel
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCommunicationEndOfStreamError,
@@ -12,19 +13,22 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
 
 
 def _make_communicator() -> tuple[_AgentCommunicator, SimpleNamespace, SimpleNamespace]:
-    # The inbox is fed through `_task_messages_inbox` below: in the server it is filled by
-    # Agent.dispatch_task_output_message, which needs a whole agent and task registry
-    # around a capability, and this file tests only the communicator's receive contract.
-    # _AgentCommunicator only uses the agent for its outbox activity condition and to
-    # describe itself in the end of stream error, and the task for its identity, so a
-    # lightweight stand-in for each is enough to exercise the receive path.
-    agent = SimpleNamespace(
-        agent_id=uuid.uuid4(),
-        name="test-agent",
-        _outbox_activity=asyncio.Condition(),
-    )
+    # The inbox is fed through `_task_messages_inbox` below: in the server it is filled
+    # when an agent posts a result, which needs a whole agent and task around a
+    # capability, and this file tests only the communicator's receive contract.
+    # _AgentCommunicator only uses the agent and the task to describe itself in the end of
+    # stream error, so a lightweight stand-in for each is enough.
+    agent = SimpleNamespace(agent_id=uuid.uuid4(), name="test-agent")
     task = SimpleNamespace(task_id=uuid.uuid4(), command="mock_cmd")
-    return _AgentCommunicator(agent=agent, task=task), agent, task
+    communicator = construct_bound(
+        cls=_AgentCommunicator,
+        bind=lambda communicator: {
+            "_task_messages_inbox": TaskMessagesQueue(),
+            "_task_messages_outbox": TaskMessagesQueue(),
+        },
+        arguments={"agent": agent, "task": task},
+    )
+    return communicator, agent, task
 
 
 def _output_message(task_id: uuid.UUID) -> TaskOutputMessageModel:

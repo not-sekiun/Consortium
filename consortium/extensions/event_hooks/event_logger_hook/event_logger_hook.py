@@ -60,7 +60,7 @@ class EventLoggerHook(BaseEventHook):
         self.environment.queue = asyncio.Queue(maxsize=max_size or 0)
         self.environment.writer_task = asyncio.create_task(self._write_queued_events())
 
-        self.event_logger.success(
+        await self.event_logger.success(
             f"Recording events to {self.environment.output_file}",
             data={
                 "output_file": str(self.environment.output_file),
@@ -137,7 +137,7 @@ class EventLoggerHook(BaseEventHook):
             except OSError as exc:
                 # A failed write must not kill the writer, or every later event would
                 # queue up unwritten behind a task that is no longer draining.
-                self.event_logger.error(
+                await self.event_logger.error(
                     f"Failed to append {len(lines)} event(s): {exc}",
                     data={"output_file": str(self.environment.output_file)},
                 )

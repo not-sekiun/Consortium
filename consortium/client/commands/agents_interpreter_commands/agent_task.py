@@ -8,6 +8,7 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.task_models import TaskModel
 from consortium.api.rest import RestAPI
@@ -47,6 +48,7 @@ class TaskCommand(BaseConnectedCommand):
           task list
           task info 123e4567-e89b-12d3-a456-426614174000
           task watch 123e4567-e89b-12d3-a456-426614174000
+          task cancel 123e4567-e89b-12d3-a456-426614174000
           task delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
@@ -59,6 +61,7 @@ class TaskCommand(BaseConnectedCommand):
         "list": Autocomplete.AGENT_ID,
         "info": Autocomplete.AGENT_TASK_ID,
         "watch": Autocomplete.AGENT_TASK_ID,
+        "cancel": Autocomplete.AGENT_TASK_ID,
         "delete": Autocomplete.AGENT_TASK_ID,
     }
     # Help and examples for `task list`, declared as class attributes so that the
@@ -74,7 +77,7 @@ class TaskCommand(BaseConnectedCommand):
         Examples:
           task list  # If no filters are provided, list all tasks across all agents regardless of status.
           task list --running --completed
-            # Lists RUNNING plus terminal SUCCEEDED, FAILED, and ERRORED tasks.
+            # Lists RUNNING plus terminal SUCCEEDED, FAILED, ERRORED, and CANCELLED tasks.
           task list 123e4567-e89b-12d3-a456-426614174000
         """,
     )
@@ -113,7 +116,8 @@ class TaskCommand(BaseConnectedCommand):
             "-c",
             "--completed",
             help=(
-                "List only terminal tasks with status SUCCEEDED, FAILED, or ERRORED."
+                "List only terminal tasks with status SUCCEEDED, FAILED, ERRORED, "
+                "or CANCELLED."
             ),
             action="store_true",
         )
@@ -226,10 +230,40 @@ class TaskCommand(BaseConnectedCommand):
             default=None,
         )
 
+        # cancel sub-command
+        parser_cancel = subparsers.add_parser(
+            "cancel",
+            help="Cancel a queued or running task by its ID.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  task cancel 123e4567-e89b-12d3-a456-426614174000
+
+                Notes:
+                  Only a QUEUED or RUNNING task can be cancelled. The task ends in the
+                  CANCELLED state and can then be deleted.
+
+                  Cancellation is server-side only:
+                    - QUEUED: undelivered messages are discarded so the agent never
+                      receives the task.
+                    - RUNNING: the server stops waiting, discards any undelivered
+                      messages, and unblocks later tasks. It cannot undo or interrupt
+                      work the agent has already started; late results are dropped by
+                      the server. A result produced before cancellation still stands.
+                """,
+            ),
+        )
+        parser_cancel.add_argument(
+            "task_id",
+            help="ID of the queued or running task to cancel.",
+            type=str,
+        )
+
         # delete sub-command
         parser_delete = subparsers.add_parser(
             "delete",
-            help="Delete a queued or terminal task by its ID.",
+            help="Delete a finished task by its ID.",
             formatter_class=RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 """
@@ -237,14 +271,14 @@ class TaskCommand(BaseConnectedCommand):
                   task delete 123e4567-e89b-12d3-a456-426614174000
 
                 Notes:
-                  QUEUED tasks and terminal SUCCEEDED, FAILED, or ERRORED tasks can
-                  be deleted. RUNNING tasks cannot be deleted.
+                  Only a finished task (SUCCEEDED, FAILED, ERRORED, or CANCELLED) can
+                  be deleted. Cancel a QUEUED or RUNNING task first.
                 """,
             ),
         )
         parser_delete.add_argument(
             "task_id",
-            help="ID of the queued or terminal task to delete.",
+            help="ID of the finished task to delete.",
             type=str,
         )
 
@@ -261,7 +295,7 @@ class TaskCommand(BaseConnectedCommand):
             for agent_capability in agent.capabilities.values()
         }
 
-    _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED"})
+    _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED", "CANCELLED"})
 
     @classmethod
     async def _get_tasks_to_list(
@@ -297,7 +331,7 @@ class TaskCommand(BaseConnectedCommand):
         if display_running:
             allowed_states.add("RUNNING")
 
-        # Completed covers three terminal states, so fetch once and filter locally.
+        # Completed covers every terminal state, so fetch once and filter locally.
         tasks = await rest_api.get_all_agent_tasks(agent_id=agent_id)
         return [task for task in tasks if task.status.state in allowed_states]
 
@@ -306,7 +340,7 @@ class TaskCommand(BaseConnectedCommand):
         agent_id: str,
         agent_name: str,
         agent_tasks: list[TaskModel],
-        commands_to_required_arguments_map: dict[str, list[str]],
+        commands_to_required_arguments_map: dict[str, list[str]] | None,
         full_id: bool,
     ) -> None:
         table = Table(
@@ -319,19 +353,22 @@ class TaskCommand(BaseConnectedCommand):
         table.add_column("Status")
         table.add_column("Datetime Started")
         for agent_task in agent_tasks:
+            displayed_arguments = (
+                agent_task.arguments
+                if commands_to_required_arguments_map is None
+                else {
+                    name: value
+                    for name, value in agent_task.arguments.items()
+                    if name
+                    in commands_to_required_arguments_map.get(agent_task.command, [])
+                }
+            )
             add_table_row(
                 table,
                 create_id_cell(resource_id=agent_task.task_id, full_id=full_id),
                 str(agent_task.command),
                 format_dict_as_single_line_key_value_string(
-                    input_dict={
-                        name: value
-                        for name, value in agent_task.arguments.items()
-                        if name
-                        in commands_to_required_arguments_map.get(
-                            agent_task.command, []
-                        )
-                    }
+                    input_dict=displayed_arguments
                 ),
                 Text.from_markup(
                     format_agent_task_status_string_with_color(
@@ -410,10 +447,6 @@ class TaskCommand(BaseConnectedCommand):
 
         if parsed_args.agent_id is None:
             all_agents = await rest_api.get_all_agents()
-            if not all_agents:
-                print_info("No tasks to list. No agents found.")
-                return ContinueSignal()
-
             all_tasks = await self._get_tasks_to_list(
                 rest_api=rest_api,
                 agent_id=None,
@@ -421,6 +454,10 @@ class TaskCommand(BaseConnectedCommand):
                 display_running=parsed_args.running,
                 display_completed=parsed_args.completed,
             )
+            if not all_agents and not all_tasks:
+                print_info("No tasks to list. No agents or historical tasks found.")
+                return ContinueSignal()
+
             tasks_by_agent_id: dict[str, list[TaskModel]] = defaultdict(list)
             for task in all_tasks:
                 # Task agent IDs are UUIDs; agent IDs are strings.
@@ -428,7 +465,7 @@ class TaskCommand(BaseConnectedCommand):
 
             agents_with_no_tasks = []
             for agent in all_agents:
-                agent_tasks = tasks_by_agent_id.get(agent.agent_id, [])
+                agent_tasks = tasks_by_agent_id.pop(agent.agent_id, [])
                 if not agent_tasks:
                     agents_with_no_tasks.append(f"'{agent.name}' ({agent.agent_id})")
                 else:
@@ -444,6 +481,18 @@ class TaskCommand(BaseConnectedCommand):
                         commands_to_required_arguments_map=commands_to_required_arguments_map,
                         full_id=parsed_args.full_id,
                     )
+
+            # Also display historical tasks whose owning agents were removed or belonged
+            # to a previous server lifetime.
+            for historical_agent_id, historical_tasks in tasks_by_agent_id.items():
+                self._list_tasks(
+                    agent_id=historical_agent_id,
+                    agent_name="Disconnected / Historical Agent",
+                    agent_tasks=historical_tasks,
+                    commands_to_required_arguments_map=None,
+                    full_id=parsed_args.full_id,
+                )
+
             if agents_with_no_tasks:
                 print_info(
                     "No tasks found for the following agents with the specified "
@@ -453,26 +502,56 @@ class TaskCommand(BaseConnectedCommand):
                     )
                 )
         else:
-            agent = await rest_api.get_agent_by_agent_id(agent_id=parsed_args.agent_id)
-            commands_to_required_arguments_map = (
-                await self._compute_agent_commands_to_required_arguments_map(
-                    agent=agent,
+            try:
+                agent = await rest_api.get_agent_by_agent_id(
+                    agent_id=parsed_args.agent_id
                 )
-            )
-            agent_tasks = await self._get_tasks_to_list(
-                rest_api=rest_api,
-                agent_id=agent.agent_id,
-                display_queued=parsed_args.queued,
-                display_running=parsed_args.running,
-                display_completed=parsed_args.completed,
-            )
-            self._list_tasks(
-                agent_id=agent.agent_id,
-                agent_name=agent.name,
-                agent_tasks=agent_tasks,
-                commands_to_required_arguments_map=commands_to_required_arguments_map,
-                full_id=parsed_args.full_id,
-            )
+            except RestAPIOperationError as exc:
+                if exc.status_code != 404:
+                    raise
+                agent = None
+
+            if agent is not None:
+                commands_to_required_arguments_map = (
+                    await self._compute_agent_commands_to_required_arguments_map(
+                        agent=agent,
+                    )
+                )
+                agent_tasks = await self._get_tasks_to_list(
+                    rest_api=rest_api,
+                    agent_id=agent.agent_id,
+                    display_queued=parsed_args.queued,
+                    display_running=parsed_args.running,
+                    display_completed=parsed_args.completed,
+                )
+                self._list_tasks(
+                    agent_id=agent.agent_id,
+                    agent_name=agent.name,
+                    agent_tasks=agent_tasks,
+                    commands_to_required_arguments_map=commands_to_required_arguments_map,
+                    full_id=parsed_args.full_id,
+                )
+            else:
+                agent_tasks = await self._get_tasks_to_list(
+                    rest_api=rest_api,
+                    agent_id=parsed_args.agent_id,
+                    display_queued=parsed_args.queued,
+                    display_running=parsed_args.running,
+                    display_completed=parsed_args.completed,
+                )
+                if not agent_tasks:
+                    print_info(
+                        f"No tasks found for agent '{parsed_args.agent_id}' with the "
+                        "specified filters."
+                    )
+                    return ContinueSignal()
+                self._list_tasks(
+                    agent_id=parsed_args.agent_id,
+                    agent_name="Disconnected / Historical Agent",
+                    agent_tasks=agent_tasks,
+                    commands_to_required_arguments_map=None,
+                    full_id=parsed_args.full_id,
+                )
 
         return ContinueSignal()
 
@@ -532,7 +611,7 @@ class TaskCommand(BaseConnectedCommand):
             offset=offset,
         )
 
-        if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
+        if status in self._COMPLETED_TASK_STATES:
             print_info("Task is already completed. Displaying final status:\n")
             console.print(display)
         else:
@@ -544,7 +623,7 @@ class TaskCommand(BaseConnectedCommand):
                 display, console=console, refresh_per_second=1 / interval
             ) as live:
                 while True:
-                    if status in {"SUCCEEDED", "FAILED", "ERRORED"}:
+                    if status in self._COMPLETED_TASK_STATES:
                         print_info("Task completed. Stopping watch.")
                         break
 
@@ -557,6 +636,25 @@ class TaskCommand(BaseConnectedCommand):
                         offset=offset,
                     )
                     live.update(display)
+
+        return ContinueSignal()
+
+    @staticmethod
+    async def _handle_cancel_sub_command(
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        rest_api = context.client_session.rest_api
+        task_id = parsed_args.task_id
+
+        await rest_api.cancel_task_by_task_id(task_id=task_id)
+        # The server accepts the request (202) and the task ends shortly after; a result
+        # its capability produced first still wins, so this is acceptance, not a
+        # confirmed CANCELLED state.
+        print_success(
+            f"Requested cancellation of task '{task_id}'. "
+            "Check its status to see the final outcome."
+        )
 
         return ContinueSignal()
 
@@ -592,6 +690,11 @@ class TaskCommand(BaseConnectedCommand):
                 )
             case "watch":
                 return await self._handle_watch_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "cancel":
+                return await self._handle_cancel_sub_command(
                     parsed_args=parsed_args,
                     context=context,
                 )

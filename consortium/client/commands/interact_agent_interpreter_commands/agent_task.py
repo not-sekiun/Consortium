@@ -19,6 +19,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
           task list
           task info 123e4567-e89b-12d3-a456-426614174000
           task watch 123e4567-e89b-12d3-a456-426614174000
+          task cancel 123e4567-e89b-12d3-a456-426614174000
           task delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
@@ -38,7 +39,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
         Examples:
           task list  # If no filters are provided, list all tasks for the current agent being interacted with regardless of status.
           task list --running --completed
-            # Lists RUNNING plus terminal SUCCEEDED, FAILED, and ERRORED tasks.
+            # Lists RUNNING plus terminal SUCCEEDED, FAILED, ERRORED, and CANCELLED tasks.
           task list 123e4567-e89b-12d3-a456-426614174000
         """,
     )
@@ -51,15 +52,13 @@ class TaskCommand(TaskAgentsInterpreterCommand):
         parsed_args: Namespace,
         context: InteractAgentContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
-
         if parsed_args.agent_id:
-            agent = await rest_api.get_agent_by_agent_id(
-                agent_id=parsed_args.agent_id,
+            return await super()._handle_list_sub_command(
+                parsed_args=parsed_args, context=context
             )
-        else:
-            agent = context.agent
 
+        rest_api = context.client_session.rest_api
+        agent = context.agent
         agent_tasks = await self._get_tasks_to_list(
             rest_api=rest_api,
             agent_id=agent.agent_id,

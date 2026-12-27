@@ -16,7 +16,10 @@ that matches the ordering your wire protocol needs.
 
 `get_next_task_message_sequential` and `get_next_task_message_any` return a task message
 or `None` when `timeout` elapses with nothing ready. `timeout=None` waits indefinitely;
-`timeout=0` returns immediately when no message is ready.
+`timeout=0` returns immediately when no message is ready. Both raise `AgentNotFoundError`
+if the agent is removed while they wait. `drain_task_messages_sequential` and
+`drain_task_messages_any` end instead, so a listener that holds a connection open per
+agent can close it when the loop finishes.
 
 `get_next_task_message_by_task_id` distinguishes a transient miss from an exhausted
 stream:
@@ -94,7 +97,8 @@ async for (
 The generator handles `END_OF_STREAM` internally and ends only after the capability has
 finished and its buffered outbox messages have been delivered. A capability can finish
 before the listener consumes every message; the outbox remains available until the
-listener drains it. Do not read the same task from multiple handlers unless your
+listener drains it. The exception is a task that fails before its agent collects the
+launch message: it is not sent at all. Do not read the same task from multiple handlers unless your
 protocol deliberately coordinates those consumers.
 
 ## Route results back to the matching inbox
@@ -102,7 +106,7 @@ protocol deliberately coordinates those consumers.
 Every agent result must include the task ID from its launch message:
 
 ```python
-await self.services.connected_agents_service.dispatch_task_output_message(
+delivered = await self.services.connected_agents_service.dispatch_task_output_message(
     agent_id=agent_id,
     task_id=result["task_id"],
     success=result["success"],
@@ -112,10 +116,10 @@ await self.services.connected_agents_service.dispatch_task_output_message(
 ```
 
 The service validates that the agent belongs to this listener, automatically records a
-check-in, and puts the result into that task's inbox. Results for one capability never
-block or get delivered to another capability's inbox. The listener-scoped service rejects
-late results for a completed or deleted task, so handle that validation error in the wire
-protocol.
+check-in, and puts the result into that task's inbox if the task is running. Results for
+one capability never block or get delivered to another capability's inbox. Late results
+for a completed, cancelled, or unknown task are logged and dropped and return `False`,
+letting the listener decide whether to ignore the drop or signal it on the wire.
 
 Continue to [Listener Startup](listener-startup.md) to begin building the `Listener`
 class.

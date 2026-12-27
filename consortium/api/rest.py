@@ -1075,7 +1075,9 @@ class RestAPI:
     async def get_all_agent_tasks(
         self,
         agent_id: str | None = None,
-        status: Literal["QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ERRORED"]
+        status: Literal[
+            "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ERRORED", "CANCELLED"
+        ]
         | None = None,
     ) -> list[TaskModel]:
         """List tasks across all agents, without their event log entries.
@@ -1131,6 +1133,20 @@ class RestAPI:
             params=self._build_event_log_params(limit, offset),
         )
 
+    async def cancel_task_by_task_id(self, task_id: str) -> None:
+        """Cancel the specified queued or running task so it ends as CANCELLED.
+
+        Requires the `CANCEL_AGENT_TASK_BY_TASK_ID` permission. The task ends shortly
+        after this returns; a result its capability produced first still wins.
+
+        Raises:
+            RestAPIOperationError: 404 `TASK_NOT_FOUND_ERROR` if no task has the given
+                ID.
+            RestAPIOperationError: 409 `TASK_NOT_CANCELLABLE_ERROR` if the task has
+                already finished.
+        """
+        await self._post(f"/tasks/{_path_segment(task_id, 'task_id')}/cancel")
+
     async def delete_task_by_task_id(self, task_id: str) -> None:
         """Delete the specified task.
 
@@ -1140,7 +1156,7 @@ class RestAPI:
             RestAPIOperationError: 404 `TASK_NOT_FOUND_ERROR` if no task has the given
                 ID.
             RestAPIOperationError: 409 `TASK_NOT_DELETABLE_ERROR` if the task is
-                `RUNNING`.
+                `QUEUED` or `RUNNING`.
         """
         await self._delete(f"/tasks/{_path_segment(task_id, 'task_id')}")
 

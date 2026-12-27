@@ -217,7 +217,7 @@ async def mock_agent(
 
     # Deregister the agent before deleting the listener to avoid orphan state.
     try:
-        services.agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
+        await services.agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
     except Exception:
         pass
     await admin_client.delete(f"/api/listeners/{listener_id}")

@@ -75,7 +75,7 @@ class DownloadCapability(BaseAgentCapability):
             content=b"".join(chunks),
             name=filename,
         )
-        self.event_logger.artifact(message=f"Downloaded '{filename}'")
+        await self.event_logger.artifact(message=f"Downloaded '{filename}'")
         return Success(message="Download complete.")
 
 

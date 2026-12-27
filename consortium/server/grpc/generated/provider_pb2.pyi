@@ -610,5 +610,7 @@ class AgentPayload(_message.Message):
     def __init__(self, filename: _Optional[str] = ..., content_type: _Optional[str] = ...) -> None: ...
 
 class SubmitTaskOutputResponse(_message.Message):
-    __slots__ = ()
-    def __init__(self) -> None: ...
+    __slots__ = ("delivered",)
+    DELIVERED_FIELD_NUMBER: _ClassVar[int]
+    delivered: bool
+    def __init__(self, delivered: _Optional[bool] = ...) -> None: ...

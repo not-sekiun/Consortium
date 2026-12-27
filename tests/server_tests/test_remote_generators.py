@@ -360,9 +360,9 @@ async def test_progress_is_shown_while_a_generator_runs(
             run_id=run_id, percent_complete=40, message="Linking"
         )
     )
-    await _wait_for(lambda: generator.event_logger.current_progress is not None)
-    progress = generator.event_logger.current_progress
-    assert (progress.percent_complete, progress.message) == (40, "Linking")
+    await _wait_for(lambda: generator.to_json()["event_log"]["current_progress"])
+    progress = generator.to_json()["event_log"]["current_progress"]
+    assert (progress["percent_complete"], progress["message"]) == (40, "Linking")
 
     # Reports that make no sense are shown to the operator and do not end the run.
     await provider.send(
@@ -375,8 +375,8 @@ async def test_progress_is_shown_while_a_generator_runs(
             run_id=run_id, step_name="other", state=pb2.BUILD_STEP_STATE_RUNNING
         )
     )
-    await _wait_for(lambda: generator.event_logger.total_count == 2)
-    assert generator.event_logger.current_progress == progress
+    await _wait_for(lambda: generator.to_json()["event_log"]["total_count"] == 2)
+    assert generator.to_json()["event_log"]["current_progress"] == progress
     assert generator.status.state is State.RUNNING
 
 

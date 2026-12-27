@@ -1,5 +1,8 @@
 import asyncio
 import sys
+from collections import deque
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import orjson
 
@@ -82,12 +85,16 @@ class TaskMessagesQueue[T: TaskMessage]:
     def __init__(
         self,
         maximum_memory_size: int | None = None,
+        maximum_items: int | None = None,
         queue_activity_notifier: asyncio.Condition | None = None,
     ):
-        self._queue: asyncio.Queue[_QueueEntry] = asyncio.Queue()
+        self._queue: deque[_QueueEntry] = deque()
         if maximum_memory_size is not None and maximum_memory_size <= 0:
             raise ValueError("maximum_memory_size must be greater than 0")
+        if maximum_items is not None and maximum_items <= 0:
+            raise ValueError("maximum_items must be greater than 0")
         self._maximum_memory_size = maximum_memory_size
+        self._maximum_items = maximum_items
         self._current_memory_size = 0
         # Coordinates producers waiting for space and consumers waiting for
         # messages. notify_all is used whenever either side changes state.
@@ -96,33 +103,50 @@ class TaskMessagesQueue[T: TaskMessage]:
         # buffered messages, then `get` returns END_OF_STREAM. This is the single signal
         # the `drain_*` loops use to know a producer has finished.
         self._shutdown = False
-        # When set (the outbox queues are constructed with the owning agent's shared
-        # outbox activity condition), every successful put also signals it. That
-        # lets Agent.get_next_task_message_any wait across all of an agent's capability
-        # outboxes at once and wake as soon as any of them receives a message. Left None
-        # for queues that do not participate in that fan-in (for example the inbox).
+        # Set synchronously by `shutdown(immediate=True)` so an in-flight `get()` inside
+        # `before_dequeue` aborts delivery without `_queue` being mutated locklessly.
+        self._discarded = False
+        # Whether the launch message has been handed to a reader, which is when an agent
+        # has picked the task up.
+        self.launch_delivered = False
+        # When set (the outboxes of one agent share a condition), every put and shutdown
+        # also signals it, so a reader can wait on all of an agent's outboxes at once.
+        # Left None for queues that do not take part in that (for example the inbox).
         self._queue_activity_notifier = queue_activity_notifier
 
     def _can_fit(self, size: int) -> bool:
+        if self._maximum_items is not None and len(self._queue) >= self._maximum_items:
+            return False
         if self._maximum_memory_size is None:
             return True
         if self._current_memory_size + size <= self._maximum_memory_size:
             return True
         # One-time exception: if the queue is empty the message cannot fit
         # anywhere, so admit it regardless of size to avoid blocking forever.
-        return self._queue.empty()
+        return not self._queue
+
+    @property
+    def is_shut_down(self) -> bool:
+        return self._shutdown
+
+    @property
+    def is_discarded(self) -> bool:
+        return self._discarded
 
     def is_at_end_of_stream(self) -> bool:
-        # True once the queue is shut down and fully drained: no more messages will ever
-        # be produced (put is closed) and none remain buffered. Readers use this to know
-        # an outbox can be discarded. Both reads are plain and lock free; once shut down
-        # and empty the state is terminal, so observing it without the lock is safe.
-        return self._shutdown and self._queue.empty()
+        # True once the queue is shut down and fully drained, or discarded immediately:
+        # no more messages will ever be produced (put is closed) and none remain
+        # deliverable. Readers use this to know an outbox can be discarded. All reads
+        # are plain and lock free; once ended the state is terminal, so observing it
+        # without the lock is safe.
+        return (self._shutdown and not self._queue) or self._discarded
 
     def empty(self) -> bool:
-        return self._queue.empty()
+        return self._discarded or not self._queue
 
     def full(self) -> bool:
+        if self._maximum_items is not None and len(self._queue) >= self._maximum_items:
+            return True
         if self._maximum_memory_size is None:
             return False
         return self._current_memory_size >= self._maximum_memory_size
@@ -162,19 +186,13 @@ class TaskMessagesQueue[T: TaskMessage]:
                 if self._shutdown:
                     raise asyncio.QueueShutDown
 
-            self._queue.put_nowait((json_blob, payload, message_type))
+            self._queue.append((json_blob, payload, message_type))
             self._current_memory_size += size
             self._condition.notify_all()
 
-        # Signal the agent wide outbox activity after releasing our own condition so a
-        # get_next_task_message_any waiter can wake and re-scan for this message. Doing
-        # it here (outside `self._condition`) means this queue's lock and the agent's
-        # `_outbox_activity` are never held at the same time: put takes `self._condition`,
-        # releases it, then takes `_outbox_activity`; the waiter only ever holds
-        # `_outbox_activity` and never while touching this queue. With the two locks
-        # never overlapping no lock ordering cycle can form. The message is already
-        # enqueued, so a waiter that scans between the release and this notify finds it
-        # directly.
+        # Signalled after releasing our own condition, so the two locks are never held at
+        # the same time and no lock ordering cycle can form. The message is already
+        # queued, so a reader that looks between the release and this notify finds it.
         if self._queue_activity_notifier is not None:
             async with self._queue_activity_notifier:
                 self._queue_activity_notifier.notify_all()
@@ -183,12 +201,18 @@ class TaskMessagesQueue[T: TaskMessage]:
         self,
         # 0 means get without waiting, None means no timeout
         timeout: float | None = None,
+        # Awaited with the next message while it is still queued. If it raises or is
+        # cancelled the message stays at the front for the next reader, so work that has
+        # to succeed for the message to count as delivered belongs here. An immediate
+        # shutdown while it runs still drops the message. It runs holding this queue's
+        # lock, so it must not touch this queue.
+        before_dequeue: Callable[[Any], Awaitable[None]] | None = None,
     ) -> T | object:
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
 
         async with self._condition:
-            while self._queue.empty():
+            while not self._queue:
                 # Buffered messages are always served first (above); reaching here
                 # with an empty and shut down queue means the producer is finished
                 # and nothing more will ever arrive. END_OF_STREAM is the end of
@@ -203,17 +227,38 @@ class TaskMessagesQueue[T: TaskMessage]:
                     raise TimeoutError
                 await asyncio.wait_for(self._condition.wait(), remaining)
 
-            json_blob, payload, message_type = self._queue.get_nowait()
+            if self._discarded:
+                return END_OF_STREAM
+
+            json_blob, payload, message_type = self._queue[0]
+            decoded_message: TaskMessage | None = None
+            if before_dequeue is not None:
+                decoded_message = _decode_task_message(
+                    json_blob=json_blob,
+                    message_type=message_type,
+                    payload=payload,
+                )
+                await before_dequeue(decoded_message)
+                if self._discarded:
+                    return END_OF_STREAM
+            # `_queue` is only mutated under `_condition`, so `_queue[0]` is still the
+            # entry read above.
+            self._queue.popleft()
+            if issubclass(message_type, TaskLaunchMessageModel):
+                self.launch_delivered = True
             # Recomputed rather than stored alongside the entry: it is a pure function
             # of the entry, so it cannot drift from what `put` charged, and keeping it
             # out leaves the entry the 3-tuple the entry overhead accounts for.
             self._current_memory_size -= _task_message_entry_size(json_blob, payload)
             self._condition.notify_all()
 
-        # Decoded after releasing the condition. It is synchronous work with no await in
-        # it, so holding the lock across it would change nothing about correctness, but
-        # there is no reason for one reader's decode to sit inside the lock every other
-        # producer and consumer of this queue has to take.
+        if decoded_message is not None:
+            return decoded_message
+        # Decoded after releasing the condition when `before_dequeue` did not need it.
+        # It is synchronous work with no await in it, so holding the lock across it
+        # would change nothing about correctness, but there is no reason for one
+        # reader's decode to sit inside the lock every other producer and consumer of
+        # this queue has to take.
         return _decode_task_message(
             json_blob=json_blob,
             message_type=message_type,
@@ -221,28 +266,22 @@ class TaskMessagesQueue[T: TaskMessage]:
         )
 
     async def shutdown(self, immediate: bool = False) -> None:
-        # Manage our own shutdown state rather than delegating to the underlying
-        # asyncio.Queue: waiters block on `self._condition` (not the underlying
-        # queue's get/put), so they must be woken via notify_all while holding the
-        # condition lock. This is why shutdown is async.
+        # Takes effect before anything is awaited. A reader can hold the condition for as
+        # long as its `before_dequeue` runs, and must not get a message dropped here.
+        self._shutdown = True
+        if immediate:
+            self._discarded = True
+        # Waiters block on `self._condition`, so they must be woken via notify_all while
+        # holding the condition lock. Clearing `_queue` under `_condition` avoids
+        # mutating it concurrently while a reader holds `_condition` in `before_dequeue`.
         async with self._condition:
-            self._shutdown = True
             if immediate:
-                # Drop any buffered messages so consumers see end of stream at once
-                # instead of draining the backlog first.
-                while not self._queue.empty():
-                    self._queue.get_nowait()
+                self._queue.clear()
                 self._current_memory_size = 0
             self._condition.notify_all()
 
-        # Shutdown is a state change the agent wide fan-in must observe, exactly like a
-        # put. A get_next_task_message_any waiter parked on `_outbox_activity` is not woken
-        # by the queue-local notify above, so without this it would sleep until an
-        # unrelated outbox put (or its own timeout) even though this outbox has now reached
-        # end of stream. Waking it lets it re-scan, see is_at_end_of_stream, and prune this
-        # outbox. Done after releasing `self._condition` so this queue's lock and the
-        # agent's `_outbox_activity` are never held at once, preserving the lock ordering
-        # that put relies on.
+        # A shared reader has to notice the end of this stream just like a put, or it would
+        # sleep until some other outbox wakes it. After our own condition, as in `put`.
         if self._queue_activity_notifier is not None:
             async with self._queue_activity_notifier:
                 self._queue_activity_notifier.notify_all()

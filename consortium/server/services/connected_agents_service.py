@@ -150,7 +150,7 @@ class ConnectedAgentsService:
         )
 
     @log_and_propagate_error_on_service_method
-    def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
         """Deregister an agent connected to this listener. This removes the agent from
         the system entirely.
 
@@ -162,7 +162,7 @@ class ConnectedAgentsService:
                 to this listener.
         """
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        self._agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
+        await self._agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
 
     @log_and_propagate_error_on_service_method
     def check_in_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
@@ -185,7 +185,7 @@ class ConnectedAgentsService:
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskInputMessageModel | TaskOutputMessageModel | None | object:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
         """Get the next task message produced by a running capability for a specific task
         on an agent connected to this listener.
 
@@ -223,7 +223,7 @@ class ConnectedAgentsService:
         self,
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskInputMessageModel | TaskOutputMessageModel | None:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from the earliest running capability of an agent
         connected to this listener.
 
@@ -241,8 +241,8 @@ class ConnectedAgentsService:
             timeout elapsed before a message was produced.
 
         Raises:
-            AgentNotFoundError: Raised if the agent does not exist or is not connected
-                to this listener.
+            AgentNotFoundError: Raised if the agent does not exist, is not connected to
+                this listener, or is removed while waiting.
 
         Note:
             Reading a task message counts as the agent making contact, so this performs an
@@ -260,7 +260,7 @@ class ConnectedAgentsService:
         self,
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskOutputMessageModel | None:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from any running capability of an agent connected to
         this listener.
 
@@ -278,8 +278,8 @@ class ConnectedAgentsService:
             elapsed before a message was produced.
 
         Raises:
-            AgentNotFoundError: Raised if the agent does not exist or is not connected
-                to this listener.
+            AgentNotFoundError: Raised if the agent does not exist, is not connected to
+                this listener, or is removed while waiting.
 
         Note:
             Reading a task message counts as the agent making contact, so this performs an
@@ -331,8 +331,8 @@ class ConnectedAgentsService:
         a time.
 
         Yields messages from the earliest started capability until it completes before
-        moving on to the next one, preserving a strict per-capability ordering. Loops
-        indefinitely, waiting for new capabilities to start as needed.
+        moving on to the next one, preserving a strict per-capability ordering. Waits for
+        new capabilities to start as needed, and ends when the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
@@ -358,8 +358,8 @@ class ConnectedAgentsService:
         listener.
 
         Yields messages from any running capability, interleaving (muxing) them in the
-        order they become available. Loops indefinitely, waiting for new capabilities to
-        start as needed.
+        order they become available. Waits for new capabilities to start as needed, and
+        ends when the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
@@ -388,10 +388,10 @@ class ConnectedAgentsService:
         message: str = "",
         data: dict[str, Any] | None = None,
         payload: Payload | bytes | bytearray | None = None,
-    ) -> None:
-        """Submit a result from an agent connected to this listener. This method validates
-        that the task exists and is running, performs an automatic check-in, and
-        submits the result.
+    ) -> bool:
+        """Submit a result from an agent connected to this listener. This method
+        performs an automatic check-in and routes the result into the task's inbox if
+        the task is running.
 
         Give the agent's reported result either as a whole `task_output_message` or as
         individual fields.
@@ -410,17 +410,18 @@ class ConnectedAgentsService:
             data: The result data.
             payload: An optional binary payload associated with the result.
 
+        Returns:
+            `True` if the output message was delivered to a running task, or `False` if
+            it was logged and dropped because the task is not running (for example
+            completed, cancelled, or unknown).
+
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
                 and `success` were given, or if a field is invalid, for example when
                 `data` is not JSON or `payload` is not a supported binary type.
             AgentNotFoundError: Raised if the agent does not exist or is not connected
                 to this listener.
-            AgentTaskNotFoundError: Raised if the task ID does not correspond to a
-                running task for this agent.
         """
-        # Assembled here rather than deeper down so that the running-task check below
-        # sees the same task ID that will be dispatched, whichever way it was supplied.
         if task_output_message is None:
             if task_id is None or success is None:
                 raise ValueError(
@@ -437,11 +438,9 @@ class ConnectedAgentsService:
                 payload=payload,
             )
 
-        agent = self._validate_agent_connected_to_listener(agent_id=agent_id)
-        # Validate the task ID corresponds to a running task before submitting
-        _ = agent.get_running_task_by_task_id(task_id=task_output_message.task_id)
+        self._validate_agent_connected_to_listener(agent_id=agent_id)
         self._agents_service.check_in_agent_by_agent_id(agent_id=agent_id)
-        await self._agents_service.dispatch_task_output_message(
+        return await self._agents_service.dispatch_task_output_message(
             agent_id=agent_id,
             task_output_message=task_output_message,
         )
