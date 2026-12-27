@@ -69,16 +69,30 @@ class TaskDeletionResult:
     deleted_event_log_page: EventLogPage | None
 
 
-def _require_json_serializable(value: Any) -> None:
+# UTF-8 has no encoding for half of a surrogate pair. Once stored, no response with it could
+# be sent, so one such text would make every task unreadable.
+def _encodable(value: Any) -> Any:
+    if isinstance(value, str):
+        return re.sub(r"[\ud800-\udfff]", "\ufffd", value)
+    if isinstance(value, dict):
+        return {_encodable(key): _encodable(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_encodable(item) for item in value]
+    return value
+
+
+# Returns a copy that is safe to store.
+def _storable_json(value: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
     # Fail before opening a transaction so non-serializable caller payloads propagate
     # as caller defects (TypeError / ValueError for NaN/Inf) rather than database errors.
-    json.dumps(value, allow_nan=False)
+    json.dumps(dict(value), allow_nan=False)
+    return _encodable(dict(value))
 
 
-# Agents report text that no text column can hold: PostgreSQL refuses NUL, and UTF-8 has no
-# encoding for half of a surrogate pair. Refusing it would lose the message it is part of.
+# PostgreSQL also refuses NUL in a text column, though not in JSON. Agents can report it, and
+# refusing it would lose the message it is part of.
 def _storable_text(text: str | None) -> str | None:
-    return re.sub(r"[\x00\ud800-\udfff]", "\ufffd", text) if text is not None else None
+    return _encodable(text).replace("\x00", "\ufffd") if text is not None else None
 
 
 async def _raise_missing_or_finished(
@@ -178,8 +192,7 @@ class TasksDatabase(BaseDatabase):
         arguments: Mapping[str, JsonValue],
         task_id: uuid.UUID | None = None,
     ) -> Task:
-        arguments_copy = copy.deepcopy(dict(arguments))
-        _require_json_serializable(arguments_copy)
+        arguments_copy = _storable_json(value=arguments)
         async with self._session(action="create the task") as session:
             row = TaskDBModel(
                 task_id=task_id if task_id is not None else uuid.uuid4(),
@@ -318,23 +331,19 @@ class TasksDatabase(BaseDatabase):
                 raise TypeError(
                     f"error.message must be a string, got {type(error.message).__name__}."
                 )
-            detail_copy = (
-                copy.deepcopy(error.detail) if error.detail is not None else None
-            )
-            if detail_copy is not None:
-                _require_json_serializable(detail_copy)
             error_snapshot = TaskErrorRecord(
                 code=error.code,
-                message=error.message,
-                detail=detail_copy,
+                message=_encodable(error.message),
+                detail=_storable_json(value=error.detail)
+                if error.detail is not None
+                else None,
             )
 
         entry_payload: dict[str, JsonValue] | None = None
         if event_type is not None:
             entry_payload = (
-                copy.deepcopy(dict(entry_data)) if entry_data is not None else {}
+                _storable_json(value=entry_data) if entry_data is not None else {}
             )
-            _require_json_serializable(entry_payload)
 
         completed_at = utc_now()
 
@@ -446,8 +455,7 @@ class TasksDatabase(BaseDatabase):
             raise TypeError(
                 f"message must be a string or None, got {type(message).__name__}."
             )
-        payload = copy.deepcopy(dict(data)) if data is not None else {}
-        _require_json_serializable(payload)
+        payload = _storable_json(value=data) if data is not None else {}
         reported_at = utc_now()
 
         async with self._session(action="append the task event log entry") as session:
@@ -488,11 +496,10 @@ class TasksDatabase(BaseDatabase):
             raise TypeError(
                 f"message must be a string or None, got {type(message).__name__}."
             )
-        payload = copy.deepcopy(dict(data)) if data is not None else {}
-        _require_json_serializable(payload)
+        payload = _storable_json(value=data) if data is not None else {}
         progress = CurrentProgress(
             percent_complete=percent_complete,
-            message=message,
+            message=_encodable(message),
             data=payload,
         )
 
