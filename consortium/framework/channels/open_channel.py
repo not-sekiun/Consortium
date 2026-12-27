@@ -1,5 +1,7 @@
 import asyncio
 import uuid
+from collections.abc import AsyncIterator
+from typing import cast
 
 from pydantic import JsonValue
 
@@ -140,7 +142,7 @@ class OpenChannel:
         return {
             "channel_id": str(self.channel_id),
             "direction": str(self.spec.direction),
-            "content_type": self.spec.content_type,
+            "content_type": str(self.spec.content_type),
             "capacity": self.spec.capacity,
             "delivery": str(self.spec.delivery),
             "data": self.data,
@@ -211,6 +213,15 @@ class OpenChannel:
         message = await self._inbound.get()
         # A get woken just before disposal must not hand out a discarded message.
         return END_OF_STREAM if self.is_disposed else message
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        """Receive each message the client sends, until `get()` returns `END_OF_STREAM`.
+
+        Raises:
+            ChannelDirectionError: If the channel carries no client to server direction.
+        """
+        while (message := await self.get()) is not END_OF_STREAM:
+            yield cast(bytes, message)
 
     async def close(self) -> None:
         """End the server to client direction.

@@ -206,14 +206,14 @@ async def test_a_task_and_its_capability_publish_their_channels(
         "stdout": {
             "name": "stdout",
             "direction": "OUTPUT",
-            "content_type": "text/plain",
+            "content_type": "TEXT",
             "capacity": CHANNEL_BUFFER_MEMORY_LIMIT,
             "delivery": "RELIABLE",
         }
     }
     stdout = task["channels"]["stdout"]
     assert stdout["direction"] == "OUTPUT"
-    assert stdout["content_type"] == "text/plain"
+    assert stdout["content_type"] == "TEXT"
     validate_response(
         test_response=await admin_client.get(
             f"/api/ws/channels/{stdout['channel_id']}"

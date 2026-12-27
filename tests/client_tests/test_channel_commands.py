@@ -52,7 +52,7 @@ def _serve_channel(
     fake_server,
     label: str,
     direction: str,
-    content_type: str = "text/plain",
+    content_type: str = "TEXT",
     script: tuple[bytes | int, ...] = (),
 ) -> str:
     channel_id = _id(label=label)
@@ -86,7 +86,7 @@ def _serve_task(fake_server, label: str, channels: dict[str, tuple[str, str]]) -
                 name: {
                     "channel_id": _id(label=channel_label),
                     "direction": direction,
-                    "content_type": "text/plain",
+                    "content_type": "TEXT",
                 }
                 for name, (channel_label, direction) in channels.items()
             },
@@ -173,19 +173,19 @@ async def test_channel_attach_completes_open_channel_ids(session, fake_server):
     [
         # Text messages concatenate, a code point split across them included.
         (
-            "text/plain; charset=utf-8",
+            "TEXT",
             (b"hel", b"lo \xc3", b"\xa9\n"),
             "hello \u00e9\n",
         ),
         # One JSON value per message, each on one line however it was formatted.
-        ("application/json", (b'{\n  "a": 1\n}', b"[2]"), '{"a": 1}\n[2]\n'),
-        ("application/octet-stream", (b"\x00\x01AB",), "00 01 41 42"),
+        ("JSON", (b'{\n  "a": 1\n}', b"[2]"), '{"a": 1}\n[2]\n'),
+        ("BINARY", (b"\x00\x01AB",), "00 01 41 42"),
         # Only what is meant for the terminal reaches it as is. A line end may be split
         # across messages.
-        ("text/plain", (b"\x1b[2Jcleared\r", b"\n"), "\\x1b[2Jcleared\n"),
-        ("application/json", (b'"\xc2\x9b2J"',), '"\\x9b2J"\n'),
+        ("TEXT", (b"\x1b[2Jcleared\r", b"\n"), "\\x1b[2Jcleared\n"),
+        ("JSON", (b'"\xc2\x9b2J"',), '"\\x9b2J"\n'),
         (
-            "application/vnd.consortium.terminal",
+            "TERMINAL",
             (b"\x1b[1mbold\x1b[0m\r\n",),
             "\x1b[1mbold\x1b[0m\r\n",
         ),
@@ -209,6 +209,29 @@ async def test_channel_attach_prints_output_until_the_server_ends_it(
     assert client_sessions.get_all_client_sessions() == [session]
 
 
+# The prompt is drawn over an unfinished line, so text waits for the rest of it.
+async def test_channel_attach_shows_a_line_of_text_once_it_is_complete(
+    session, fake_server, terminal
+):
+    channel_id = _serve_channel(
+        fake_server=fake_server,
+        label="out",
+        direction="OUTPUT",
+        script=(b"first\nunfin",),
+    )
+
+    async with _running(_home(session=session), f"channel attach {channel_id}"):
+        await _wait_until(predicate=lambda: "first\n" in _shown(terminal=terminal))
+        assert "unfin" not in _shown(terminal=terminal)
+        [socket] = fake_server.channel_sockets
+        socket.push(b"ished\nlast")
+        await _wait_until(predicate=lambda: "unfinished\n" in _shown(terminal=terminal))
+        socket.close_from_server(1000)
+        await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
+
+    assert "last\n" in _shown(terminal=terminal)
+
+
 async def test_channel_attach_save_writes_the_raw_messages_to_the_file(
     session, fake_server, terminal, tmp_path
 ):
@@ -217,7 +240,7 @@ async def test_channel_attach_save_writes_the_raw_messages_to_the_file(
         fake_server=fake_server,
         label="out",
         direction="OUTPUT",
-        content_type="application/octet-stream",
+        content_type="BINARY",
         script=(b"\x00\x01", b"AB", 1000),
     )
 
@@ -320,6 +343,25 @@ async def test_task_attach_prefixes_each_channel_and_sends_input_to_the_input_ch
     assert "[stdout] part\n" in shown
     assert stdin.received == [b"hello\n"]
     assert stdin.close_code == 1000
+
+
+async def test_task_attach_leaves_the_only_output_as_it_is(
+    session, fake_server, terminal
+):
+    task_id = _serve_task(
+        fake_server=fake_server,
+        label="task",
+        channels={"stdin": ("stdin", "INPUT"), "screen": ("screen", "OUTPUT")},
+    )
+    fake_server.channel_scripts[_id(label="stdin")] = [1000]
+    fake_server.channel_scripts[_id(label="screen")] = [b"one\n", b"two\n", 1000]
+
+    async with _running(_agents(session=session), f"task attach {task_id}"):
+        await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
+
+    shown = _shown(terminal=terminal)
+    assert "one\ntwo\n" in shown
+    assert "[screen]" not in shown
 
 
 async def test_task_attach_shows_what_was_sent_before_a_later_channel_failed(

@@ -134,7 +134,7 @@ class TaskExecution:
                     name: {
                         "channel_id": str(channel.channel_id),
                         "direction": str(channel.spec.direction),
-                        "content_type": channel.spec.content_type,
+                        "content_type": str(channel.spec.content_type),
                     }
                     for name, channel in self.channels.items()
                 },

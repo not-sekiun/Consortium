@@ -349,6 +349,20 @@ class ChannelDirection(StrEnum):
         return self in (ChannelDirection.INPUT, ChannelDirection.BIDIRECTIONAL)
 
 
+class ChannelContentType(StrEnum):
+    """What the messages of a channel hold, which tells a client how to show them.
+
+    TEXT is UTF-8 text and TERMINAL the UTF-8 output of a terminal program, control
+    sequences included. The messages of both are pieces to join, and one may end anywhere.
+    JSON is one complete JSON value per message. BINARY is any other bytes.
+    """
+
+    TEXT = "TEXT"
+    TERMINAL = "TERMINAL"
+    JSON = "JSON"
+    BINARY = "BINARY"
+
+
 class ChannelDelivery(StrEnum):
     """How a channel behaves when its buffer is full.
 

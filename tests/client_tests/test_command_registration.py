@@ -230,7 +230,7 @@ async def test_tasking_says_how_to_attach_to_the_channels_it_opened(
         name: {
             "channel_id": str(uuid.uuid4()),
             "direction": direction,
-            "content_type": "text/plain",
+            "content_type": "TEXT",
         }
         for name, direction in (("stdout", "OUTPUT"), ("stdin", "INPUT"))
     }

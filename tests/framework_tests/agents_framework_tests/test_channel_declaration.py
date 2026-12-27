@@ -79,7 +79,7 @@ def test_to_json_surfaces_the_declarations_for_discovery():
         "stdout": {
             "name": "stdout",
             "direction": "OUTPUT",
-            "content_type": "text/plain",
+            "content_type": "TEXT",
             "capacity": CHANNEL_BUFFER_MEMORY_LIMIT,
             "delivery": "RELIABLE",
         }

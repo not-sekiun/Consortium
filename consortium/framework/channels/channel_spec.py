@@ -2,7 +2,11 @@ from typing import get_type_hints
 
 from pydantic import BaseModel, JsonValue, StrictInt, ValidationError
 
-from consortium.api.models.enums import ChannelDelivery, ChannelDirection
+from consortium.api.models.enums import (
+    ChannelContentType,
+    ChannelDelivery,
+    ChannelDirection,
+)
 from consortium.framework._core.utils import resolve_validation_error_parameter
 from consortium.framework.framework_exceptions.channels_framework_exceptions import (
     EmptyChannelSpecNameError,
@@ -18,7 +22,7 @@ CHANNEL_BUFFER_MEMORY_LIMIT = 2 * 1024 * 1024
 class _ChannelSpecParametersModel(BaseModel):
     name: str
     direction: ChannelDirection
-    content_type: str
+    content_type: ChannelContentType
     capacity: StrictInt
     delivery: ChannelDelivery
 
@@ -37,9 +41,8 @@ class ChannelSpec:
             It is a label, not part of the open channel's identity.
         direction: Whether the channel carries messages to the client (OUTPUT), from
             the client (INPUT) or both (BIDIRECTIONAL).
-        content_type: The MIME type of each message. Carried through untouched: the
-            server never decodes a channel, so this describes the data and does not
-            guarantee it.
+        content_type: What the messages hold. The server never decodes a channel, so
+            this describes the data and does not guarantee it.
         capacity: The most message bytes buffered per direction. A message costs its
             length in bytes, and at least one byte.
         delivery: What happens when a direction's buffer is full.
@@ -49,7 +52,7 @@ class ChannelSpec:
         self,
         name: str,
         direction: ChannelDirection,
-        content_type: str = "text/plain",
+        content_type: ChannelContentType = ChannelContentType.TEXT,
         capacity: int = CHANNEL_BUFFER_MEMORY_LIMIT,
         delivery: ChannelDelivery = ChannelDelivery.RELIABLE,
     ):
@@ -59,7 +62,8 @@ class ChannelSpec:
             name: The key the declarer uses for the channel.
             direction: Which way messages travel. Accepted as its string value and
                 normalized to the enum.
-            content_type: The MIME type of each message.
+            content_type: What the messages hold. Accepted as its string value and
+                normalized to the enum.
             capacity: The most message bytes buffered per direction. Must be positive.
             delivery: What happens when a direction's buffer is full. Accepted as its
                 string value and normalized to the enum.
@@ -128,7 +132,7 @@ class ChannelSpec:
         return {
             "name": self.name,
             "direction": str(self.direction),
-            "content_type": self.content_type,
+            "content_type": str(self.content_type),
             "capacity": self.capacity,
             "delivery": str(self.delivery),
         }

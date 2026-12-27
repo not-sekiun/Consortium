@@ -2,12 +2,12 @@ import asyncio
 import codecs
 import io
 import json
+import sys
 from dataclasses import dataclass
-from enum import Enum, auto
-from typing import BinaryIO
+from typing import BinaryIO, cast
 
 from prompt_toolkit import PromptSession
-from prompt_toolkit.patch_stdout import patch_stdout
+from prompt_toolkit.patch_stdout import StdoutProxy, patch_stdout
 from rich.table import Table
 from rich.text import Text
 
@@ -18,7 +18,7 @@ from consortium.api.exceptions import (
     WebsocketsChannelClosedError,
 )
 from consortium.api.models.channel_models import ChannelModel
-from consortium.api.models.enums import ChannelDirection
+from consortium.api.models.enums import ChannelContentType, ChannelDirection
 from consortium.api.rest import RestAPI
 from consortium.client.ui.console import console
 from consortium.client.ui.formatters import (
@@ -29,11 +29,13 @@ from consortium.client.ui.tables import add_id_column, add_table_row, create_id_
 from consortium.client.utils.lifecycle_utils import run_cleanup_steps
 from consortium.terminal.text import escape_text
 
-_TERMINAL_CONTENT_TYPE = "application/vnd.consortium.terminal"
 # The server closes with this when no open channel has the ID.
 _NOT_OPEN_CLOSE_CODE = 4404
 _HEX_BYTES_PER_LINE = 16
-# A prefixed stream that never sends a newline is written out in lines of this many
+# How long output is gathered before it is written above the prompt, which is redrawn
+# every time. The default of 0.2 makes anything animated stutter.
+_SECONDS_BETWEEN_WRITES = 0.03
+# A stream that never sends a newline is written out in lines of this many
 # characters, so that holding back a partial line cannot grow without bound.
 _MAX_PARTIAL_LINE_CHARACTERS = 65536
 
@@ -76,39 +78,13 @@ def _format_direction_state(state: str | None, buffered_bytes: int | None) -> st
     return f"{state} ({buffered_bytes} bytes buffered)"
 
 
-# One channel of an attach session. `label` prefixes its output and names it in notices;
-# a session with a single unlabelled channel writes its output as is.
+# One channel of an attach session. `name` is what notices call it.
 @dataclass(frozen=True)
 class ChannelAttachment:
-    label: str | None
+    name: str
     channel_id: str
     direction: ChannelDirection
-    content_type: str
-
-    @property
-    def name(self) -> str:
-        return self.label if self.label is not None else self.channel_id
-
-
-class _ContentKind(Enum):
-    # Text whose messages concatenate.
-    TEXT = auto()
-    # Text as well, but written as is, so that the terminal acts on it.
-    TERMINAL = auto()
-    # One value per message.
-    JSON = auto()
-    BINARY = auto()
-
-
-def _content_kind(content_type: str) -> _ContentKind:
-    media_type = content_type.split(";", 1)[0].strip().lower()
-    if media_type == _TERMINAL_CONTENT_TYPE:
-        return _ContentKind.TERMINAL
-    if media_type.startswith("text/"):
-        return _ContentKind.TEXT
-    if media_type == "application/json" or media_type.endswith("+json"):
-        return _ContentKind.JSON
-    return _ContentKind.BINARY
+    content_type: ChannelContentType
 
 
 def _format_hex_lines(message: bytes) -> list[str]:
@@ -139,19 +115,29 @@ def _write(text: str) -> None:
     console.file.flush()
 
 
-# Every text type is decoded as UTF-8. Anything else is shown as hex, unless it is saved
-# to a file.
+# Writes one channel's messages to the terminal, or to `save_file` as they are. A `prefix`
+# starts every line.
 class _ChannelRenderer:
-    def __init__(self, attachment: ChannelAttachment, save_file: BinaryIO | None):
-        self._prefix = "" if attachment.label is None else f"[{attachment.label}] "
-        self._kind = _content_kind(content_type=attachment.content_type)
+    def __init__(
+        self,
+        content_type: ChannelContentType,
+        prefix: str,
+        save_file: BinaryIO | None,
+    ):
+        self._prefix = prefix
+        self._content_type = content_type
         self._save_file = save_file
+        # An unfinished line is held back, as the prompt would be drawn over it. A terminal
+        # program's output cannot wait: it may never end its line.
+        self._writes_whole_lines = (
+            prefix != "" or content_type is not ChannelContentType.TERMINAL
+        )
         # Carries a code point split across messages over to the next one.
         self._decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
-        if self._kind is _ContentKind.TEXT:
+        if self._content_type is ChannelContentType.TEXT:
             # Turns the line ends of any system into \n, which is not escaped.
             self._decoder = io.IncrementalNewlineDecoder(self._decoder, translate=True)
-        # The pieces of a prefixed stream's unfinished line, kept apart so that a long
+        # The pieces of the unfinished line held back, kept apart so that a long
         # line is not copied again with every message.
         self._partial_line: list[str] = []
         self._partial_line_length = 0
@@ -162,21 +148,22 @@ class _ChannelRenderer:
         if self._save_file is not None:
             self._save_file.write(message)
             self._save_file.flush()
-        elif self._kind is _ContentKind.BINARY:
+        elif self._content_type is ChannelContentType.BINARY:
             self._write_lines(lines=_format_hex_lines(message=message))
-        elif self._kind is _ContentKind.JSON:
+        elif self._content_type is ChannelContentType.JSON:
             self._write_lines(lines=_format_json_lines(message=message))
         else:
             self._render_stream(text=self._decode(message=message, final=False))
 
     def finish(self) -> None:
         if (
-            self._kind not in (_ContentKind.TEXT, _ContentKind.TERMINAL)
+            self._content_type
+            not in (ChannelContentType.TEXT, ChannelContentType.TERMINAL)
             or self._save_file is not None
         ):
             return
         text = self._decode(message=b"", final=True)
-        if self._prefix:
+        if self._writes_whole_lines:
             self._partial_line.append(text)
             if any(self._partial_line):
                 self._write_lines(lines=["".join(self._partial_line)])
@@ -188,16 +175,18 @@ class _ChannelRenderer:
 
     def _decode(self, message: bytes, final: bool) -> str:
         text = self._decoder.decode(message, final=final)
-        return text if self._kind is _ContentKind.TERMINAL else escape_text(text)
+        return (
+            text
+            if self._content_type is ChannelContentType.TERMINAL
+            else escape_text(text)
+        )
 
     def _render_stream(self, text: str) -> None:
-        if not self._prefix:
+        if not self._writes_whole_lines:
             _write(text=text)
             if text:
                 self._ends_mid_line = not text.endswith("\n")
             return
-        # A prefixed stream is written a complete line at a time, so that lines from
-        # several channels interleave rather than run into each other.
         *complete, rest = text.split("\n")
         if complete:
             self._partial_line.append(complete[0])
@@ -229,6 +218,7 @@ async def attach_to_channels(
     save_file: BinaryIO | None,
 ) -> None:
     with patch_stdout(raw=True):
+        cast(StdoutProxy, sys.stdout).sleep_between_writes = _SECONDS_BETWEEN_WRITES
         session = _AttachSession(
             input_attachment=input_attachment,
             save_file=save_file,
@@ -246,12 +236,18 @@ class _AttachSession:
         self._save_file = save_file
         self._connections: dict[ChannelAttachment, WebsocketsChannelAPI] = {}
         self._receivers: list[asyncio.Task[None]] = []
+        self._prefixes_output = False
         # Set once the user leaves, after which a channel closing is not announced.
         self._leaving = False
 
     async def run(
         self, rest_api: RestAPI, attachments: list[ChannelAttachment]
     ) -> None:
+        # Only needed to tell several outputs apart, and it would garble the output of a
+        # terminal program.
+        self._prefixes_output = (
+            sum(attachment.direction.has_outbound for attachment in attachments) > 1
+        )
         try:
             try:
                 for attachment in attachments:
@@ -425,7 +421,11 @@ class _AttachSession:
     async def _receive_until_closed(
         self, attachment: ChannelAttachment, connection: WebsocketsChannelAPI
     ) -> None:
-        renderer = _ChannelRenderer(attachment=attachment, save_file=self._save_file)
+        renderer = _ChannelRenderer(
+            content_type=attachment.content_type,
+            prefix=f"[{attachment.name}] " if self._prefixes_output else "",
+            save_file=self._save_file,
+        )
         try:
             while (message := await connection.receive()) is not None:
                 renderer.render(message=message)

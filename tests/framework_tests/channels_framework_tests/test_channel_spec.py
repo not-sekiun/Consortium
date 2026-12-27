@@ -2,6 +2,7 @@ import pytest
 
 from consortium.framework.channels import (
     CHANNEL_BUFFER_MEMORY_LIMIT,
+    ChannelContentType,
     ChannelDelivery,
     ChannelDirection,
     ChannelSpec,
@@ -18,15 +19,21 @@ def test_a_spec_defaults_to_reliable_plain_text_at_the_default_capacity():
 
     assert spec.name == "stdout"
     assert spec.direction is ChannelDirection.OUTPUT
-    assert spec.content_type == "text/plain"
+    assert spec.content_type is ChannelContentType.TEXT
     assert spec.capacity == CHANNEL_BUFFER_MEMORY_LIMIT
     assert spec.delivery is ChannelDelivery.RELIABLE
 
 
 def test_enum_values_given_as_strings_are_normalized():
-    spec = ChannelSpec(name="shell", direction="BIDIRECTIONAL", delivery="RELIABLE")
+    spec = ChannelSpec(
+        name="shell",
+        direction="BIDIRECTIONAL",
+        content_type="TERMINAL",
+        delivery="RELIABLE",
+    )
 
     assert spec.direction is ChannelDirection.BIDIRECTIONAL
+    assert spec.content_type is ChannelContentType.TERMINAL
     assert spec.delivery is ChannelDelivery.RELIABLE
 
 
@@ -39,7 +46,7 @@ def test_an_empty_name_is_rejected():
     "parameters",
     [
         {"name": 1},
-        {"content_type": 1},
+        {"content_type": "text/plain"},
         {"direction": "SIDEWAYS"},
         {"delivery": "LATEST"},
         {"capacity": "1024"},
@@ -63,14 +70,14 @@ def test_to_json_reports_the_declaration():
     spec = ChannelSpec(
         name="download",
         direction=ChannelDirection.INPUT,
-        content_type="application/octet-stream",
+        content_type="BINARY",
         capacity=4096,
     )
 
     assert spec.to_json() == {
         "name": "download",
         "direction": "INPUT",
-        "content_type": "application/octet-stream",
+        "content_type": "BINARY",
         "capacity": 4096,
         "delivery": "RELIABLE",
     }

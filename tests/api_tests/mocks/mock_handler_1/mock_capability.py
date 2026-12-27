@@ -39,7 +39,7 @@ class MockStreamingCapability(BaseAgentCapability):
     authors = {"test"}
     channels = {
         ChannelSpec(
-            name="stdout", direction=ChannelDirection.OUTPUT, content_type="text/plain"
+            name="stdout", direction=ChannelDirection.OUTPUT, content_type="TEXT"
         )
     }
 

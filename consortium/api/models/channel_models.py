@@ -1,6 +1,7 @@
 from pydantic import UUID4, BaseModel, JsonValue
 
 from consortium.api.models.enums import (
+    ChannelContentType,
     ChannelDelivery,
     ChannelDirection,
     ChannelInboundState,
@@ -11,7 +12,7 @@ from consortium.api.models.enums import (
 class ChannelSpecModel(BaseModel):
     name: str
     direction: ChannelDirection
-    content_type: str
+    content_type: ChannelContentType
     capacity: int
     delivery: ChannelDelivery
 
@@ -20,13 +21,13 @@ class ChannelSpecModel(BaseModel):
 class TaskChannelModel(BaseModel):
     channel_id: UUID4
     direction: ChannelDirection
-    content_type: str
+    content_type: ChannelContentType
 
 
 class ChannelModel(BaseModel):
     channel_id: UUID4
     direction: ChannelDirection
-    content_type: str
+    content_type: ChannelContentType
     capacity: int
     delivery: ChannelDelivery
     data: dict[str, JsonValue]

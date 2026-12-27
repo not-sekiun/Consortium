@@ -37,7 +37,7 @@ class _ShellCapability(BaseAgentCapability):
         ChannelSpec(
             name="stdin",
             direction=ChannelDirection.INPUT,
-            content_type="application/octet-stream",
+            content_type="BINARY",
         ),
         ChannelSpec(name="tty", direction=ChannelDirection.BIDIRECTIONAL),
     }
@@ -128,7 +128,7 @@ async def test_a_task_opens_and_records_one_channel_per_declared_spec(
 
     assert set(task.channels) == {"stdout", "stdin", "tty"}
     assert task.channels["stdin"]["direction"] == "INPUT"
-    assert task.channels["stdin"]["content_type"] == "application/octet-stream"
+    assert task.channels["stdin"]["content_type"] == "BINARY"
     opened = {
         str(channel.channel_id) for channel in harness.channels_service.list_channels()
     }
