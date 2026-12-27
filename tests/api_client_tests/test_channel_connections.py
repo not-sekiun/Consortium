@@ -135,6 +135,48 @@ async def test_a_message_as_large_as_the_capacity_follows_a_small_one(
             assert await channel_api.receive() == message
 
 
+async def test_text_is_received_whole_however_it_was_split(admin_api, open_channel):
+    channel = open_channel(direction=ChannelDirection.BIDIRECTIONAL)
+    async with (
+        WebsocketsChannelAPI(
+            rest_api=admin_api, channel_id=channel.channel_id
+        ) as channel_api,
+        asyncio.timeout(5),
+    ):
+        await channel_api.send_text("caf\u00e9\n")
+        assert await channel.get() == b"caf\xc3\xa9\n"
+
+        # Split inside a character, a byte that is not UTF-8, and an unfinished end.
+        for message in (b"caf\xc3", b"\xa9 ", b"\xff", b"\xe2\x82"):
+            await channel.put(message)
+        await channel.close()
+        pieces = [text async for text in channel_api.text()]
+
+    assert "".join(pieces) == "caf\u00e9 \ufffd\ufffd"
+
+
+async def test_json_values_are_received_as_sent(admin_api, open_channel):
+    channel = open_channel(direction=ChannelDirection.BIDIRECTIONAL)
+    values = [{"pid": 4, "name": "caf\u00e9"}, [1, None], "text", False]
+    async with (
+        WebsocketsChannelAPI(
+            rest_api=admin_api, channel_id=channel.channel_id
+        ) as channel_api,
+        asyncio.timeout(5),
+    ):
+        await channel.put(b"not JSON")
+        for value in values:
+            await channel_api.send_json(value)
+            await channel.put(await channel.get())
+        await channel.close()
+        with pytest.raises(ValueError):
+            await anext(channel_api.json())
+        assert [value async for value in channel_api.json()] == values
+
+        with pytest.raises(ValueError):
+            await channel_api.send_json(float("nan"))
+
+
 async def test_giving_up_waiting_loses_neither_messages_nor_credit(
     admin_api, open_channel
 ):

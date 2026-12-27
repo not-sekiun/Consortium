@@ -2,12 +2,14 @@
 
 A channel carries binary messages, each delivered whole and in order. Text messages
 control the connection and are handled by the client: each side allows the other to send a
-number of bytes, its credit, and the client says when its input ends. The client never
-decodes the binary messages: what a message holds is described by the channel's `content_type`, which
-`RestAPI.get_channel_by_channel_id` returns.
+number of bytes, its credit, and the client says when its input ends. What a message holds
+is described by the channel's `content_type`, which `RestAPI.get_channel_by_channel_id`
+returns. The client does not check it: choose the methods for text, JSON or bytes to match.
 """
 
 import asyncio
+import codecs
+import json
 import ssl
 import urllib.parse
 import uuid
@@ -17,7 +19,7 @@ from typing import Self
 
 import websockets
 from aiohttp import ClientError
-from pydantic import ValidationError
+from pydantic import JsonValue, ValidationError
 from websockets import ConnectionClosed, InvalidHandshake, InvalidStatus
 from websockets.asyncio.client import ClientConnection
 from websockets.protocol import State
@@ -67,6 +69,7 @@ class WebsocketsChannelAPI:
     connection: attach again to go on sending.
 
     `async for message in channel` receives every message until the output has ended.
+    `text()` and `json()` do the same and decode what they receive.
 
     `send()` waits while the server has no space for the message. Output is received in
     the background, up to the channel's capacity, and waits there for `receive()`.
@@ -287,6 +290,43 @@ class WebsocketsChannelAPI:
         while (message := await self.receive()) is not None:
             yield message
 
+    async def text(self) -> AsyncIterator[str]:
+        """Receive the output of a `TEXT` or `TERMINAL` channel as text, until it ends.
+
+        The text comes in pieces to join: one may end anywhere, such as in the middle of a
+        line. A character split across two messages is put back together, so receive the
+        whole output with one call. Bytes that are not UTF-8 are replaced with U+FFFD.
+
+        Raises:
+            WebsocketsAPINotConnectedError: If `connect()` was never called.
+            WebsocketsChannelClosedError: If the connection closed with any other code
+                than a normal end, after the text received before it.
+            InvalidServerWebsocketAPIResponseError: If the server sent a text message
+                that is not a valid control message.
+        """
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        async for message in self:
+            if text := decoder.decode(message):
+                yield text
+        if text := decoder.decode(b"", final=True):
+            yield text
+
+    async def json(self) -> AsyncIterator[JsonValue]:
+        """Receive each message of a `JSON` channel as the value it holds, until the
+        output ends.
+
+        Raises:
+            ValueError: If a message is not valid JSON. Call `json()` again to go on with
+                the message after it.
+            WebsocketsAPINotConnectedError: If `connect()` was never called.
+            WebsocketsChannelClosedError: If the connection closed with any other code
+                than a normal end, after the messages received before it.
+            InvalidServerWebsocketAPIResponseError: If the server sent a text message
+                that is not a valid control message.
+        """
+        async for message in self:
+            yield json.loads(message)
+
     async def send(self, message: bytes) -> None:
         """Send one message to the server.
 
@@ -314,6 +354,33 @@ class WebsocketsChannelAPI:
             # First, as a cancelled send has still written the message.
             self._credit -= cost
             await self._send(websocket=websocket, message=message)
+
+    async def send_text(self, text: str) -> None:
+        """Send text as one UTF-8 message, for a `TEXT` or `TERMINAL` channel.
+
+        Nothing is added to it: end a line with a newline yourself.
+
+        Raises:
+            UnicodeEncodeError: If the text holds a surrogate, which UTF-8 cannot encode.
+            WebsocketsAPINotConnectedError: If `connect()` was never called.
+            WebsocketsChannelInputNotAcceptedError: If the channel takes no input.
+            WebsocketsChannelClosedError: If the connection is closed, including while
+                waiting.
+        """
+        await self.send(message=text.encode())
+
+    async def send_json(self, value: JsonValue) -> None:
+        """Send a value as one message, for a `JSON` channel.
+
+        Raises:
+            TypeError: If the value holds something JSON has no type for.
+            ValueError: If the value holds NaN or an infinity, or itself.
+            WebsocketsAPINotConnectedError: If `connect()` was never called.
+            WebsocketsChannelInputNotAcceptedError: If the channel takes no input.
+            WebsocketsChannelClosedError: If the connection is closed, including while
+                waiting.
+        """
+        await self.send(message=json.dumps(value, allow_nan=False).encode())
 
     async def end(self) -> None:
         """End the input. The server still receives everything sent before.
