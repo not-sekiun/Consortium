@@ -52,15 +52,13 @@ class TaskCommand(TaskAgentsInterpreterCommand):
         parsed_args: Namespace,
         context: InteractAgentContext,
     ) -> InterpreterSignal:
-        rest_api = context.client_session.rest_api
-
         if parsed_args.agent_id:
-            agent = await rest_api.get_agent_by_agent_id(
-                agent_id=parsed_args.agent_id,
+            return await super()._handle_list_sub_command(
+                parsed_args=parsed_args, context=context
             )
-        else:
-            agent = context.agent
 
+        rest_api = context.client_session.rest_api
+        agent = context.agent
         agent_tasks = await self._get_tasks_to_list(
             rest_api=rest_api,
             agent_id=agent.agent_id,
