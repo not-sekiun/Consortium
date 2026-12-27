@@ -4,7 +4,7 @@ import io
 import pytest
 
 from consortium.api.events import WebsocketsEventsAPI
-from consortium.api.exceptions import ServerWebsocketsAPIErrorResponseError
+from consortium.api.exceptions import WebsocketsEventsErrorResponseError
 from consortium.api.models.enums import EventType
 from consortium.api.models.event_models import EventMessageModel
 from consortium.api.rest import RestAPI
@@ -50,7 +50,7 @@ async def test_subscribed_handlers_receive_event_models(
 
 
 async def test_an_error_response_raises(events_api: WebsocketsEventsAPI):
-    with pytest.raises(ServerWebsocketsAPIErrorResponseError, match="INVALID_EVENT"):
+    with pytest.raises(WebsocketsEventsErrorResponseError, match="INVALID_EVENT"):
         await events_api.subscribe_to_event("NOT_AN_EVENT", lambda message: None)
 
 

@@ -15,9 +15,10 @@ from consortium.api.exceptions import (
     RestAPIConnectionError,
     RestAPIError,
     RestAPIOperationError,
-    WebsocketsAPIAccessRevokedError,
     WebsocketsAPIConnectionError,
-    WebsocketsAPIConnectionLostError,
+    WebsocketsEventsAccessRevokedError,
+    WebsocketsEventsConnectionLostError,
+    WebsocketsEventsReceiverError,
 )
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.event_models import EventMessageModel
@@ -405,15 +406,15 @@ class BaseConnectedInterpreter(_BaseInterpreter):
             if websocket_watcher in done:
                 await websocket_watcher
             return await repl_task
-        except WebsocketsAPIConnectionError as exc:
+        except (WebsocketsAPIConnectionError, WebsocketsEventsReceiverError) as exc:
             repl_task.cancel()
             await asyncio.gather(repl_task, return_exceptions=True)
-            if isinstance(exc, WebsocketsAPIAccessRevokedError):
+            if isinstance(exc, WebsocketsEventsAccessRevokedError):
                 print_error(
                     "Current session access was remotely revoked. Removing current "
                     "session and returning to disconnected interpreter..."
                 )
-            elif isinstance(exc, WebsocketsAPIConnectionLostError):
+            elif isinstance(exc, WebsocketsEventsConnectionLostError):
                 print_error(
                     "Connection to server lost. Removing current session and "
                     "returning to disconnected interpreter..."

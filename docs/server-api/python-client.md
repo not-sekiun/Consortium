@@ -241,7 +241,7 @@ In both modes, `connect()` starts receiving and dispatching events, and mints a 
 single-use ticket from `POST /api/ws/ticket` on every connection attempt so tickets are
 never reused across reconnects. `wait_until_disconnected()` returns normally when
 you close the connection with `disconnect()`. If the connection fails first, it
-raises `WebsocketsAPIReceiverError` or one of its subclasses (see below). For a
+raises `WebsocketsEventsReceiverError` or one of its subclasses (see below). For a
 malformed server frame, the underlying `InvalidServerWebsocketAPIResponseError` is
 available as the receiver error's `__cause__`.
 
@@ -324,13 +324,13 @@ Incorrect usage can also raise built-in exceptions, such as `ValueError` when
             - `WebsocketsAPIFailedToObtainTicketError`
             - `WebsocketsAPITicketRejectedError`
             - `WebsocketsAPIFailedToConnectError`
-            - `WebsocketsAPIReceiverError`: the connection failed after it was made
-                - `WebsocketsAPIConnectionLostError`: the connection dropped or the server closed it
-                - `WebsocketsAPIAccessRevokedError`: the server closed the connection because the session or its `USE_EVENTS_WEBSOCKET` permission was revoked
+            - `WebsocketsEventsReceiverError`: the connection failed after it was made
+                - `WebsocketsEventsConnectionLostError`: the connection dropped or the server closed it
+                - `WebsocketsEventsAccessRevokedError`: the server closed the connection because the session or its `USE_EVENTS_WEBSOCKET` permission was revoked
             - `WebsocketsAPIAlreadyConnectedError`
             - `WebsocketsAPINotConnectedError`
         - `InvalidServerWebsocketAPIResponseError`
-        - `ServerWebsocketsAPIErrorResponseError`
+        - `WebsocketsEventsErrorResponseError`
         - `InvalidEventTypeError`
         - `EventHandlerNotSubscribedError`
         - `EventTypeNotSubscribedError`

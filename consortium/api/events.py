@@ -2,7 +2,7 @@
 
 Handlers receive an `EventMessageModel` for each subscribed event. If an incoming
 frame fails validation, the receiver stops and `wait_until_disconnected()` raises
-`WebsocketsAPIReceiverError` with `InvalidServerWebsocketAPIResponseError` as its
+`WebsocketsEventsReceiverError` with `InvalidServerWebsocketAPIResponseError` as its
 cause.
 """
 
@@ -27,15 +27,15 @@ from consortium.api.exceptions import (
     InvalidEventTypeError,
     InvalidServerWebsocketAPIResponseError,
     RestAPIError,
-    ServerWebsocketsAPIErrorResponseError,
-    WebsocketsAPIAccessRevokedError,
     WebsocketsAPIAlreadyConnectedError,
-    WebsocketsAPIConnectionLostError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPINotConnectedError,
-    WebsocketsAPIReceiverError,
     WebsocketsAPITicketRejectedError,
+    WebsocketsEventsAccessRevokedError,
+    WebsocketsEventsConnectionLostError,
+    WebsocketsEventsErrorResponseError,
+    WebsocketsEventsReceiverError,
 )
 from consortium.api.models.enums import EventType
 from consortium.api.models.event_models import (
@@ -336,7 +336,8 @@ class WebsocketsEventsAPI:
         """
         async with self._close_lock:
             self._terminate(
-                WebsocketsAPIReceiverError("The connection was closed."), failed=False
+                WebsocketsEventsReceiverError("The connection was closed."),
+                failed=False,
             )
             websocket, self._websocket = self._websocket, None
             tasks = [
@@ -368,12 +369,12 @@ class WebsocketsEventsAPI:
         `disconnect()`, and raises when the connection fails.
 
         Raises:
-            WebsocketsAPIAccessRevokedError: If the server closed the connection
+            WebsocketsEventsAccessRevokedError: If the server closed the connection
                 because the session or its `USE_EVENTS_WEBSOCKET` permission was
                 revoked.
-            WebsocketsAPIConnectionLostError: If the connection to the server
+            WebsocketsEventsConnectionLostError: If the connection to the server
                 dropped or the server closed it for any other reason.
-            WebsocketsAPIReceiverError: If the connection failed otherwise: the
+            WebsocketsEventsReceiverError: If the connection failed otherwise: the
                 receiver or dispatcher stopped, a control exchange was cancelled,
                 or the server sent a frame that did not validate. The underlying
                 error, such as `InvalidServerWebsocketAPIResponseError`, is its
@@ -437,9 +438,9 @@ class WebsocketsEventsAPI:
 
         Raises:
             WebsocketsAPINotConnectedError: If not connected.
-            WebsocketsAPIReceiverError: If the connection failed during the
+            WebsocketsEventsReceiverError: If the connection failed during the
                 exchange.
-            ServerWebsocketsAPIErrorResponseError: If the server rejected the
+            WebsocketsEventsErrorResponseError: If the server rejected the
                 subscription, for example for an unknown event type.
         """
         if not event_handlers:
@@ -494,9 +495,9 @@ class WebsocketsEventsAPI:
             EventTypeNotSubscribedError: If an event type has no handlers.
             EventHandlerNotSubscribedError: If the handler given is not
                 registered for the event type.
-            ServerWebsocketsAPIErrorResponseError: If the server rejected the
+            WebsocketsEventsErrorResponseError: If the server rejected the
                 unsubscription.
-            WebsocketsAPIReceiverError: If the connection failed during the
+            WebsocketsEventsReceiverError: If the connection failed during the
                 exchange.
         """
         if not event_handlers:
@@ -544,9 +545,9 @@ class WebsocketsEventsAPI:
 
         Raises:
             WebsocketsAPINotConnectedError: If not connected.
-            WebsocketsAPIReceiverError: If the connection failed during the
+            WebsocketsEventsReceiverError: If the connection failed during the
                 exchange.
-            ServerWebsocketsAPIErrorResponseError: If the server returned an
+            WebsocketsEventsErrorResponseError: If the server returned an
                 error response.
             InvalidServerWebsocketAPIResponseError: If the response carried no
                 event list.
@@ -665,7 +666,9 @@ class WebsocketsEventsAPI:
                 # Without correlation IDs a cancelled exchange makes later replies ambiguous.
                 if self.connected:
                     self._terminate(
-                        WebsocketsAPIReceiverError("A control exchange was cancelled.")
+                        WebsocketsEventsReceiverError(
+                            "A control exchange was cancelled."
+                        )
                     )
                     try:
                         await self.disconnect()
@@ -687,7 +690,7 @@ class WebsocketsEventsAPI:
                     pending.exception()
                 self._pending_response = None
             if not response.success:
-                raise ServerWebsocketsAPIErrorResponseError(
+                raise WebsocketsEventsErrorResponseError(
                     error_message="\n".join(
                         f"{error.code}: {error.message}" for error in response.errors
                     )
@@ -696,7 +699,7 @@ class WebsocketsEventsAPI:
 
     def _connection_failure(
         self, exception: ConnectionClosed | OSError
-    ) -> WebsocketsAPIReceiverError:
+    ) -> WebsocketsEventsReceiverError:
         # The close frame or OS error is framing-level detail that means nothing to an
         # operator, so it is kept on __cause__ and in the debug log, not in the message.
         self._logger.debug("Websocket connection failed: {!r}", exception)
@@ -705,9 +708,9 @@ class WebsocketsEventsAPI:
             and exception.rcvd is not None
             and exception.rcvd.code == _POLICY_VIOLATION_CLOSE_CODE
         ):
-            error = WebsocketsAPIAccessRevokedError()
+            error = WebsocketsEventsAccessRevokedError()
         else:
-            error = WebsocketsAPIConnectionLostError()
+            error = WebsocketsEventsConnectionLostError()
         error.__cause__ = exception
         return error
 
@@ -734,13 +737,13 @@ class WebsocketsEventsAPI:
         except asyncio.CancelledError:
             if self._terminal_error is None:
                 self._terminate(
-                    WebsocketsAPIReceiverError("The receiver was cancelled.")
+                    WebsocketsEventsReceiverError("The receiver was cancelled.")
                 )
             raise
         except (ConnectionClosed, OSError) as exc:
             self._terminate(self._connection_failure(exc))
         except Exception as exc:
-            error = WebsocketsAPIReceiverError(str(exc))
+            error = WebsocketsEventsReceiverError(str(exc))
             error.__cause__ = exc
             self._terminate(error)
         finally:
@@ -772,7 +775,7 @@ class WebsocketsEventsAPI:
         finally:
             if self.connected and is_current():
                 self._terminate(
-                    WebsocketsAPIReceiverError("The event dispatcher stopped.")
+                    WebsocketsEventsReceiverError("The event dispatcher stopped.")
                 )
 
     def _report_callback_error(

@@ -34,14 +34,14 @@ from consortium.api.exceptions import (
     InvalidServerWebsocketAPIResponseError,
     RestAPIOperationError,
     RestAPIProtocolError,
-    ServerWebsocketsAPIErrorResponseError,
-    WebsocketsAPIAccessRevokedError,
-    WebsocketsAPIConnectionLostError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPINotConnectedError,
-    WebsocketsAPIReceiverError,
     WebsocketsAPITicketRejectedError,
+    WebsocketsEventsAccessRevokedError,
+    WebsocketsEventsConnectionLostError,
+    WebsocketsEventsErrorResponseError,
+    WebsocketsEventsReceiverError,
 )
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 from tests.client_tests.conftest import FakeControlSocket
@@ -337,7 +337,7 @@ async def test_subscribe_to_events_rolls_back_local_mutations_on_wire_failure(
     }
     socket.error_reply()
 
-    with pytest.raises(ServerWebsocketsAPIErrorResponseError):
+    with pytest.raises(WebsocketsEventsErrorResponseError):
         await asyncio.wait_for(batch, 1)
 
     assert socket.sent.empty()
@@ -518,11 +518,11 @@ async def test_receiver_failure_wakes_pending_and_future_requests(connection, fr
     request = asyncio.create_task(api.get_all_events())
     await socket.sent.get()
     socket.incoming.put_nowait(frame)
-    with pytest.raises(WebsocketsAPIReceiverError) as raised:
+    with pytest.raises(WebsocketsEventsReceiverError) as raised:
         await asyncio.wait_for(request, 1)
-    with pytest.raises(WebsocketsAPIReceiverError):
+    with pytest.raises(WebsocketsEventsReceiverError):
         await asyncio.wait_for(api.wait_until_disconnected(), 1)
-    with pytest.raises(WebsocketsAPIReceiverError):
+    with pytest.raises(WebsocketsEventsReceiverError):
         await asyncio.wait_for(api.get_all_events(), 1)
     assert not api.connected and not api.running
     if not isinstance(frame, OSError):
@@ -535,20 +535,23 @@ async def test_receiver_failure_wakes_pending_and_future_requests(connection, fr
     ("failure", "expected"),
     [
         # The server died or the network dropped: no close frame at all.
-        (lambda: ConnectionClosedError(None, None), WebsocketsAPIConnectionLostError),
-        (lambda: ConnectionResetError("reset"), WebsocketsAPIConnectionLostError),
+        (
+            lambda: ConnectionClosedError(None, None),
+            WebsocketsEventsConnectionLostError,
+        ),
+        (lambda: ConnectionResetError("reset"), WebsocketsEventsConnectionLostError),
         (
             lambda: ConnectionClosedOK(Close(1000, ""), Close(1000, ""), True),
-            WebsocketsAPIConnectionLostError,
+            WebsocketsEventsConnectionLostError,
         ),
         (
             lambda: ConnectionClosedError(Close(1001, ""), Close(1001, ""), True),
-            WebsocketsAPIConnectionLostError,
+            WebsocketsEventsConnectionLostError,
         ),
         # What the server closes with when the session or its permission is revoked.
         (
             lambda: ConnectionClosedError(Close(1008, ""), Close(1008, ""), True),
-            WebsocketsAPIAccessRevokedError,
+            WebsocketsEventsAccessRevokedError,
         ),
     ],
 )
@@ -580,7 +583,7 @@ async def test_cancelled_exchange_closes_before_any_later_request(connection):
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(request, 1)
     socket.reply(["ASSET_DELETED"])
-    with pytest.raises(WebsocketsAPIReceiverError):
+    with pytest.raises(WebsocketsEventsReceiverError):
         await api.get_all_events()
     assert socket.closed
     assert socket.sent.empty()
@@ -642,10 +645,10 @@ async def test_close_after_a_failure_still_reports_the_failure(connection):
     api, socket = connection
     waiter = asyncio.create_task(api.wait_until_disconnected())
     socket.incoming.put_nowait(OSError("connection lost"))
-    with pytest.raises(WebsocketsAPIReceiverError):
+    with pytest.raises(WebsocketsEventsReceiverError):
         await asyncio.wait_for(waiter, 1)
     await api.disconnect()
-    with pytest.raises(WebsocketsAPIConnectionLostError):
+    with pytest.raises(WebsocketsEventsConnectionLostError):
         await api.wait_until_disconnected()
 
 
@@ -674,7 +677,7 @@ async def test_reconnecting_after_a_receiver_failure_starts_afresh(connection):
 
     await _subscribe(api, socket, handler)
     socket.incoming.put_nowait(OSError("connection lost"))
-    with pytest.raises(WebsocketsAPIReceiverError):
+    with pytest.raises(WebsocketsEventsReceiverError):
         await asyncio.wait_for(api.wait_until_disconnected(), 1)
     stale_dispatcher = api._dispatcher_task
 
@@ -721,7 +724,7 @@ async def test_a_handler_that_reconnects_leaves_only_the_new_dispatcher(connecti
     await asyncio.wait_for(in_handler.wait(), 1)
     stale_dispatcher = api._dispatcher_task
     socket.incoming.put_nowait(OSError("connection lost"))
-    with pytest.raises(WebsocketsAPIReceiverError):
+    with pytest.raises(WebsocketsEventsReceiverError):
         await asyncio.wait_for(api.wait_until_disconnected(), 1)
 
     release.set()
