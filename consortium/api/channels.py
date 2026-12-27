@@ -208,13 +208,18 @@ class WebsocketsChannelAPI:
         return self._websocket
 
     # The server ending its direction with 1000 is a normal end, and so is a close this
-    # client started: the server echoing its code, or dropping the connection after it.
+    # client started with `end()` or `disconnect()`: the server echoing its code, or
+    # dropping the connection after it. The websockets library sends a close of its own,
+    # with another code, when it gives a connection up.
     # A different code from the server is its own close, raced with this client's, and is
     # reported (a message too large for the channel just before `end()`, for example).
     @staticmethod
     def _ended_normally(exc: ConnectionClosed) -> bool:
         if exc.rcvd is None:
-            return exc.sent is not None
+            return exc.sent is not None and exc.sent.code in (
+                _NORMAL_CLOSURE,
+                _GOING_AWAY,
+            )
         if exc.rcvd.code == _NORMAL_CLOSURE:
             return True
         return (

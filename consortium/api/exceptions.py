@@ -281,7 +281,7 @@ _CHANNEL_CLOSE_REASONS = {
     ),
     1006: "the connection was lost",
     1008: "the session ended or no longer holds the USE_CHANNELS_WEBSOCKET permission",
-    1009: "a message was larger than the channel's capacity",
+    1009: "a message was larger than the channel's capacity or than 16 MiB",
     1011: "the server failed",
     1012: "the server is shutting down",
     4404: "no open channel has this ID",

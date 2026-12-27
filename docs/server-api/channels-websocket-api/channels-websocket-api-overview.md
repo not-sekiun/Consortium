@@ -47,7 +47,8 @@ other bytes. A channel's content type describes its data, it does not guarantee 
 - **`INPUT`**: you send, the server receives.
 - **`BIDIRECTIONAL`**: both, on one socket.
 
-A message larger than the channel's `capacity` can never be delivered. When the server's
+A message larger than the channel's `capacity` can never be delivered, and the server accepts
+at most 16 MiB from you in one message. When the server's
 buffer for your direction is full, the server stops reading your socket until there is
 space, so back pressure reaches you through TCP.
 
@@ -86,7 +87,7 @@ closes with `4404`.
 | You detached | `1001` (or any code but `1000`) from you |
 | The server is shutting down | `1012` |
 | You sent a text message, or a binary message on an `OUTPUT` channel | `1003` |
-| You sent a message larger than the channel's capacity | `1009` |
+| You sent a message larger than the channel's capacity or 16 MiB | `1009` |
 | Server error | `1011` |
 | No open channel has this ID | `4404` |
 | Another peer is attached | `4409` |

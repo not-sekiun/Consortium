@@ -53,7 +53,7 @@ agent, and `task attach <task_id>` attaches to them (see
 | `name` | Names the channel in `self.channels` and prefixes its output in the client. Unique within the capability |
 | `direction` | `OUTPUT` to the operator, `INPUT` from the operator, or `BIDIRECTIONAL` |
 | `content_type` | What the messages hold, see [below](#content-types). Defaults to `ChannelContentType.TEXT` |
-| `capacity` | The most bytes buffered in each direction, and the largest message. Defaults to 2 MiB |
+| `capacity` | The most bytes buffered in each direction, and the largest message. Defaults to 2 MiB. A client cannot send more than 16 MiB in one message, whatever the capacity |
 
 Prefer an `INPUT` and an `OUTPUT` channel to one `BIDIRECTIONAL` channel. An operator who
 ends the input of a `BIDIRECTIONAL` channel is disconnected from its output too, and has to

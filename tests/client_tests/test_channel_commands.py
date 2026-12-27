@@ -3,6 +3,7 @@ import contextlib
 import uuid
 
 import pytest
+from prompt_toolkit.application.current import get_app_session
 from websockets.datastructures import Headers
 from websockets.exceptions import InvalidStatus
 from websockets.http11 import Response
@@ -184,6 +185,9 @@ async def test_channel_attach_completes_open_channel_ids(session, fake_server):
         # across messages.
         ("TEXT", (b"\x1b[2Jcleared\r", b"\n"), "\\x1b[2Jcleared\n"),
         ("JSON", (b'"\xc2\x9b2J"',), '"\\x9b2J"\n'),
+        # Not valid JSON, or nested too deeply to tell.
+        ("JSON", (b"{oops",), "{oops\n"),
+        ("JSON", (b"[" * 200_000,), "[" * 200_000 + "\n"),
         (
             "TERMINAL",
             (b"\x1b[1mbold\x1b[0m\r\n",),
@@ -271,6 +275,71 @@ async def test_channel_attach_sends_each_line_and_leaves_on_ctrl_d_or_ctrl_c(
 
     assert socket.received == [b"one\n", b"two\n"]
     assert socket.close_code == close_code
+
+
+# Windows hands over an emoji as two surrogates. Elsewhere one stands for a byte that is
+# not UTF-8. A half that is left alone, as after deleting the other, cannot be sent.
+@pytest.mark.parametrize(
+    ("typed", "sent"),
+    [
+        ("\ud83d\ude00", "\U0001f600\n".encode()),
+        ("caf\udce9", b"caf\xe9\n"),
+        ("a\ud83d", "a\ufffd\n".encode()),
+    ],
+)
+async def test_a_line_of_any_characters_is_sent(
+    session, fake_server, terminal, typed, sent
+):
+    channel_id = _serve_channel(fake_server=fake_server, label="in", direction="INPUT")
+
+    async with _running(
+        _home(session=session), f"channel attach {channel_id}"
+    ) as type_lines:
+        await _wait_until(predicate=lambda: fake_server.channel_sockets)
+        [socket] = fake_server.channel_sockets
+        type_lines(typed)
+        await _wait_until(predicate=lambda: socket.received)
+        type_lines(_CTRL_C)
+        await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+
+    assert socket.received == [sent]
+
+
+async def test_a_terminal_that_goes_away_detaches(session, fake_server, terminal):
+    channel_id = _serve_channel(fake_server=fake_server, label="in", direction="INPUT")
+
+    with typed_input(f"channel attach {channel_id}"):
+        run = asyncio.create_task(_home(session=session).run())
+        try:
+            await _wait_until(predicate=lambda: fake_server.channel_sockets)
+            get_app_session().input.close()
+            await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+        finally:
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
+
+    [socket] = fake_server.channel_sockets
+    assert socket.close_code == 1001
+
+
+async def test_the_terminal_is_restored_after_a_program_that_did_not(
+    session, fake_server, terminal
+):
+    channel_id = _serve_channel(
+        fake_server=fake_server,
+        label="out",
+        direction="OUTPUT",
+        content_type="TERMINAL",
+        # The switch to the alternate screen is split across messages.
+        script=(b"\x1b[?10", b"49h\x1b[?1003h\x1b[?25l\x1b[31mprogram", 1000),
+    )
+
+    async with _running(_home(session=session), f"channel attach {channel_id}"):
+        await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
+
+    after = _shown(terminal=terminal).split("program", 1)[1]
+    for sequence in ("\x1b[?1049l", "\x1b[?1003l", "\x1b[?25h", "\x1b[0m"):
+        assert sequence in after
 
 
 async def test_ctrl_c_detaches_while_a_line_waits_for_the_server_to_take_it(
