@@ -565,18 +565,17 @@ class _AttachSession:
         messages: asyncio.Queue[bytes | None],
         input_connection: WebsocketsChannelAPI,
     ) -> None:
-        while (message := await messages.get()) is not None:
-            try:
+        try:
+            while (message := await messages.get()) is not None:
                 await input_connection.send(message=message)
-            except WebsocketsChannelClosedError:
-                return
-            except WebsocketsChannelInputNotAcceptedError as exc:
-                print_warning(str(exc))
-                return
-        # Set before the server closes an INPUT channel in answer, so that its receiver
-        # does not announce that.
-        self._input_ended = True
-        await input_connection.end()
+            # Set before the server closes an INPUT channel in answer, so that its receiver
+            # does not announce that.
+            self._input_ended = True
+            await input_connection.end()
+        except WebsocketsChannelClosedError:
+            return
+        except WebsocketsChannelInputNotAcceptedError as exc:
+            print_warning(str(exc))
 
     async def _receive_until_closed(
         self, attachment: ChannelAttachment, connection: WebsocketsChannelAPI

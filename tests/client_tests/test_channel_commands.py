@@ -353,7 +353,10 @@ async def test_the_terminal_is_restored_after_a_program_that_did_not(
 
 
 # Someone else ended the input before. The output goes on.
-async def test_a_channel_whose_input_was_ended_says_so(session, fake_server, terminal):
+@pytest.mark.parametrize("typed", ["too late", _CTRL_D], ids=["line", "end"])
+async def test_a_channel_whose_input_was_ended_says_so(
+    session, fake_server, terminal, typed
+):
     channel_id = _serve_channel(
         fake_server=fake_server,
         label="both",
@@ -366,7 +369,7 @@ async def test_a_channel_whose_input_was_ended_says_so(session, fake_server, ter
     ) as type_lines:
         await _wait_until(predicate=lambda: fake_server.channel_sockets)
         [socket] = fake_server.channel_sockets
-        type_lines("too late")
+        type_lines(typed)
         await _wait_until(
             predicate=lambda: "does not take input" in _shown(terminal=terminal)
         )
@@ -589,6 +592,31 @@ async def test_ending_the_input_goes_on_showing_the_output(
         await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
 
     assert stdin.received == [b"hello\n"]
+
+
+async def test_ending_an_input_the_server_closed_goes_on_showing_the_output(
+    session, fake_server, terminal
+):
+    task_id = _serve_task(
+        fake_server=fake_server,
+        label="task",
+        channels={"stdin": ("stdin", "INPUT"), "stdout": ("stdout", "OUTPUT")},
+    )
+
+    async with _running(
+        _agents(session=session), f"task attach {task_id}"
+    ) as type_lines:
+        await _wait_until(predicate=lambda: len(fake_server.channel_sockets) == 2)
+        _socket_of(fake_server=fake_server, label="stdin").close_from_server(4410)
+        await _wait_until(predicate=lambda: "4410" in _shown(terminal=terminal))
+        type_lines(_CTRL_D)
+        stdout = _socket_of(fake_server=fake_server, label="stdout")
+        stdout.push(b"still running\n")
+        await _wait_until(
+            predicate=lambda: "still running\n" in _shown(terminal=terminal)
+        )
+        stdout.close_from_server(1000)
+        await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
 
 
 async def test_task_attach_leaves_the_only_output_as_it_is(
