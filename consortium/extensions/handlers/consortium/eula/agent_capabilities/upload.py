@@ -153,15 +153,6 @@ class UploadCapability(BaseAgentCapability):
         if not task_output_message.success:
             return task_output_message.to_outcome()
 
-        # Send the initial header announcement
-        await self.send_to_agent(
-            data={
-                "type": "directory" if is_dir else "file",
-                "path": target_name,
-                **({"size": asset.size} if not is_dir else {}),
-            },
-        )
-
         async def check_agent_error() -> Failure | None:
             # Poll the inbox without blocking so a mid-transfer failure reported by the
             # agent (for example permission denied or corrupt chunk) halts further sends.
@@ -221,7 +212,7 @@ class UploadCapability(BaseAgentCapability):
             except OSError as exc:
                 reason = f"Failed to upload asset '{target_name}': {exc}"
                 await self.event_logger.error(message=reason)
-                await self.send_to_agent(data={"type": "abort", "reason": reason})
+                await self.send_to_agent(data={"type": "abort"})
                 return Failure(message=reason)
 
         async def send_directory(directory_path: pathlib.Path) -> Failure | None:
@@ -231,8 +222,15 @@ class UploadCapability(BaseAgentCapability):
                     f"directory does not exist on disk."
                 )
                 await self.event_logger.error(message=reason)
-                await self.send_to_agent(data={"type": "abort", "reason": reason})
+                await self.send_to_agent(data={"type": "abort"})
                 return Failure(message=reason)
+
+            await self.send_to_agent(
+                data={
+                    "type": "directory",
+                    "path": target_name,
+                },
+            )
 
             def has_files(path: pathlib.Path) -> bool:
                 for _, _, walk_files in os.walk(path):

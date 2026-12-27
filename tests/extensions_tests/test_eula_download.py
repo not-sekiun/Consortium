@@ -95,7 +95,7 @@ class _Download:
         message = await self.harness.agents_service.get_next_task_message_by_task_id(
             agent_id=self.agent.agent_id, task_id=task.task_id, timeout=5
         )
-        return message.data["type"] == "abort"
+        return message.data == {"type": "abort"}
 
 
 @pytest.fixture

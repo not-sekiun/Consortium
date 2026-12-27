@@ -11,9 +11,15 @@ from consortium.framework.agents import (
 )
 from consortium.framework.options import SingleValueOption
 
-# Number of file chunks the agent may send before waiting for a server ACK. Keeps large
-# push transfers stoppable on cancellation or error without adding a round trip per chunk.
-_ACK_WINDOW_CHUNKS = 8
+# Target uncompressed bytes the agent may send before waiting for a server ACK,
+# converted to a chunk count from `chunk_size` and capped so tiny chunks still stay
+# stoppable on cancellation or error.
+_ACK_WINDOW_BYTES = 8 * 1024 * 1024
+_MAX_ACK_WINDOW_CHUNKS = 64
+
+
+def _ack_window_for_chunk_size(chunk_size: int) -> int:
+    return min(_MAX_ACK_WINDOW_CHUNKS, max(1, _ACK_WINDOW_BYTES // chunk_size))
 
 
 # The agent sends the paths, so one can be absolute or climb out with `..`. Returns `None`
@@ -102,13 +108,15 @@ class DownloadCapability(BaseAgentCapability):
         # Remove `name` before sending — it is a server-side concern only.
         # Communicate the ACK window so server and agent stay in lockstep.
         task_launch_message.arguments.pop("name", None)
-        task_launch_message.arguments["ack_window"] = _ACK_WINDOW_CHUNKS
+        task_launch_message.arguments["ack_window"] = _ack_window_for_chunk_size(
+            chunk_size=task_launch_message.arguments["chunk_size"]
+        )
         return task_launch_message
 
     # The agent waits for a reply after every ACK window, so it has to be told that the
     # server gave up on the download.
     async def _abort(self, reason: str) -> Failure:
-        await self.send_to_agent(data={"type": "abort", "reason": reason})
+        await self.send_to_agent(data={"type": "abort"})
         return Failure(message=reason)
 
     async def on_execute(self) -> Success | Failure | None:
@@ -124,6 +132,7 @@ class DownloadCapability(BaseAgentCapability):
             )
 
         chunk_size = self.task_launch_message.arguments["chunk_size"]
+        ack_window = _ack_window_for_chunk_size(chunk_size=chunk_size)
         with tempfile.TemporaryDirectory() as temp_dir:
             # For a single file the header is also the file announcement.
             is_dir = header_type == "directory"
@@ -248,7 +257,7 @@ class DownloadCapability(BaseAgentCapability):
                         with current_file.open("ab") as file:
                             file.write(chunk)
                         chunks_since_ack += 1
-                        if chunks_since_ack >= _ACK_WINDOW_CHUNKS:
+                        if chunks_since_ack >= ack_window:
                             await self.send_to_agent(data={"type": "ack"})
                             chunks_since_ack = 0
                     case "directory":
