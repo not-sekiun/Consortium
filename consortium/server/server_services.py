@@ -29,6 +29,7 @@ from consortium.server.services.app_service import AppService
 from consortium.server.services.artifacts_service import ArtifactsService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.authorization_service import AuthorizationService
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
@@ -95,6 +96,7 @@ class ExtensionServices:
     listener_templates_service: ListenerTemplatesService
     listeners_service: ListenersService
     tasks_service: TasksService
+    channels_service: ChannelsService
     agents_service: AgentsService
     payloads_service: PayloadsService
     assets_service: AssetsService
@@ -189,6 +191,7 @@ class ServerServices:
     listeners_service: ListenersService
     tasks_service: TasksService
     task_execution_service: TaskExecutionService
+    channels_service: ChannelsService
     payloads_service: PayloadsService
     agents_service: AgentsService
     assets_service: AssetsService
@@ -224,6 +227,7 @@ class ServerServices:
             listener_templates_service=self.listener_templates_service,
             listeners_service=self.listeners_service,
             tasks_service=self.tasks_service,
+            channels_service=self.channels_service,
             agents_service=self.agents_service,
             payloads_service=self.payloads_service,
             assets_service=self.assets_service,
@@ -381,6 +385,7 @@ def build_server_services(
         events_service=events_service,
     )
 
+    channels_service = ChannelsService(events_service=events_service)
     tasks_database = TasksDatabase(session_factory=database_service.session_factory)
     tasks_service = TasksService(
         events_service=events_service,
@@ -468,6 +473,7 @@ def build_server_services(
         listeners_service=listeners_service,
         tasks_service=tasks_service,
         task_execution_service=task_execution_service,
+        channels_service=channels_service,
         payloads_service=payloads_service,
         agents_service=agents_service,
         assets_service=assets_service,

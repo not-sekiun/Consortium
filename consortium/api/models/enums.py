@@ -190,6 +190,8 @@ class EventType(StrEnum):
         AGENT_TASKED: A task is assigned to an agent.
         AGENT_TASK_COMPLETED: An agent completes a task.
         TASK_DELETED: A retained task record is deleted.
+        CHANNEL_OPENED: A channel is opened.
+        CHANNEL_DISPOSED: A channel is disposed.
         USER_LOGGED_IN: A user signs in.
         USER_LOGGED_OUT: A user signs out.
         PAYLOAD_CREATED: A payload is created.
@@ -236,6 +238,9 @@ class EventType(StrEnum):
     AGENT_TASKED = "AGENT_TASKED"
     AGENT_TASK_COMPLETED = "AGENT_TASK_COMPLETED"
     TASK_DELETED = "TASK_DELETED"
+
+    CHANNEL_OPENED = "CHANNEL_OPENED"
+    CHANNEL_DISPOSED = "CHANNEL_DISPOSED"
 
     USER_LOGGED_IN = "USER_LOGGED_IN"
     USER_LOGGED_OUT = "USER_LOGGED_OUT"
