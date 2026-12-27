@@ -40,6 +40,13 @@ refused.
 
 ## Attaching to a task
 
+When you task an agent and the capability opens channels, the client lists them with the
+command to attach:
+
+```text
+[*] Opened channels: 'stdin' (INPUT), 'stdout' (OUTPUT). Attach to them with: task attach <task_id>
+```
+
 ```text
 task attach <task_id>
 task attach <task_id> --input stdin
