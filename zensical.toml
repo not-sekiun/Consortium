@@ -150,6 +150,7 @@ nav = [
             "framework-api/agents/agents-overview.md",
             { "Building an Agent Profile" = [
                 "framework-api/agents/building-an-agent-profile/agent-capabilities.md",
+                "framework-api/agents/building-an-agent-profile/capability-channels.md",
                 "framework-api/agents/building-an-agent-profile/agent-handler.md",
                 "framework-api/agents/building-an-agent-profile/agent-template.md",
                 "framework-api/agents/building-an-agent-profile/agent-generator.md",
