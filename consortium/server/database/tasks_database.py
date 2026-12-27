@@ -1,5 +1,6 @@
 import copy
 import json
+import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -72,6 +73,12 @@ def _require_json_serializable(value: Any) -> None:
     # Fail before opening a transaction so non-serializable caller payloads propagate
     # as caller defects (TypeError / ValueError for NaN/Inf) rather than database errors.
     json.dumps(value, allow_nan=False)
+
+
+# Agents report text that no text column can hold: PostgreSQL refuses NUL, and UTF-8 has no
+# encoding for half of a surrogate pair. Refusing it would lose the message it is part of.
+def _storable_text(text: str | None) -> str | None:
+    return re.sub(r"[\x00\ud800-\udfff]", "\ufffd", text) if text is not None else None
 
 
 async def _raise_missing_or_finished(
@@ -369,7 +376,7 @@ class TasksDatabase(BaseDatabase):
                     task_id=task_id,
                     sequence=updated_row.last_sequence,
                     event_type=event_type,
-                    message=entry_message,
+                    message=_storable_text(text=entry_message),
                     data=entry_payload,
                     datetime_reported=completed_at,
                 )
@@ -462,7 +469,7 @@ class TasksDatabase(BaseDatabase):
                 task_id=task_id,
                 sequence=next_sequence,
                 event_type=event_type,
-                message=message,
+                message=_storable_text(text=message),
                 data=payload,
                 datetime_reported=reported_at,
             )

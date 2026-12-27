@@ -1095,3 +1095,30 @@ async def test_terminal_tasks_reject_event_log_and_progress_mutations(
     assert page.total_count == 1
     assert [entry.message for entry in page.entries] == ["before finish"]
     assert page.current_progress == progress
+
+
+# PostgreSQL refuses NUL in text, and no database can encode half of a surrogate pair. An
+# agent can report either, and the rest of its message still has to be saved.
+async def test_characters_that_text_columns_cannot_hold_are_replaced(
+    database: TasksDatabase,
+):
+    task = await database.create_task(
+        agent_id=uuid.uuid4(), command="shell", arguments={}
+    )
+    await database.append_event_log_entry(
+        task.task_id, event_type=EventLogEntryType.INFO, message="log\x00line"
+    )
+    completion = await database.complete_task(
+        task.task_id,
+        state=TaskState.SUCCEEDED,
+        event_type=EventLogEntryType.SUCCESS,
+        entry_message="out\x00put\ud800 \U0001f600\n",
+    )
+
+    assert completion is not None
+    assert completion.task.state == TaskState.SUCCEEDED
+    page = await database.get_event_log_page(task.task_id)
+    assert [entry.message for entry in page.entries] == [
+        "log\ufffdline",
+        "out\ufffdput\ufffd \U0001f600\n",
+    ]
