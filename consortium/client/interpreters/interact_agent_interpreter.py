@@ -135,6 +135,8 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         if task.event_log.entries:
             if task.status.state in (TaskState.FAILED, TaskState.ERRORED):
                 print_error(message)
+            elif task.status.state == TaskState.CANCELLED:
+                print_warning(message)
             else:
                 print_info(message)
 

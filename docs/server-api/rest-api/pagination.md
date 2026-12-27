@@ -15,9 +15,6 @@ Query the individual resource's detail endpoint to fetch its event log entries:
 - `GET /api/agent-generators/{agent_generator_id}`
 - `GET /api/tasks/{task_id}`
 
-The same query parameters are also accepted on `POST /api/agents/{agent_id}/tasks` for the
-initial `TaskModel` response.
-
 ## Event log query parameters
 
 | Parameter | Default | Behavior |

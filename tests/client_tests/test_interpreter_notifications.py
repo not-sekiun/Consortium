@@ -93,9 +93,15 @@ async def test_interact_agent_interpreter_announces_its_agents_completed_tasks(
 
 
 @pytest.mark.parametrize(
-    ("state", "prefix"), [("SUCCEEDED", "[*]"), ("FAILED", "[-]"), ("ERRORED", "[-]")]
+    ("state", "prefix"),
+    [
+        ("SUCCEEDED", "[*]"),
+        ("FAILED", "[-]"),
+        ("ERRORED", "[-]"),
+        ("CANCELLED", "[!]"),
+    ],
 )
-async def test_failed_tasks_are_announced_as_errors(
+async def test_how_a_task_ended_decides_how_it_is_announced(
     client_sessions, fake_server, capsys, state, prefix
 ):
     session = await connect_session(client_sessions)
