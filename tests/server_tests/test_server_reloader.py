@@ -130,12 +130,14 @@ def test_a_second_interrupt_does_not_leave_the_server_running(tmp_path, monkeypa
             time.sleep(0.05)
         _thread.interrupt_main()
 
-    # `main` replaces these for the whole process.
+    # `main` replaces SIGTERM and SIGBREAK for the whole process.
     handlers = {
         getattr(signal, name): signal.getsignal(getattr(signal, name))
-        for name in ("SIGTERM", "SIGBREAK")
+        for name in ("SIGINT", "SIGTERM", "SIGBREAK")
         if hasattr(signal, name)
     }
+    # The server that other tests keep running in this process takes Ctrl+C for itself.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
         threading.Thread(target=interrupt_once_started, daemon=True).start()
         with (
