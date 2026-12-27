@@ -375,8 +375,8 @@ def upload_capability(context):
 
         is_dir = header_type == "directory"
 
-        # Ensure root destination exists if it's meant to be a directory upload
         if is_dir:
+            # Ensure root destination exists if it's meant to be a directory upload
             try:
                 os.makedirs(destination, exist_ok=True)
             except OSError as exc:
@@ -384,6 +384,25 @@ def upload_capability(context):
                     task_id=context.task_id,
                     success=False,
                     message=f"Failed to create directory '{destination}': {exc}",
+                )
+                return
+        else:
+            # For a single file the header is also the file announcement.
+            relative_path = header.data["path"].replace("/", os.sep)
+            if os.path.isdir(destination):
+                current_file_path = os.path.join(destination, relative_path)
+            else:
+                current_file_path = destination
+            parent_dir = os.path.dirname(current_file_path)
+            try:
+                if parent_dir:
+                    os.makedirs(parent_dir, exist_ok=True)
+                current_file_handle = open(current_file_path, "wb")
+            except OSError as exc:
+                context.connection.post_task_message_to_listener(
+                    task_id=context.task_id,
+                    success=False,
+                    message=f"Failed to open '{current_file_path}' for writing: {exc}",
                 )
                 return
 
@@ -397,21 +416,20 @@ def upload_capability(context):
             if msg_type == "abort":
                 return
             elif msg_type == "file":
+                if not is_dir:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message="Received a file entry during a single-file upload.",
+                    )
+                    return
+
                 if current_file_handle:
                     current_file_handle.close()
                     current_file_handle = None
 
                 relative_path = response.data["path"].replace("/", os.sep)
-
-                if is_dir:
-                    # Uploading a directory: reconstruct path
-                    current_file_path = os.path.join(destination, relative_path)
-                else:
-                    # Uploading a single file: check if destination is meant to be a folder
-                    if os.path.isdir(destination):
-                        current_file_path = os.path.join(destination, relative_path)
-                    else:
-                        current_file_path = destination
+                current_file_path = os.path.join(destination, relative_path)
 
                 # Ensure the parent directory for the incoming file exists
                 parent_dir = os.path.dirname(current_file_path)
@@ -455,6 +473,13 @@ def upload_capability(context):
                     )
                     return
             elif msg_type == "directory":
+                if not is_dir:
+                    context.connection.post_task_message_to_listener(
+                        task_id=context.task_id,
+                        success=False,
+                        message="Received a directory entry during a single-file upload.",
+                    )
+                    return
                 # Reconstruct and create empty/nested directories
                 dir_path = os.path.join(
                     destination, response.data["path"].replace("/", os.sep)

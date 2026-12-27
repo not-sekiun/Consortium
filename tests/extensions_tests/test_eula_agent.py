@@ -10,7 +10,6 @@ import pytest
 
 from consortium.api.models.enums import TaskState
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.download import (
-    _ACK_WINDOW_CHUNKS,
     DownloadCapability,
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.ping import (
@@ -179,9 +178,6 @@ def test_upload_preemption_closes_file_handle_and_runs_next_task(tmp_path):
                 "t-upload", {"type": "file", "path": "partial.bin"}, None
             ),
             eula.TaskInputMessage(
-                "t-upload", {"type": "file", "path": "partial.bin"}, None
-            ),
-            eula.TaskInputMessage(
                 "t-upload", {"type": "chunk"}, zlib.compress(b"hello")
             ),
             pwd_launch,
@@ -218,12 +214,7 @@ def test_upload_abort_and_corrupt_chunk_recovery(tmp_path):
             eula.TaskInputMessage(
                 "t-abort", {"type": "file", "path": "aborted.bin"}, None
             ),
-            eula.TaskInputMessage(
-                "t-abort", {"type": "file", "path": "aborted.bin"}, None
-            ),
-            eula.TaskInputMessage(
-                "t-abort", {"type": "abort", "reason": "server error"}, None
-            ),
+            eula.TaskInputMessage("t-abort", {"type": "abort"}, None),
         ],
     )
     eula.upload_capability(eula.CapabilityContext(abort_launch, abort_conn))
@@ -242,9 +233,6 @@ def test_upload_abort_and_corrupt_chunk_recovery(tmp_path):
     corrupt_conn = _ScriptedConnection(
         eula,
         [
-            eula.TaskInputMessage(
-                "t-corrupt", {"type": "file", "path": "corrupt.bin"}, None
-            ),
             eula.TaskInputMessage(
                 "t-corrupt", {"type": "file", "path": "corrupt.bin"}, None
             ),
@@ -407,13 +395,14 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
     task = await eula_harness.agents_service.task_agent_by_agent_id(
         agent_id=agent.agent_id,
         command="download",
-        arguments={"source": "sample.bin", "chunk_size": 1},
+        arguments={"source": "sample.bin", "chunk_size": 4 * 1024 * 1024},
     )
     launch = await _next_outbox_message(eula_harness, agent)
     assert isinstance(launch, TaskLaunchMessageModel)
-    assert launch.arguments["ack_window"] == _ACK_WINDOW_CHUNKS
+    ack_window = launch.arguments["ack_window"]
+    assert ack_window == 2
 
-    total_chunks = _ACK_WINDOW_CHUNKS * 2 + 2
+    total_chunks = ack_window * 2 + 1
     content = bytes(range(total_chunks))
 
     await eula_harness.agents_service.dispatch_task_output_message(
@@ -436,7 +425,7 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
                 payload=zlib.compress(bytes([byte])),
             ),
         )
-        if idx % _ACK_WINDOW_CHUNKS == 0:
+        if idx % ack_window == 0:
             ack = await _next_outbox_message(eula_harness, agent)
             assert isinstance(ack, TaskInputMessageModel)
             assert ack.data == {"type": "ack"}
@@ -459,6 +448,33 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
     assert completed.state == TaskState.SUCCEEDED
     assert acks_received == 2
     assert saved_bytes == [("sample.bin", content)]
+
+
+async def test_download_ack_window_scales_with_chunk_size(eula_harness):
+    eula_harness.offer(DownloadCapability)
+    agent = eula_harness.register_agent()
+
+    windows = {}
+    for chunk_size in (8 * 1024 * 1024, 1024 * 1024, 1024):
+        task = await eula_harness.agents_service.task_agent_by_agent_id(
+            agent_id=agent.agent_id,
+            command="download",
+            arguments={"source": "sample.bin", "chunk_size": chunk_size},
+        )
+        launch = await _next_outbox_message(eula_harness, agent)
+        assert isinstance(launch, TaskLaunchMessageModel)
+        windows[chunk_size] = launch.arguments["ack_window"]
+        await eula_harness.agents_service.dispatch_task_output_message(
+            agent_id=agent.agent_id,
+            task_output_message=TaskOutputMessageModel(
+                task_id=task.task_id, success=False, message="done"
+            ),
+        )
+        await eula_harness.wait_for_terminal(task.task_id)
+
+    assert windows[8 * 1024 * 1024] == 1
+    assert windows[8 * 1024 * 1024] < windows[1024 * 1024] < windows[1024]
+    assert windows[1024] <= 64
 
 
 @pytest.mark.parametrize(
@@ -498,7 +514,7 @@ async def test_download_capability_sends_abort_and_fails_on_bad_chunk(
 
     abort_msg = await _next_outbox_message(eula_harness, agent)
     assert isinstance(abort_msg, TaskInputMessageModel)
-    assert abort_msg.data["type"] == "abort"
+    assert abort_msg.data == {"type": "abort"}
     completed = await eula_harness.wait_for_terminal(task.task_id)
     assert completed.state == TaskState.FAILED
 
@@ -529,11 +545,15 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(task_id=task.task_id, success=True),
     )
-    # Drain upload messages until end_of_transfer.
+    # Drain upload messages until end_of_transfer and verify single-file header is sent once.
+    upload_types = []
     while True:
         msg = await _next_outbox_message(eula_harness, agent)
-        if msg.data.get("type") == "end_of_transfer":
+        msg_type = msg.data.get("type")
+        upload_types.append(msg_type)
+        if msg_type == "end_of_transfer":
             break
+    assert upload_types.count("file") == 1
 
     await eula_harness.agents_service.dispatch_task_output_message(
         agent_id=agent.agent_id,
@@ -564,11 +584,9 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(task_id=task2.task_id, success=True),
     )
-    # First input is header, second is abort from missing file stat/open OSError.
-    header = await _next_outbox_message(eula_harness, agent)
-    assert header.data["type"] == "file"
+    # Missing file fails before sending a file header, so the first input is abort.
     abort = await _next_outbox_message(eula_harness, agent)
-    assert abort.data["type"] == "abort"
+    assert abort.data == {"type": "abort"}
     failed2 = await eula_harness.wait_for_terminal(task2.task_id)
     assert failed2.state == TaskState.FAILED
 
