@@ -18,18 +18,23 @@ hold one JSON object each. There are two:
 Nobody sends data without credit. This is a whole session on a `BIDIRECTIONAL` channel with a
 capacity of 2 MiB, whose capability reverses what it reads:
 
-```text
-client → server   {"type": "credit", "bytes": 2097152}   you may send me 2 MiB
-server → client   {"type": "credit", "bytes": 2097152}   and you me
-
-client → server   hello\n                                uses 6 bytes of credit
-server → client   {"type": "credit", "bytes": 6}         it was read: 6 more
-server → client   olleh\n                                uses 6 bytes of credit
-client → server   {"type": "credit", "bytes": 6}         handled: 6 more
-
-client → server   {"type": "end"}                        no more input
-server → client   Reversed 1 line\n                      the output goes on
-server → client   close 1000                             everything was sent
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    C->>S: {"type": "credit", "bytes": 2097152}
+    S->>C: {"type": "credit", "bytes": 2097152}
+    Note over C,S: Both may now send 2 MiB
+    C->>S: data: "hello" and a newline, 6 bytes
+    Note right of S: The capability reads it
+    S->>C: {"type": "credit", "bytes": 6}
+    S->>C: data: "olleh" and a newline, 6 bytes
+    Note left of C: The client shows it
+    C->>S: {"type": "credit", "bytes": 6}
+    C->>S: {"type": "end"}
+    Note over C,S: No more input, but the output goes on
+    S->>C: data: "Reversed 1 line" and a newline
+    S->>C: close with 1000
 ```
 
 ## Connecting
@@ -82,6 +87,26 @@ directions are counted separately and work alike:
   16 MiB, whatever the credit.
 - A message larger than the channel's `capacity` can never be sent. Split it if the content type
   allows that.
+
+This client has 5 MiB to send to a channel with a capacity of 2 MiB, in messages of 512 KiB
+(524288 bytes):
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant S as Server
+    participant P as Capability
+    S->>C: {"type": "credit", "bytes": 2097152}
+    C->>S: 4 data messages of 512 KiB
+    Note over C: No credit left, so it waits
+    Note over P: Busy for a minute
+    S->>P: first message
+    S->>C: {"type": "credit", "bytes": 524288}
+    C->>S: 1 data message of 512 KiB
+    Note over C,S: And so on, until everything was sent
+    C->>S: {"type": "end"}
+    S->>P: the remaining messages, then the end of the input
+```
 
 No credit comes at all if the input was already ended. The channel's `inbound_state` is `OPEN`
 while it takes input.
