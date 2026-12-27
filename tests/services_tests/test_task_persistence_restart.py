@@ -44,6 +44,8 @@ def _build_server(
             remote_host_blacklist=[],
             server_header=None,
             database=DatabaseConfigModel(url=database_url),
+            # An installed extension would run for real, such as a configured webhook.
+            disabled_extension_types="all",
         ),
         logging_config=LoggingConfigModel(
             level="WARNING",
