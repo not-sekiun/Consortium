@@ -94,6 +94,7 @@ def _cap_json(
             }
         ),
         "options": {},
+        "channels": {},
         "validating_function": None,
     }
 
@@ -164,6 +165,7 @@ class _CapabilityFakeServer(FakeConsortiumServer):
                 "status": {"state": "QUEUED", "message": None},
                 "datetime_created": now,
                 "datetime_started": None,
+                "channels": {},
                 "datetime_completed": None,
                 "event_log": {
                     "entries": [],

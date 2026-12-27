@@ -17,6 +17,7 @@ from consortium.framework.agents._task_messages_queue import TaskMessagesQueue
 from consortium.framework.agents.agent_message_models import TaskLaunchMessageModel
 from consortium.framework.agents.agent_outcomes import Failure, Success
 from consortium.framework.agents.base_agent_capability import AgentCapabilityPhase
+from consortium.framework.channels import ChannelDirection
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
 )
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
     from consortium.server.database.tasks_database import TaskCompletionResult
     from consortium.server.objects.agent_objects import Agent
     from consortium.server.objects.task_objects import Task
+    from consortium.server.services.channels_service import ChannelsService
     from consortium.server.services.events_service import EventsService
     from consortium.server.services.tasks_service import TasksService
 
@@ -58,7 +60,7 @@ _SAVE_FALLBACK_RETRY_DELAY = 30.0
 # One task from submission to its saved outcome. `run` is the only thing that finishes the
 # task, whatever ends it: the capability returning or failing, a stop, or a defect. That
 # leaves nothing to race over, and a task is only ever unfinished while `run` is running.
-# It is also the only thing that announces the task and that closes its queues.
+# It is also the only thing that announces the task and that closes its queues and channels.
 class TaskExecution:
     def __init__(
         self,
@@ -68,6 +70,7 @@ class TaskExecution:
         outbox_activity: asyncio.Condition,
         events_service: EventsService,
         tasks_service: TasksService,
+        channels_service: ChannelsService,
     ) -> None:
         self.task_id = uuid.uuid4()
         self.agent = agent
@@ -86,6 +89,13 @@ class TaskExecution:
         self._arguments = arguments
         self._events_service = events_service
         self._tasks_service = tasks_service
+        self._channels_service = channels_service
+        # One per spec the capability declares, by name. Opened here because the record
+        # of the task, which `run` creates first, says which channels it has.
+        self.channels = {
+            name: channels_service.open(spec=spec, data={})
+            for name, spec in agent_capability.channels.items()
+        }
         self._created: asyncio.Future[Task] = asyncio.get_running_loop().create_future()
         self._stop_outcome: TaskOutcome | None = None
         self._stop_requested = asyncio.Event()
@@ -120,9 +130,18 @@ class TaskExecution:
                 agent_id=self.agent.agent_id,
                 command=self.capability_name,
                 arguments=self._arguments,
+                channels={
+                    name: {
+                        "channel_id": str(channel.channel_id),
+                        "direction": str(channel.spec.direction),
+                        "content_type": channel.spec.content_type,
+                    }
+                    for name, channel in self.channels.items()
+                },
                 task_id=self.task_id,
             )
         except asyncio.CancelledError:
+            self.dispose_channels()
             try:
                 await self.close_queues(discard_outbox=True)
             finally:
@@ -130,6 +149,7 @@ class TaskExecution:
                     self._created.cancel()
             raise
         except Exception as exc:
+            self.dispose_channels()
             await self.close_queues(discard_outbox=True)
             self._created.set_exception(exc)
             # The submitter may be gone. Reading the exception marks it as handled.
@@ -165,7 +185,11 @@ class TaskExecution:
                 and not self.outbox.launch_delivered
             )
             await self.close_queues(discard_outbox=discard_outbox)
+            # Before the outcome is saved, so that no client is left sending to a task
+            # that has already ended.
+            await self._finish_channels()
         except asyncio.CancelledError:
+            self.dispose_channels()
             await self.close_queues(discard_outbox=True)
             raise
 
@@ -230,6 +254,7 @@ class TaskExecution:
                     ),
                     "_task_messages_inbox": self.inbox,
                     "_task_messages_outbox": self.outbox,
+                    "_channels": self.channels,
                 },
                 arguments={"agent": self.agent, "task": task},
             )
@@ -317,6 +342,25 @@ class TaskExecution:
     async def close_queues(self, discard_outbox: bool) -> None:
         await self.outbox.shutdown(immediate=discard_outbox)
         await self.inbox.shutdown(immediate=True)
+
+    # What the capability sent stays readable, but nothing reads what a client sends any
+    # more.
+    async def _finish_channels(self) -> None:
+        for channel in self.channels.values():
+            # The capability can reach the channels service, and dispose its own.
+            if channel.is_disposed:
+                continue
+            if channel.spec.direction is ChannelDirection.INPUT:
+                self._channels_service.dispose(channel_id=channel.channel_id)
+                continue
+            await channel.close()
+            if channel.spec.direction is ChannelDirection.BIDIRECTIONAL:
+                await channel._release_receiver()
+
+    def dispose_channels(self) -> None:
+        for channel in self.channels.values():
+            if not channel.is_disposed:
+                self._channels_service.dispose(channel_id=channel.channel_id)
 
     # A capability that does not let its cancellation propagate is an extension bug. The
     # task ends all the same, but quietly recovering would leave it undiagnosable.

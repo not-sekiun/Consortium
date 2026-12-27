@@ -102,6 +102,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
             agent_id=agent_a,
             command="download",
             arguments={"path": "/etc/hosts"},
+            channels={},
         )
         await tasks_svc._mark_task_running(task_id=succeeded.task_id)
         succeeded_logger = tasks_svc.create_event_logger_for_task(
@@ -124,6 +125,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
             agent_id=agent_a,
             command="cat",
             arguments={"path": "/root/secret"},
+            channels={},
         )
         await tasks_svc._mark_task_running(task_id=failed.task_id)
         failed_error = TaskErrorRecord.from_framework_error(
@@ -147,6 +149,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
             agent_id=agent_b,
             command="ping",
             arguments={},
+            channels={},
         )
         queued_logger = tasks_svc.create_event_logger_for_task(task_id=queued.task_id)
         await queued_logger.info("queued before restart")
@@ -156,6 +159,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
             agent_id=agent_b,
             command="shell",
             arguments={"cmd": "sleep 60"},
+            channels={},
         )
         await tasks_svc._mark_task_running(task_id=running.task_id)
         running_logger = tasks_svc.create_event_logger_for_task(task_id=running.task_id)
@@ -300,6 +304,7 @@ async def test_in_memory_fallback_database_does_not_persist_tasks_across_restart
             agent_id=uuid.uuid4(),
             command="ephemeral",
             arguments={},
+            channels={},
         )
         assert await services_1.tasks_service.find_task(task_id=task.task_id) == task
     finally:

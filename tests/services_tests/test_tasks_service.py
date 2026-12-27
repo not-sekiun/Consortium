@@ -23,6 +23,7 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
 )
 from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.services import tasks_service as tasks_service_module
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.tasks_service import TasksService
 
 pytestmark = pytest.mark.anyio
@@ -74,6 +75,7 @@ async def services(
         tasks_service = TasksService(
             events_service=events_service,
             tasks_database=tasks_database,
+            channels_service=ChannelsService(events_service=events_service),
         )
         yield tasks_service, events_service, tasks_database
     finally:
@@ -89,6 +91,7 @@ async def _create_task(
         agent_id=agent.agent_id,
         command=command,
         arguments={},
+        channels={},
     )
 
 
@@ -107,7 +110,7 @@ def _an_error() -> TaskErrorRecord:
 async def test_changing_a_serialized_task_does_not_change_the_task(services):
     tasks_service, _, _ = services
     task = await tasks_service._create_task(
-        agent_id=uuid.uuid4(), command="scan", arguments={"hosts": ["a"]}
+        agent_id=uuid.uuid4(), command="scan", arguments={"hosts": ["a"]}, channels={}
     )
 
     task.to_json()["arguments"]["hosts"].append("b")

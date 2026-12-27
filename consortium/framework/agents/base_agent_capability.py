@@ -22,7 +22,7 @@ from consortium.framework.agents.agent_message_models import (
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
 from consortium.framework.agents.opsec import OpSec
-from consortium.framework.channels import ChannelSpec
+from consortium.framework.channels import ChannelSpec, OpenChannel
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
     DuplicateAgentCapabilityChannelNameError,
@@ -153,7 +153,10 @@ class BaseAgentCapability(
             resolved option set before execution.
         channels: Channels this capability offers an attached client. Declared as a set
             of `ChannelSpec`s at the class level; converted to a name-keyed dict at
-            definition time.
+            definition time. On an instance the same name maps each channel name to the
+            `OpenChannel` the server opened for the running task, see __init__. A
+            capability blocked sending on a full channel nobody drains also stops
+            reading its task inbox, so agent messages back up behind it.
         task_launch_message: A copy of the incoming message captured by the most recent
             execute() call before on_launch runs. Changes or replacement messages
             returned by on_launch are not reflected in this snapshot.
@@ -176,15 +179,26 @@ class BaseAgentCapability(
     validating_function: Callable[[dict[str, JsonValue]], None] | None = None
     channels: set[ChannelSpec] = None
     task_launch_message: TaskLaunchMessageModel | None = None
+    # Bound by the server before `__init__` runs: one channel it opened per declared spec.
+    _channels: dict[str, OpenChannel]
 
     def __init__(self, agent: Agent, task: Task):
         """Initialize the capability with the agent and task context for this execution.
+
+        The server opens a channel for every declared spec before constructing the
+        capability, so `self.channels` maps a channel name to the `OpenChannel` behind
+        it rather than to the spec the class attribute of the same name holds. A client
+        can attach to a channel that is still empty.
+
+        The server also ends the channels once the capability is done. What was sent on
+        them stays readable until the task is deleted or its agent removed.
 
         Args:
             agent: The agent instance this capability is executing against.
             task: The task record that tracks the execution lifecycle and event stream.
         """
         self.environment = SimpleNamespace()
+        self.channels: dict[str, OpenChannel] = self._channels
         super().__init__(agent=agent, task=task)
 
     def __init_subclass__(cls, **kwargs):

@@ -345,6 +345,7 @@ class TaskDBModel(Base):
     agent_id: Mapped[uuid.UUID] = mapped_column(index=True)
     command: Mapped[str]
     arguments: Mapped[dict[str, Any]] = mapped_column(JSON)
+    channels: Mapped[dict[str, Any]] = mapped_column(JSON)
     state: Mapped[TaskState] = mapped_column(
         Enum(
             TaskState,
@@ -374,6 +375,7 @@ class TaskDBModel(Base):
             agent_id=self.agent_id,
             command=self.command,
             arguments=copy.deepcopy(self.arguments),
+            channels=copy.deepcopy(self.channels),
             state=self.state,
             error=copy.deepcopy(self.error),
             current_progress=copy.deepcopy(self.current_progress),

@@ -22,6 +22,7 @@ from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.agent_outboxes import AgentOutboxes
 from consortium.server.objects.task_objects import Task
 from consortium.server.services.agents_service import AgentsService
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.task_execution_service import TaskExecutionService
 from consortium.server.services.tasks_service import TasksService
 from tests.extension_services_helpers import make_extension_services
@@ -36,8 +37,8 @@ def anyio_backend():
 class ParkedCapability(ExtensionServicesMixin):
     """Duck-typed stand-in for a BaseAgentCapability that parks until it is cancelled.
 
-    It carries only what submitting and executing a task use: a name, options, a
-    validating function, an inbox, an outbox and execute(), plus the `services` a real
+    It carries only what submitting and executing a task use: a name, options, channels,
+    a validating function, an inbox, an outbox and execute(), plus the `services` a real
     capability is bound with. A real BaseAgentCapability needs the assets and artifacts
     services to construct, none of which task routing touches. Its two queues are bound
     onto it by the server, exactly as they are for a real capability.
@@ -49,6 +50,7 @@ class ParkedCapability(ExtensionServicesMixin):
 
     name = "parked"
     options: dict = {}
+    channels: dict = {}
     validating_function = None
     instances: list[ParkedCapability]
 
@@ -91,20 +93,23 @@ class AgentHarness:
         self.tasks_database = TasksDatabase(
             session_factory=create_session_factory(engine=engine)
         )
+        self.channels_service = ChannelsService(events_service=self.events)
         self.tasks_service = TasksService(
             events_service=self.events,
             tasks_database=self.tasks_database,
+            channels_service=self.channels_service,
         )
         self.task_execution_service = TaskExecutionService(
             events_service=self.events,
             tasks_service=self.tasks_service,
+            channels_service=self.channels_service,
         )
         self.agent_handler = _Handler()
         self.agent_handler.capabilities = {}
         # What the server binds onto a handler it loads. Artifact calls are awaited by
         # the file manager a capability's services carry.
         self.agent_handler._services = make_extension_services(
-            artifacts_service=AsyncMock()
+            artifacts_service=AsyncMock(), channels_service=self.channels_service
         )
         agent_handlers_service = MagicMock()
         agent_handlers_service.get_agent_handler_by_agent_type.return_value = (
