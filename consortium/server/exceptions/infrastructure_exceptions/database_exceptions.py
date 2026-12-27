@@ -5,6 +5,7 @@ Exception hierarchy:
     - [`BaseDatabaseError`][consortium.server.exceptions.infrastructure_exceptions.database_exceptions.BaseDatabaseError]
         - [`DatabaseIntegrityError`][consortium.server.exceptions.infrastructure_exceptions.database_exceptions.DatabaseIntegrityError]
         - [`DatabaseReferenceNotFoundError`][consortium.server.exceptions.infrastructure_exceptions.database_exceptions.DatabaseReferenceNotFoundError]
+        - [`DatabaseStateError`][consortium.server.exceptions.infrastructure_exceptions.database_exceptions.DatabaseStateError]
 """
 
 from typing import ClassVar
@@ -30,3 +31,9 @@ class DatabaseReferenceNotFoundError(BaseDatabaseError):
     """Raised when a write refers to a row that does not exist."""
 
     code: ClassVar[str] = "DATABASE_REFERENCE_NOT_FOUND_ERROR"
+
+
+class DatabaseStateError(BaseDatabaseError):
+    """Raised when a write targets a row whose current state forbids the operation."""
+
+    code: ClassVar[str] = "DATABASE_STATE_ERROR"

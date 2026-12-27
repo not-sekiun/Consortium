@@ -399,7 +399,7 @@ class AgentsService:
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskInputMessageModel | TaskOutputMessageModel | None | object:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
         """Get the next task message produced by a running capability of an agent for a
         specific task.
 
@@ -430,7 +430,7 @@ class AgentsService:
         self,
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskInputMessageModel | TaskOutputMessageModel | None:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from the earliest running capability of an agent.
 
         Messages are drained from the earliest started capability until it completes
@@ -463,7 +463,7 @@ class AgentsService:
         self,
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskOutputMessageModel | None:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from any running capability of an agent.
 
         Returns the first message produced by any running capability, interleaving

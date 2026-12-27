@@ -23,8 +23,9 @@ type OutboxMessage = TaskLaunchMessageModel | TaskInputMessageModel
 
 
 # The messages waiting to be collected by one agent: an outbox per task, in the order the
-# tasks were submitted. An outbox outlives the capability that filled it, so messages left
-# by a capability that already finished are still delivered.
+# tasks were submitted. Empty or discarded outboxes are removed eagerly when their
+# execution finishes; an outbox with buffered messages left by a finished capability
+# remains until drained, deleted, or the agent is removed.
 class AgentOutboxes:
     def __init__(self, agent_id: uuid.UUID, tasks_service: TasksService) -> None:
         self._agent_id = agent_id
@@ -39,12 +40,29 @@ class AgentOutboxes:
     def add(self, task_id: uuid.UUID, outbox: TaskMessagesQueue) -> None:
         self._outboxes[task_id] = outbox
 
+    def remove(self, task_id: uuid.UUID) -> None:
+        self._outboxes.pop(task_id, None)
+
     # Drops every message and ends every read, for an agent that is gone.
     async def close(self) -> None:
         self._closed = True
         self._outboxes.clear()
         async with self.activity:
             self.activity.notify_all()
+
+    def _select_by_task_id(
+        self, task_id: uuid.UUID
+    ) -> Callable[[], uuid.UUID | object | None]:
+        def _select() -> uuid.UUID | object | None:
+            outbox = self._outboxes.get(task_id)
+            if outbox is None:
+                return END_OF_STREAM
+            if outbox.is_at_end_of_stream():
+                del self._outboxes[task_id]
+                return END_OF_STREAM
+            return None if outbox.empty() else task_id
+
+        return _select
 
     async def get_next_task_message_by_task_id(
         self,
@@ -59,16 +77,10 @@ class AgentOutboxes:
         if task is None:
             raise AgentTaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
-        def _select() -> uuid.UUID | object | None:
-            outbox = self._outboxes.get(task.task_id)
-            if outbox is None:
-                return END_OF_STREAM
-            if outbox.is_at_end_of_stream():
-                del self._outboxes[task.task_id]
-                return END_OF_STREAM
-            return None if outbox.empty() else task.task_id
-
-        return await self._get_next_task_message(select=_select, timeout=timeout)
+        return await self._get_next_task_message(
+            select=self._select_by_task_id(task_id=task.task_id),
+            timeout=timeout,
+        )
 
     async def get_next_task_message_sequential(
         self, timeout: float | None = None
@@ -100,8 +112,17 @@ class AgentOutboxes:
     async def drain_task_messages_by_task_id(
         self, task_id: str | uuid.UUID
     ) -> AsyncGenerator[OutboxMessage]:
+        task = await self._tasks_service.find_task(
+            task_id=task_id, agent_id=self._agent_id
+        )
+        if task is None:
+            raise AgentTaskNotFoundError(task_id=normalize_uuid(value=task_id))
+
+        select = self._select_by_task_id(task_id=task.task_id)
         while True:
-            task_message = await self.get_next_task_message_by_task_id(task_id=task_id)
+            task_message = await self._get_next_task_message(
+                select=select, timeout=None
+            )
             if task_message is END_OF_STREAM:
                 return
             yield task_message
@@ -163,17 +184,25 @@ class AgentOutboxes:
         async def _confirm_delivery(task_message: OutboxMessage) -> None:
             # Collecting the launch message is the point at which the agent has picked up
             # the task.
-            if (
-                isinstance(task_message, TaskLaunchMessageModel)
-                and await self._tasks_service._mark_task_running(task_id=task_id)
-                is not None
-            ):
+            if isinstance(task_message, TaskLaunchMessageModel):
+                if (
+                    await self._tasks_service._mark_task_running(task_id=task_id)
+                    is not None
+                ):
+                    return
+                # Launch for a task that is no longer QUEUED (for example a fast
+                # fire-and-forget capability that already succeeded): still deliver
+                # unless the task was deleted.
+                if await self._tasks_service.find_task(task_id=task_id) is None:
+                    raise AgentTaskNotFoundError(task_id=str(task_id))
                 return
-            # Either not a launch message, or a launch for a task that is no longer
-            # QUEUED: a fast capability can complete before its launch message is
-            # collected, and that message is still delivered. Only a deleted task must
-            # never deliver anything.
-            if await self._tasks_service.find_task(task_id=task_id) is None:
+            # Input messages on a live outbox need no SQL check: an unfinished task
+            # cannot be deleted. Once the outbox is shut down the task may be terminal
+            # and deleted, so verify it still exists before delivering trailing messages.
+            if (
+                outbox.is_shut_down
+                and await self._tasks_service.find_task(task_id=task_id) is None
+            ):
                 raise AgentTaskNotFoundError(task_id=str(task_id))
 
         try:

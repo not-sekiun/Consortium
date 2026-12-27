@@ -243,6 +243,13 @@ class Server:
             ),
         )
 
+        # Drain any tasks submitted while plugins were stopping or tearing down, and
+        # their completion announcements, before closing the database.
+        await self._services.task_execution_service.stop_all_tasks(
+            timeout=_PENDING_EVENTS_TIMEOUT_SECONDS
+        )
+        await self._wait_for_pending_events(abandoned_event_tasks)
+
         self._logger.info("Server shutdown complete")
         # Flush and complete the logger.
         await self._logger.complete()

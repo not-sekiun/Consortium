@@ -1,4 +1,5 @@
 import asyncio
+import copy
 import uuid
 from typing import TYPE_CHECKING
 
@@ -6,13 +7,25 @@ from loguru import logger
 from pydantic import JsonValue
 
 from consortium.framework.agents.agent_message_models import TaskOutputMessageModel
+from consortium.framework.framework_exceptions.options_framework_exceptions import (
+    OptionValueValidationError as OptionValueValidationFrameworkError,
+)
+from consortium.framework.signal_exceptions.options_signal_exceptions import (
+    OptionValueValidationError as OptionValueValidationSignalError,
+)
+from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+    AgentCapabilityNotFoundError,
+    AgentCapabilityOptionNotFoundError,
+    AgentCapabilityOptionValueValidationError,
+    AgentCapabilityValidatingFunctionError,
+    MissingRequiredAgentCapabilityOptionError,
+)
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
     TaskNotCancellableError,
     TaskNotFoundError,
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.agent_outboxes import AgentOutboxes
-from consortium.server.objects.agent_tasking import resolve_tasking
 from consortium.server.objects.task_execution import TaskExecution
 from consortium.server.objects.task_outcome import (
     outcome_of_agent_removal,
@@ -21,11 +34,94 @@ from consortium.server.objects.task_outcome import (
 )
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.tasks_service import TasksService
+from consortium.server.utils.background_task_utils import run_async_background_task
 from consortium.server.utils.uuid_utils import canonicalize_uuid
 
 if TYPE_CHECKING:
+    from consortium.framework.agents import BaseAgentCapability
     from consortium.server.objects.agent_objects import Agent
     from consortium.server.objects.task_objects import Task
+
+# Seconds given to abandoned executions to unwind once their save retries are aborted
+# and their tasks are cancelled during shutdown.
+_ABANDON_UNWIND_TIMEOUT_SECONDS = 1.0
+
+
+# Turns a command and its arguments into the capability to run and its complete argument
+# set, or raises the object error saying why the tasking is invalid. The arguments passed
+# in are never mutated.
+def _resolve_tasking(
+    agent: Agent,
+    command: str,
+    arguments: dict[str, JsonValue],
+) -> tuple[type[BaseAgentCapability], dict[str, JsonValue]]:
+    if command not in agent.agent_handler.capabilities:
+        raise AgentCapabilityNotFoundError(
+            command=command,
+            agent_str=str(agent),
+            agent_type_str=agent.agent_type,
+        )
+
+    agent_capability = agent.agent_handler.capabilities[command]
+
+    # Check for missing required options before filling in defaults, so that a
+    # required option with default_value=None is caught rather than silently
+    # accepted. This mirrors the ordering the listener and agent template option
+    # resolution uses.
+    for option_name, option in agent_capability.options.items():
+        if option.required and option_name not in arguments:
+            raise MissingRequiredAgentCapabilityOptionError(
+                agent_str=str(agent),
+                agent_capability_name=agent_capability.name,
+                option_name=option_name,
+            )
+
+    # Fill in default option values for options that were not provided in the
+    # arguments dictionary. For options that do not have a default value
+    # they fill in as `None`. Copied, as a validating function or the capability may
+    # change them.
+    resolved_arguments: dict[str, JsonValue] = copy.deepcopy(arguments)
+    for option_name, option in agent_capability.options.items():
+        if option_name not in resolved_arguments:
+            resolved_arguments[option_name] = copy.deepcopy(option.default_value)
+
+    # Validate entire constructed argument set.
+    for option_name, value in resolved_arguments.items():
+        if option_name not in agent_capability.options:
+            raise AgentCapabilityOptionNotFoundError(
+                command=agent_capability.name,
+                option_name=option_name,
+                agent_str=str(agent),
+                agent_type_str=agent.agent_type,
+            )
+        try:
+            option = agent_capability.options[option_name]
+            # Allow `None` only for optional options without a concrete default
+            if value is None and not option.required and option.default_value is None:
+                continue
+            option.validate_value(value)
+        except OptionValueValidationFrameworkError as exc:
+            raise AgentCapabilityOptionValueValidationError(
+                option_name=option_name,
+                option_value=value,
+                agent_str=str(agent),
+                error_message=str(exc),
+                detail=exc.detail,
+            ) from None
+
+    # Run validation function on the entire set of arguments if one was provided.
+    if agent_capability.validating_function:
+        try:
+            agent_capability.validating_function(resolved_arguments)
+        except OptionValueValidationSignalError as exc:
+            raise AgentCapabilityValidatingFunctionError(
+                agent_str=str(agent),
+                command=agent_capability.name,
+                error_message=exc.message,
+                detail=exc.detail,
+            ) from None
+
+    return agent_capability, resolved_arguments
 
 
 # Runs tasks. Holds everything about them that only exists while the server is running:
@@ -73,7 +169,7 @@ class TaskExecutionService:
     ) -> Task:
         # Validation runs before anything is stored, so a rejected tasking leaves nothing
         # behind.
-        agent_capability, resolved_arguments = resolve_tasking(
+        agent_capability, resolved_arguments = _resolve_tasking(
             agent=agent,
             command=command,
             arguments=arguments,
@@ -101,23 +197,46 @@ class TaskExecutionService:
             )
         execution_run = asyncio.create_task(self._run(execution=execution))
         self._execution_runs.add(execution_run)
-        execution_run.add_done_callback(self._execution_runs.discard)
+        execution_run.add_done_callback(
+            lambda task: self._on_execution_run_done(
+                execution=execution, execution_run=task
+            )
+        )
 
         return await execution.wait_until_created()
+
+    def _on_execution_run_done(
+        self, execution: TaskExecution, execution_run: asyncio.Task
+    ) -> None:
+        self._execution_runs.discard(execution_run)
+        # If `execution_run` was cancelled before `_run()` entered `try:`, settle
+        # creation and clean up its registration synchronously so submitters and
+        # sequential readers never stall.
+        if execution.cancel_if_unstarted():
+            self._executions.pop(execution.task_id, None)
+            outboxes = self._outboxes.get(execution.agent.agent_id)
+            if outboxes is not None:
+                outboxes.remove(task_id=execution.task_id)
+            run_async_background_task(
+                coroutine=execution.close_queues(discard_outbox=True)
+            )
 
     async def _run(self, execution: TaskExecution) -> None:
         try:
             await execution.run()
         except Exception as exc:
-            # The outcome is saved by now, so only its announcement can have failed.
             self._logger.opt(exception=exc).critical(
-                "Failed to announce the completion of task {}. {}: {}",
+                "Execution of task {} failed unexpectedly. {}: {}",
                 execution.task_id,
                 type(exc).__name__,
                 exc,
             )
         finally:
-            del self._executions[execution.task_id]
+            self._executions.pop(execution.task_id, None)
+            if execution.outbox.is_at_end_of_stream():
+                outboxes = self._outboxes.get(execution.agent.agent_id)
+                if outboxes is not None:
+                    outboxes.remove(task_id=execution.task_id)
 
     async def cancel_task(self, task_id: str | uuid.UUID) -> None:
         """Cancels a queued or running task so it ends as CANCELLED.
@@ -139,10 +258,9 @@ class TaskExecutionService:
             if canonical_task_id is None
             else self._executions.get(uuid.UUID(canonical_task_id))
         )
-        if execution is None or execution.is_finished:
-            # No cancellable execution: the task is finished (its outcome saved and only
-            # its announcement left), deleted, or never existed. A finished row is
-            # reported as not cancellable.
+        if execution is None:
+            # No cancellable execution: the task is finished, deleted, or never existed.
+            # A finished row is reported as not cancellable.
             finished = await self._tasks_service.find_task(task_id=task_id)
             if finished is not None:
                 raise TaskNotCancellableError(
@@ -156,23 +274,39 @@ class TaskExecutionService:
     # `timeout` seconds is abandoned: the next start of the server ends its record.
     async def stop_all_tasks(self, timeout: float) -> None:
         self._shutting_down = True
-        for execution in self._executions.values():
-            execution.stop(
-                outcome=outcome_of_server_shutdown(
-                    capability_name=execution.capability_name
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout
+
+        while True:
+            for execution in list(self._executions.values()):
+                execution.stop(
+                    outcome=outcome_of_server_shutdown(
+                        capability_name=execution.capability_name
+                    )
                 )
-            )
-        if not self._execution_runs:
+            pending = set(self._execution_runs)
+            if not pending:
+                return
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                break
+            _, still_running = await asyncio.wait(pending, timeout=remaining)
+            if still_running:
+                break
+
+        still_running = set(self._execution_runs)
+        if not still_running:
             return
-        _, still_running = await asyncio.wait(self._execution_runs, timeout=timeout)
+        for execution in list(self._executions.values()):
+            execution.abort_save()
         for execution_run in still_running:
             execution_run.cancel()
-        if still_running:
-            self._logger.warning(
-                "{} task(s) did not end within {} seconds and were abandoned.",
-                len(still_running),
-                timeout,
-            )
+        self._logger.warning(
+            "{} task(s) did not end within {} seconds and were abandoned.",
+            len(still_running),
+            timeout,
+        )
+        await asyncio.wait(still_running, timeout=_ABANDON_UNWIND_TIMEOUT_SECONDS)
 
     async def stop_tasks_of_removed_agent(
         self, agent: Agent, error_message: str

@@ -19,8 +19,10 @@ from consortium.server.database.tasks_database import (
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
     DatabaseReferenceNotFoundError,
+    DatabaseStateError,
 )
 from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
+    TaskAlreadyFinishedError,
     TaskNotDeletableError,
     TaskNotFoundError,
     TasksDatabaseError,
@@ -57,6 +59,13 @@ class SqlTaskEventLogStore:
     def subject_id(self) -> uuid.UUID:
         return self._task_id
 
+    def _convert_state_error(self, exc: DatabaseStateError) -> TaskAlreadyFinishedError:
+        assert exc.detail is not None and isinstance(exc.detail["state"], str)
+        return TaskAlreadyFinishedError(
+            task_id=str(self._task_id),
+            state=TaskState(exc.detail["state"]),
+        )
+
     async def append(
         self,
         event_type: EventLogEntryType,
@@ -72,6 +81,8 @@ class SqlTaskEventLogStore:
             )
         except DatabaseReferenceNotFoundError as exc:
             raise TaskNotFoundError(task_id=str(self._task_id)) from exc
+        except DatabaseStateError as exc:
+            raise self._convert_state_error(exc=exc) from exc
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
                 operation="append a task event log entry",
@@ -93,6 +104,8 @@ class SqlTaskEventLogStore:
             )
         except DatabaseReferenceNotFoundError as exc:
             raise TaskNotFoundError(task_id=str(self._task_id)) from exc
+        except DatabaseStateError as exc:
+            raise self._convert_state_error(exc=exc) from exc
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
                 operation="update task progress",
@@ -104,6 +117,8 @@ class SqlTaskEventLogStore:
             await self._tasks_database.clear_progress(task_id=self._task_id)
         except DatabaseReferenceNotFoundError as exc:
             raise TaskNotFoundError(task_id=str(self._task_id)) from exc
+        except DatabaseStateError as exc:
+            raise self._convert_state_error(exc=exc) from exc
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
                 operation="clear task progress",
@@ -244,7 +259,6 @@ class TasksService:
     async def get_task_with_event_log_page(
         self,
         task_id: str | uuid.UUID,
-        *,
         limit: int = 10,
         offset: int | None = None,
         include_entries: bool = True,
@@ -278,7 +292,6 @@ class TasksService:
     async def read_event_log_page(
         self,
         task_id: str | uuid.UUID,
-        *,
         limit: int = 10,
         offset: int | None = None,
         include_entries: bool = True,
@@ -397,7 +410,6 @@ class TasksService:
     @log_and_propagate_error_on_service_method
     async def _create_task(
         self,
-        *,
         agent_id: uuid.UUID,
         command: str,
         arguments: Mapping[str, JsonValue],
@@ -407,10 +419,10 @@ class TasksService:
         # finishes tasks.
         try:
             task = await self._tasks_database.create_task(
-                task_id=task_id,
                 agent_id=agent_id,
                 command=command,
                 arguments=arguments,
+                task_id=task_id,
             )
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
@@ -435,12 +447,12 @@ class TasksService:
     async def _complete_task(
         self,
         task_id: uuid.UUID,
-        *,
         state: TaskState,
         error: TaskErrorRecord | None = None,
         event_type: EventLogEntryType | None = None,
         entry_message: str | None = None,
         entry_data: Mapping[str, JsonValue] | None = None,
+        clear_started: bool = False,
     ) -> TaskCompletionResult | None:
         try:
             return await self._tasks_database.complete_task(
@@ -450,6 +462,7 @@ class TasksService:
                 event_type=event_type,
                 entry_message=entry_message,
                 entry_data=entry_data,
+                clear_started=clear_started,
             )
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
