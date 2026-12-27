@@ -292,7 +292,9 @@ async def test_sql_task_event_log_store_persists_entries_progress_and_errors(
 
     entry = await event_logger.info("hello", data={"k": 1})
     assert entry.sequence == 0
-    progress = await event_logger.update_progress(40.0, message="working")
+    progress = await event_logger.update_progress(
+        message="working", percent_complete=40.0
+    )
     assert progress.percent_complete == 40.0
 
     page = await event_logger.get_page()
@@ -306,7 +308,7 @@ async def test_sql_task_event_log_store_persists_entries_progress_and_errors(
     # After completing the task, mutations raise TaskAlreadyFinishedError and leave
     # persisted entries and progress unchanged; reading the event log still works.
     kept_progress = await event_logger.update_progress(
-        percent_complete=80.0, message="almost done"
+        message="almost done", percent_complete=80.0
     )
     await tasks_service._complete_task(task_id=task.task_id, state=TaskState.SUCCEEDED)
     with pytest.raises(TaskAlreadyFinishedError):
@@ -325,7 +327,7 @@ async def test_sql_task_event_log_store_persists_entries_progress_and_errors(
     with pytest.raises(TaskNotFoundError):
         await event_logger.info("too late")
     with pytest.raises(TaskNotFoundError):
-        await event_logger.update_progress(50.0)
+        await event_logger.update_progress(percent_complete=50.0)
     with pytest.raises(TaskNotFoundError):
         await event_logger.clear_progress()
     with pytest.raises(TaskNotFoundError):

@@ -279,7 +279,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                 )
             case "generator_progress":
                 await run.update_progress(
-                    percent_complete=message.percent_complete, message=message.message
+                    message=message.message, percent_complete=message.percent_complete
                 )
             case "generator_finished":
                 if message.success:

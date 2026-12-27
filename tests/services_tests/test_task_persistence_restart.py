@@ -107,7 +107,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         )
         await succeeded_logger.info("opening file", data={"path": "/etc/hosts"})
         await succeeded_logger.update_progress(
-            percent_complete=100.0, message="downloaded", data={"bytes": 256}
+            message="downloaded", percent_complete=100.0, data={"bytes": 256}
         )
         await tasks_svc._complete_task(
             task_id=succeeded.task_id,
@@ -158,7 +158,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         await tasks_svc._mark_task_running(task_id=running.task_id)
         running_logger = tasks_svc.create_event_logger_for_task(task_id=running.task_id)
         await running_logger.info("command started")
-        await running_logger.update_progress(percent_complete=35.0, message="running")
+        await running_logger.update_progress(message="running", percent_complete=35.0)
     finally:
         await server_1._server_shutdown_procedure()
 

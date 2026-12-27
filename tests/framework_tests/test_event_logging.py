@@ -57,8 +57,8 @@ class _CustomAsyncStore:
 
     async def update_progress(
         self,
-        percent_complete: float = 0.0,
         message: str | None = None,
+        percent_complete: float = 0.0,
         data: Mapping[str, JsonValue] | None = None,
     ) -> CurrentProgress:
         await asyncio.sleep(0)
@@ -178,8 +178,8 @@ async def test_progress_replaces_clears_validates_and_is_excluded_from_count():
     event_logger = EventLogger(store=EventLog(subject_id=uuid.uuid4()))
 
     first = await event_logger.update_progress(
-        percent_complete=25,
         message="quarter done",
+        percent_complete=25,
         data={"step": 1},
     )
     assert isinstance(first.percent_complete, float)
@@ -189,8 +189,8 @@ async def test_progress_replaces_clears_validates_and_is_excluded_from_count():
     assert await event_logger.get_events() == []
 
     second = await event_logger.update_progress(
-        percent_complete=75.5,
         message="almost done",
+        percent_complete=75.5,
     )
     assert await event_logger.get_current_progress() == second
 
@@ -254,7 +254,7 @@ async def test_include_entries_false_preserves_progress_and_total_count():
     event_logger = EventLogger(store=EventLog(subject_id=uuid.uuid4()))
     await event_logger.info(message="first")
     await event_logger.info(message="second")
-    await event_logger.update_progress(percent_complete=50.0, message="halfway")
+    await event_logger.update_progress(message="halfway", percent_complete=50.0)
 
     page = await event_logger.get_page(limit=10, offset=None, include_entries=False)
     assert page.total_count == 2
@@ -304,7 +304,7 @@ async def test_event_logger_works_with_custom_event_log_store_implementation():
 
     await event_logger.info(message="parent entry")
     await child.success(message="child entry")
-    await event_logger.update_progress(percent_complete=40.0, message="working")
+    await event_logger.update_progress(message="working", percent_complete=40.0)
 
     assert event_logger.subject_id == subject_id
     assert await event_logger.get_total_count() == 2
@@ -335,8 +335,8 @@ async def test_in_memory_store_isolates_caller_and_returned_data_mutations():
     nested_progress_list: list[JsonValue] = [1]
     input_progress_data: dict[str, JsonValue] = {"step": nested_progress_list}
     progress = await event_logger.update_progress(
-        percent_complete=50.0,
         message="working",
+        percent_complete=50.0,
         data=input_progress_data,
     )
     nested_progress_list.append(2)

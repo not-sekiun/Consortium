@@ -504,8 +504,8 @@ async def test_progress_replaces_in_place_clears_and_is_excluded_from_total_coun
     t1 = datetime(2026, 12, 21, 14, 0, tzinfo=timezone(timedelta(hours=2)))
     p1 = await database.update_progress(
         task.task_id,
-        percent_complete=25,
         message="quarter",
+        percent_complete=25,
         data={"bytes": 250},
         datetime_reported=t1,
     )
@@ -519,8 +519,8 @@ async def test_progress_replaces_in_place_clears_and_is_excluded_from_total_coun
     t2 = datetime(2026, 12, 21, 14, 1, tzinfo=UTC)
     p2 = await database.update_progress(
         task.task_id,
-        percent_complete=75.5,
         message="three quarters",
+        percent_complete=75.5,
         data={"bytes": 755},
         datetime_reported=t2,
     )
@@ -601,12 +601,12 @@ async def test_pagination_matches_in_memory_event_log_across_all_ranges(
 
     if entry_count > 0:
         await memory_log.update_progress(
-            percent_complete=50.0, message="halfway", data={"done": entry_count}
+            message="halfway", percent_complete=50.0, data={"done": entry_count}
         )
         await database.update_progress(
             task.task_id,
-            percent_complete=50.0,
             message="halfway",
+            percent_complete=50.0,
             data={"done": entry_count},
         )
 
@@ -676,7 +676,7 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
         queued.task_id, event_type=EventLogEntryType.INFO, message="queued log"
     )
     progress = await database.update_progress(
-        queued.task_id, percent_complete=10.0, message="waiting"
+        queued.task_id, message="waiting", percent_complete=10.0
     )
 
     # Unrelated task whose entries must survive cascade.
@@ -1120,7 +1120,7 @@ async def test_terminal_tasks_reject_event_log_and_progress_mutations(
         message="before finish",
     )
     progress = await database.update_progress(
-        task_id=task.task_id, percent_complete=50.0, message="halfway"
+        task_id=task.task_id, message="halfway", percent_complete=50.0
     )
     error = (
         None
@@ -1141,7 +1141,7 @@ async def test_terminal_tasks_reject_event_log_and_progress_mutations(
 
     with pytest.raises(DatabaseStateError) as progress_exc:
         await database.update_progress(
-            task_id=task.task_id, percent_complete=99.0, message="too late"
+            task_id=task.task_id, message="too late", percent_complete=99.0
         )
     assert progress_exc.value.detail == {"state": terminal_state.value}
 
