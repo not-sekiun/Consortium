@@ -3,15 +3,21 @@ from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import WebSocket, WebSocketDisconnect, status
 from loguru import logger
+from pydantic import TypeAdapter, ValidationError
+from starlette.types import Message
 
+from consortium.api.models.channel_models import (
+    ChannelCreditMessageModel,
+    ClientChannelControlMessageModel,
+)
 from consortium.api.models.enums import (
-    ChannelInboundState,
     ChannelOutboundState,
     UserPermissions,
 )
 from consortium.framework.channels import END_OF_STREAM, ChannelPeer
 from consortium.framework.framework_exceptions.channels_framework_exceptions import (
     ChannelClosedError,
+    ChannelCreditExceededError,
     ChannelReceiverGoneError,
 )
 from consortium.server.exceptions.service_exceptions.channels_service_exceptions import (
@@ -33,6 +39,14 @@ if TYPE_CHECKING:
 CHANNEL_NOT_FOUND_CLOSE_CODE = 4404
 CHANNEL_ALREADY_ATTACHED_CLOSE_CODE = 4409
 CHANNEL_GONE_CLOSE_CODE = 4410
+
+# How long a client may take nothing off the connection while the server has something to
+# send. Pings do not end such a connection: closing it waits for the client as well.
+_SEND_TIMEOUT_SECONDS = 60
+
+_client_control_message_adapter: TypeAdapter[ClientChannelControlMessageModel] = (
+    TypeAdapter(ClientChannelControlMessageModel)
+)
 
 
 # Raised by a connection task to end the connection with a close code. The connection
@@ -66,6 +80,9 @@ class _ChannelsWebsocketHandler:
         self._users_service = users_service
         self._authorization_service = authorization_service
         self._logger = service_logger
+        # What the client allows the server to send and the server has not sent yet.
+        self._outbound_credit = 0
+        self._outbound_credit_granted = asyncio.Event()
 
     def _is_authorized(self) -> bool:
         return self._users_service.has_active_session(
@@ -88,63 +105,87 @@ class _ChannelsWebsocketHandler:
                 exc,
             )
 
+    # Returns False once the client is gone. The caller then stops without ending the
+    # connection: the read loop may still have messages the client sent before, the end of
+    # its input included, and ends the connection after them.
+    async def _send(self, message: Message) -> bool:
+        try:
+            async with asyncio.timeout(_SEND_TIMEOUT_SECONDS):
+                await self._websocket.send(message)
+        except WebSocketDisconnect:
+            return False
+        except TimeoutError:
+            raise _ClientDisconnected from None
+        return True
+
+    # Never waits for the capability to read: whatever the client sends must be seen at
+    # once, its end of input, its disconnect and its ping replies included, and all of them
+    # arrive in order behind its messages. The credit it is given sees to that.
     async def _read_loop(self, peer: ChannelPeer) -> None:
-        # Always running, so a disconnect is seen even on an OUTPUT-only channel. A
-        # message waiting for buffer space stops this loop, which is what carries back
-        # pressure to the client through TCP.
-        channel = peer.channel
-        direction = channel.spec.direction
         while True:
             message = await self._websocket.receive()
             if message["type"] == "websocket.disconnect":
-                # A normal close from the client ends the client's direction; any other
-                # disconnect only detaches. On an OUTPUT-only channel the client is not
-                # a sender, so it has nothing to end, and a connection that is no
-                # longer authorized may only detach.
-                if (
-                    message.get("code", 1000) == 1000
-                    and direction.has_inbound
-                    and self._is_authorized()
-                ):
-                    await peer.close_inbound()
                 raise _ClientDisconnected
-
-            data = message.get("bytes")
-            if data is None or not direction.has_inbound:
-                raise _CloseConnection(code=status.WS_1003_UNSUPPORTED_DATA)
-            # Every message costs at least one byte, so only a longer one cannot fit.
-            if len(data) > channel.spec.capacity:
-                raise _CloseConnection(code=status.WS_1009_MESSAGE_TOO_BIG)
-            if channel.inbound_state is ChannelInboundState.RECEIVER_GONE:
-                raise _CloseConnection(code=CHANNEL_GONE_CLOSE_CODE)
-            # Authorization is checked once the message fits, right before it is
-            # delivered, so a revocation while it waits for space withholds it. This
-            # loop is the peer's only sender, so the send that follows does not wait.
-            await peer.wait_sendable(message=data)
             if not self._is_authorized():
                 raise _CloseConnection(code=status.WS_1008_POLICY_VIOLATION)
+            text = message.get("text")
+            if text is not None:
+                await self._handle_control_message(peer=peer, text=text)
+                continue
+            if not peer.channel.spec.direction.has_inbound:
+                raise _CloseConnection(code=status.WS_1003_UNSUPPORTED_DATA)
             try:
-                await peer.send(message=data)
-            # The receiver can go, or a previous peer can have closed the direction,
-            # while the message waits for space.
+                await peer.send(message=message["bytes"])
+            except ChannelCreditExceededError:
+                raise _CloseConnection(code=status.WS_1009_MESSAGE_TOO_BIG) from None
             except ChannelReceiverGoneError, ChannelClosedError:
                 raise _CloseConnection(code=CHANNEL_GONE_CLOSE_CODE) from None
 
+    async def _handle_control_message(self, peer: ChannelPeer, text: str) -> None:
+        channel = peer.channel
+        try:
+            control = _client_control_message_adapter.validate_json(text)
+        except ValidationError:
+            raise _CloseConnection(code=status.WS_1003_UNSUPPORTED_DATA) from None
+        is_credit = isinstance(control, ChannelCreditMessageModel)
+        if not (
+            channel.spec.direction.has_outbound
+            if is_credit
+            else channel.spec.direction.has_inbound
+        ):
+            raise _CloseConnection(code=status.WS_1003_UNSUPPORTED_DATA)
+        if is_credit:
+            self._outbound_credit += control.bytes
+            self._outbound_credit_granted.set()
+            return
+        await peer.close_inbound()
+        if not channel.has_work_left:
+            raise _CloseConnection(code=status.WS_1000_NORMAL_CLOSURE)
+
     async def _write_loop(self, peer: ChannelPeer) -> None:
         while True:
-            # Authorization is checked before a message is taken, so a revoked reader
-            # never consumes a message another reader would have received.
-            await peer.wait_readable()
+            cost = await peer.wait_readable()
+            while cost > self._outbound_credit:
+                self._outbound_credit_granted.clear()
+                await self._outbound_credit_granted.wait()
+            # Nothing is taken before the client may have it, so what a revoked or slow
+            # reader does not get is left for the next one.
             if not self._is_authorized():
                 raise _CloseConnection(code=status.WS_1008_POLICY_VIOLATION)
             message = await peer.receive()
             if message is END_OF_STREAM:
                 raise _CloseConnection(code=status.WS_1000_NORMAL_CLOSURE)
-            try:
-                await self._websocket.send_bytes(cast(bytes, message))
-            # The client is gone, but the read loop may still have messages it sent
-            # before, the end of its direction included. That loop ends the connection.
-            except WebSocketDisconnect:
+            self._outbound_credit -= cost
+            if not await self._send(
+                message={"type": "websocket.send", "bytes": cast(bytes, message)}
+            ):
+                return
+
+    # Tells the client how much more it may send, as the capability reads.
+    async def _credit_loop(self, peer: ChannelPeer) -> None:
+        while credit := await peer.wait_credit():
+            text = ChannelCreditMessageModel(bytes=credit).model_dump_json()
+            if not await self._send(message={"type": "websocket.send", "text": text}):
                 return
 
     async def _watch_disposal(self, peer: ChannelPeer) -> None:
@@ -169,6 +210,8 @@ class _ChannelsWebsocketHandler:
         try:
             async with asyncio.TaskGroup() as task_group:
                 task_group.create_task(self._read_loop(peer=peer))
+                if channel.spec.direction.has_inbound:
+                    task_group.create_task(self._credit_loop(peer=peer))
                 # A drained outbound direction has nothing left to deliver, so a client
                 # attaching again to continue the other direction is not closed at once.
                 if channel.outbound_state in (
@@ -179,7 +222,7 @@ class _ChannelsWebsocketHandler:
                 else:
                     task_group.create_task(self._watch_receiver_gone(peer=peer))
                 task_group.create_task(self._watch_disposal(peer=peer))
-        except* _ClientDisconnected, WebSocketDisconnect:
+        except* _ClientDisconnected:
             socket_ended = True
         except* _CloseConnection as close_group:
             if not socket_ended:
@@ -262,10 +305,11 @@ class ChannelsWebsocketService:
         """Attaches an already accepted websocket as the peer of a channel and serves it.
 
         Each binary message from the client is one message delivered to the server, and
-        each message the server sends is one binary message to the client. Before every
-        message taken for the client and every client message delivered, the handler
-        verifies that the user's session is still active and still holds
-        `USE_CHANNELS_WEBSOCKET`; if not, it closes the socket with `1008`.
+        each message the server sends is one binary message to the client. Text messages
+        control the connection: either side allows the other to send more, and the client
+        ends its input. Before every message taken for the client and every message the
+        client sends, the handler verifies that the user's session is still active and
+        still holds `USE_CHANNELS_WEBSOCKET`; if not, it closes the socket with `1008`.
 
         The caller is responsible for authenticating, authorizing and accepting the
         websocket before calling this method.

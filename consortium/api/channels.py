@@ -1,10 +1,13 @@
 """Client for one channel's websocket (`/api/ws/channels/{channel_id}`).
 
-A channel carries binary messages, each delivered whole and in order. The client never
-decodes them: what a message holds is described by the channel's `content_type`, which
+A channel carries binary messages, each delivered whole and in order. Text messages
+control the connection and are handled by the client: each side allows the other to send a
+number of bytes, its credit, and the client says when its input ends. The client never
+decodes the binary messages: what a message holds is described by the channel's `content_type`, which
 `RestAPI.get_channel_by_channel_id` returns.
 """
 
+import asyncio
 import ssl
 import urllib.parse
 import uuid
@@ -13,6 +16,7 @@ from typing import Self
 
 import websockets
 from aiohttp import ClientError
+from pydantic import ValidationError
 from websockets import ConnectionClosed, InvalidHandshake, InvalidStatus
 from websockets.asyncio.client import ClientConnection
 from websockets.protocol import State
@@ -21,17 +25,27 @@ from consortium.api._lifecycle import complete_cleanup
 from consortium.api.exceptions import (
     InvalidServerWebsocketAPIResponseError,
     RestAPIError,
+    RestAPIOperationError,
     WebsocketsAPIAlreadyConnectedError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPINotConnectedError,
     WebsocketsAPITicketRejectedError,
     WebsocketsChannelClosedError,
+    WebsocketsChannelInputNotAcceptedError,
 )
+from consortium.api.models.channel_models import (
+    ChannelCreditMessageModel,
+    ChannelEndMessageModel,
+    ChannelModel,
+    channel_message_cost,
+)
+from consortium.api.models.enums import ChannelInboundState
 from consortium.api.rest import RestAPI
 
 _TICKET_QUERY_PARAMETER = "ticket"
 _HANDSHAKE_REJECTION_STATUS_CODES = (401, 403)
+_NOT_FOUND_STATUS_CODE = 404
 _NORMAL_CLOSURE = 1000
 _GOING_AWAY = 1001
 # What websockets reports for a connection that ended without a close frame.
@@ -47,9 +61,12 @@ class WebsocketsChannelAPI:
     hold the `USE_CHANNELS_WEBSOCKET` permission.
 
     A channel has at most one peer. `disconnect()` detaches and leaves everything open
-    for the next peer; `end()` also ends the direction this client sends on. A websocket
-    cannot half-close, so on a `BIDIRECTIONAL` channel the connection ends when either
-    side ends its direction: attach again to continue the other.
+    for the next peer. `end()` ends the input and stays attached, to receive the rest of
+    the output. When the server ends the output of a `BIDIRECTIONAL` channel it closes the
+    connection: attach again to go on sending.
+
+    `send()` waits while the server has no space for the message. Output is received in
+    the background, up to the channel's capacity, and waits there for `receive()`.
 
     A message the server sent just before the connection dropped may be lost in flight.
 
@@ -66,6 +83,26 @@ class WebsocketsChannelAPI:
         self.channel_id = str(channel_id)
         self._rest_api = rest_api
         self._websocket: ClientConnection | None = None
+        self._reset(capacity=0, has_output=False, takes_input=False)
+
+    # The state of one connection.
+    def _reset(self, capacity: int, has_output: bool, takes_input: bool) -> None:
+        self._capacity = capacity
+        self._takes_input = takes_input
+        # One message or end of input at a time, in the order they were asked for.
+        self._sending = asyncio.Lock()
+        self._credit = 0
+        # Set when there is more credit, or the connection closed.
+        self._credit_changed = asyncio.Event()
+        self._received: asyncio.Queue[bytes] = asyncio.Queue()
+        # Space for output that the server was not told about yet.
+        self._space = capacity if has_output else 0
+        self._space_worth_granting = asyncio.Event()
+        if has_output:
+            self._space_worth_granting.set()
+        # Why nothing more is received, once `_received` is shut down.
+        self._ended_by: Exception | None = None
+        self._reader: asyncio.Task[None] | None = None
 
     def __str__(self):
         return f"Client Websockets Channel API ({self.channel_id})"
@@ -96,9 +133,10 @@ class WebsocketsChannelAPI:
                 obtained, for example because the `RestAPI` is not logged in.
             WebsocketsAPITicketRejectedError: If the server rejected the handshake: the
                 ticket expired or was spent, or the user lacks the permission.
-            WebsocketsAPIFailedToConnectError: If the connection could not be made, or
-                not within 10 seconds. This includes a certificate that is not trusted
-                and a `tls_ca_file` that cannot be loaded.
+            WebsocketsAPIFailedToConnectError: If the channel's metadata could not be
+                read, or the connection could not be made, or not within 10 seconds.
+                This includes a certificate that is not trusted and a `tls_ca_file` that
+                cannot be loaded.
         """
         if self.connected:
             raise WebsocketsAPIAlreadyConnectedError
@@ -109,6 +147,7 @@ class WebsocketsChannelAPI:
             raise WebsocketsAPIFailedToObtainTicketError(
                 error_message=str(exc),
             ) from exc
+        channel = await self._fetch_channel()
         query_string = urllib.parse.urlencode(
             {_TICKET_QUERY_PARAMETER: ticket_response.ticket}
         )
@@ -138,42 +177,165 @@ class WebsocketsChannelAPI:
             raise WebsocketsAPIFailedToConnectError from exc
         except (InvalidHandshake, ConnectionClosed, OSError, TimeoutError) as exc:
             raise WebsocketsAPIFailedToConnectError from exc
+        self._reset(
+            capacity=0 if channel is None else channel.capacity,
+            has_output=channel is not None and channel.direction.has_outbound,
+            takes_input=channel is None
+            or channel.inbound_state is ChannelInboundState.OPEN,
+        )
+        self._reader = asyncio.create_task(self._read(websocket=self._websocket))
+
+    # The channel's metadata, or None if it is not open. The server then closes the
+    # websocket right away, and its close code says why.
+    async def _fetch_channel(self) -> ChannelModel | None:
+        try:
+            return await self._rest_api.get_channel_by_channel_id(
+                channel_id=self.channel_id
+            )
+        except RestAPIOperationError as exc:
+            if exc.status_code == _NOT_FOUND_STATUS_CODE:
+                return None
+            if exc.status_code in _HANDSHAKE_REJECTION_STATUS_CODES:
+                raise WebsocketsAPITicketRejectedError from exc
+            raise WebsocketsAPIFailedToConnectError from exc
+        except (RestAPIError, ClientError) as exc:
+            raise WebsocketsAPIFailedToConnectError from exc
+
+    # Always reading, whatever `receive()` and `send()` wait for: credit, pings and the
+    # server closing the connection all arrive behind its output.
+    async def _read(self, websocket: ClientConnection) -> None:
+        granting = asyncio.create_task(self._grant_credit(websocket=websocket))
+        try:
+            while True:
+                message = await websocket.recv()
+                if isinstance(message, bytes):
+                    self._received.put_nowait(message)
+                    continue
+                credit = ChannelCreditMessageModel.model_validate_json(message)
+                self._credit += credit.bytes
+                self._credit_changed.set()
+        except ConnectionClosed as exc:
+            self._ended_by = exc
+        except ValidationError as exc:
+            self._ended_by = exc
+            await websocket.close(code=_GOING_AWAY)
+        finally:
+            granting.cancel()
+            self._received.shutdown()
+            self._credit_changed.set()
+
+    # Allows the server to send as much again as was received. A task of its own, so that
+    # cancelling `receive()` loses neither a message nor credit.
+    async def _grant_credit(self, websocket: ClientConnection) -> None:
+        try:
+            while True:
+                await self._space_worth_granting.wait()
+                self._space_worth_granting.clear()
+                credit = ChannelCreditMessageModel(bytes=self._space)
+                self._space = 0
+                await websocket.send(credit.model_dump_json())
+        except ConnectionClosed:
+            pass
 
     async def receive(self) -> bytes | None:
         """Receive the next message the server sent.
 
         Returns:
             The message, or None once the connection ended normally: the server
-            closed it with `1000` because its direction is drained or nothing is left
-            to do, or this client called `end()` or `disconnect()`.
+            closed it because everything was received or nothing is left to do, or this
+            client called `disconnect()`.
 
         Raises:
             WebsocketsAPINotConnectedError: If `connect()` was never called.
             WebsocketsChannelClosedError: If the connection closed with any other code.
-            InvalidServerWebsocketAPIResponseError: If the server sent a text message.
+            InvalidServerWebsocketAPIResponseError: If the server sent a text message
+                that is not a valid control message.
         """
-        websocket = self._require_websocket()
+        self._require_websocket()
         try:
-            message = await websocket.recv()
-        except ConnectionClosed as exc:
+            message = await self._received.get()
+        except asyncio.QueueShutDown:
+            exc = self._ended_by
+            if not isinstance(exc, ConnectionClosed):
+                raise InvalidServerWebsocketAPIResponseError from exc
             if self._ended_normally(exc=exc):
                 return None
             raise WebsocketsChannelClosedError(
                 channel_id=self.channel_id,
                 close_code=self._received_close_code(exc=exc),
             ) from exc
-        if isinstance(message, str):
-            raise InvalidServerWebsocketAPIResponseError
+        self._space += channel_message_cost(message)
+        # Not for every small message. But always once nothing is left to receive: the
+        # server may have a message larger than the credit it has left.
+        if self._space >= self._capacity // 4 or self._received.empty():
+            self._space_worth_granting.set()
         return message
 
     async def send(self, message: bytes) -> None:
         """Send one message to the server.
 
+        Waits while the server has no space for it. Messages are sent in the order of the
+        calls.
+
         Raises:
             WebsocketsAPINotConnectedError: If `connect()` was never called.
+            WebsocketsChannelInputNotAcceptedError: If the channel takes no input.
+            WebsocketsChannelClosedError: If the connection is closed, including while
+                waiting.
+        """
+        websocket = self._require_websocket()
+        async with self._sending:
+            self._require_input(websocket=websocket)
+            cost = channel_message_cost(message)
+            # A message that can never fit is not held back: the server refuses it and
+            # says why.
+            while (
+                self._credit < min(cost, self._capacity)
+                and websocket.state is State.OPEN
+            ):
+                self._credit_changed.clear()
+                await self._credit_changed.wait()
+            # First, as a cancelled send has still written the message.
+            self._credit -= cost
+            await self._send(websocket=websocket, message=message)
+
+    async def end(self) -> None:
+        """End the input. The server still receives everything sent before.
+
+        Stays attached: `receive()` returns the rest of the output, and None once the
+        server has ended it as well.
+
+        Raises:
+            WebsocketsAPINotConnectedError: If `connect()` was never called.
+            WebsocketsChannelInputNotAcceptedError: If the channel takes no input.
             WebsocketsChannelClosedError: If the connection is closed.
         """
         websocket = self._require_websocket()
+        async with self._sending:
+            self._require_input(websocket=websocket)
+            await self._send(
+                websocket=websocket, message=ChannelEndMessageModel().model_dump_json()
+            )
+            self._takes_input = False
+
+    async def disconnect(self) -> None:
+        """Detach from the channel, leaving it open for the next peer.
+
+        A no-op when not connected.
+        """
+        if self._websocket is None or self._reader is None:
+            return
+        await complete_cleanup(
+            self._close(websocket=self._websocket, reader=self._reader)
+        )
+
+    @staticmethod
+    async def _close(websocket: ClientConnection, reader: asyncio.Task[None]) -> None:
+        if websocket.state is State.OPEN:
+            await websocket.close(code=_GOING_AWAY)
+        await reader
+
+    async def _send(self, websocket: ClientConnection, message: bytes | str) -> None:
         try:
             await websocket.send(message)
         except ConnectionClosed as exc:
@@ -182,25 +344,10 @@ class WebsocketsChannelAPI:
                 close_code=self._received_close_code(exc=exc),
             ) from exc
 
-    async def end(self) -> None:
-        """End the direction this client sends on, and close the connection.
-
-        On an `OUTPUT` channel this only detaches. A no-op when not connected.
-        """
-        await self._close(code=_NORMAL_CLOSURE)
-
-    async def disconnect(self) -> None:
-        """Detach from the channel, leaving it open for the next peer.
-
-        A no-op when not connected.
-        """
-        await self._close(code=_GOING_AWAY)
-
-    async def _close(self, code: int) -> None:
-        websocket = self._websocket
-        if websocket is None or websocket.state is not State.OPEN:
-            return
-        await complete_cleanup(websocket.close(code=code))
+    # A closed connection is reported as that by the send that follows.
+    def _require_input(self, websocket: ClientConnection) -> None:
+        if not self._takes_input and websocket.state is State.OPEN:
+            raise WebsocketsChannelInputNotAcceptedError(channel_id=self.channel_id)
 
     def _require_websocket(self) -> ClientConnection:
         if self._websocket is None:
@@ -208,18 +355,15 @@ class WebsocketsChannelAPI:
         return self._websocket
 
     # The server ending its direction with 1000 is a normal end, and so is a close this
-    # client started with `end()` or `disconnect()`: the server echoing its code, or
-    # dropping the connection after it. The websockets library sends a close of its own,
-    # with another code, when it gives a connection up.
+    # client started with `disconnect()`: the server echoing its code, or dropping the
+    # connection after it. The websockets library sends a close of its own, with another
+    # code, when it gives a connection up.
     # A different code from the server is its own close, raced with this client's, and is
-    # reported (a message too large for the channel just before `end()`, for example).
+    # reported (a message too large for the channel just before it, for example).
     @staticmethod
     def _ended_normally(exc: ConnectionClosed) -> bool:
         if exc.rcvd is None:
-            return exc.sent is not None and exc.sent.code in (
-                _NORMAL_CLOSURE,
-                _GOING_AWAY,
-            )
+            return exc.sent is not None and exc.sent.code == _GOING_AWAY
         if exc.rcvd.code == _NORMAL_CLOSURE:
             return True
         return (

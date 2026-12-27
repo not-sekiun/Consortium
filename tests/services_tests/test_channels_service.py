@@ -86,6 +86,7 @@ async def test_an_attached_peer_is_the_client_end_of_the_channel(channels_servic
     assert channel.is_attached
     assert peer.channel is channel
     await channel.put(b"to the client")
+    await peer.wait_credit()
     await peer.send(b"to the server")
     assert await peer.receive() == b"to the client"
     assert await channel.get() == b"to the server"
@@ -211,6 +212,7 @@ async def test_dispose_discards_buffered_messages_in_both_directions(channels_se
     channel = channels_service.open(spec=_spec(), data={})
     peer = channels_service.attach(channel_id=channel.channel_id)
     await channel.put(b"never delivered")
+    await peer.wait_credit()
     await peer.send(b"never received")
 
     channels_service.dispose(channel_id=channel.channel_id)
@@ -239,6 +241,7 @@ async def test_dispose_wakes_server_side_waiters(channels_service):
 async def test_waiters_woken_just_before_disposal_still_see_it(channels_service):
     channel = channels_service.open(spec=_spec(capacity=1), data={})
     peer = channels_service.attach(channel_id=channel.channel_id)
+    await peer.wait_credit()
     await channel.put(b"x")
     blocked_put = asyncio.ensure_future(channel.put(b"y"))
     blocked_get = asyncio.ensure_future(channel.get())

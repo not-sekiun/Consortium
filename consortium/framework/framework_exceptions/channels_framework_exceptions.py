@@ -76,6 +76,25 @@ class ChannelMessageTooLargeError(ChannelsFrameworkError):
         )
 
 
+class ChannelCreditExceededError(ChannelsFrameworkError):
+    """Raised when a peer sends a message larger than the credit it has left."""
+
+    code = "CHANNEL_CREDIT_EXCEEDED_ERROR"
+
+    def __init__(self, channel_id: uuid.UUID, message_cost: int, credit: int):
+        super().__init__(
+            message=(
+                f"Failed to send on channel {channel_id}. The message needs "
+                f"{message_cost} bytes of credit but only {credit} are left."
+            ),
+            detail={
+                "channel_id": str(channel_id),
+                "message_cost": message_cost,
+                "credit": credit,
+            },
+        )
+
+
 class ChannelDirectionError(ChannelsFrameworkError):
     """Raised when an operation needs a direction the channel does not carry."""
 

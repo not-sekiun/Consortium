@@ -29,6 +29,7 @@ import consortium.client.client_singletons as client_singletons
 import consortium.client.ui.console as client_console
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import RestAPIProtocolError
+from consortium.api.models.channel_models import ChannelCreditMessageModel
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.client.client import Client
@@ -393,42 +394,51 @@ class FakeServerSocket:
 
 class FakeChannelSocket:
     # The server end of a channel websocket. `push` queues a binary message for the
-    # client, `close_from_server` queues the server's close. Clearing `sends_taken`
-    # holds every send, as a server whose inbound buffer is full does.
+    # client, `close_from_server` queues the server's close and `grant` lets the client
+    # send. `input_ended` is set once the client ended its input, which is all an INPUT
+    # channel is open for.
 
-    def __init__(self, channel_id: str) -> None:
+    def __init__(self, channel_id: str, direction: str) -> None:
         self.channel_id = channel_id
         self.received: list[bytes] = []
+        self.input_ended = False
         self.close_code: int | None = None
         self.state = State.OPEN
-        self.sends_taken = asyncio.Event()
-        self.sends_taken.set()
-        self._outgoing: asyncio.Queue[bytes | int] = asyncio.Queue()
+        self._direction = direction
+        self._outgoing: asyncio.Queue[bytes | str | int] = asyncio.Queue()
 
     def push(self, message: bytes) -> None:
         self._outgoing.put_nowait(message)
 
+    def grant(self, credit: int) -> None:
+        self._outgoing.put_nowait(
+            ChannelCreditMessageModel(bytes=credit).model_dump_json()
+        )
+
     def close_from_server(self, code: int) -> None:
         self._outgoing.put_nowait(code)
 
-    async def recv(self) -> bytes:
+    async def recv(self) -> bytes | str:
         item = await self._outgoing.get()
         if isinstance(item, int):
             self.state = State.CLOSED
             raise ConnectionClosed(rcvd=Close(item, ""), sent=None)
         return item
 
-    async def send(self, message: bytes) -> None:
-        await self.sends_taken.wait()
+    async def send(self, message: bytes | str) -> None:
         if self.state is not State.OPEN:
             raise ConnectionClosed(rcvd=None, sent=None)
-        self.received.append(message)
+        if isinstance(message, bytes):
+            self.received.append(message)
+        elif json.loads(message)["type"] == "end":
+            self.input_ended = True
+            if self._direction == "INPUT":
+                self.close_from_server(1000)
 
     async def close(self, code: int = 1000) -> None:
         self.close_code = code
         self.state = State.CLOSED
         self._outgoing.put_nowait(code)
-        self.sends_taken.set()
 
 
 class FakeServer:
@@ -441,6 +451,8 @@ class FakeServer:
         self.channel_scripts: dict[str, list[bytes | int]] = {}
         # Handshake failures for single channels, by channel ID.
         self.channel_open_errors: dict[str, BaseException] = {}
+        # False stands for a server whose inbound buffers are full.
+        self.grants_channel_credit = True
         self.requests: list[tuple[str, str, str | None]] = []
         self.logins: list[dict] = []
         self.responses: list[FakeResponse] = []
@@ -568,7 +580,14 @@ class FakeServer:
             self._tickets.pop(query["ticket"][0])
             if channel_id in self.channel_open_errors:
                 raise self.channel_open_errors[channel_id]
-            channel_socket = FakeChannelSocket(channel_id)
+            _status, channel = self._overrides[
+                ("GET", f"/ws/channels/{channel_id}", None)
+            ]
+            channel_socket = FakeChannelSocket(
+                channel_id=channel_id, direction=channel["direction"]
+            )
+            if channel["direction"] != "OUTPUT" and self.grants_channel_credit:
+                channel_socket.grant(credit=channel["capacity"])
             for item in self.channel_scripts.get(channel_id, ()):
                 if isinstance(item, int):
                     channel_socket.close_from_server(item)

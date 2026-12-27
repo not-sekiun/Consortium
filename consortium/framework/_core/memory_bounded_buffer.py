@@ -1,4 +1,5 @@
 import asyncio
+from collections import deque
 from collections.abc import Callable
 
 # END_OF_STREAM is the marker `get` returns once a buffer has been shut down and fully
@@ -23,7 +24,7 @@ class MemoryBoundedBuffer[T]:
         entry_size: Callable[[T], int],
         maximum_memory_size: int | None = None,
     ):
-        self._queue: asyncio.Queue[T] = asyncio.Queue()
+        self._queue: deque[T] = deque()
         if maximum_memory_size is not None and maximum_memory_size <= 0:
             raise ValueError("maximum_memory_size must be greater than 0")
         self._entry_size = entry_size
@@ -44,17 +45,17 @@ class MemoryBoundedBuffer[T]:
             return True
         # One-time exception: if the buffer is empty the entry cannot fit anywhere, so
         # admit it regardless of size to avoid blocking forever.
-        return self._queue.empty()
+        return not self._queue
 
     def is_at_end_of_stream(self) -> bool:
         # True once the buffer is shut down and fully drained: no more entries will ever
         # be produced (put is closed) and none remain buffered. Readers use this to know
         # it can be discarded. Both reads are plain and lock free; once shut down and
         # empty the state is terminal, so observing it without the lock is safe.
-        return self._shutdown and self._queue.empty()
+        return self._shutdown and not self._queue
 
     def empty(self) -> bool:
-        return self._queue.empty()
+        return not self._queue
 
     def full(self) -> bool:
         if self._maximum_memory_size is None:
@@ -90,7 +91,7 @@ class MemoryBoundedBuffer[T]:
                 if self._shutdown:
                     raise asyncio.QueueShutDown
 
-            self._queue.put_nowait(entry)
+            self._queue.append(entry)
             self._current_memory_size += size
             self._condition.notify_all()
 
@@ -103,7 +104,7 @@ class MemoryBoundedBuffer[T]:
         deadline = None if timeout is None else loop.time() + timeout
 
         async with self._condition:
-            while self._queue.empty():
+            while not self._queue:
                 # Buffered entries are always served first (above); reaching here with
                 # an empty and shut down buffer means the producer is finished and
                 # nothing more will ever arrive.
@@ -117,7 +118,7 @@ class MemoryBoundedBuffer[T]:
                     raise TimeoutError
                 await asyncio.wait_for(self._condition.wait(), remaining)
 
-            entry = self._queue.get_nowait()
+            entry = self._queue.popleft()
             # Recomputed rather than stored alongside the entry: it is a pure function of
             # the entry, so it cannot drift from what `put` charged, and keeping it out
             # leaves the entry exactly what the producer handed over.
@@ -127,16 +128,13 @@ class MemoryBoundedBuffer[T]:
         return entry
 
     async def shutdown(self, immediate: bool = False) -> None:
-        # Manage our own shutdown state rather than delegating to the underlying
-        # asyncio.Queue: waiters block on `self._condition` (not the underlying queue's
-        # get/put), so they must be woken via notify_all while holding the condition
-        # lock. This is why shutdown is async.
+        # Waiters block on `self._condition`, so they must be woken via notify_all while
+        # holding the condition lock. This is why shutdown is async.
         async with self._condition:
             self._shutdown = True
             if immediate:
                 # Drop any buffered entries so consumers see end of stream at once
                 # instead of draining the backlog first.
-                while not self._queue.empty():
-                    self._queue.get_nowait()
+                self._queue.clear()
                 self._current_memory_size = 0
             self._condition.notify_all()
