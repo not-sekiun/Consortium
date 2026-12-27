@@ -191,7 +191,7 @@ class BaseAgentCapability(
         can attach to a channel that is still empty.
 
         The server also ends the channels once the capability is done. What was sent on
-        them stays readable until the task is deleted or its agent removed.
+        them can still be read, until the task is deleted or its agent removed.
 
         Args:
             agent: The agent instance this capability is executing against.

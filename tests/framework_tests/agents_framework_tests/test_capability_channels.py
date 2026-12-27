@@ -195,9 +195,8 @@ async def test_a_capability_that_fails_to_construct_ends_its_channels(
     finished = await harness.wait_for_terminal(task.task_id)
 
     assert finished.state == TaskState.ERRORED
-    (stdout,) = harness.channels_service.list_channels()
-    assert str(stdout.channel_id) == task.channels["stdout"]["channel_id"]
-    assert stdout.outbound_state is ChannelOutboundState.DRAINED
+    assert set(task.channels) == {"stdout", "stdin"}
+    assert harness.channels_service.list_channels() == []
 
 
 async def test_a_capability_may_dispose_its_own_channels(
@@ -210,7 +209,7 @@ async def test_a_capability_may_dispose_its_own_channels(
     assert harness.channels_service.list_channels() == []
 
 
-async def test_finishing_keeps_output_readable_and_ends_input(
+async def test_finishing_keeps_output_until_it_is_read_and_ends_input(
     harness: AgentHarness, agent: Agent
 ):
     task = await _submit_shell(harness=harness, agent=agent)
@@ -220,15 +219,33 @@ async def test_finishing_keeps_output_readable_and_ends_input(
 
     await _finish(harness=harness, task=task)
 
-    # By the time the task is recorded as ended, no client is left sending to it.
+    # By the time the task is recorded as ended, no client is left sending to it, and
+    # only what still holds output is left.
     assert stdin.is_disposed
-    assert tty.outbound_state is ChannelOutboundState.DRAINED
-    assert tty.inbound_state is ChannelInboundState.RECEIVER_GONE
+    assert tty.is_disposed
     assert stdout.outbound_state is ChannelOutboundState.CLOSED
     peer = harness.channels_service.attach(channel_id=stdout.channel_id)
     assert await peer.receive() == b"hello"
     assert await peer.receive() == b"goodbye"
     assert await peer.receive() is END_OF_STREAM
+    harness.channels_service.detach(peer=peer)
+    assert harness.channels_service.list_channels() == []
+
+
+async def test_a_client_attached_when_the_capability_finishes_reads_to_the_end(
+    harness: AgentHarness, agent: Agent
+):
+    task = await _submit_shell(harness=harness, agent=agent)
+    tty = _channel(harness=harness, task=task, name="tty")
+    peer = harness.channels_service.attach(channel_id=tty.channel_id)
+
+    await _finish(harness=harness, task=task)
+
+    assert not tty.is_disposed
+    assert tty.inbound_state is ChannelInboundState.RECEIVER_GONE
+    assert await peer.receive() is END_OF_STREAM
+    harness.channels_service.detach(peer=peer)
+    assert tty.is_disposed
 
 
 async def test_cancelling_a_task_blocked_on_a_full_channel_keeps_what_was_sent(
@@ -281,7 +298,7 @@ async def test_removing_an_agent_disposes_the_channels_of_all_its_tasks(
         while {
             str(channel.channel_id)
             for channel in harness.channels_service.list_channels()
-        } != {others.channels[name]["channel_id"] for name in ("stdout", "tty")}:
+        } != {others.channels["stdout"]["channel_id"]}:
             await asyncio.sleep(0.01)
     await harness.agents_service.delete_agent_by_agent_id(agent_id=other_agent.agent_id)
     await _wait_until_no_channel_is_open(harness=harness)

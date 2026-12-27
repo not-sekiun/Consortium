@@ -21,9 +21,9 @@ class TaskModel(BaseModel):
     A task can reach a terminal state without starting, so `datetime_started`
     can be `None` even when `datetime_completed` is set.
 
-    `channels` holds the channels opened for the task's capability, by name. They exist
-    until the task is deleted, its agent is removed or the server stops. The ones that
-    only take input go as soon as the task ends.
+    `channels` holds the channels opened for the task's capability, by name. Once the task
+    ends, a channel lasts only until its output has been read, the task is deleted, its
+    agent is removed or the server stops.
     """
 
     task_id: UUID4

@@ -107,15 +107,59 @@ async def test_detaching_lets_another_peer_attach(channels_service):
     channel = channels_service.open(spec=_spec(), data={})
     first = channels_service.attach(channel_id=channel.channel_id)
 
-    first.detach()
-    first.detach()
+    channels_service.detach(peer=first)
+    channels_service.detach(peer=first)
 
     assert not channel.is_attached
     second = channels_service.attach(channel_id=channel.channel_id)
     # A stale peer detaching again must not release the new attachment.
-    first.detach()
+    channels_service.detach(peer=first)
     assert channel.is_attached
-    second.detach()
+    channels_service.detach(peer=second)
+    assert not channel.is_attached
+
+
+async def test_a_channel_read_to_its_end_is_disposed_when_its_peer_detaches(
+    channels_service,
+):
+    channel = channels_service.open(
+        spec=_spec(direction=ChannelDirection.OUTPUT), data={}
+    )
+    await channel.put(b"first")
+    await channel.put(b"last")
+    await channel.close()
+    peer = channels_service.attach(channel_id=channel.channel_id)
+    assert await peer.receive() == b"first"
+    channels_service.detach(peer=peer)
+    # Something is left to read.
+    assert channels_service.list_channels() == [channel]
+
+    peer = channels_service.attach(channel_id=channel.channel_id)
+    assert await peer.receive() == b"last"
+    assert await peer.receive() is END_OF_STREAM
+    assert not channel.is_disposed
+    channels_service.detach(peer=peer)
+
+    assert channel.is_disposed
+    assert channels_service.list_channels() == []
+    channels_service.detach(peer=peer)
+
+
+# The code that opened the channel may still use it, whatever the client did.
+@pytest.mark.parametrize("direction", list(ChannelDirection))
+async def test_a_channel_the_server_still_uses_outlives_its_peer(
+    channels_service, direction
+):
+    channel = channels_service.open(spec=_spec(direction=direction), data={})
+    peer = channels_service.attach(channel_id=channel.channel_id)
+    if direction.has_inbound:
+        await peer.close_inbound()
+    if direction is ChannelDirection.BIDIRECTIONAL:
+        await channel.close()
+
+    channels_service.detach(peer=peer)
+
+    assert channels_service.list_channels() == [channel]
 
 
 async def test_dispose_unregisters_the_channel_and_marks_it_disposed_at_once(

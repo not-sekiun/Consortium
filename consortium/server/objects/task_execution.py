@@ -343,8 +343,8 @@ class TaskExecution:
         await self.outbox.shutdown(immediate=discard_outbox)
         await self.inbox.shutdown(immediate=True)
 
-    # What the capability sent stays readable, but nothing reads what a client sends any
-    # more.
+    # What the capability sent stays until it is read, but nothing reads what a client
+    # sends any more.
     async def _finish_channels(self) -> None:
         for channel in self.channels.values():
             # The capability can reach the channels service, and dispose its own.
@@ -356,6 +356,7 @@ class TaskExecution:
             await channel.close()
             if channel.spec.direction is ChannelDirection.BIDIRECTIONAL:
                 await channel._release_receiver()
+            self._channels_service._dispose_if_finished(channel=channel)
 
     def dispose_channels(self) -> None:
         for channel in self.channels.values():

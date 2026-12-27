@@ -68,10 +68,12 @@ either direction ends. To continue the other direction, attach again. Attaching 
 channel with nothing left to do in any direction is accepted and closed with `1000` at
 once.
 
-A finished task's output channels stay readable until the task is deleted or its agent is
-removed. Its input channels are disposed when its capability finishes. Channels exist only
-in the server's memory: after a restart, a task from before it still lists its channels,
-but attaching to one closes with `4404`.
+A channel is disposed when a peer detaches and nothing can travel on it any more: the
+server ended its direction, everything was received, and nothing on the server reads the
+other. A finished task's input channels are disposed at once, its output channels when they
+have been read, the task is deleted or its agent is removed. Channels exist only in the
+server's memory. A task still lists the channels it had, but attaching to one that is gone
+closes with `4404`.
 
 ## Close codes
 

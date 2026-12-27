@@ -22,8 +22,8 @@ class OpenChannel:
     `channel_id`. A client reaches it as the channel's peer through the channels
     websocket. Only the sender of a direction ends it: the server ends the outbound
     direction with `close()`, the client ends the inbound direction by closing its
-    socket normally. Disposal ends the whole channel and is done only by its opener,
-    through the channels service.
+    socket normally. Disposal ends the whole channel. Its opener does it through the
+    channels service, which also disposes a channel by itself once it is finished.
 
     Attributes:
         channel_id: The server-assigned identifier of the channel.
@@ -404,12 +404,9 @@ class ChannelPeer:
         self._require_inbound(operation="wait for the receiver to go")
         await self._channel._receiver_gone.wait()
 
-    def detach(self) -> None:
-        """Release the attachment, so another peer may attach. Idempotent.
-
-        Detach once no operation of this peer is pending: an operation already waiting
-        is not interrupted, and completes as this peer's.
-        """
+    # Called by the channels service. An operation already waiting is not interrupted, and
+    # completes as this peer's.
+    def _detach(self) -> None:
         if self._detached:
             return
         self._detached = True
