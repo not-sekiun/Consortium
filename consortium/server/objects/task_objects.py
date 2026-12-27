@@ -76,18 +76,8 @@ class Task:
         return str(self.state)
 
     def to_event_log_summary(self) -> EventLogPage:
-        current_progress = (
-            CurrentProgress(
-                percent_complete=self.current_progress.percent_complete,
-                message=self.current_progress.message,
-                data=copy.deepcopy(self.current_progress.data),
-                datetime_reported=self.current_progress.datetime_reported,
-            )
-            if self.current_progress is not None
-            else None
-        )
         return EventLogPage(
-            current_progress=current_progress,
+            current_progress=copy.deepcopy(self.current_progress),
             total_count=self.total_count,
             entries=(),
         )
