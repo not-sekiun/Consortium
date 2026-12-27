@@ -1122,3 +1122,34 @@ async def test_characters_that_text_columns_cannot_hold_are_replaced(
         "log\ufffdline",
         "out\ufffdput\ufffd \U0001f600\n",
     ]
+
+
+# A response that holds half of a surrogate pair cannot be sent, so storing one anywhere in
+# a task would make the listing of every task fail.
+async def test_a_stored_task_can_always_be_sent_to_a_client(database: TasksDatabase):
+    bad: dict[str, JsonValue] = {"bad\ud800": ["\udfff", {"nul": "a\x00b"}]}
+    task = await database.create_task(
+        agent_id=uuid.uuid4(), command="shell", arguments=bad
+    )
+    await database.update_progress(task.task_id, message="bad\ud800", data=bad)
+    await database.append_event_log_entry(
+        task.task_id, event_type=EventLogEntryType.INFO, message="bad\ud800", data=bad
+    )
+    await database.complete_task(
+        task.task_id,
+        state=TaskState.FAILED,
+        error=TaskErrorRecord(code="ERR", message="bad\ud800", detail=bad),
+        event_type=EventLogEntryType.FAILURE,
+        entry_message="bad\ud800",
+        entry_data=bad,
+    )
+
+    result = await database.get_task_with_event_log_page(task.task_id)
+    assert result is not None
+    stored, page = result
+    model = TaskModel.model_validate(stored.to_json(event_log_page=page))
+    assert TaskModel.model_validate_json(model.model_dump_json()) == model
+    assert stored.error is not None
+    assert stored.error.message == "bad\ufffd"
+    # Only what cannot be sent is replaced.
+    assert stored.arguments == {"bad\ufffd": ["\ufffd", {"nul": "a\x00b"}]}
