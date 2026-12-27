@@ -67,6 +67,7 @@ async def test_start_and_events_do_not_fetch_until_get_is_requested(completion):
         "get_all_payloads",
         "get_all_agents",
         "get_all_agent_tasks",
+        "get_all_channels",
         "get_all_listeners",
         "get_all_listener_templates",
         "get_all_agent_generators",
@@ -261,6 +262,10 @@ _REFRESHING_EVENTS = [
     *(
         (event, Autocomplete.AGENT_TASK_ID, "get_all_agent_tasks", "task_id")
         for event in ("AGENT_TASKED", "TASK_DELETED")
+    ),
+    *(
+        (event, Autocomplete.CHANNEL_ID, "get_all_channels", "channel_id")
+        for event in ("CHANNEL_OPENED", "CHANNEL_DISPOSED")
     ),
     *(
         (event, Autocomplete.LISTENER_ID, "get_all_listeners", "listener_id")

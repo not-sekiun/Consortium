@@ -1,6 +1,7 @@
 from consortium.client.commands.core_commands.agents import AgentsCommand
 from consortium.client.commands.core_commands.alias import AliasCommand
 from consortium.client.commands.core_commands.banner import BannerCommand
+from consortium.client.commands.core_commands.channel import ChannelCommand
 from consortium.client.commands.core_commands.clear import ClearCommand
 from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
@@ -44,6 +45,7 @@ CONNECTED_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
     UserCommand,
     UserAccountCommand,
     RoleCommand,
+    ChannelCommand,
 )
 
 DISCONNECTED_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (

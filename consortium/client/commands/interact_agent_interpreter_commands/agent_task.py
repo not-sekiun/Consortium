@@ -19,6 +19,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
           task list
           task info 123e4567-e89b-12d3-a456-426614174000
           task watch 123e4567-e89b-12d3-a456-426614174000
+          task attach 123e4567-e89b-12d3-a456-426614174000
           task cancel 123e4567-e89b-12d3-a456-426614174000
           task delete 123e4567-e89b-12d3-a456-426614174000
 

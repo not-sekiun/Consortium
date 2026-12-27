@@ -16,6 +16,7 @@ class Autocomplete(Enum):
     LISTENER_TEMPLATE_ID = auto()
     AGENT_ID = auto()
     AGENT_TASK_ID = auto()
+    CHANNEL_ID = auto()
     AGENT_GENERATOR_ID = auto()
     # Every agent generator ID carrying the parameter names of that specific generator
     AGENT_GENERATOR_ID_WITH_PARAMETERS = auto()

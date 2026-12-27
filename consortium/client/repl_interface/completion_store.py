@@ -86,6 +86,15 @@ _SOURCES: tuple[_Source, ...] = (
         ("AGENT_TASKED", "TASK_DELETED"),
     ),
     _Source(
+        "channels",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_channels(),
+            lambda channel: channel.channel_id,
+        ),
+        Autocomplete.CHANNEL_ID,
+        ("CHANNEL_OPENED", "CHANNEL_DISPOSED"),
+    ),
+    _Source(
         "listeners",
         _fetch_rows(
             lambda rest_api: rest_api.get_all_listeners(),
