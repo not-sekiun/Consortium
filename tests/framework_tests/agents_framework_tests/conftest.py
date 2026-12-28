@@ -175,15 +175,16 @@ class AgentHarness:
         assert refreshed.state == TaskState.RUNNING
 
     async def wait_for_terminal(self, task_id: uuid.UUID) -> Task:
-        for _ in range(100):
-            task = await self.tasks_service.find_task(task_id=task_id)
-            if task is not None and task.state not in (
-                TaskState.QUEUED,
-                TaskState.RUNNING,
-            ):
-                return task
-            await asyncio.sleep(0.01)
-        raise AssertionError(f"Task {task_id} did not reach a terminal state in time.")
+        # Long, because a slow machine can take half a second for each database write.
+        async with asyncio.timeout(30):
+            while True:
+                task = await self.tasks_service.find_task(task_id=task_id)
+                if task is not None and task.state not in (
+                    TaskState.QUEUED,
+                    TaskState.RUNNING,
+                ):
+                    return task
+                await asyncio.sleep(0.01)
 
     def completions(self) -> int:
         return len(self.events.events_of_type(EventType.AGENT_TASK_COMPLETED))
