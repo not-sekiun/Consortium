@@ -6,6 +6,16 @@ from consortium.api.models.enums import EventType
 
 
 class Event:
+    """An event, as every handler subscribed to its type receives it.
+
+    All handlers share the same event, so copy `data` before changing it.
+
+    Attributes:
+        event_type: The type of the event.
+        message: A human-readable description of what happened.
+        data: Structured data about the event. What it holds depends on the type.
+    """
+
     def __init__(
         self,
         event_type: EventType,
@@ -29,6 +39,7 @@ class Event:
         )
 
     def to_json(self):
+        """Returns the event as JSON-compatible data."""
         return {
             "event_type": str(self.event_type),
             "message": self.message,

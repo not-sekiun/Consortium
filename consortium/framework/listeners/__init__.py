@@ -15,6 +15,8 @@ Listeners exchange task messages with agents using
 """
 
 from consortium.framework.agents.agent_message_models import (
+    RegistrationMessageModel,
+    RegistrationResponseMessageModel,
     TaskInputMessageModel,
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
@@ -25,6 +27,8 @@ from consortium.framework.listeners.base_listener_template import BaseListenerTe
 __all__ = [
     "BaseListener",
     "BaseListenerTemplate",
+    "RegistrationMessageModel",
+    "RegistrationResponseMessageModel",
     "TaskLaunchMessageModel",
     "TaskOutputMessageModel",
     "TaskInputMessageModel",

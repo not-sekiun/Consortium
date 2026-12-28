@@ -18,6 +18,14 @@ LIVE_STATES = frozenset({State.STARTED, State.RUNNING, State.STOPPING})
 
 
 class Status:
+    """The state of a runnable, and the error that ended its last run.
+
+    Attributes:
+        state: The current state.
+        error: A `RunnableRuntimeError` when the state is `ERRORED`, a
+            `RunnableFatalError` when it is `FATAL`, and otherwise `None`.
+    """
+
     _valid_state_transitions = {
         # `reset()` can be called on an INITIALIZED runnable to re-initialize it.
         # `reset()` should be idempotent so we allow transitioning from INITIALIZED to
@@ -91,6 +99,7 @@ class Status:
         return f"Status(state={self.state!r}, error={self.error!r})"
 
     def to_json(self):
+        """Returns the state and the error as JSON-compatible data."""
         return {
             "state": str(self.state),
             "error": {

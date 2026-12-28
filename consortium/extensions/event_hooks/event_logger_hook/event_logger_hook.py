@@ -5,11 +5,7 @@ import pathlib
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from consortium.framework.event_hooks import BaseEventHook, EventType
-
-# `Event` is not re-exported from `consortium.framework.event_hooks`, despite being the
-# argument type of the `on_triggered` method every hook overrides.
-from consortium.framework.event_hooks._event import Event
+from consortium.framework.event_hooks import BaseEventHook, Event, EventType
 
 _CONFIG_FILE_NAME = "config.json"
 # Sentinel pushed onto the queue by `on_teardown` to wake the writer and tell it to stop

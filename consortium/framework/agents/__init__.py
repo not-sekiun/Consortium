@@ -19,6 +19,8 @@ report results as a [`Success`][consortium.framework.agents.Success] or
 from consortium.api.models.enums import OpSecLevel
 from consortium.framework.agents.agent_message_models import (
     Payload,
+    RegistrationMessageModel,
+    RegistrationResponseMessageModel,
     TaskInputMessageModel,
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
@@ -57,6 +59,8 @@ __all__ = [
     "Failure",
     "Payload",
     "PayloadTooLargeError",
+    "RegistrationMessageModel",
+    "RegistrationResponseMessageModel",
     "TaskLaunchMessageModel",
     "TaskInputMessageModel",
     "TaskOutputMessageModel",
