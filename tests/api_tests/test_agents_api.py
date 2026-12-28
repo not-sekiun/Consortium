@@ -1,8 +1,10 @@
 import pytest
 
 from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.task_models import TaskModel
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
+from consortium.framework.channels import CHANNEL_BUFFER_MEMORY_LIMIT
 from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
     AgentTypeResolutionError,
 )
@@ -178,6 +180,52 @@ async def test_task_agent_returns_task_model(admin_client, mock_agent):
         expected_model=TaskModel,
         expected_status_code=200,
         validator_function=lambda r: r.json()["command"] == "mock_cmd",
+    )
+
+
+async def test_a_task_and_its_capability_publish_their_channels(
+    admin_client, mock_agent
+):
+    agent_id = mock_agent["agent_id"]
+
+    agent = validate_response(
+        test_response=await admin_client.get(f"/api/agents/{agent_id}"),
+        expected_model=AgentModel,
+        expected_status_code=200,
+    ).json()
+    task = validate_response(
+        test_response=await admin_client.post(
+            f"/api/agents/{agent_id}/tasks",
+            json={"command": "mock_streaming_cmd", "arguments": {}},
+        ),
+        expected_model=TaskModel,
+        expected_status_code=200,
+    ).json()
+
+    assert agent["capabilities"]["mock_streaming_cmd"]["channels"] == {
+        "stdout": {
+            "name": "stdout",
+            "direction": "OUTPUT",
+            "content_type": "TEXT",
+            "capacity": CHANNEL_BUFFER_MEMORY_LIMIT,
+            "delivery": "RELIABLE",
+        }
+    }
+    stdout = task["channels"]["stdout"]
+    assert stdout["direction"] == "OUTPUT"
+    assert stdout["content_type"] == "TEXT"
+    validate_response(
+        test_response=await admin_client.get(
+            f"/api/ws/channels/{stdout['channel_id']}"
+        ),
+        expected_model=ChannelModel,
+        expected_status_code=200,
+    )
+    validate_response(
+        test_response=await admin_client.get(f"/api/tasks/{task['task_id']}"),
+        expected_model=TaskModel,
+        expected_status_code=200,
+        validator_function=lambda r: r.json()["channels"] == task["channels"],
     )
 
 

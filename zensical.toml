@@ -49,7 +49,8 @@ nav = [
                 "client-usage/agent-generators/using-agent-templates.md"
             ] },
             { "Agents" = [
-                "client-usage/agents/tasking-agents.md"
+                "client-usage/agents/tasking-agents.md",
+                "client-usage/agents/attaching-to-channels.md"
             ] },
             { "Resource Management" = [
                 "client-usage/resource-management/managing-assets.md",
@@ -97,7 +98,13 @@ nav = [
     ] },
     { "Server API" = [
         "server-api/server-api-overview.md",
-        "server-api/python-client.md",
+        { "Python Client (consortium.api)" = [
+            "server-api/python-client/python-client-overview.md",
+            "server-api/python-client/rest-client.md",
+            "server-api/python-client/events-client.md",
+            "server-api/python-client/channel-client.md",
+            "server-api/python-client/handling-errors.md"
+        ] },
         { "REST API" = [
             "server-api/rest-api/rest-api-overview.md",
             "server-api/rest-api/authentication.md",
@@ -113,6 +120,10 @@ nav = [
             "server-api/events-websockets-api/authentication.md",
             "server-api/events-websockets-api/sending-action-commands.md",
             "server-api/events-websockets-api/server-messages.md"
+        ] },
+        { "Channels WebSocket API" = [
+            "server-api/channels-websocket-api/channels-websocket-api-overview.md",
+            "server-api/channels-websocket-api/writing-a-channel-client.md"
         ] },
         { "Remote Providers gRPC API" = [
             "server-api/remote-providers-api/remote-providers-grpc-api-overview.md",
@@ -146,6 +157,7 @@ nav = [
             "framework-api/agents/agents-overview.md",
             { "Building an Agent Profile" = [
                 "framework-api/agents/building-an-agent-profile/agent-capabilities.md",
+                "framework-api/agents/building-an-agent-profile/capability-channels.md",
                 "framework-api/agents/building-an-agent-profile/agent-handler.md",
                 "framework-api/agents/building-an-agent-profile/agent-template.md",
                 "framework-api/agents/building-an-agent-profile/agent-generator.md",
@@ -188,12 +200,14 @@ nav = [
             "reference/api/python-client-overview.md",
             "reference/api/rest-api-reference.md",
             "reference/api/events-api-reference.md",
+            "reference/api/channels-api-reference.md",
             "reference/api/exceptions-reference.md",
             { "Models" = [
                 "reference/api/models/enums-reference.md",
                 "reference/api/models/server-and-auth-models-reference.md",
                 "reference/api/models/listeners-and-agents-models-reference.md",
                 "reference/api/models/tasks-and-events-models-reference.md",
+                "reference/api/models/channels-models-reference.md",
                 "reference/api/models/repository-models-reference.md",
                 "reference/api/models/options-and-runnable-models-reference.md",
                 "reference/api/models/request-and-error-models-reference.md",
@@ -202,6 +216,7 @@ nav = [
         { "Framework" = [
             "reference/framework/framework-overview.md",
             "reference/framework/agents-reference.md",
+            "reference/framework/channels-reference.md",
             "reference/framework/event-hooks-reference.md",
             "reference/framework/event-logger-reference.md",
             "reference/framework/framework-types-reference.md",
@@ -216,6 +231,7 @@ nav = [
                 "reference/framework/framework-exceptions/agent-handlers-framework-errors.md",
                 "reference/framework/framework-exceptions/agent-messages-framework-errors.md",
                 "reference/framework/framework-exceptions/agent-templates-framework-errors.md",
+                "reference/framework/framework-exceptions/channels-framework-errors.md",
                 "reference/framework/framework-exceptions/extensions-framework-errors.md",
                 "reference/framework/framework-exceptions/event-hooks-framework-errors.md",
                 "reference/framework/framework-exceptions/listeners-framework-errors.md",
@@ -244,6 +260,7 @@ nav = [
             "reference/services/artifacts-service-reference.md",
             "reference/services/assets-service-reference.md",
             "reference/services/authorization-service-reference.md",
+            "reference/services/channels-service-reference.md",
             "reference/services/connected-agents-service-reference.md",
             "reference/services/event-hooks-service-reference.md",
             "reference/services/events-service-reference.md",
@@ -268,6 +285,7 @@ nav = [
                 "reference/services/service-exceptions/agent-templates-service-errors.md",
                 "reference/services/service-exceptions/app-service-errors.md",
                 "reference/services/service-exceptions/authorization-service-errors.md",
+                "reference/services/service-exceptions/channels-service-errors.md",
                 "reference/services/service-exceptions/database-service-errors.md",
                 "reference/services/service-exceptions/event-hooks-service-errors.md",
                 "reference/services/service-exceptions/events-service-errors.md",
@@ -305,6 +323,7 @@ features = [
     "navigation.tabs",
     "navigation.tabs.sticky",
     "navigation.instant",
+    "content.code.annotate",
 ]
 
 # Color mode settings

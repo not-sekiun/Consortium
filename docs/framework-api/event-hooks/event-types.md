@@ -64,6 +64,15 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 | `AGENT_TASK_COMPLETED` | An agent task finishes and reaches a terminal state (whether from an agent result submission or server-side/errored completion without one) |
 | `TASK_DELETED`         | A retained task record is deleted                                  |
 
+## Channel events
+
+Each event carries the channel metadata returned by `GET /api/ws/channels/{channel_id}`.
+
+| EventType          | Fires when                                                |
+|--------------------|-----------------------------------------------------------|
+| `CHANNEL_OPENED`   | A channel is opened (for example, when a task starts)     |
+| `CHANNEL_DISPOSED` | A channel is disposed (for example, when its task finishes or is deleted) |
+
 ## User events
 
 | EventType         | Fires when                                             |

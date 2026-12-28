@@ -152,6 +152,9 @@ communication methods to exchange messages with the agent:
 Call it once per expected message. For multi-message exchanges the agent must submit
 multiple results with the same `task_id` until the exchange is complete.
 
+To exchange data with the operator while the task runs, declare
+[channels](capability-channels.md).
+
 ## Cancellation and cleanup
 
 When an operator cancels a task (`task cancel <task_id>`) or removes the owning agent,
@@ -226,6 +229,7 @@ return Failure(task_output_message=header)  # wrap an existing message model
 | `self.requires_admin`          | `bool`                           | Whether elevated privileges are required                               |
 | `self.supported_oses`          | `set[SupportedOS]`               | Platform restrictions                                                  |
 | `self.options`                 | `dict`                           | Name-keyed option definitions (converted from set at class definition) |
+| `self.channels`                | `dict`                           | The task's open [channels](capability-channels.md) by name             |
 | `self.mitre_attack_techniques` | `list`                           | Resolved MITRE ATT&CK technique objects                                |
 | `self.opsec_level`             | `OpSec \| None`                  | Declared OPSEC safety classification, or `None` if unspecified         |
 | `self.task_launch_message`     | `TaskLaunchMessageModel \| None` | Input snapshot captured by the most recent `execute()` before `on_launch()` |

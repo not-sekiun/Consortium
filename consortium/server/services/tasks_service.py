@@ -28,6 +28,7 @@ from consortium.server.exceptions.service_exceptions.tasks_service_exceptions im
 )
 from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_objects import Task, TaskErrorRecord
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils.background_task_utils import run_async_background_task
 from consortium.server.utils.error_utils import (
@@ -160,9 +161,11 @@ class TasksService:
         self,
         events_service: EventsService,
         tasks_database: TasksDatabase,
+        channels_service: ChannelsService,
     ) -> None:
         self._events_service = events_service
         self._tasks_database = tasks_database
+        self._channels_service = channels_service
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -329,6 +332,8 @@ class TasksService:
     async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
         """Deletes a finished task and emits a `TASK_DELETED` event.
 
+        The channels that are still open for the task are disposed.
+
         Args:
             task_id: The ID of the task to delete.
 
@@ -359,6 +364,12 @@ class TasksService:
                     state=deletion.existing_task.state,
                 )
             raise TaskNotFoundError(task_id=str(parsed_task_id))
+
+        for channel in deleted_task.channels.values():
+            # Already gone if the client could only send on it, or if the task is from
+            # before the server restarted.
+            if self._channels_service.find_channel(channel_id=channel["channel_id"]):
+                self._channels_service.dispose(channel_id=channel["channel_id"])
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -422,6 +433,7 @@ class TasksService:
         agent_id: uuid.UUID,
         command: str,
         arguments: Mapping[str, JsonValue],
+        channels: Mapping[str, dict[str, str]],
         task_id: uuid.UUID | None = None,
     ) -> Task:
         # Internal, like the two transitions below: only a TaskExecution creates and
@@ -431,6 +443,7 @@ class TasksService:
                 agent_id=agent_id,
                 command=command,
                 arguments=arguments,
+                channels=channels,
                 task_id=task_id,
             )
         except BaseDatabaseError as exc:

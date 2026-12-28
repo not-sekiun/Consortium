@@ -105,9 +105,11 @@ async def get_current_user(
     return user
 
 
+# Lets a user in whose role holds any one of the permissions. A route that needs several
+# permissions uses `requires` once for each.
 class AuthorizeUserRequest:
-    def __init__(self, user_permission: UserPermissions):
-        self._user_permission = user_permission
+    def __init__(self, user_permissions: tuple[UserPermissions, ...]):
+        self._user_permissions = user_permissions
 
     async def __call__(
         self,
@@ -115,8 +117,11 @@ class AuthorizeUserRequest:
         user: Annotated[User, Depends(get_current_user)],
         services: Services,
     ) -> None:
-        if services.authorization_service.has_permission(
-            role_id=user.role.role_id, permission=self._user_permission
+        if any(
+            services.authorization_service.has_permission(
+                role_id=user.role.role_id, permission=user_permission
+            )
+            for user_permission in self._user_permissions
         ):
             return
         if isinstance(conn, WebSocket):
@@ -129,4 +134,8 @@ class AuthorizeUserRequest:
 
 
 def requires(user_permission: UserPermissions) -> params.Depends:
-    return Depends(AuthorizeUserRequest(user_permission=user_permission))
+    return Depends(AuthorizeUserRequest(user_permissions=(user_permission,)))
+
+
+def requires_any(user_permissions: tuple[UserPermissions, ...]) -> params.Depends:
+    return Depends(AuthorizeUserRequest(user_permissions=user_permissions))

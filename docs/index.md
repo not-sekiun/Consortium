@@ -47,7 +47,7 @@ custom ones.
     - Look through the [Server REST API](server-api/rest-api/rest-api-overview.md),
       [Server Events WebSocket API](server-api/events-websockets-api/events-websocket-api-overview.md),
       [Remote Providers gRPC API](server-api/remote-providers-api/remote-providers-grpc-api-overview.md), or
-      [`consortium.api` Python client](server-api/python-client.md) to script automations
+      [`consortium.api` Python client](server-api/python-client/python-client-overview.md) to script automations
       and write custom clients.
     - Develop custom [listeners](framework-api/listeners/listeners-overview.md) and
       [agents](framework-api/agents/agents-overview.md) for the framework.

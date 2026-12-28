@@ -27,6 +27,7 @@ async def serve_app(
     app: FastAPI,  # noqa: F811
     ssl_keyfile: str | None = None,
     ssl_certfile: str | None = None,
+    ping_seconds: float = 20,
 ) -> AsyncIterator[int]:
     # The app's lifespan already ran in the `app` fixture.
     config = uvicorn.Config(
@@ -37,6 +38,8 @@ async def serve_app(
         log_level="warning",
         ssl_keyfile=ssl_keyfile,
         ssl_certfile=ssl_certfile,
+        ws_ping_interval=ping_seconds,
+        ws_ping_timeout=ping_seconds,
     )
     server = uvicorn.Server(config)
     serve = asyncio.create_task(server.serve())

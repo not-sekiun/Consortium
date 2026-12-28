@@ -45,6 +45,7 @@ Everything to do with an agent's tasks is a sub-command of `task`:
 | `task list [agent_id]`   | List tasks                                   |
 | `task info <task_id>`    | Show details of a task                       |
 | `task watch <task_id>`   | Continuously watch a task until it completes |
+| `task attach <task_id>`  | Attach to a task's channels                  |
 | `task cancel <task_id>`  | Cancel a queued or running task              |
 | `task delete <task_id>`  | Delete a finished task                       |
 
@@ -59,6 +60,9 @@ task info --help     # show the arguments and examples for one sub-command
 `task list` with no agent ID lists the tasks of every agent; pass an agent ID to scope
 it to one. Inside the interact context it defaults to the agent you are interacting
 with. The `-q/--queued`, `-r/--running`, and `-c/--completed` filters can be combined.
+
+`task attach <task_id>` attaches to a task's channels to display live output and send
+interactive input. See [Attaching to Channels](attaching-to-channels.md).
 
 `task cancel <task_id>` stops a **QUEUED** or **RUNNING** task on the server. The task
 ends in the terminal **CANCELLED** state, which carries no error, and can then be

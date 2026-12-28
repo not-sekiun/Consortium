@@ -57,6 +57,9 @@ class Task:
     agent_id: uuid.UUID
     command: str
     arguments: dict[str, JsonValue]
+    # The channels opened for the task's capability, by the name it declared them under.
+    # Only says which channel IDs belong to the task: they do not outlive the server.
+    channels: dict[str, dict[str, str]]
     state: TaskState
     error: TaskErrorRecord | None
     current_progress: CurrentProgress | None
@@ -100,6 +103,7 @@ class Task:
                 "state": str(self.state),
                 "error": self.error.to_json() if self.error is not None else None,
             },
+            "channels": copy.deepcopy(self.channels),
             "event_log": page.to_json(),
             "datetime_created": self.datetime_created.isoformat(),
             "datetime_started": self.datetime_started.isoformat()

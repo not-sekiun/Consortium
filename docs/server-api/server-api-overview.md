@@ -1,10 +1,11 @@
 # Server API Overview
 
-The server exposes its functionality to clients through two complementary interfaces: a
-request/response REST API and a push-based Events WebSocket API. Together they let you
-drive the framework and react to what happens inside it.
+The server exposes its functionality to clients through complementary interfaces: a
+request/response REST API, a push-based Events WebSocket API, and a Channels WebSocket API
+for streaming task I/O. Together they let you drive the framework and react to what
+happens inside it.
 
-A third interface, the Remote Providers gRPC API, allows external programs to register
+Another interface, the Remote Providers gRPC API, allows external programs to register
 remote agent generators and remote listeners with the server.
 
 ## REST API
@@ -29,6 +30,13 @@ standalone scripts for automation.
 See the [Events WebSocket API overview](events-websockets-api/events-websocket-api-overview.md) to
 get started with subscriptions and action commands.
 
+## Channels WebSocket API
+
+The [Channels WebSocket API](channels-websocket-api/channels-websocket-api-overview.md)
+attaches a client to an open channel (such as a running task's output or input stream)
+over a WebSocket at `/api/ws/channels/{channel_id}`. For custom client implementations,
+see [Writing a Channel Client](channels-websocket-api/writing-a-channel-client.md).
+
 ## Remote Providers gRPC API
 
 The [Remote Providers gRPC API](remote-providers-api/remote-providers-grpc-api-overview.md) allows external
@@ -51,7 +59,8 @@ you need. The server does refuse text that UTF-8 cannot encode.
 ## Python Client (`consortium.api`)
 
 If you are writing automation, tooling, or custom clients in Python, the
-[`consortium.api`](python-client.md) package wraps both the REST API (`RestAPI`) and the
-Events WebSocket API (`WebsocketsEventsAPI`) with typed Pydantic wire models and
-automatic single-use ticket handling. It is the same transport layer used internally by
-the Consortium client and agentic harness.
+[`consortium.api`](python-client/python-client-overview.md) package wraps the REST API (`RestAPI`), the Events
+WebSocket API (`WebsocketsEventsAPI`), and the Channels WebSocket API
+(`WebsocketsChannelAPI`) with typed Pydantic wire models and automatic single-use ticket
+handling. It is the same transport layer used internally by the Consortium client and
+agentic harness.

@@ -8,7 +8,10 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from consortium.api.exceptions import RestAPIOperationError
+from consortium.api.exceptions import (
+    RestAPIOperationError,
+    WebsocketsAPIConnectionError,
+)
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.task_models import TaskModel
 from consortium.api.rest import RestAPI
@@ -27,7 +30,12 @@ from consortium.client.ui.formatters import (
     format_dict_as_single_line_key_value_string,
     format_list_as_multi_line_bulleted_string,
 )
-from consortium.client.ui.messages import print_info, print_success, print_warning
+from consortium.client.ui.messages import (
+    print_error,
+    print_info,
+    print_success,
+    print_warning,
+)
 from consortium.client.ui.prompts import confirm_yes_no
 from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
 from consortium.client.utils.commands.agent_tasks import (
@@ -36,6 +44,10 @@ from consortium.client.utils.commands.agent_tasks import (
 from consortium.client.utils.commands.arguments import (
     add_full_id_argument,
     positive_int,
+)
+from consortium.client.utils.commands.channels import (
+    ChannelAttachment,
+    attach_to_channels,
 )
 
 
@@ -48,6 +60,7 @@ class TaskCommand(BaseConnectedCommand):
           task list
           task info 123e4567-e89b-12d3-a456-426614174000
           task watch 123e4567-e89b-12d3-a456-426614174000
+          task attach 123e4567-e89b-12d3-a456-426614174000
           task cancel 123e4567-e89b-12d3-a456-426614174000
           task delete 123e4567-e89b-12d3-a456-426614174000
 
@@ -61,6 +74,7 @@ class TaskCommand(BaseConnectedCommand):
         "list": Autocomplete.AGENT_ID,
         "info": Autocomplete.AGENT_TASK_ID,
         "watch": Autocomplete.AGENT_TASK_ID,
+        "attach": Autocomplete.AGENT_TASK_ID,
         "cancel": Autocomplete.AGENT_TASK_ID,
         "delete": Autocomplete.AGENT_TASK_ID,
     }
@@ -227,6 +241,45 @@ class TaskCommand(BaseConnectedCommand):
                 "If not specified, returns the tail (last N entries based on limit)."
             ),
             type=int,
+            default=None,
+        )
+
+        # attach sub-command
+        parser_attach = subparsers.add_parser(
+            "attach",
+            help="Attach to a task's channels, printing what they send and sending "
+            "what you type.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  task attach 123e4567-e89b-12d3-a456-426614174000
+                  task attach 123e4567-e89b-12d3-a456-426614174000 --input stdin
+
+                Notes:
+                  Every channel the task's capability sends on is attached to. If
+                  there are several, each line is prefixed with the channel's name.
+                  Lines you enter are sent to the channel that takes input, each as one
+                  message ending in a newline; a task with several such channels needs
+                  --input to pick one. Ctrl-D ends that channel's input and goes on
+                  showing the others, Ctrl-C detaches and leaves it open.
+                  If the channel that takes input is a TERMINAL one, every key is sent
+                  as you press it, Ctrl-C and Ctrl-D included, and Ctrl-] detaches.
+                  Each channel attached to spends one websocket ticket, and tickets are
+                  limited to 20 per minute.
+                """,
+            ),
+        )
+        parser_attach.add_argument(
+            "task_id",
+            help="ID of the task to attach to.",
+            type=str,
+        )
+        parser_attach.add_argument(
+            "-i",
+            "--input",
+            help="Name of the channel to send input to.",
+            type=str,
             default=None,
         )
 
@@ -640,6 +693,71 @@ class TaskCommand(BaseConnectedCommand):
         return ContinueSignal()
 
     @staticmethod
+    async def _handle_attach_sub_command(
+        parsed_args: Namespace,
+        context: ConnectedContext,
+    ) -> InterpreterSignal:
+        rest_api = context.client_session.rest_api
+        task = await rest_api.get_agent_task_by_task_id(task_id=parsed_args.task_id)
+        if not task.channels:
+            print_info(f"Task '{task.task_id}' has no channels.")
+            return ContinueSignal()
+
+        attachments_by_name = {
+            name: ChannelAttachment(
+                name=name,
+                channel_id=str(channel.channel_id),
+                direction=channel.direction,
+                content_type=channel.content_type,
+            )
+            for name, channel in task.channels.items()
+        }
+        input_names = [
+            name
+            for name, attachment in attachments_by_name.items()
+            if attachment.direction.has_inbound
+        ]
+        if parsed_args.input is not None:
+            if parsed_args.input not in input_names:
+                print_error(
+                    f"Task '{task.task_id}' has no channel named '{parsed_args.input}' "
+                    "that takes input. Channels that do: "
+                    + (", ".join(input_names) or "none")
+                )
+                return ContinueSignal()
+            input_name = parsed_args.input
+        elif len(input_names) > 1:
+            print_error(
+                f"Task '{task.task_id}' has several channels that take input. Pick one "
+                "with --input: " + ", ".join(input_names)
+            )
+            return ContinueSignal()
+        else:
+            input_name = input_names[0] if input_names else None
+
+        input_attachment = (
+            None if input_name is None else attachments_by_name[input_name]
+        )
+        # Input channels other than the chosen one are left free for another peer.
+        attachments = [
+            attachment
+            for attachment in attachments_by_name.values()
+            if attachment.direction.has_outbound or attachment == input_attachment
+        ]
+        try:
+            await attach_to_channels(
+                rest_api=rest_api,
+                attachments=attachments,
+                input_attachment=input_attachment,
+                save_file=None,
+            )
+        # Raised out of a command, a connection error would be taken for the session's
+        # events websocket failing and end the session.
+        except WebsocketsAPIConnectionError as exc:
+            print_error(str(exc))
+        return ContinueSignal()
+
+    @staticmethod
     async def _handle_cancel_sub_command(
         parsed_args: Namespace,
         context: ConnectedContext,
@@ -690,6 +808,11 @@ class TaskCommand(BaseConnectedCommand):
                 )
             case "watch":
                 return await self._handle_watch_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
+            case "attach":
+                return await self._handle_attach_sub_command(
                     parsed_args=parsed_args,
                     context=context,
                 )

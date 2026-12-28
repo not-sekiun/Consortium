@@ -9,7 +9,7 @@ The [Python Client](api/python-client-overview.md) section documents the typed a
 package located at `consortium/api`, including `RestAPI`, `WebsocketsEventsAPI`, shared
 Pydantic wire models and enums, and the `ConsortiumAPIError` client exception hierarchy.
 For a guided introduction with usage examples, see the
-[Python Client guide](../server-api/python-client.md).
+[Python Client guide](../server-api/python-client/python-client-overview.md).
 
 ## Framework
 
