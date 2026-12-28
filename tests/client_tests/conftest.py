@@ -552,7 +552,7 @@ class FakeServer:
             token = f"token-{len(self._tokens)}"
             self._tokens[token] = user
             return 200, {"token_type": "bearer", "access_token": token}
-        if path == "/ws/ticket":
+        if path == "/ws/tickets":
             ticket = f"ticket-{len(self._tickets)}"
             self._tickets[ticket] = user
             return 200, {"ticket": ticket, "time_to_live_seconds": 30}

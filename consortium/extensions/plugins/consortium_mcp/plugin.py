@@ -54,7 +54,7 @@ class _DeferredMCPApp:
             route_maps=[
                 RouteMap(
                     methods=["POST"],
-                    pattern=r"^/api/(?:login|logout|ws/ticket)$",
+                    pattern=r"^/api/(?:login|logout|ws/tickets)$",
                     mcp_type=MCPType.EXCLUDE,
                 ),
                 RouteMap(

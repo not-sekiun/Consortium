@@ -393,7 +393,7 @@ class RestAPI:
             RestAPIOperationError: 503 `SERVICE_UNAVAILABLE_ERROR` if the server is
                 holding too many unredeemed tickets; retry shortly.
         """
-        return await self._request_model("POST", "/ws/ticket", WebsocketTicketModel)
+        return await self._request_model("POST", "/ws/tickets", WebsocketTicketModel)
 
     async def get_all_channels(self) -> list[ChannelModel]:
         """List every open channel with its metadata.

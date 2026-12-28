@@ -123,7 +123,7 @@ policy.
 
 A WebSocket endpoint follows the same rules as an HTTP one. Where a login is required (every
 `include_router()` route, and mounts with `auth="required"`), the client presents a
-single-use ticket from `POST /api/ws/ticket` in the `ticket` query parameter, exactly as for
+single-use ticket from `POST /api/ws/tickets` in the `ticket` query parameter, exactly as for
 the [events WebSocket](../../../server-api/events-websockets-api/authentication.md). A
 refused connection is closed before it is accepted, which clients see as an HTTP `403`
 response to the handshake.

@@ -2247,7 +2247,7 @@ async def test_wait_for_task_releases_session_lock_between_polls() -> None:
 
 
 class _EventsConsortiumServer(_FullConsortiumServer):
-    """Fake server that also serves `/api/ws/ticket` and `/api/ws/events`."""
+    """Fake server that also serves `/api/ws/tickets` and `/api/ws/events`."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -2266,7 +2266,7 @@ class _EventsConsortiumServer(_FullConsortiumServer):
 
     def build_app(self) -> web.Application:
         app = super().build_app()
-        app.router.add_post("/api/ws/ticket", self._issue_ticket)
+        app.router.add_post("/api/ws/tickets", self._issue_ticket)
         app.router.add_get("/api/ws/events", self._ws_events)
         return app
 
