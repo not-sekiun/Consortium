@@ -1,4 +1,3 @@
-import asyncio
 import importlib.util
 import pathlib
 import urllib.error
@@ -112,7 +111,7 @@ async def eula_harness(tmp_path: pathlib.Path):
 
 
 async def _next_outbox_message(harness: AgentHarness, agent):
-    message = await harness.outboxes(agent).get_next_task_message_sequential(timeout=1)
+    message = await harness.outboxes(agent).get_next_task_message_sequential(timeout=5)
     assert message is not None
     return message
 
@@ -735,22 +734,9 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
     assert trailing is None
 
 
-async def test_ping_capability_handles_failed_and_malformed_pongs(
-    eula_harness, monkeypatch
-):
+async def test_ping_capability_handles_failed_and_malformed_pongs(eula_harness):
     eula_harness.offer(PingCapability)
     agent = eula_harness.register_agent()
-
-    # Skip the 1s sleep between iterations so the test runs instantaneously.
-    original_sleep = asyncio.sleep
-
-    async def _fast_sleep(delay, *args, **kwargs):
-        await original_sleep(0)
-
-    monkeypatch.setattr(
-        "consortium.extensions.handlers.consortium.eula.agent_capabilities.ping.asyncio.sleep",
-        _fast_sleep,
-    )
 
     # Failure on ready handshake finishes FAILED cleanly.
     task_fail = await eula_harness.agents_service.task_agent_by_agent_id(
