@@ -122,6 +122,11 @@ ROUTE_METHODS: dict[tuple[str, str], str] = {
     ("GET", "/api/payloads/{resource_id}"): "get_payload",
     ("PATCH", "/api/payloads/{resource_id}"): "update_payload",
     ("DELETE", "/api/payloads/{resource_id}"): "delete_payload",
+    ("POST", "/api/stages"): "create_stage",
+    ("GET", "/api/stages"): "get_all_stages",
+    ("GET", "/api/stages/{stage_id}"): "get_stage",
+    ("PATCH", "/api/stages/{stage_id}"): "update_stage",
+    ("DELETE", "/api/stages/{stage_id}"): "delete_stage",
 }
 
 # Routes whose RestAPI method returns something other than a declared model.

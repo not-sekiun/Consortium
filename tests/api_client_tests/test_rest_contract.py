@@ -6,12 +6,18 @@ import pytest
 from consortium.api.exceptions import RestAPIOperationError, RestAPIProtocolError
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
-from consortium.api.models.enums import State, UserPermissions
+from consortium.api.models.enums import (
+    StageSourceType,
+    StageStatus,
+    State,
+    UserPermissions,
+)
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.models.repository_models import AssetModel
 from consortium.api.models.role_models import RoleModel
 from consortium.api.models.server_models import ReleaseModel, ServerConfigResponseModel
+from consortium.api.models.stage_models import StageModel
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
@@ -44,6 +50,7 @@ async def test_listing_routes_return_lists_of_models(admin_api: RestAPI):
         admin_api.get_all_assets,
         admin_api.get_all_artifacts,
         admin_api.get_all_payloads,
+        admin_api.get_all_stages,
     ):
         assert isinstance(await listing(), list)
 
@@ -127,6 +134,45 @@ async def test_asset_lifecycle(admin_api: RestAPI):
     )
     assert downloaded == b"contract asset"
     await admin_api.delete_asset(resource_id)
+
+
+async def test_stage_lifecycle(admin_api: RestAPI):
+    asset = await admin_api.upload_asset(
+        file_object=io.BytesIO(b"contract stage bytes"),
+        is_directory=False,
+        name="stage.bin",
+    )
+    try:
+        stage = await admin_api.create_stage(
+            source_type=StageSourceType.ASSET,
+            resource_id=asset.resource_id,
+            key=f"contract/{uuid.uuid4().hex[:8]}",
+            name="Contract Stage",
+            max_downloads=2,
+        )
+        assert isinstance(stage, StageModel)
+        assert stage.status is StageStatus.ACTIVE
+        assert await admin_api.get_stage(stage.stage_id) == stage
+        assert any(
+            s.stage_id == stage.stage_id for s in await admin_api.get_all_stages()
+        )
+
+        updated = await admin_api.update_stage(
+            stage_id=stage.stage_id,
+            name="Renamed Contract Stage",
+            key=None,
+            max_downloads=None,
+        )
+        assert updated.name == "Renamed Contract Stage"
+        assert updated.key is None
+        assert updated.max_downloads is None
+
+        await admin_api.delete_stage(stage.stage_id)
+        with pytest.raises(RestAPIOperationError) as exc_info:
+            await admin_api.get_stage(stage.stage_id)
+        assert exc_info.value.status_code == 404
+    finally:
+        await admin_api.delete_asset(str(asset.resource_id))
 
 
 async def test_listener_lifecycle(admin_api: RestAPI, load_mock_listener_profiles):
