@@ -187,7 +187,3 @@ class UserAccountsServiceProtocol(Protocol):
             UserAccountsDatabaseError: If retrieving or updating the account in the
                 database fails.
         """
-
-    @abstractmethod
-    async def password_matches(self, user_account: UserAccount, password: str) -> bool:
-        """Returns whether a plaintext password matches the account's stored hash."""

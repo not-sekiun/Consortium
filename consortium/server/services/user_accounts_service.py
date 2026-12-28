@@ -408,9 +408,3 @@ class UserAccountsService(UserAccountsServiceProtocol):
         # Never log password values or hashes.
         self._logger.info("Upgraded the password hash for {}", updated_user_account)
         return updated_user_account
-
-    async def password_matches(self, user_account: UserAccount, password: str) -> bool:
-        # No account can have a longer password, so it is refused without hashing.
-        if len(password) > MAX_PASSWORD_LENGTH:
-            return False
-        return await verify_password(user_account.password_hash, password)

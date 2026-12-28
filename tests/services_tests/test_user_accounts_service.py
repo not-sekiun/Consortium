@@ -280,7 +280,9 @@ async def test_an_update_changes_only_the_fields_it_changes(
         )
         username, password, role = expected
         assert (updated.username, updated.role) == (username, role)
-        assert await service.password_matches(updated, password)
+        assert await password_utils.verify_password(
+            password_hash=updated.password_hash, password=password
+        )
         if "password" not in update or update["password"] == "password":
             # Resubmitting the current password writes nothing: the salted hash is
             # unchanged.
@@ -427,7 +429,9 @@ async def test_update_user_account_leaves_sessions_active_and_reflects_live_acco
         assert session.user_account is updated
         assert session.username == "operator-renamed"
         assert session.role == SPECTATOR
-        assert await service.password_matches(session.user_account, "new-password")
+        assert await password_utils.verify_password(
+            password_hash=session.user_account.password_hash, password="new-password"
+        )
         assert session.to_json()["username"] == "operator-renamed"
     assert other_session.user_account is other_account
 
@@ -777,7 +781,9 @@ async def test_login_upgrades_a_hash_made_with_weaker_parameters(
 
     assert authenticated.password_hash != created.password_hash
     assert not password_utils.needs_rehash(authenticated.password_hash)
-    assert await service.password_matches(authenticated, "password")
+    assert await password_utils.verify_password(
+        password_hash=authenticated.password_hash, password="password"
+    )
     assert (await service.get(user_account_id=created.user_account_id)) == authenticated
     assert session.user_account == authenticated
 

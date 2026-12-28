@@ -233,6 +233,17 @@ def test_dry_runs_change_nothing(capsys):
     _invoke_json(capsys, ["delete", "operator", "--dry-run"])
     _invoke_json(capsys, ["show", "operator"])
 
+    _invoke_json(capsys, ["passwd", "operator", "--password", "current-pass"])
+    for password, changed_fields in (
+        ("current-pass", []),
+        ("another-pass", ["password"]),
+    ):
+        dry_update = _invoke_json(
+            capsys, ["update", "operator", "--password", password, "--dry-run"]
+        )
+        assert dry_update["result"]["changed_fields"] == changed_fields
+    assert _authenticates(username="operator", password="current-pass")
+
 
 @pytest.mark.usefixtures("account_env")
 def test_uuid_prefixes_must_be_long_enough_and_unambiguous(capsys):
