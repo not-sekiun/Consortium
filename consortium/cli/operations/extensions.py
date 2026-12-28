@@ -1,3 +1,4 @@
+import ast
 import importlib
 import json
 import pathlib
@@ -6,9 +7,13 @@ import tomllib
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from consortium.cli.context import CLIContext
 from consortium.cli.operations import manifests
 from consortium.cli.operations.bundles import find_bundle_directory, read_bundle
 from consortium.cli.output import CLIOperationError, CLIUsageError
+from consortium.framework.service_exceptions.base_service_exception import (
+    BaseServiceError,
+)
 from consortium.server.models.extension_models import ExtensionType
 from consortium.server.services.extensions.extension_discovery import (
     find_extension_manifests,
@@ -60,6 +65,24 @@ class ItemFailure:
 class BatchResult:
     successes: list[ItemSuccess] = field(default_factory=list)
     failures: list[ItemFailure] = field(default_factory=list)
+
+
+@dataclass
+class UninstallPlan:
+    targets: list[DiscoveredExtension | DiscoveredBundle]
+    # The label of every installed extension by its identifier, `None` where it cannot be
+    # read. Empty when no data is to be cleared.
+    labels: dict[str, str | None] = field(default_factory=dict)
+    # The labels that have stored data.
+    stored_labels: list[str] = field(default_factory=list)
+
+
+@dataclass
+class UninstallResult(BatchResult):
+    # The labels whose stored data was deleted.
+    cleared_data: list[str] = field(default_factory=list)
+    # The extensions whose label could not be read, so any data they stored was kept.
+    unknown_labels: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -260,6 +283,38 @@ def load_extension_metadata(
         sys.path[:] = original_path
 
 
+def _read_label(extension: DiscoveredExtension) -> str | None:
+    # Reads the label from the source, because importing an extension runs its code.
+    # Returns `None` unless the entry-point class sets it to a plain string itself.
+    if extension.entry_point is None:
+        return None
+    module_name, symbol = extension.entry_point.split(":", 1)
+    module_file = extension.directory.joinpath(*module_name.split(".")).with_suffix(
+        ".py"
+    )
+    try:
+        module = ast.parse(module_file.read_bytes())
+    except OSError, SyntaxError, ValueError:
+        return None
+    for node in module.body:
+        if not isinstance(node, ast.ClassDef) or node.name != symbol:
+            continue
+        for statement in node.body:
+            match statement:
+                case (
+                    ast.Assign(
+                        targets=[ast.Name(id="label")],
+                        value=ast.Constant(value=str() as label),
+                    )
+                    | ast.AnnAssign(
+                        target=ast.Name(id="label"),
+                        value=ast.Constant(value=str() as label),
+                    )
+                ):
+                    return label
+    return None
+
+
 def resolve_extensions(
     extensions_directory: pathlib.Path, selectors: list[str]
 ) -> list[DiscoveredExtension]:
@@ -348,16 +403,88 @@ def set_extensions_enabled(
     return result
 
 
-def uninstall_targets(
-    targets: list[DiscoveredExtension | DiscoveredBundle], dry_run: bool = False
-) -> BatchResult:
-    """Removes the targets that `resolve_uninstall_targets` found.
+async def plan_uninstall(
+    context: CLIContext, selectors: list[str], keep_data: bool
+) -> UninstallPlan:
+    """Finds what to remove for the selectors, and which labels have stored data."""
+    directory = context.paths_service.extensions_directory
+    plan = UninstallPlan(
+        targets=resolve_uninstall_targets(
+            extensions_directory=directory, selectors=selectors
+        )
+    )
+    if keep_data:
+        return plan
+    # Imported here because it loads SQLAlchemy, which the other commands do without.
+    from consortium.server.database.engine import is_in_memory_sqlite_url
 
-    It takes the targets, not the selectors, so that what is removed is what the user
+    database_url = context.load_server_config().database.url
+    # Nothing outlives the server in an in-memory database.
+    if database_url is None or is_in_memory_sqlite_url(url=database_url):
+        return plan
+    plan.labels = {
+        extension.identifier: _read_label(extension=extension)
+        for extension in discover_extensions(extensions_directory=directory)
+    }
+    if any(
+        plan.labels.get(extension.identifier) is not None
+        for extension in _extensions_of(targets=plan.targets)
+    ):
+        try:
+            plan.stored_labels = await list_data(context=context)
+        except CLIOperationError as error:
+            raise CLIOperationError(
+                f"{error} Nothing was uninstalled. Pass --keep-data to uninstall "
+                "without clearing stored data."
+            ) from error
+    return plan
+
+
+def _extensions_of(
+    targets: list[DiscoveredExtension | DiscoveredBundle],
+) -> list[DiscoveredExtension]:
+    return [
+        extension
+        for target in targets
+        for extension in (
+            target.extensions if isinstance(target, DiscoveredBundle) else [target]
+        )
+    ]
+
+
+def labels_to_clear(
+    plan: UninstallPlan, targets: list[DiscoveredExtension | DiscoveredBundle]
+) -> list[str]:
+    """Returns the labels whose stored data goes when the targets are removed.
+
+    The data of a label that an extension outside the targets has too is kept: it is
+    that extension's data as well.
+    """
+    removed = {extension.identifier for extension in _extensions_of(targets=targets)}
+    removed_labels = {
+        label for identifier, label in plan.labels.items() if identifier in removed
+    }
+    kept_labels = {
+        label for identifier, label in plan.labels.items() if identifier not in removed
+    }
+    return [
+        label
+        for label in plan.stored_labels
+        if label in removed_labels and label not in kept_labels
+    ]
+
+
+async def uninstall(
+    context: CLIContext, plan: UninstallPlan, dry_run: bool = False
+) -> UninstallResult:
+    """Removes the targets of the plan, then clears the stored data that goes with them.
+
+    It takes the plan, not the selectors, so that what is removed is what the user
     confirmed, even if the extensions directory has changed since.
     """
-    result = BatchResult()
-    for target in targets:
+    result = UninstallResult()
+    removed = []
+    for target in plan.targets:
         try:
             if not dry_run:
                 rmtree_clearing_readonly(path=target.directory)
@@ -366,10 +493,72 @@ def uninstall_targets(
                 ItemFailure(identifier=target.identifier, error=str(error))
             )
             continue
+        removed.append(target)
         result.successes.append(ItemSuccess(identifier=target.identifier, changed=True))
         if isinstance(target, DiscoveredBundle):
             result.successes.extend(
                 ItemSuccess(identifier=extension.identifier, changed=True)
                 for extension in target.extensions
             )
+    result.unknown_labels = [
+        extension.identifier
+        for extension in _extensions_of(targets=removed)
+        if extension.identifier in plan.labels
+        and plan.labels[extension.identifier] is None
+    ]
+    labels = labels_to_clear(plan=plan, targets=removed)
+    if labels:
+        cleared = await _clear_labels(context=context, labels=labels, dry_run=dry_run)
+        result.cleared_data = [item.identifier for item in cleared.successes]
+        result.failures.extend(cleared.failures)
+    return result
+
+
+async def list_data(context: CLIContext) -> list[str]:
+    """Returns the labels that have stored data, installed or not."""
+    try:
+        services = await context.open_database()
+        return await services.extension_store.get_all_namespaces()
+    except BaseServiceError as error:
+        raise CLIOperationError(error.message or str(error)) from error
+
+
+async def resolve_data_labels(context: CLIContext, labels: list[str]) -> list[str]:
+    """Returns the labels without repeats, once each is known to have stored data."""
+    stored_labels = await list_data(context=context)
+    unknown = [label for label in labels if label not in stored_labels]
+    if unknown:
+        raise CLIUsageError(
+            f"No stored data for {', '.join(unknown)}. Labels with stored data: "
+            f"{', '.join(stored_labels) or 'none'}."
+        )
+    return list(dict.fromkeys(labels))
+
+
+async def clear_data(
+    context: CLIContext, labels: list[str], dry_run: bool = False
+) -> BatchResult:
+    """Deletes everything stored under the labels."""
+    labels = await resolve_data_labels(context=context, labels=labels)
+    return await _clear_labels(context=context, labels=labels, dry_run=dry_run)
+
+
+async def _clear_labels(
+    context: CLIContext, labels: list[str], dry_run: bool
+) -> BatchResult:
+    result = BatchResult()
+    for label in labels:
+        try:
+            if not dry_run:
+                services = await context.open_database()
+                await services.extension_store.delete_namespace(namespace=label)
+        except BaseServiceError as error:
+            result.failures.append(
+                ItemFailure(
+                    identifier=label,
+                    error=f"Its stored data was not cleared: {error.message or error}",
+                )
+            )
+            continue
+        result.successes.append(ItemSuccess(identifier=label, changed=True))
     return result
