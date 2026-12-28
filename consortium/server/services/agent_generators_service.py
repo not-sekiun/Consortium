@@ -272,10 +272,6 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         # applied, maintaining atomicity. A parameter update never touches the name: the
         # name is display metadata set explicitly (or generated at creation).
         if parameters is not None:
-            # Hold a list of fields that are being updated for logging purposes later
-            # on. This makes a copy of the parameter keys being updated.
-            updated_fields = list(parameters)
-
             # Cannot update running agent generators because the parameters change wont be
             # reflected in the agent generator.
             if agent_generator._is_in_use():
@@ -355,15 +351,26 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
                     "Updated parameters for agent generator {}",
                     agent_generator,
                 )
-                for parameter_name in updated_fields:
-                    self._logger.info(
-                        "- Updated parameter '{}' from {!r} to {!r}",
-                        parameter_name,
-                        # Not there if the template got the option after the
-                        # generator was created, which a remote one can.
-                        old_parameters.get(parameter_name),
-                        agent_generator.parameters[parameter_name],
-                    )
+                for parameter_name in old_parameters:
+                    if parameter_name not in agent_generator.parameters:
+                        self._logger.info(
+                            "- Removed parameter '{}', which the template no longer has",
+                            parameter_name,
+                        )
+                for (
+                    parameter_name,
+                    parameter_value,
+                ) in agent_generator.parameters.items():
+                    # Not there if the template got the option after the agent generator
+                    # was created, which a remote one can.
+                    old_value = old_parameters.get(parameter_name)
+                    if parameter_value != old_value:
+                        self._logger.info(
+                            "- Updated parameter '{}' from {!r} to {!r}",
+                            parameter_name,
+                            old_value,
+                            parameter_value,
+                        )
                 self._logger.debug("- {!r}", agent_generator)
 
         if name is not None and name != agent_generator.name:

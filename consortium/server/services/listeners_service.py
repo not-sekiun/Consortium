@@ -210,10 +210,6 @@ class ListenersService(ListenersServiceProtocol):
         # name is display metadata set explicitly (or generated at creation), whereas the
         # endpoint is always derived from the parameters and so is recomputed below.
         if parameters is not None:
-            # Hold a list of fields that are being updated for logging purposes later
-            # on. This makes a copy of the parameter keys being updated.
-            updated_fields = list(parameters)
-
             # Cannot update running listeners because the parameters change wont be
             # reflected in the listener.
             if listener._is_in_use():
@@ -283,15 +279,23 @@ class ListenersService(ListenersServiceProtocol):
                     "new": copy.deepcopy(listener.parameters),
                 }
                 self._logger.info("Updated parameters for listener {}", listener)
-                for parameter_name in updated_fields:
-                    self._logger.info(
-                        "- Updated parameter '{}' from {!r} to {!r}",
-                        parameter_name,
-                        # Not there if the template got the option after the listener
-                        # was created, which a remote one can.
-                        old_parameters.get(parameter_name),
-                        listener.parameters[parameter_name],
-                    )
+                for parameter_name in old_parameters:
+                    if parameter_name not in listener.parameters:
+                        self._logger.info(
+                            "- Removed parameter '{}', which the template no longer has",
+                            parameter_name,
+                        )
+                for parameter_name, parameter_value in listener.parameters.items():
+                    # Not there if the template got the option after the listener
+                    # was created, which a remote one can.
+                    old_value = old_parameters.get(parameter_name)
+                    if parameter_value != old_value:
+                        self._logger.info(
+                            "- Updated parameter '{}' from {!r} to {!r}",
+                            parameter_name,
+                            old_value,
+                            parameter_value,
+                        )
                 self._logger.debug("- {!r}", listener)
 
         if name is not None and name != listener.name:
