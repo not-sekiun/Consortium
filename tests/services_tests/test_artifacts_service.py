@@ -72,8 +72,8 @@ async def test_artifact_lifecycle_emits_events_with_full_filename(
     service: ArtifactsService,
     events_service: RecordingEventsService,
 ):
-    reserved_id = service.reserve_resource_id()
-    artifact = await service.create_artifact_file(
+    reserved_id = service.reserve_id()
+    artifact = await service.create_file(
         content="data", name="report.tar.gz", resource_id=reserved_id
     )
     await flush_background_tasks()
@@ -84,20 +84,20 @@ async def test_artifact_lifecycle_emits_events_with_full_filename(
     assert created_events[0].data["name"] == "report.tar.gz"
     assert "extension" not in created_events[0].data
 
-    await service.delete_artifact_by_resource_id(resource_id=str(reserved_id))
+    await service.delete(resource_id=str(reserved_id))
     await flush_background_tasks()
-    assert service.get_all_artifacts() == []
+    assert service.get_all() == []
     assert len(events_service.events_of_type(EventType.ARTIFACT_DELETED)) == 1
 
     with pytest.raises(ResourceNotFoundError):
-        service.get_artifact_by_resource_id(resource_id=str(reserved_id))
+        service.get(resource_id=str(reserved_id))
 
 
 async def test_create_artifact_records_agent_attribution(
     service: ArtifactsService,
     agents_service: MagicMock,
 ):
-    anon = await service.create_artifact_file(content="anon", name="anon.txt")
+    anon = await service.create_file(content="anon", name="anon.txt")
     assert anon.data == {"agent": None}
     agents_service.get.assert_not_called()
 
@@ -108,7 +108,7 @@ async def test_create_artifact_records_agent_attribution(
     mock_agent.to_json.return_value = {"agent_id": str(agent_id), "name": "agent-name"}
     agents_service.get.return_value = mock_agent
 
-    owned = await service.create_artifact_file(
+    owned = await service.create_file(
         content="owned", name="owned.txt", agent_id=agent_id
     )
     assert owned.data == {
@@ -134,11 +134,11 @@ async def test_artifact_filesystem_and_metadata_failures_propagate(
     monkeypatch: pytest.MonkeyPatch,
 ):
     with pytest.raises(RepositoryResourceFileSystemError):
-        await service.add_artifact_file(path=tmp_path / "absent.txt")
+        await service.add_file(path=tmp_path / "absent.txt")
     with pytest.raises(RepositoryResourceFileSystemError):
-        await service.add_artifact_directory(path=tmp_path / "absent_dir")
+        await service.add_directory(path=tmp_path / "absent_dir")
 
-    artifact = await service.create_artifact_file(content="x", name="x.txt")
+    artifact = await service.create_file(content="x", name="x.txt")
 
     monkeypatch.setattr(
         repository_database,
@@ -146,6 +146,6 @@ async def test_artifact_filesystem_and_metadata_failures_propagate(
         AsyncMock(side_effect=BaseDatabaseError(message="injected db failure")),
     )
     with pytest.raises(RepositoryDatabaseError):
-        await service.update_artifact_by_resource_id(
+        await service.update(
             resource_id=str(artifact.resource_id), description="updated"
         )

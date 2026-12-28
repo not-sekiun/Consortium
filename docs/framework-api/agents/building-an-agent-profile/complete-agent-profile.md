@@ -117,7 +117,7 @@ class BuildScript(BaseAgentGeneratorBuildStep):
             "REMOTE_PORT = 4444",
             f"REMOTE_PORT = {repr(parameters['remote_port'])}",
         )
-        await self.services.agent_templates_payloads.create_payload_file(
+        await self.services.agent_templates_payloads.create_file(
             build_parameters=parameters,
             content=source,
             name="agent.py",

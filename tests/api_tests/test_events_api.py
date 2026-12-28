@@ -213,7 +213,7 @@ async def test_valid_authorization_header_without_a_ticket_is_rejected(
 
 
 async def test_connect_with_a_ticket_for_an_unknown_user_id_is_rejected(ws, services):
-    ticket = services.websocket_tickets.issue_ticket(user_id=_UNKNOWN_USER_ID)
+    ticket = services.websocket_tickets.issue(user_id=_UNKNOWN_USER_ID)
     accepted = await ws.open(query_params={"ticket": ticket})
     assert not accepted
     assert ws.close_code == 1008
@@ -289,16 +289,14 @@ async def test_ticket_is_redeemed_on_the_event_loop(
     # The ticket store has no lock: it relies on every access running on the event loop.
     # A handshake that redeems in a worker thread fails only when it races with another
     # ticket being issued, so the thread is checked instead of the failure.
-    redeem_ticket = services.websocket_tickets.redeem_ticket
+    redeem_ticket = services.websocket_tickets.redeem
     redeeming_threads = []
 
     def recording_redeem_ticket(ticket: str) -> str:
         redeeming_threads.append(threading.get_ident())
         return redeem_ticket(ticket=ticket)
 
-    monkeypatch.setattr(
-        services.websocket_tickets, "redeem_ticket", recording_redeem_ticket
-    )
+    monkeypatch.setattr(services.websocket_tickets, "redeem", recording_redeem_ticket)
     assert await _open_with_ticket(ws, admin_client)
     assert redeeming_threads == [threading.get_ident()]
 
@@ -328,7 +326,7 @@ async def test_use_events_websocket_permission_enforced_on_ticket_and_handshake(
     # The endpoint above needs the stripped permission, so mint straight from the
     # service: the handshake must refuse based on the user the ticket is bound to, even
     # when an Authorization header names one who has the permission.
-    ticket = services.websocket_tickets.issue_ticket(
+    ticket = services.websocket_tickets.issue(
         user_id=_user_id_of(spectator_client, services=services),
     )
     stripped_ws = ws_factory()
@@ -351,8 +349,8 @@ async def test_the_channels_websocket_permission_alone_also_issues_a_ticket(
     spectator_role_without_events_websocket_permission,
 ):
     role_id = spectator_role_without_events_websocket_permission
-    role = await services.authorization.get_role_by_role_id(role_id=role_id)
-    await services.authorization.update_role_by_role_id(
+    role = await services.authorization.get_role(role_id=role_id)
+    await services.authorization.update_role(
         role_id=role_id,
         permissions=[*role.permissions, UserPermissions.USE_CHANNELS_WEBSOCKET],
     )
@@ -373,7 +371,7 @@ async def test_issued_ticket_reports_service_ttl_and_openapi_operation_id(
         expected_status_code=200,
     )
     assert response.json()["time_to_live_seconds"] == TICKET_TIME_TO_LIVE_SECONDS
-    services.websocket_tickets.redeem_ticket(ticket=response.json()["ticket"])
+    services.websocket_tickets.redeem(ticket=response.json()["ticket"])
 
     post_operation = app.openapi()["paths"][_TICKET_PATH]["post"]
     assert post_operation["operationId"] == "issue_websocket_ticket"

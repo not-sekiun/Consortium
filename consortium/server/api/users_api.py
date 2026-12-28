@@ -66,7 +66,7 @@ async def get_own_user(
 async def get_all_users(
     services: Services,
 ) -> list[UserModel]:
-    return [UserModel(**user.to_json()) for user in services.users.get_all_users()]
+    return [UserModel(**user.to_json()) for user in services.users.get_all()]
 
 
 @router.get(
@@ -85,7 +85,7 @@ async def get_user(
     services: Services,
 ) -> UserModel:
     try:
-        user = services.users.get_user_by_user_id(user_id=str(user_id))
+        user = services.users.get(user_id=str(user_id))
     except svc_excs.UserIDNotFoundError:
         raise api_excs.UserNotFoundError(
             user_id=str(user_id),
@@ -111,7 +111,7 @@ async def logout_user(
     services: Services,
 ) -> None:
     try:
-        services.users.delete_user_by_user_id(user_id=str(user_id))
+        services.users.delete(user_id=str(user_id))
     except svc_excs.UserIDNotFoundError:
         raise api_excs.UserNotFoundError(user_id=str(user_id)) from None
 
@@ -134,7 +134,7 @@ async def update_own_user(
     display_name = update_display_name_request_body.display_name
 
     try:
-        updated_user = services.users.update_user_display_name_by_user_id(
+        updated_user = services.users.update(
             user_id=str(user.user_id),
             display_name=display_name,
         )
@@ -166,7 +166,7 @@ async def update_user(
     display_name = update_display_name_request_body.display_name
 
     try:
-        user = services.users.update_user_display_name_by_user_id(
+        user = services.users.update(
             user_id=str(user_id),
             display_name=display_name,
         )

@@ -75,7 +75,7 @@ _resource_not_found_error = (
 async def get_all_assets(services: Services) -> list[AssetModel]:
     return [
         AssetModel.model_validate(await asset.to_json())
-        for asset in services.assets.get_all_assets()
+        for asset in services.assets.get_all()
     ]
 
 
@@ -97,7 +97,7 @@ async def get_asset(
     services: Services,
 ) -> AssetModel:
     try:
-        asset = services.assets.get_asset_by_resource_id(resource_id=str(resource_id))
+        asset = services.assets.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -125,7 +125,7 @@ async def delete_asset(
     services: Services,
 ) -> None:
     try:
-        await services.assets.delete_asset_by_resource_id(resource_id=str(resource_id))
+        await services.assets.delete(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -153,7 +153,7 @@ async def update_asset(
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
 ) -> AssetModel:
     try:
-        asset = await services.assets.update_asset_by_resource_id(
+        asset = await services.assets.update(
             resource_id=str(resource_id),
             name=update_repository_resource_request_body.name,
             description=update_repository_resource_request_body.description,
@@ -188,7 +188,7 @@ def download_asset(
 ) -> FileResponse:
     # Not async: packing a directory blocks, so FastAPI must run this in a worker thread.
     try:
-        asset = services.assets.get_asset_by_resource_id(resource_id=str(resource_id))
+        asset = services.assets.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -224,7 +224,7 @@ async def upload_asset(
                 upload_asset_request_body.directory_archive_file_format
                 or _get_archive_file_extension(filename=file.filename)
             )
-            asset = await services.assets.create_asset_directory(
+            asset = await services.assets.create_directory(
                 content=file.file,
                 archive_file_format=_ARCHIVE_FILE_FORMATS[archive_file_extension],
                 name=name,
@@ -232,7 +232,7 @@ async def upload_asset(
                 user_account_id=uploading_user.user_account_id,
             )
         else:
-            asset = await services.assets.create_asset_file(
+            asset = await services.assets.create_file(
                 content=file.file,
                 name=name,
                 description=description,

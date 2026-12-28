@@ -24,7 +24,7 @@ async def create_test_accounts(
     """Creates the test accounts (password = username) on a started database."""
     roles = {role.name: role for role in await services.authorization.get_all_roles()}
     return [
-        await services.user_accounts.create_user_account(
+        await services.user_accounts.create(
             username=username,
             password=username,
             role_id=roles[username.upper()].role_id,

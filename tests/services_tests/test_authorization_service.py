@@ -53,8 +53,8 @@ async def test_create_role_dedupes_permissions_and_grants_them(
     assert role.name == "AUDITOR"
     assert role.description == "Reads users."
     assert role.permissions == tuple(sorted({READ_OWN_USER, READ_ALL_USERS}))
-    assert await service.get_role_by_role_id(role_id=role.role_id) == role
-    assert await service.get_role_by_role_id(role_id=str(role.role_id)) == role
+    assert await service.get_role(role_id=role.role_id) == role
+    assert await service.get_role(role_id=str(role.role_id)) == role
     assert service.has_permission(role_id=role.role_id, permission=READ_ALL_USERS)
 
 
@@ -66,7 +66,7 @@ async def test_create_role_rejects_empty_and_duplicate_names(
             await service.create_role(name=blank, description="", permissions=[])
     role = await service.create_role(name="AUDITOR", description="", permissions=[])
     with pytest.raises(EmptyRoleNameError):
-        await service.update_role_by_role_id(role_id=role.role_id, name=" 	")
+        await service.update_role(role_id=role.role_id, name=" 	")
     with pytest.raises(RoleNameAlreadyExistsError):
         await service.create_role(name="AUDITOR", description="", permissions=[])
 
@@ -89,7 +89,7 @@ async def test_get_role_by_unknown_id_raises(
     service: AuthorizationService, role_id: str
 ):
     with pytest.raises(RoleIDNotFoundError):
-        await service.get_role_by_role_id(role_id=role_id)
+        await service.get_role(role_id=role_id)
 
 
 async def test_update_role_changes_only_given_fields_and_permission_checks(
@@ -99,10 +99,10 @@ async def test_update_role_changes_only_given_fields_and_permission_checks(
         name="AUDITOR", description="Reads users.", permissions=[READ_ALL_USERS]
     )
 
-    renamed = await service.update_role_by_role_id(role_id=role.role_id, name="AUDIT")
+    renamed = await service.update_role(role_id=role.role_id, name="AUDIT")
     assert (renamed.name, renamed.description) == ("AUDIT", "Reads users.")
 
-    updated = await service.update_role_by_role_id(
+    updated = await service.update_role(
         role_id=role.role_id, permissions=[READ_OWN_USER]
     )
     assert updated.permissions == (READ_OWN_USER,)
@@ -124,9 +124,7 @@ async def test_all_grants_every_permission_until_it_is_removed(
         for permission in UserPermissions
     )
 
-    await service.update_role_by_role_id(
-        role_id=role.role_id, permissions=[READ_OWN_USER]
-    )
+    await service.update_role(role_id=role.role_id, permissions=[READ_OWN_USER])
     assert not service.has_permission(role_id=role.role_id, permission=READ_ALL_USERS)
 
 
@@ -137,11 +135,11 @@ async def test_update_role_rejects_unknown_id_and_bad_names(
     await service.create_role(name="OTHER", description="", permissions=[])
 
     with pytest.raises(RoleIDNotFoundError):
-        await service.update_role_by_role_id(role_id=uuid.uuid4(), name="X")
+        await service.update_role(role_id=uuid.uuid4(), name="X")
     with pytest.raises(EmptyRoleNameError):
-        await service.update_role_by_role_id(role_id=role.role_id, name="")
+        await service.update_role(role_id=role.role_id, name="")
     with pytest.raises(RoleNameAlreadyExistsError):
-        await service.update_role_by_role_id(role_id=role.role_id, name="OTHER")
+        await service.update_role(role_id=role.role_id, name="OTHER")
 
 
 async def test_delete_role_revokes_its_permissions(service: AuthorizationService):
@@ -149,13 +147,13 @@ async def test_delete_role_revokes_its_permissions(service: AuthorizationService
         name="AUDITOR", description="", permissions=[READ_ALL_USERS]
     )
 
-    await service.delete_role_by_role_id(role_id=role.role_id)
+    await service.delete_role(role_id=role.role_id)
 
     assert not service.has_permission(role_id=role.role_id, permission=READ_ALL_USERS)
     with pytest.raises(RoleIDNotFoundError):
-        await service.get_role_by_role_id(role_id=role.role_id)
+        await service.get_role(role_id=role.role_id)
     with pytest.raises(RoleIDNotFoundError):
-        await service.delete_role_by_role_id(role_id=role.role_id)
+        await service.delete_role(role_id=role.role_id)
 
 
 async def test_delete_role_held_by_an_account_raises(
@@ -167,8 +165,8 @@ async def test_delete_role_held_by_an_account_raises(
     ).create_user_account(username="alice", password_hash="pw", role_id=role.role_id)
 
     with pytest.raises(RoleInUseError):
-        await service.delete_role_by_role_id(role_id=role.role_id)
-    assert await service.get_role_by_role_id(role_id=role.role_id) == role
+        await service.delete_role(role_id=role.role_id)
+    assert await service.get_role(role_id=role.role_id) == role
 
 
 async def test_load_roles_picks_up_roles_written_by_another_process(

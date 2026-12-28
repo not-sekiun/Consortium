@@ -221,7 +221,7 @@ async def test_a_capability_runs_with_the_services_of_its_agent_handler(harness,
     await capability.services.agent_file_manager.create_artifact_file(
         content=b"artifact"
     )
-    created_for = handler_services.artifacts.create_artifact_file
+    created_for = handler_services.artifacts.create_file
     assert created_for.await_args.kwargs["agent_id"] == agent.agent_id
 
 

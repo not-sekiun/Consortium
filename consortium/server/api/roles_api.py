@@ -113,7 +113,7 @@ async def get_all_roles(services: Services) -> list[RoleModel]:
 )
 async def get_role(role_id: UUID4, services: Services) -> RoleModel:
     try:
-        role = await services.authorization.get_role_by_role_id(role_id=role_id)
+        role = await services.authorization.get_role(role_id=role_id)
     except svc_excs.RolesDatabaseError:
         raise InternalServerError() from None
     except svc_excs.RoleIDNotFoundError:
@@ -142,7 +142,7 @@ async def update_role(
     services: Services,
 ) -> RoleModel:
     try:
-        role = await services.authorization.update_role_by_role_id(
+        role = await services.authorization.update_role(
             role_id=role_id,
             name=request_data.name,
             description=request_data.description,
@@ -178,7 +178,7 @@ async def update_role(
 )
 async def delete_role(role_id: UUID4, services: Services) -> None:
     try:
-        await services.authorization.delete_role_by_role_id(role_id=role_id)
+        await services.authorization.delete_role(role_id=role_id)
     except svc_excs.RolesDatabaseError:
         raise InternalServerError() from None
     except svc_excs.RoleIDNotFoundError:

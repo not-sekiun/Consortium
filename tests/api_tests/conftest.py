@@ -244,8 +244,8 @@ async def restore_default_user_accounts_after_test(
     # during a test (or during cleanup) does not leave teardown unable to recreate
     # the default accounts after session revocation.
     user_accounts_service = services.user_accounts
-    for ua in list(await user_accounts_service.get_all_user_accounts()):
-        await user_accounts_service.delete_user_account_by_user_account_id(
+    for ua in list(await user_accounts_service.get_all()):
+        await user_accounts_service.delete(
             user_account_id=ua.user_account_id,
         )
     await create_test_accounts(services=services)
@@ -336,9 +336,9 @@ async def spectator_role_without_events_websocket_permission(
     """
     role_id = (await spectator_client.get("/api/users/me")).json()["role"]["role_id"]
     authorization_service = services.authorization
-    role = await authorization_service.get_role_by_role_id(role_id=role_id)
+    role = await authorization_service.get_role(role_id=role_id)
 
-    await authorization_service.update_role_by_role_id(
+    await authorization_service.update_role(
         role_id=role_id,
         permissions=[
             permission
@@ -352,6 +352,6 @@ async def spectator_role_without_events_websocket_permission(
 
     yield role_id
 
-    await authorization_service.update_role_by_role_id(
+    await authorization_service.update_role(
         role_id=role_id, permissions=role.permissions
     )

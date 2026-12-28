@@ -428,7 +428,7 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
     async def _capture_artifact(path, name, **kwargs):
         saved_bytes.append((name, pathlib.Path(path).read_bytes()))
 
-    eula_harness.agent_handler.services.artifacts.add_artifact_file.side_effect = (
+    eula_harness.agent_handler.services.artifacts.add_file.side_effect = (
         _capture_artifact
     )
 
@@ -572,9 +572,7 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
         path=asset_file,
         size=asset_file.stat().st_size,
     )
-    eula_harness.agent_handler.services.assets.get_asset_by_resource_id.return_value = (
-        asset
-    )
+    eula_harness.agent_handler.services.assets.get.return_value = asset
 
     # Agent fails on final confirmation -> task must end FAILED, not SUCCEEDED.
     task = await eula_harness.agents_service.task(
@@ -615,9 +613,7 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
         path=tmp_path / "does-not-exist.bin",
         size=10,
     )
-    eula_harness.agent_handler.services.assets.get_asset_by_resource_id.return_value = (
-        missing_asset
-    )
+    eula_harness.agent_handler.services.assets.get.return_value = missing_asset
     task2 = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="upload",
@@ -650,9 +646,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
         path=asset_file,
         size=asset_file.stat().st_size,
     )
-    eula_harness.agent_handler.services.assets.get_asset_by_resource_id.return_value = (
-        asset
-    )
+    eula_harness.agent_handler.services.assets.get.return_value = asset
 
     # Happy path: chunk 3 is withheld until the agent acknowledges chunks 1-2.
     task = await eula_harness.agents_service.task(

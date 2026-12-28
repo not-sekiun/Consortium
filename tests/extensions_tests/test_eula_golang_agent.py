@@ -161,7 +161,7 @@ async def test_golang_agent_generator_wires_parameters_into_container_build(
         return artifact
 
     class _PayloadsService:
-        async def add_payload_file(self, **kwargs):
+        async def add_file(self, **kwargs):
             exported.append(kwargs)
 
     monkeypatch.setattr(
@@ -302,12 +302,12 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             downloaded_artifacts.append((name, pathlib.Path(path).read_bytes()))
 
         artifacts_service = AsyncMock()
-        artifacts_service.add_artifact_file.side_effect = _capture_artifact
+        artifacts_service.add_file.side_effect = _capture_artifact
 
         upload_src = tmp_path / "upload_source.bin"
         upload_src.write_bytes(b"consortium-golang-e2e-payload!" * 128)
         assets_service = MagicMock()
-        assets_service.get_asset_by_resource_id.return_value = SimpleNamespace(
+        assets_service.get.return_value = SimpleNamespace(
             name="upload_source.bin",
             is_directory=False,
             path=upload_src,

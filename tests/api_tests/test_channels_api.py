@@ -66,15 +66,15 @@ async def spectator_with_channels_permission(spectator_client, services):
     yields the role ID, so a test can revoke it again mid-connection."""
     role_id = (await spectator_client.get("/api/users/me")).json()["role"]["role_id"]
     authorization_service = services.authorization
-    role = await authorization_service.get_role_by_role_id(role_id=role_id)
-    await authorization_service.update_role_by_role_id(
+    role = await authorization_service.get_role(role_id=role_id)
+    await authorization_service.update_role(
         role_id=role_id,
         permissions=[*role.permissions, UserPermissions.USE_CHANNELS_WEBSOCKET],
     )
 
     yield role_id
 
-    await authorization_service.update_role_by_role_id(
+    await authorization_service.update_role(
         role_id=role_id, permissions=role.permissions
     )
 
@@ -85,8 +85,8 @@ async def _grant(ws, credit: int) -> None:
 
 async def _revoke_channels_permission(services: ServerServices, role_id) -> None:
     authorization_service = services.authorization
-    role = await authorization_service.get_role_by_role_id(role_id=role_id)
-    await authorization_service.update_role_by_role_id(
+    role = await authorization_service.get_role(role_id=role_id)
+    await authorization_service.update_role(
         role_id=role_id,
         permissions=[
             permission

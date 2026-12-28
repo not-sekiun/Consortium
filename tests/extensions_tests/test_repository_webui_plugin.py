@@ -322,17 +322,17 @@ async def test_list_inspect_preview_and_content_security_headers(webui_env):
     headers = webui_env.admin_headers
 
     # Create a text asset, a binary PNG artifact, and a ZIP asset
-    txt_asset = await webui_env.services.assets.create_asset_file(
+    txt_asset = await webui_env.services.assets.create_file(
         content=b'{"key": "value"}\n',
         name="config.json",
         description="Test JSON config",
     )
-    png_artifact = await webui_env.services.artifacts.create_artifact_file(
+    png_artifact = await webui_env.services.artifacts.create_file(
         content=_make_minimal_png(16, 16),
         name="capture.png",
         description="Screenshot",
     )
-    zip_asset = await webui_env.services.assets.create_asset_file(
+    zip_asset = await webui_env.services.assets.create_file(
         content=zip_bytes({"notes/hello.txt": b"inside zip"}),
         name="pack.zip",
     )
@@ -473,7 +473,7 @@ async def test_folder_upload_tree_browsing_and_batch_download(webui_env):
     assert bad_upload.status_code == 400
 
     # Batch download combining a file asset and the directory asset
-    single_asset = await webui_env.services.assets.create_asset_file(
+    single_asset = await webui_env.services.assets.create_file(
         content=b"standalone",
         name="notes.txt",
     )
@@ -506,7 +506,7 @@ async def test_rbac_permissions_are_enforced(webui_env):
             UserPermissions.READ_ASSET,
         },
     )
-    await services.user_accounts.create_user_account(
+    await services.user_accounts.create(
         username="viewer",
         password="viewerpass",
         role_id=role.role_id,
@@ -518,9 +518,7 @@ async def test_rbac_permissions_are_enforced(webui_env):
     assert login_resp.status_code == 200
     viewer_headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
-    asset = await services.assets.create_asset_file(
-        content=b"secret data", name="secret.txt"
-    )
+    asset = await services.assets.create_file(content=b"secret data", name="secret.txt")
 
     # Can list & inspect asset metadata
     assert (

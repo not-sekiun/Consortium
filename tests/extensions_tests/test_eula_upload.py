@@ -74,9 +74,7 @@ class _AssetsService:
         self._assets[str(resource_id)] = asset
         return asset
 
-    def get_asset_by_resource_id(
-        self, resource_id: str | uuid.UUID
-    ) -> RepositoryFile | RepositoryDirectory:
+    def get(self, resource_id: str | uuid.UUID) -> RepositoryFile | RepositoryDirectory:
         key = str(resource_id)
         if key not in self._assets:
             raise ResourceNotFoundError(resource_id=key, repository_name="assets")

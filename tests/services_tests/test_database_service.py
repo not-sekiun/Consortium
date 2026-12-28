@@ -465,9 +465,9 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
         roles = await services.authorization.get_all_roles()
         assert {role.name for role in roles} == {"ADMIN", "OPERATOR", "SPECTATOR"}
         # An in-memory database gets the configured admin account.
-        [account] = await services.user_accounts.get_all_user_accounts()
+        [account] = await services.user_accounts.get_all()
         assert (account.username, account.role.name) == ("root", "ADMIN")
-        await services.user_accounts.authenticate_user_account_credentials(
+        await services.user_accounts.authenticate(
             username="root", password="root-secret"
         )
     finally:
@@ -500,7 +500,7 @@ async def test_server_startup_warns_when_a_persistent_database_has_no_accounts(
     try:
         await server._server_startup_procedure()
         assert not services.database.is_in_memory
-        assert await services.user_accounts.get_all_user_accounts() == []
+        assert await services.user_accounts.get_all() == []
         assert any("No user accounts exist" in warning for warning in warnings)
     finally:
         logger.remove(sink_id)

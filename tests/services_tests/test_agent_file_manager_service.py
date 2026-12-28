@@ -46,7 +46,7 @@ def services(tmp_path, agent, repository_database: RepositoryDatabase):
     assets = AssetsService(
         events_service=events,
         repository_service=repository,
-        user_accounts_service=MagicMock(spec=["get_user_account_by_user_account_id"]),
+        user_accounts_service=MagicMock(spec=["get"]),
     )
     artifacts = ArtifactsService(
         events_service=events,
@@ -90,7 +90,7 @@ async def test_artifacts_the_agent_creates_are_attributed_to_it(
         artifact = await file_manager.add_artifact_directory(path=source, copy=True)
 
     assert artifact.data["agent"]["agent_id"] == str(agent.agent_id)
-    found = file_manager.get_artifact_by_artifact_id(artifact_id=artifact.resource_id)
+    found = file_manager.get_artifact(artifact_id=artifact.resource_id)
     assert found.resource_id == artifact.resource_id
     assert [a.resource_id for a in file_manager.get_all_artifacts()] == [
         artifact.resource_id
@@ -99,21 +99,19 @@ async def test_artifacts_the_agent_creates_are_attributed_to_it(
 
 async def test_the_agent_reads_file_assets_but_not_directories(services):
     file_manager = services.file_manager
-    asset = await services.assets.create_asset_file(content=b"asset content")
-    directory = await services.assets.create_asset_directory(name="folder")
+    asset = await services.assets.create_file(content=b"asset content")
+    directory = await services.assets.create_directory(name="folder")
 
-    found = file_manager.get_asset_by_asset_id(asset_id=asset.resource_id)
+    found = file_manager.get_asset(asset_id=asset.resource_id)
     assert found.resource_id == asset.resource_id
     assert {a.resource_id for a in file_manager.get_all_assets()} == {
         asset.resource_id,
         directory.resource_id,
     }
-    assert file_manager.read_asset_by_asset_id(asset_id=asset.resource_id) == (
-        "asset content"
-    )
-    chunks = file_manager.read_asset_by_asset_id(
+    assert file_manager.read_asset(asset_id=asset.resource_id) == ("asset content")
+    chunks = file_manager.read_asset(
         asset_id=asset.resource_id, binary=True, chunk_size=5
     )
     assert b"".join(chunks) == b"asset content"
     with pytest.raises(IsADirectoryError):
-        file_manager.read_asset_by_asset_id(asset_id=directory.resource_id)
+        file_manager.read_asset(asset_id=directory.resource_id)

@@ -132,13 +132,13 @@ class PayloadsService(PayloadsServiceProtocol):
         self._logger.debug("Loaded payloads repository metadata")
 
     @log_and_propagate_error_on_service_method
-    def reserve_resource_id(self) -> uuid.UUID:
-        resource_id = self._repository_service.reserve_resource_id()
+    def reserve_id(self) -> uuid.UUID:
+        resource_id = self._repository_service.reserve_id()
         self._logger.debug("Reserved resource ID '{}'", str(resource_id))
         return resource_id
 
     @log_and_propagate_error_on_service_method
-    async def create_payload_file(
+    async def create_file(
         self,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -161,7 +161,7 @@ class PayloadsService(PayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def add_payload_file(
+    async def add_file(
         self,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -186,7 +186,7 @@ class PayloadsService(PayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def create_payload_directory(
+    async def create_directory(
         self,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -211,7 +211,7 @@ class PayloadsService(PayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def add_payload_directory(
+    async def add_directory(
         self,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -236,7 +236,7 @@ class PayloadsService(PayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def update_payload_by_resource_id(
+    async def update(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
@@ -263,7 +263,7 @@ class PayloadsService(PayloadsServiceProtocol):
                 payload_data=payload_data,
             )
 
-        resource = await self._repository_service.update_resource_by_resource_id(
+        resource = await self._repository_service.update(
             resource_id=resource_id,
             name=name,
             description=description,
@@ -284,21 +284,19 @@ class PayloadsService(PayloadsServiceProtocol):
         return payload
 
     @log_and_propagate_error_on_service_method
-    async def delete_payload_by_resource_id(self, resource_id: str | uuid.UUID) -> None:
+    async def delete(self, resource_id: str | uuid.UUID) -> None:
         resource_id = normalize_uuid(resource_id)
 
         # Snapshot payload JSON before deletion, since to_json() reads file metadata
         # (e.g. datetime_modified) that requires the file to still exist on disk.
-        resource = self._repository_service.get_resource_by_resource_id(
-            resource_id=resource_id
-        )
+        resource = self._repository_service.get(resource_id=resource_id)
         payload = Payload(
             resource=resource,
             agent_templates_service=self._agent_templates_service,
         )
         payload_json = await payload.to_json()
 
-        await self._repository_service.delete_resource_by_resource_id(
+        await self._repository_service.delete(
             resource_id=resource_id,
         )
         run_async_background_task(
@@ -311,12 +309,10 @@ class PayloadsService(PayloadsServiceProtocol):
         self._logger.debug("Deleted payload: {}", str(resource_id))
 
     @log_and_propagate_error_on_service_method
-    def get_payload_by_resource_id(self, resource_id: str | uuid.UUID) -> Payload:
+    def get(self, resource_id: str | uuid.UUID) -> Payload:
         resource_id = normalize_uuid(resource_id)
 
-        resource = self._repository_service.get_resource_by_resource_id(
-            resource_id=resource_id
-        )
+        resource = self._repository_service.get(resource_id=resource_id)
         self._logger.debug(
             "Retrieved payload by resource ID '{}'",
             resource_id,
@@ -327,8 +323,8 @@ class PayloadsService(PayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    def get_all_payloads(self) -> list[Payload]:
-        payloads = self._repository_service.get_all_resources()
+    def get_all(self) -> list[Payload]:
+        payloads = self._repository_service.get_all()
         self._logger.debug(
             "Retrieved all payloads ({} payload(s) found)",
             len(payloads),

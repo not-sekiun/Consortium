@@ -48,13 +48,11 @@ async def login_to_server(
     services: Services,
 ) -> JSONWebTokenModel | Response:
     try:
-        user_account = (
-            await services.user_accounts.authenticate_user_account_credentials(
-                username=form_data.username,
-                password=form_data.password,
-            )
+        user_account = await services.user_accounts.authenticate(
+            username=form_data.username,
+            password=form_data.password,
         )
-        user = services.users.create_user(
+        user = services.users.create(
             user_account=user_account,
         )
         # Note: That if an already logged in user attempts to login again we return

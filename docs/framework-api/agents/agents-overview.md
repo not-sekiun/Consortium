@@ -165,7 +165,7 @@ class StorePayload(BaseAgentGeneratorBuildStep):
     name = "Store payload"
 
     async def build(self, parameters: dict) -> None:
-        await self.services.agent_templates_payloads.create_payload_file(
+        await self.services.agent_templates_payloads.create_file(
             build_parameters=parameters,
             content=self.environment.rendered_source,
             name="agent.py",

@@ -72,7 +72,7 @@ class AuthorizationService(AuthorizationServiceProtocol):
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def get_role_by_role_id(self, role_id: str | uuid.UUID) -> Role:
+    async def get_role(self, role_id: str | uuid.UUID) -> Role:
         parsed_role_id = _parse_role_id(role_id=role_id)
         role = None
         if parsed_role_id is not None:
@@ -113,7 +113,7 @@ class AuthorizationService(AuthorizationServiceProtocol):
         return role
 
     @log_and_propagate_error_on_service_method
-    async def update_role_by_role_id(
+    async def update_role(
         self,
         role_id: str | uuid.UUID,
         name: str | None = None,
@@ -148,7 +148,7 @@ class AuthorizationService(AuthorizationServiceProtocol):
         return role
 
     @log_and_propagate_error_on_service_method
-    async def delete_role_by_role_id(self, role_id: str | uuid.UUID) -> None:
+    async def delete_role(self, role_id: str | uuid.UUID) -> None:
         parsed_role_id = _parse_role_id(role_id=role_id)
         deleted = False
         async with self._roles_lock:

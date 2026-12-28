@@ -27,7 +27,7 @@ class AgentFileManagerServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_asset_by_asset_id(
+    def get_asset(
         self,
         asset_id: str | uuid.UUID,
     ) -> AssetProtocol:
@@ -52,7 +52,7 @@ class AgentFileManagerServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_artifact_by_artifact_id(
+    def get_artifact(
         self,
         artifact_id: str | uuid.UUID,
     ) -> ArtifactProtocol:
@@ -69,7 +69,7 @@ class AgentFileManagerServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def read_asset_by_asset_id(
+    def read_asset(
         self,
         asset_id: str | uuid.UUID,
         binary: bool = False,

@@ -206,7 +206,7 @@ class _ObservingPlugin(BasePlugin):
         self._generator = generator
 
     async def on_teardown(self):
-        accounts = await self.services.user_accounts.get_all_user_accounts()
+        accounts = await self.services.user_accounts.get_all()
         self._steps.append(
             (
                 "teardown",
@@ -271,7 +271,7 @@ async def test_extensions_load_with_accounts_and_roles_ready_and_routes_still_op
     seen = {}
 
     async def on_load():
-        accounts = await services.user_accounts.get_all_user_accounts()
+        accounts = await services.user_accounts.get_all()
         seen["accounts"] = [account.username for account in accounts]
         seen["roles"] = len(await services.authorization.get_all_roles())
         # Raises once the routes are frozen.
@@ -312,7 +312,7 @@ async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
 
     async def create_asset():
         created.append(
-            await first_services.assets.create_asset_file(content=b"seed", name="seed")
+            await first_services.assets.create_file(content=b"seed", name="seed")
         )
 
     await run_server(first_server, first_services, create_asset)
@@ -321,7 +321,7 @@ async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
     seen = []
 
     async def on_load():
-        seen.extend(asset.resource_id for asset in services.assets.get_all_assets())
+        seen.extend(asset.resource_id for asset in services.assets.get_all())
 
     _load_extensions_with(monkeypatch, services, on_load)
 
@@ -1083,10 +1083,10 @@ async def test_operators_wait_for_extensions_as_long_as_the_config_says(
 @pytest.mark.anyio
 async def test_sessions_last_as_long_as_the_config_says(tmp_path):
     _, services = _build(tmp_path, sessions=SessionsConfigModel(lifetime_hours=1.5))
-    user = services.users.create_user(
+    user = services.users.create(
         username="plugin", role=RoleReference(uuid.uuid4(), "OPERATOR", "")
     )
 
     token = user.json_web_token
     assert token.expires - token.issued_at == datetime.timedelta(minutes=90)
-    services.users.delete_user_by_user_id(user_id=user.user_id)
+    services.users.delete(user_id=user.user_id)

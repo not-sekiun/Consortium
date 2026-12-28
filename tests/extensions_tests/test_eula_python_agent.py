@@ -680,7 +680,7 @@ async def test_agent_generator_accepts_nested_url_paths_and_substitutes_in_singl
     created_payloads = []
 
     class _PayloadsService:
-        async def create_payload_file(self, **kwargs):
+        async def create_file(self, **kwargs):
             created_payloads.append(kwargs)
 
     template = AgentTemplate()

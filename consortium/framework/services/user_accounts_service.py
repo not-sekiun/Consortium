@@ -10,7 +10,7 @@ class UserAccountsServiceProtocol(Protocol):
     """Manages the accounts that users log in with."""
 
     @abstractmethod
-    async def get_user_account_by_user_account_id(
+    async def get(
         self,
         user_account_id: str | uuid.UUID,
     ) -> UserAccount:
@@ -29,7 +29,7 @@ class UserAccountsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def get_user_account_by_username(self, username: str) -> UserAccount:
+    async def get_by_username(self, username: str) -> UserAccount:
         """Returns a user account by its username.
 
         Args:
@@ -46,7 +46,7 @@ class UserAccountsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def get_all_user_accounts(self) -> list[UserAccount]:
+    async def get_all(self) -> list[UserAccount]:
         """Returns all registered user accounts.
 
         Returns:
@@ -57,7 +57,7 @@ class UserAccountsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_user_account(
+    async def create(
         self,
         username: str,
         password: str,
@@ -89,7 +89,7 @@ class UserAccountsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def update_user_account_by_user_account_id(
+    async def update(
         self,
         user_account_id: str | uuid.UUID,
         username: str | None = None,
@@ -117,7 +117,7 @@ class UserAccountsServiceProtocol(Protocol):
 
         Active sessions of the account get the new username and role at once, but are
         not revoked. To revoke them, call
-        `users.delete_users_by_user_account_id`.
+        `users.delete_all_by_user_account_id`.
 
         Args:
             user_account_id: The ID of the user account to update.
@@ -148,7 +148,7 @@ class UserAccountsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def delete_user_account_by_user_account_id(
+    async def delete(
         self,
         user_account_id: str | uuid.UUID,
     ) -> None:
@@ -166,7 +166,7 @@ class UserAccountsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def authenticate_user_account_credentials(
+    async def authenticate(
         self,
         username: str,
         password: str,

@@ -229,7 +229,7 @@ def user_id_of(client, services) -> str:
     # The ID of a logged-in client's session: the value tickets are bound to. Resolved
     # from the same access token the client authenticates its REST calls with, so a test
     # can mint a ticket for a client without going through the ticket endpoint.
-    user = services.users.get_user_by_access_token(
+    user = services.users.get_by_access_token(
         access_token_of(client),
     )
     return str(user.user_id)

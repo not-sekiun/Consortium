@@ -158,9 +158,7 @@ def _entry(
 
 def _untracked_paths(repository_service: RepositoryService) -> list[pathlib.Path]:
     root = repository_service.repository_directory_path
-    tracked = {
-        str(item.resource_id).lower() for item in repository_service.get_all_resources()
-    }
+    tracked = {str(item.resource_id).lower() for item in repository_service.get_all()}
     if not root.exists():
         return []
     return sorted(
@@ -202,7 +200,7 @@ async def list_repository_entries(
     async with _loaded_repository(context=context, repository=repository) as service:
         entries = [
             _entry(repository=repository, resource=item, relative_path=None)
-            for item in service.get_all_resources()
+            for item in service.get_all()
         ]
         if status in (None, "untracked"):
             for path in _untracked_paths(repository_service=service):
@@ -252,7 +250,7 @@ def resolve_tracked_resource(
     selector = selector.strip().lower()
     if not selector:
         raise CLIUsageError("A non-empty resource ID is required.")
-    resources = repository_service.get_all_resources()
+    resources = repository_service.get_all()
     for resource in resources:
         if str(resource.resource_id).lower() == selector:
             return resource
@@ -289,7 +287,7 @@ def resolve_untracked_path(
     ):
         raise CLIUsageError(f"Invalid untracked path: {relative_path!r}")
     root = repository_service.repository_directory_path.resolve()
-    resources = repository_service.get_all_resources()
+    resources = repository_service.get_all()
     tracked = {str(item.resource_id).lower() for item in resources}
     if parts[0].rstrip(" .").lower() in tracked:
         raise CLIUsageError("Use a resource ID to select tracked resources.")
@@ -523,9 +521,7 @@ async def _delete_targets(
         try:
             if not dry_run:
                 if isinstance(target, str):
-                    await repository_service.delete_resource_by_resource_id(
-                        resource_id=target
-                    )
+                    await repository_service.delete(resource_id=target)
                 else:
                     _remove_path(path=target)
             result.successes.append(
@@ -579,7 +575,7 @@ def _clear_plan(
     repository: RepositoryName,
     include_untracked: bool,
 ) -> RepositoryClearPlan:
-    resources = repository_service.get_all_resources()
+    resources = repository_service.get_all()
     tracked, missing = [], []
     for resource in resources:
         (tracked if resource.exists_on_disk else missing).append(

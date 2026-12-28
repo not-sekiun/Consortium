@@ -57,7 +57,7 @@ _resource_not_found_error = (
 async def get_all_artifacts(services: Services) -> list[ArtifactModel]:
     return [
         ArtifactModel.model_validate(await artifact.to_json())
-        for artifact in services.artifacts.get_all_artifacts()
+        for artifact in services.artifacts.get_all()
     ]
 
 
@@ -80,9 +80,7 @@ async def delete_artifact(
     services: Services,
 ) -> None:
     try:
-        await services.artifacts.delete_artifact_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        await services.artifacts.delete(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -109,9 +107,7 @@ async def get_artifact(
     services: Services,
 ) -> ArtifactModel:
     try:
-        artifact = services.artifacts.get_artifact_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        artifact = services.artifacts.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -139,7 +135,7 @@ async def update_artifact(
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
 ) -> ArtifactModel:
     try:
-        artifact = await services.artifacts.update_artifact_by_resource_id(
+        artifact = await services.artifacts.update(
             resource_id=str(resource_id),
             name=update_repository_resource_request_body.name,
             description=update_repository_resource_request_body.description,
@@ -174,9 +170,7 @@ def download_artifact(
 ) -> FileResponse:
     # Not async: packing a directory blocks, so FastAPI must run this in a worker thread.
     try:
-        artifact = services.artifacts.get_artifact_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        artifact = services.artifacts.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
