@@ -42,7 +42,7 @@ payload info a1b2c3d4-... -v    # also show the full agent template and its opti
 ```
 
 The agent template recorded on a payload is a point-in-time reference. If the template
-has since been removed the payload remains available and its details still list the
+has since been deleted the payload remains available and its details still list the
 template's label and name.
 
 ## Downloading a payload
