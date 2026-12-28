@@ -322,11 +322,18 @@ async def test_asset_upload_sends_files_and_directories(session, fake_server, tm
         "asset upload missing.txt",
         "asset upload upload.txt",
         "asset upload upload_dir",
+        "asset upload .",
+        "asset upload upload_dir/..",
     )
 
-    # A missing path is refused locally; the others are sent with their kind.
+    # A missing path is refused locally; the others are sent with their kind and name.
     sent = fake_server.bodies("POST", "/assets")
-    assert [body["data"]["is_directory"] for body in sent] == ["false", "true"]
+    assert [(body["data"]["is_directory"], body["data"]["name"]) for body in sent] == [
+        ("false", "upload.txt"),
+        ("true", "upload_dir"),
+        ("true", tmp_path.name),
+        ("true", tmp_path.name),
+    ]
 
 
 @pytest.mark.parametrize(
