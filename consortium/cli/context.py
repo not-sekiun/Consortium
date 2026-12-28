@@ -117,8 +117,7 @@ class CLIContext:
             )
             # Never keep the server's stdout or file sinks: stdout is reserved for the
             # command's primary output.
-            for sink in services.logging.get_all_sinks():
-                services.logging.remove_sink(label=sink.label)
+            services.logging.remove_all_sinks()
             # Constructing LoggingService calls logger.remove(), which wipes the
             # --verbose sink along with every other sink, so add it back here. The
             # services' "Started ... Service" lines were logged before this point and

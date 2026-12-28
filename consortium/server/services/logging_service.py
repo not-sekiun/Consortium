@@ -266,6 +266,11 @@ class LoggingService(LoggingServiceProtocol):
         info.level = new_kwargs.get("level", info.level)
         info.sink_kwargs = new_kwargs
 
+    def get_sink(self, label: str) -> SinkInfo:
+        if label not in self._sinks:
+            raise SinkNotFoundError._during_lookup(label=label)
+        return self._sinks[label]
+
     def get_all_sinks(self) -> list[SinkInfo]:
         return list(self._sinks.values())
 

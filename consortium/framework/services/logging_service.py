@@ -153,6 +153,20 @@ class LoggingServiceProtocol(Protocol):
         """
 
     @abstractmethod
+    def get_sink(self, label: str) -> SinkInfo:
+        """Returns a registered log sink by its label.
+
+        Args:
+            label: The label of the sink to retrieve.
+
+        Returns:
+            The requested sink.
+
+        Raises:
+            SinkNotFoundError: If no sink with the given label is registered.
+        """
+
+    @abstractmethod
     def get_all_sinks(self) -> list[SinkInfo]:
         """Returns all currently registered log sinks.
 
