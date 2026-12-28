@@ -183,6 +183,7 @@ class AgentsService(AgentsServiceProtocol):
         event: AgentLifecycleEvent,
     ) -> None:
         agent_key = str(agent.agent_id)
+        assert agent.agent_handler.hooks is not None
         for hook_cls in agent.agent_handler.hooks:
             if event not in hook_cls.execution_triggers:
                 continue

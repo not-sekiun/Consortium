@@ -9,7 +9,7 @@ import functools
 import ssl
 import time
 import urllib.parse
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import IO, Any, Literal, NoReturn, Self
@@ -1928,7 +1928,7 @@ class RestAPI:
         key: str | None = None,
         name: str | None = None,
         description: str = "",
-        allowed_listener_ids: list[str | UUID] | None = None,
+        allowed_listener_ids: Sequence[str | UUID] | None = None,
         max_downloads: int | None = None,
         enabled: bool = True,
         stage_data: dict[str, JsonValue] | None = None,
@@ -2005,7 +2005,7 @@ class RestAPI:
         name: str | None = None,
         description: str | None = None,
         key: str | None | _UNSET = _UNSET,
-        allowed_listener_ids: list[str | UUID] | None | _UNSET = _UNSET,
+        allowed_listener_ids: Sequence[str | UUID] | None | _UNSET = _UNSET,
         max_downloads: int | None | _UNSET = _UNSET,
         enabled: bool | None = None,
         reset_download_count: bool = False,

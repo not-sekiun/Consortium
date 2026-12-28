@@ -98,6 +98,7 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
         ).parents[0]
 
         cls._validate_metadata()
+        assert cls.name is not None
 
         if cls.agent_type == "":
             raise EmptyAgentTypeNameError(agent_handler_str=cls.name)

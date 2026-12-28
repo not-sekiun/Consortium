@@ -34,8 +34,11 @@ def _validate_all_url_endpoints_unique(
             )
         unique_elements.add(element)
 
+    staging_prefixes = parameters["staging_url_path_prefixes"]
+    assert isinstance(staging_prefixes, list)
     normalized_staging_prefixes = set()
-    for prefix in parameters["staging_url_path_prefixes"]:
+    for prefix in staging_prefixes:
+        assert isinstance(prefix, str)
         normalized_prefix = prefix.rstrip("/") or "/"
         if normalized_prefix in normalized_staging_prefixes:
             raise OptionValueValidationError(
