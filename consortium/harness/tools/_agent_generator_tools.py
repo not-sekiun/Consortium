@@ -72,7 +72,7 @@ def build_agent_generator_tools(servers: Servers) -> list[BaseTool]:
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
             generators = await rest_api.get_all_agent_generators()
             return [
-                summarize_agent_generator(generator=generator)
+                summarize_agent_generator(agent_generator=generator)
                 for generator in generators
             ]
 

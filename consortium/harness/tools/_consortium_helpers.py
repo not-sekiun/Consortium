@@ -261,15 +261,15 @@ def summarize_agent_template(template: AgentTemplateModel) -> dict[str, Any]:
     }
 
 
-def summarize_agent_generator(generator: AgentGeneratorModel) -> dict[str, Any]:
+def summarize_agent_generator(agent_generator: AgentGeneratorModel) -> dict[str, Any]:
     return {
-        "agent_generator_id": generator.agent_generator_id,
-        "name": generator.name,
-        "description": generator.description,
-        "agent_type": generator.agent_type,
-        "compatible_listener_types": sorted(generator.compatible_listener_types),
-        "status": generator.status.model_dump(mode="json"),
-        "datetime_created": generator.datetime_created,
+        "agent_generator_id": agent_generator.agent_generator_id,
+        "name": agent_generator.name,
+        "description": agent_generator.description,
+        "agent_type": agent_generator.agent_type,
+        "compatible_listener_types": sorted(agent_generator.compatible_listener_types),
+        "status": agent_generator.status.model_dump(mode="json"),
+        "datetime_created": agent_generator.datetime_created,
     }
 
 

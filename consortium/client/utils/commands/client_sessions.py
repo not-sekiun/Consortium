@@ -31,7 +31,7 @@ async def disconnect_client_session(client_session_id: str | uuid.UUID) -> None:
         client_session = client_sessions_service.get(
             client_session_id=client_session_id,
         )
-        await client_sessions_service.remove(
+        await client_sessions_service.delete(
             client_session_id=client_session_id,
         )
         print_success(

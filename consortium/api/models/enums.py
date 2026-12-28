@@ -2,7 +2,7 @@ from enum import StrEnum, unique
 
 
 class State(StrEnum):
-    """Lifecycle state of a listener, generator or individual build step."""
+    """Lifecycle state of a listener, agent generator or individual build step."""
 
     INITIALIZED = "INITIALIZED"
     STARTED = "STARTED"

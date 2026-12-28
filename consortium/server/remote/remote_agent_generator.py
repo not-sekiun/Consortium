@@ -71,7 +71,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
         self.agent_generator_build_steps = self._create_build_steps()
         self.logger = logger.bind(
             logger_name=f"Agent Generator {self}",
-            logger_type=LoggerType.GENERATOR_LOGGER,
+            logger_type=LoggerType.AGENT_GENERATOR_LOGGER,
         )
         self._event_log = EventLog(subject_id=self.agent_generator_id)
         self.event_logger = EventLogger(

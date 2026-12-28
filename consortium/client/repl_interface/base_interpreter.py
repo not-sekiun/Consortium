@@ -361,7 +361,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
 
     async def _remove_failed_session(self) -> None:
         try:
-            await _client_sessions_service.remove(
+            await _client_sessions_service.delete(
                 client_session_id=self.client_session.client_session_id
             )
         except (BaseClientError, ConsortiumAPIError) as exc:

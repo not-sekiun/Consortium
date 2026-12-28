@@ -90,8 +90,8 @@ class ClientSessionsService:
 
         return client_session
 
-    # Disconnect and remove a client session by its ID.
-    async def remove(
+    # Disconnect and delete a client session by its ID.
+    async def delete(
         self,
         client_session_id: str | uuid.UUID,
     ) -> None:

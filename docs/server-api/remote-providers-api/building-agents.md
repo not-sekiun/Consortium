@@ -1,8 +1,8 @@
 # Building Agents
 
 When an operator starts a generator backed by a remote agent template, the server sends
-`StartAgentGenerator` over `ProviderControl.Connect`. The provider builds the agent artifact,
-uploads the payload through `AgentGeneratorBridge.UploadPayload`, and reports completion with
+`StartAgentGenerator` over `ProviderControl.Connect`. The provider builds the payload,
+uploads it through `AgentGeneratorBridge.UploadPayload`, and reports completion with
 `AgentGeneratorFinished`.
 
 ## Build lifecycle
@@ -48,7 +48,7 @@ sequenceDiagram
 !!! warning
     The server does not verify that a payload was uploaded when `AgentGeneratorFinished` reports
     `success=True`. Completing a build without uploading a payload leaves the generator in
-    `COMPLETED` with no downloadable artifact.
+    `COMPLETED` with no downloadable payload.
 
 ## Uploading payloads
 

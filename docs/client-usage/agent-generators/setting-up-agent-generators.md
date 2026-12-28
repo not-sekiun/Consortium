@@ -17,7 +17,7 @@ Three concepts are involved:
   framework [Agents Overview](../../framework-api/agents/agents-overview.md).
 - An **agent generator** is created from a template with a specific set of option
   values. Starting a generator produces payloads.
-- A **payload** is the concrete artifact a generator produces, which can be downloaded
+- A **payload** is what a generator produces, which can be downloaded
   and delivered to a target. Payloads are covered
   in [Managing Payloads](../resource-management/managing-payloads.md).
 

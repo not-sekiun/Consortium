@@ -59,7 +59,7 @@ class ListenerTemplateProtocol(Protocol):
     ) -> BaseListener:
         """Creates a listener, without adding it to the server.
 
-        To add it too, use `listeners.create`.
+        To create one that the server knows about, use `listeners.create` instead.
 
         Args:
             name: The display name of the listener. When `None`, a random name is

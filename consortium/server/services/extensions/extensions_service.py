@@ -152,7 +152,7 @@ class ExtensionsService:
                 f"{type(kind).__name__} is not one of this service's extension kinds."
             ) from None
 
-    def _find_kind_of_extension(self, directory: pathlib.Path) -> ExtensionKind:
+    def _get_kind_of_extension(self, directory: pathlib.Path) -> ExtensionKind:
         manifest = read_extension_manifest(
             extension_directory=directory,
             manifest_file_path=directory / MANIFEST_FILE_NAME,
@@ -232,7 +232,7 @@ class ExtensionsService:
         for extension_directory in extension_directories:
             kind: ExtensionKind | None = None
             try:
-                kind = self._find_kind_of_extension(directory=extension_directory)
+                kind = self._get_kind_of_extension(directory=extension_directory)
                 if kind.manifest_type in disabled_types:
                     result.disabled.append(extension_directory)
                     continue
@@ -336,7 +336,7 @@ class ExtensionsService:
         # `reserve` checks again, under the lock.
         self._registry.ensure_open()
         if kind is None:
-            kind = self._find_kind_of_extension(directory=directory)
+            kind = self._get_kind_of_extension(directory=directory)
         loader = self._get_loader(kind)
         # It can have been loaded, or have failed to load, before its files changed.
         discovered = loader.discover(
