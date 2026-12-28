@@ -33,7 +33,7 @@ async def remote_provider(services, load_mock_agent_profiles):
 
 async def _get_remote_providers(client) -> list[dict]:
     return validate_response(
-        test_response=await client.get("/api/remote-providers/all"),
+        test_response=await client.get("/api/remote-providers"),
         expected_model=list[RemoteProviderSummaryModel],
         expected_status_code=200,
     ).json()
@@ -52,7 +52,7 @@ async def _get_remote_provider(client, remote_provider) -> dict:
 async def test_a_provider_is_listed_until_it_disconnects(
     client, services, remote_provider
 ):
-    """All roles can GET /api/remote-providers/all."""
+    """All roles can GET /api/remote-providers."""
     (listed,) = await _get_remote_providers(client)
     # The list is a compact view of what the provider's own route returns.
     provider = await _get_remote_provider(client, remote_provider)
@@ -131,7 +131,7 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     ("permission", "is_list"),
     [
         (UserPermissions.READ_ALL_REMOTE_PROVIDERS, True),
-        (UserPermissions.READ_REMOTE_PROVIDER_BY_PROVIDER_ID, False),
+        (UserPermissions.READ_REMOTE_PROVIDER, False),
     ],
 )
 async def test_reading_remote_providers_needs_the_permission_of_the_route(
@@ -147,7 +147,9 @@ async def test_reading_remote_providers_needs_the_permission_of_the_route(
     )
     try:
         response = await spectator_client.get(
-            f"/api/remote-providers/{'all' if is_list else remote_provider.provider_id}"
+            "/api/remote-providers"
+            if is_list
+            else f"/api/remote-providers/{remote_provider.provider_id}"
         )
     finally:
         await authorization_service.update_role_by_role_id(

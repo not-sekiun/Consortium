@@ -20,7 +20,7 @@ pytestmark = pytest.mark.anyio
 
 @pytest.fixture
 async def listener(admin_client, load_mock_listener_profiles):
-    templates = (await admin_client.get("/api/listener-templates/all")).json()
+    templates = (await admin_client.get("/api/listener-templates")).json()
     template_id = next(
         template["listener_template_id"]
         for template in templates
@@ -52,7 +52,7 @@ async def test_every_role_can_read_listeners(client, listener):
     listener_id = listener["listener_id"]
 
     validate_response(
-        test_response=await client.get("/api/listeners/all"),
+        test_response=await client.get("/api/listeners"),
         expected_model=list[ListenerModel],
         expected_status_code=200,
         validator_function=lambda r: (
@@ -312,8 +312,12 @@ async def test_update_handles_remote_listener_after_template_options_change(
         )
         created = (
             await admin_client.post(
-                f"/api/listener-templates/{v1.listener_template_id}",
-                json={"name": "remote-dns", "options": {"domain": "example.com"}},
+                "/api/listeners",
+                json={
+                    "listener_template_id": str(v1.listener_template_id),
+                    "name": "remote-dns",
+                    "options": {"domain": "example.com"},
+                },
             )
         ).json()
         listener_id = created["listener_id"]

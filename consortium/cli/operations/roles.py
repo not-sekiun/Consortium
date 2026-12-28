@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.permission_groups import expand_permissions
 from consortium.cli.context import CLIContext
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.framework.objects.role_objects import Role
@@ -89,14 +90,12 @@ def _require_name_available(
 
 
 def parse_permissions(names: list[str]) -> list[UserPermissions]:
-    """Converts permission names, failing with the full list when any is unknown."""
-    unknown = [name for name in names if name not in UserPermissions]
-    if unknown:
-        raise CLIUsageError(
-            f"Unknown permission(s): {', '.join(unknown)}. Available permissions: "
-            f"{', '.join(UserPermissions)}."
-        )
-    return sorted({UserPermissions(name) for name in names})
+    """Converts permission and group names, failing with the full list when any is
+    unknown."""
+    try:
+        return expand_permissions(names=names)
+    except ValueError as error:
+        raise CLIUsageError(str(error)) from error
 
 
 async def list_role_entries(context: CLIContext) -> list[RoleEntry]:

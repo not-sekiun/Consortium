@@ -291,7 +291,7 @@ uv run consortium.py server --grpc
 The server does not start if gRPC is enabled but not installed, or if its port is taken.
 
 To see which providers are connected, use `remote_provider list` in the client or
-`GET /api/remote-providers/all` in the REST API. For details about a specific provider,
+`GET /api/remote-providers` in the REST API. For details about a specific provider,
 including the agent and listener templates it has registered, use
 `remote_provider info <provider_id>` or `GET /api/remote-providers/{provider_id}`. A provider
 gets a new provider ID each time it connects.

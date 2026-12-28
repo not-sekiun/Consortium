@@ -46,7 +46,7 @@ _resource_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_ARTIFACTS)],
     responses={
         200: {"model": list[ArtifactModel]},
@@ -63,7 +63,7 @@ async def get_all_artifacts(services: Services) -> list[ArtifactModel]:
 
 @router.delete(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.DELETE_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.DELETE_ARTIFACT)],
     status_code=204,
     responses={
         204: {},
@@ -75,7 +75,7 @@ async def get_all_artifacts(services: Services) -> list[ArtifactModel]:
     summary="Delete Artifact By Resource ID",
     description="Delete the specified artifact from the repository.",
 )
-async def delete_artifact_by_resource_id(
+async def delete_artifact(
     resource_id: UUID4,
     services: Services,
 ) -> None:
@@ -93,7 +93,7 @@ async def delete_artifact_by_resource_id(
 
 @router.get(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.READ_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.READ_ARTIFACT)],
     responses={
         200: {"model": ArtifactModel},
         404: {
@@ -104,7 +104,7 @@ async def delete_artifact_by_resource_id(
     summary="Get Artifact By Resource ID",
     description="Return metadata for the specified artifact.",
 )
-async def get_artifact_by_resource_id(
+async def get_artifact(
     resource_id: UUID4,
     services: Services,
 ) -> ArtifactModel:
@@ -122,7 +122,7 @@ async def get_artifact_by_resource_id(
 
 @router.patch(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.UPDATE_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_ARTIFACT)],
     responses={
         200: {"model": ArtifactModel},
         404: {
@@ -133,7 +133,7 @@ async def get_artifact_by_resource_id(
     summary="Update Artifact By Resource ID",
     description="Update the name or description of the specified artifact.",
 )
-async def update_artifact_by_resource_id(
+async def update_artifact(
     resource_id: UUID4,
     services: Services,
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
@@ -155,8 +155,8 @@ async def update_artifact_by_resource_id(
 
 
 @router.get(
-    "/download/{resource_id}",
-    dependencies=[requires(UserPermissions.DOWNLOAD_ARTIFACTS)],
+    "/{resource_id}/download",
+    dependencies=[requires(UserPermissions.DOWNLOAD_ARTIFACT)],
     response_class=FileResponse,
     responses={
         404: {
@@ -168,7 +168,7 @@ async def update_artifact_by_resource_id(
     summary="Download Artifact By Resource ID",
     description="Download the specified artifact as a file, or as a ZIP archive for a directory.",
 )
-def download_artifact_by_resource_id(
+def download_artifact(
     resource_id: UUID4,
     services: Services,
 ) -> FileResponse:

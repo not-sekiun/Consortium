@@ -64,7 +64,7 @@ _resource_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_ASSETS)],
     responses={
         200: {"model": list[AssetModel]},
@@ -81,7 +81,7 @@ async def get_all_assets(services: Services) -> list[AssetModel]:
 
 @router.get(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.READ_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.READ_ASSET)],
     responses={
         200: {"model": AssetModel},
         404: {
@@ -92,7 +92,7 @@ async def get_all_assets(services: Services) -> list[AssetModel]:
     summary="Get Asset By Resource ID",
     description="Return metadata for the specified asset.",
 )
-async def get_asset_by_resource_id(
+async def get_asset(
     resource_id: UUID4,
     services: Services,
 ) -> AssetModel:
@@ -110,7 +110,7 @@ async def get_asset_by_resource_id(
 
 @router.delete(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.DELETE_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.DELETE_ASSET)],
     status_code=204,
     responses={
         204: {},
@@ -122,7 +122,7 @@ async def get_asset_by_resource_id(
     summary="Delete Asset By Resource ID",
     description="Delete the specified asset from the repository.",
 )
-async def delete_asset_by_resource_id(
+async def delete_asset(
     resource_id: UUID4,
     services: Services,
 ) -> None:
@@ -140,7 +140,7 @@ async def delete_asset_by_resource_id(
 
 @router.patch(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.UPDATE_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_ASSET)],
     responses={
         200: {"model": AssetModel},
         404: {
@@ -151,7 +151,7 @@ async def delete_asset_by_resource_id(
     summary="Update Asset By Resource ID",
     description="Update the name or description of the specified asset.",
 )
-async def update_asset_by_resource_id(
+async def update_asset(
     resource_id: UUID4,
     services: Services,
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
@@ -173,8 +173,8 @@ async def update_asset_by_resource_id(
 
 
 @router.get(
-    "/download/{resource_id}",
-    dependencies=[requires(UserPermissions.DOWNLOAD_ASSETS)],
+    "/{resource_id}/download",
+    dependencies=[requires(UserPermissions.DOWNLOAD_ASSET)],
     response_class=FileResponse,
     responses={
         404: {
@@ -186,7 +186,7 @@ async def update_asset_by_resource_id(
     summary="Download Asset By Resource ID",
     description="Download the specified asset as a file, or as a ZIP archive for a directory.",
 )
-def download_asset_by_resource_id(
+def download_asset(
     resource_id: UUID4,
     services: Services,
 ) -> FileResponse:
@@ -204,10 +204,11 @@ def download_asset_by_resource_id(
 
 
 @router.post(
-    "/upload",
-    dependencies=[requires(UserPermissions.UPLOAD_ASSETS)],
+    "",
+    dependencies=[requires(UserPermissions.UPLOAD_ASSET)],
+    status_code=201,
     responses={
-        200: {"model": AssetModel},
+        201: {"model": AssetModel},
         400: {"model": BadRequestError().to_pydantic_model()},
         415: {"model": AssetUploadArchiveFormatErrorResponse},
     },

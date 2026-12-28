@@ -24,9 +24,9 @@ async def test_get_own_user(client):
 
 
 async def test_get_all_users(client):
-    """All roles can GET /api/users/all."""
+    """All roles can GET /api/users."""
     validate_response(
-        test_response=await client.get("/api/users/all"),
+        test_response=await client.get("/api/users"),
         expected_model=list[UserModel],
         expected_status_code=200,
     )
@@ -34,7 +34,7 @@ async def test_get_all_users(client):
 
 async def test_get_user_by_user_id(admin_client, client):
     """All roles can GET /api/users/{user_id}."""
-    all_users_response = await admin_client.get("/api/users/all")
+    all_users_response = await admin_client.get("/api/users")
     all_user_ids = [user["user_id"] for user in all_users_response.json()]
 
     for user_id in all_user_ids:
@@ -110,7 +110,7 @@ async def test_update_own_display_name(client):
 async def test_update_user_display_name_by_user_id(
     admin_client, operator_client, spectator_client, client
 ):
-    all_users = (await admin_client.get("/api/users/all")).json()
+    all_users = (await admin_client.get("/api/users")).json()
     current_user = (await client.get("/api/users/me")).json()
     target_user = next(u for u in all_users if u["user_id"] != current_user["user_id"])
     target_user_id = target_user["user_id"]

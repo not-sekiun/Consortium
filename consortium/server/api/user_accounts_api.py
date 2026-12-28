@@ -9,7 +9,7 @@ from consortium.api.models.request_body_models import (
 )
 from consortium.api.models.request_data_models import (
     UpdateOwnUserAccountRequestDataModel,
-    UpdateUserAccountByUserAccountIDRequestDataModel,
+    UpdateUserAccountRequestDataModel,
 )
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.framework.service_exceptions import (
@@ -81,7 +81,7 @@ def _revoke_other_account_sessions(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_USER_ACCOUNTS)],
     responses={
         200: {"model": list[UserAccountModel]},
@@ -142,7 +142,7 @@ async def get_own_user_account(
 
 @router.get(
     "/{user_account_id}",
-    dependencies=[requires(UserPermissions.READ_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
+    dependencies=[requires(UserPermissions.READ_USER_ACCOUNT)],
     responses={
         200: {"model": UserAccountModel},
         404: {
@@ -155,7 +155,7 @@ async def get_own_user_account(
     summary="Get User Account By ID",
     description="Return the specified user account.",
 )
-async def get_user_account_by_user_account_id(
+async def get_user_account(
     user_account_id: UUID4,
     services: Services,
 ) -> UserAccountModel:
@@ -308,7 +308,7 @@ async def update_own_user_account(
 
 @router.patch(
     "/{user_account_id}",
-    dependencies=[requires(UserPermissions.UPDATE_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_USER_ACCOUNT)],
     responses={
         200: {"model": UserAccountModel},
         404: {
@@ -319,9 +319,9 @@ async def update_own_user_account(
     summary="Update User Account",
     description="Update account credentials or role. Role changes revoke all account sessions; password changes revoke other sessions.",
 )
-async def update_user_account_by_user_account_id(
+async def update_user_account(
     user_account_id: UUID4,
-    request_data: UpdateUserAccountByUserAccountIDRequestDataModel,
+    request_data: UpdateUserAccountRequestDataModel,
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
 ) -> UserAccountModel:
@@ -401,7 +401,7 @@ async def update_user_account_by_user_account_id(
 
 @router.delete(
     "/{user_account_id}",
-    dependencies=[requires(UserPermissions.DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
+    dependencies=[requires(UserPermissions.DELETE_USER_ACCOUNT)],
     status_code=204,
     responses={
         204: {},
@@ -413,7 +413,7 @@ async def update_user_account_by_user_account_id(
     summary="Delete User Account",
     description="Delete the specified user account.",
 )
-async def delete_user_account_by_user_account_id(
+async def delete_user_account(
     user_account_id: UUID4,
     services: Services,
 ) -> None:
@@ -427,3 +427,35 @@ async def delete_user_account_by_user_account_id(
         raise api_excs.UserAccountNotFoundError(
             user_account_id=str(user_account_id),
         ) from None
+
+
+@router.post(
+    "/{user_account_id}/logout",
+    dependencies=[requires(UserPermissions.LOGOUT_USER_ACCOUNT)],
+    responses={
+        204: {},
+        404: {"model": _user_account_not_found_error.to_pydantic_model()},
+        422: {"model": _invalid_uuid_error.to_pydantic_model()},
+    },
+    status_code=204,
+    summary="Log Out User Account",
+    description="End all sessions associated with the specified user account.",
+)
+async def logout_user_account(
+    user_account_id: UUID4,
+    services: Services,
+) -> None:
+    try:
+        await services.user_accounts_service.get_user_account_by_user_account_id(
+            user_account_id=str(user_account_id)
+        )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
+    except svc_excs.UserAccountIDNotFoundError:
+        raise api_excs.UserAccountNotFoundError(
+            user_account_id=str(user_account_id)
+        ) from None
+
+    services.users_service.delete_users_by_user_account_id(
+        user_account_id=user_account_id,
+    )

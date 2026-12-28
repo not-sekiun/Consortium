@@ -83,6 +83,8 @@ class AuthorizationServiceProtocol(Protocol):
     def has_permission(self, role_id: uuid.UUID, permission: UserPermissions) -> bool:
         """Returns whether the role grants the permission.
 
+        A role with `UserPermissions.ALL` grants every permission.
+
         A role that no longer exists, or that another process created since the server
         started, grants nothing.
         """

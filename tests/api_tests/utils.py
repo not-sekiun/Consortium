@@ -117,17 +117,25 @@ def validate_response(
     return test_response
 
 
-# The bodies of the two template creation endpoints. A created object's `name` and
+# The bodies of the two endpoints that create from a template, whose ID is given under the
+# kind's own key (`listener_template_id` or `agent_template_id`). A created object's `name` and
 # `description` are display metadata and are therefore fields of their own, separate from
 # `options` which carries the creating template's option values. A template is free to
 # declare its own option called `name` or `description`: those belong in `options` and are
 # never conflated with the fields here. Omitting `name` leaves the server to generate one.
 def build_create_request_body(
+    template_id_key: str,
+    template_id: str,
     options: dict,
     name: str | None = None,
     description: str = "",
 ) -> dict:
-    return {"options": options, "name": name, "description": description}
+    return {
+        template_id_key: template_id,
+        "options": options,
+        "name": name,
+        "description": description,
+    }
 
 
 async def create_listener_from_template(
@@ -146,8 +154,10 @@ async def create_listener_from_template(
     }
     options.update(option_overrides or {})
     return await admin_client.post(
-        f"/api/listener-templates/{listener_template_id}",
+        "/api/listeners",
         json=build_create_request_body(
+            template_id_key="listener_template_id",
+            template_id=listener_template_id,
             options=options,
             name=name,
             description=description,
@@ -171,8 +181,10 @@ async def create_agent_generator_from_template(
     }
     options.update(option_overrides or {})
     return await admin_client.post(
-        f"/api/agent-templates/{agent_template_id}",
+        "/api/agent-generators",
         json=build_create_request_body(
+            template_id_key="agent_template_id",
+            template_id=agent_template_id,
             options=options,
             name=name,
             description=description,

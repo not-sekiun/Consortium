@@ -52,7 +52,7 @@ class AgentInfoCommand(BaseConnectedCommand[InteractAgentContext]):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
-        agent = await rest_api.get_agent_by_agent_id(
+        agent = await rest_api.get_agent(
             agent_id=parsed_args.agent_id
             if parsed_args.agent_id is not None
             else context.agent.agent_id,

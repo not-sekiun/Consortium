@@ -55,7 +55,7 @@ async def get_own_user(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_USERS)],
     responses={
         200: {"model": list[UserModel]},
@@ -73,7 +73,7 @@ async def get_all_users(
 
 @router.get(
     "/{user_id}",
-    dependencies=[requires(UserPermissions.READ_USER_BY_USER_ID)],
+    dependencies=[requires(UserPermissions.READ_USER)],
     responses={
         200: {"model": UserModel},
         404: {"model": _user_not_found_error.to_pydantic_model()},
@@ -82,7 +82,7 @@ async def get_all_users(
     summary="Get User By ID",
     description="Return the specified user session.",
 )
-async def get_user_by_user_id(
+async def get_user(
     user_id: UUID4,
     services: Services,
 ) -> UserModel:
@@ -96,6 +96,28 @@ async def get_user_by_user_id(
     return UserModel(**user.to_json())
 
 
+@router.post(
+    "/{user_id}/logout",
+    dependencies=[requires(UserPermissions.LOGOUT_USER)],
+    responses={
+        204: {},
+        404: {"model": _user_not_found_error.to_pydantic_model()},
+        422: {"model": RequestValidationErrorResponse},
+    },
+    status_code=204,
+    summary="Log Out User",
+    description="End the specified user session and invalidate its token.",
+)
+async def logout_user(
+    user_id: UUID4,
+    services: Services,
+) -> None:
+    try:
+        services.users_service.delete_user_by_user_id(user_id=str(user_id))
+    except svc_excs.UserIDNotFoundError:
+        raise api_excs.UserNotFoundError(user_id=str(user_id)) from None
+
+
 @router.patch(
     "/me",
     dependencies=[requires(UserPermissions.UPDATE_OWN_USER)],
@@ -106,7 +128,7 @@ async def get_user_by_user_id(
     summary="Update Own Display Name",
     description="Update the display name of the current user session.",
 )
-async def update_own_display_name(
+async def update_own_user(
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
@@ -129,7 +151,7 @@ async def update_own_display_name(
 
 @router.patch(
     "/{user_id}",
-    dependencies=[requires(UserPermissions.UPDATE_USER_BY_USER_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_USER)],
     responses={
         200: {"model": UserModel},
         404: {"model": _user_not_found_error.to_pydantic_model()},
@@ -138,7 +160,7 @@ async def update_own_display_name(
     summary="Update User Display Name",
     description="Update the display name of the specified user session.",
 )
-async def update_user_display_name_by_user_id(
+async def update_user(
     user_id: UUID4,
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
     services: Services,

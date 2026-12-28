@@ -51,7 +51,7 @@ _agent_not_found_error = api_excs.AgentNotFoundError.from_consortium_exception(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_AGENTS)],
     responses={
         200: {"model": list[AgentModel]},
@@ -70,7 +70,7 @@ async def get_all_agents(
 
 @router.get(
     "/{agent_id}",
-    dependencies=[requires(UserPermissions.READ_AGENT_BY_AGENT_ID)],
+    dependencies=[requires(UserPermissions.READ_AGENT)],
     responses={
         200: {"model": AgentModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
@@ -79,7 +79,7 @@ async def get_all_agents(
     summary="Get Agent By ID",
     description="Return the specified agent.",
 )
-async def get_agent_by_agent_id(
+async def get_agent(
     agent_id: UUID4,
     services: Services,
 ):
@@ -95,16 +95,17 @@ async def get_agent_by_agent_id(
 
 @router.post(
     "/{agent_id}/tasks",
-    dependencies=[requires(UserPermissions.TASK_AGENT_BY_AGENT_ID)],
+    dependencies=[requires(UserPermissions.TASK_AGENT)],
+    status_code=201,
     responses={
-        200: {"model": TaskModel},
+        201: {"model": TaskModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
         422: {"model": AgentTaskingValidationErrorResponse},
     },
     summary="Task Agent",
     description="Queue a command with the supplied arguments for the specified agent.",
 )
-async def task_agent_by_agent_id(
+async def task_agent(
     agent_id: UUID4,
     agent_task_request_body: AgentTaskRequestBodyModel,
     services: Services,
@@ -148,7 +149,7 @@ async def task_agent_by_agent_id(
 
 @router.patch(
     "/{agent_id}",
-    dependencies=[requires(UserPermissions.UPDATE_AGENT_BY_AGENT_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_AGENT)],
     responses={
         200: {"model": AgentModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
@@ -157,7 +158,7 @@ async def task_agent_by_agent_id(
     summary="Update Agent",
     description="Update the name or description of the specified agent.",
 )
-async def update_agent_by_agent_id(
+async def update_agent(
     agent_id: UUID4,
     services: Services,
     update_agent_request_body: UpdateAgentRequestBodyModel,
@@ -179,7 +180,7 @@ async def update_agent_by_agent_id(
 
 @router.delete(
     "/{agent_id}",
-    dependencies=[requires(UserPermissions.DELETE_AGENT_BY_AGENT_ID)],
+    dependencies=[requires(UserPermissions.DELETE_AGENT)],
     status_code=204,
     responses={
         204: {},
@@ -189,7 +190,7 @@ async def update_agent_by_agent_id(
     summary="Delete Agent",
     description="Delete the specified agent from the server.",
 )
-async def delete_agent_by_agent_id(
+async def delete_agent(
     agent_id: UUID4,
     services: Services,
 ) -> None:

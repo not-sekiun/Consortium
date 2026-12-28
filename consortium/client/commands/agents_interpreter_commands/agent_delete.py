@@ -42,7 +42,7 @@ class AgentDeleteCommand(BaseConnectedCommand):
 
         # If the agent does not exist, a RestAPIError is raised and caught by the
         # outer try-except block.
-        agent = await rest_api.get_agent_by_agent_id(parsed_args.agent_id[0])
+        agent = await rest_api.get_agent(parsed_args.agent_id[0])
 
         # Deleting an active agent removes an agent that is still checking in, so
         # warn the operator and require an explicit confirmation before proceeding.
@@ -61,7 +61,7 @@ class AgentDeleteCommand(BaseConnectedCommand):
             if not confirmed:
                 return ContinueSignal()
 
-        await rest_api.delete_agent_by_agent_id(
+        await rest_api.delete_agent(
             agent_id=parsed_args.agent_id[0],
         )
         print_success(

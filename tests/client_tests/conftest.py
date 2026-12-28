@@ -538,14 +538,16 @@ class FakeServer:
         override = self._overrides.get(
             (method, path, user), self._overrides.get((method, path, None))
         )
-        status, body = override if override is not None else self._default(path, user)
+        status, body = (
+            override if override is not None else self._default(method, path, user)
+        )
         if isinstance(body, _Refused):
             raise body.error
         response = FakeResponse(status, body)
         self.responses.append(response)
         return response
 
-    def _default(self, path: str, user: str | None) -> tuple[int, object]:
+    def _default(self, method: str, path: str, user: str | None) -> tuple[int, object]:
         if path == "/login":
             token = f"token-{len(self._tokens)}"
             self._tokens[token] = user
@@ -564,7 +566,8 @@ class FakeServer:
             return 200, wire_payload(
                 UserModel, username=user or "", role={"name": "ADMIN"}
             )
-        if path.endswith("/all"):
+        # Every collection, such as `/agents`.
+        if method == "GET" and path.count("/") == 1:
             return 200, []
         return 204, None
 
@@ -729,13 +732,13 @@ def make_rest_stub(**overrides) -> SimpleNamespace:
             "get_all_artifacts",
             "get_all_payloads",
             "get_all_agents",
-            "get_all_agent_tasks",
+            "get_all_tasks",
             "get_all_channels",
             "get_all_listeners",
             "get_all_listener_templates",
             "get_all_agent_generators",
             "get_all_agent_templates",
-            "get_all_users_info",
+            "get_all_users",
             "get_all_user_accounts",
         )
     }

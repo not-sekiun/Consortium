@@ -10,10 +10,10 @@ The server checks request body sizes before routing or parsing the body:
 | Endpoint                  | Maximum body size | Chunked (`Transfer-Encoding`) | Rejection response |
 |---------------------------|-------------------|-------------------------------|--------------------|
 | `POST /api/login`         | 64 KiB            | Rejected                      | Empty `401` |
-| `POST /api/assets/upload` | No cap            | Allowed                       | N/A |
+| `POST /api/assets`        | No cap            | Allowed                       | N/A |
 | All other REST endpoints  | 1 MiB             | Rejected                      | `413` (`CONTENT_TOO_LARGE_ERROR`) |
 
-Except for `POST /api/assets/upload`, requests with a body must declare a `Content-Length`
+Except for `POST /api/assets`, requests with a body must declare a `Content-Length`
 header rather than using chunked transfer encoding. To send large files to the server,
 upload them as assets and reference them by `resource_id`.
 

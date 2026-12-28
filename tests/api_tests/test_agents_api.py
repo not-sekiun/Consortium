@@ -19,9 +19,9 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_get_all_agents_returns_empty_list(client):
-    """GET /api/agents/all returns empty list when no agents are connected."""
+    """GET /api/agents returns empty list when no agents are connected."""
     validate_response(
-        test_response=await client.get("/api/agents/all"),
+        test_response=await client.get("/api/agents"),
         expected_model=list[AgentModel],
         expected_status_code=200,
         validator_function=lambda r: r.json() == [],
@@ -94,10 +94,10 @@ async def test_task_agent_requires_admin_or_operator(
 
 
 async def test_get_all_agents_returns_connected_agent(admin_client, mock_agent):
-    """GET /api/agents/all lists the registered mock agent."""
+    """GET /api/agents lists the registered mock agent."""
     agent_id = mock_agent["agent_id"]
     validate_response(
-        test_response=await admin_client.get("/api/agents/all"),
+        test_response=await admin_client.get("/api/agents"),
         expected_model=list[AgentModel],
         expected_status_code=200,
         validator_function=lambda r: any(a["agent_id"] == agent_id for a in r.json()),
@@ -159,7 +159,7 @@ async def test_an_agent_registered_by_payload_id_gets_the_payloads_agent_type(
             f"/api/agents/{agent.agent_id}/tasks",
             json={"command": "mock_cmd", "arguments": {}},
         )
-        assert response.status_code == 200, response.text
+        assert response.status_code == 201, response.text
     finally:
         await services.agents_service.deregister_agent_by_agent_id(
             agent_id=agent.agent_id
@@ -178,7 +178,7 @@ async def test_task_agent_returns_task_model(admin_client, mock_agent):
             json={"command": "mock_cmd", "arguments": {}},
         ),
         expected_model=TaskModel,
-        expected_status_code=200,
+        expected_status_code=201,
         validator_function=lambda r: r.json()["command"] == "mock_cmd",
     )
 
@@ -199,7 +199,7 @@ async def test_a_task_and_its_capability_publish_their_channels(
             json={"command": "mock_streaming_cmd", "arguments": {}},
         ),
         expected_model=TaskModel,
-        expected_status_code=200,
+        expected_status_code=201,
     ).json()
 
     assert agent["capabilities"]["mock_streaming_cmd"]["channels"] == {

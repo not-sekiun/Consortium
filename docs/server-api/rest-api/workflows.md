@@ -4,11 +4,11 @@
 
 Listeners and agent generators follow a two-step creation and execution workflow:
 
-1. **Inspect templates** via `GET /api/listener-templates/all` or
-   `GET /api/agent-templates/all` to read each template's `options` schema.
-2. **Create an instance from a template** via
-   `POST /api/listener-templates/{listener_template_id}` or
-   `POST /api/agent-templates/{agent_template_id}` (`201 Created`).
+1. **Inspect templates** via `GET /api/listener-templates` or
+   `GET /api/agent-templates` to read each template's `options` schema.
+2. **Create an instance from a template** via `POST /api/listeners` with the template's
+   `listener_template_id`, or `POST /api/agent-generators` with its `agent_template_id`,
+   in the request body (`201 Created`).
 3. **Control execution** via the instance's lifecycle endpoints:
    - `POST /api/listeners/{listener_id}/start` or
      `POST /api/agent-generators/{agent_generator_id}/start`

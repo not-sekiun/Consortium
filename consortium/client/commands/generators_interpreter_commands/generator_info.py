@@ -78,7 +78,7 @@ class GeneratorInfoCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
-        agent_generator = await rest_api.get_agent_generator_by_agent_generator_id(
+        agent_generator = await rest_api.get_agent_generator(
             agent_generator_id=parsed_args.agent_generator_id[0],
             limit=parsed_args.limit,
             offset=parsed_args.offset,

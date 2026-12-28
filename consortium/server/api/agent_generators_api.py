@@ -4,6 +4,7 @@ from pydantic import UUID4
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.request_body_models import (
+    CreateAgentGeneratorRequestBodyModel,
     UpdateAgentGeneratorRequestBodyModel,
 )
 from consortium.framework.framework_exceptions import (
@@ -12,12 +13,11 @@ from consortium.framework.framework_exceptions import (
 )
 from consortium.framework.service_exceptions import (
     agent_generators_service_exceptions as svc_excs,
+    agent_templates_service_exceptions as templates_svc_excs,
 )
 from consortium.server.exceptions.api_exceptions import (
     agent_generators_api_exceptions as api_excs,
-)
-from consortium.server.exceptions.api_exceptions.agent_templates_api_exceptions import (
-    AgentTemplateValidatingFunctionError,
+    agent_templates_api_exceptions as templates_api_excs,
 )
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
@@ -31,6 +31,7 @@ from consortium.server.models.union_response_models import (
     AgentGeneratorStartConflictErrorResponse,
     AgentGeneratorStopConflictErrorResponse,
     AgentGeneratorUpdateValidationErrorResponse,
+    AgentTemplateOptionsValidationErrorResponse,
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
@@ -65,10 +66,17 @@ _agent_generator_already_running_error = api_excs.AgentGeneratorAlreadyRunningEr
 _invalid_uuid_error = InvalidUUIDError(
     resource_name="agent generator", uuid_value="<uuid_value>"
 )
+_agent_template_not_found_error = (
+    templates_api_excs.AgentTemplateNotFoundError.from_consortium_exception(
+        consortium_exception=templates_svc_excs.AgentTemplateIDNotFoundError(
+            extension_id="<agent_template_id>"
+        )
+    )
+)
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_AGENT_GENERATORS)],
     responses={
         200: {"model": list[AgentGeneratorModel]},
@@ -88,9 +96,62 @@ async def get_all_agent_generators(
     ]
 
 
+@router.post(
+    "",
+    dependencies=[requires(UserPermissions.CREATE_AGENT_GENERATOR)],
+    status_code=201,
+    responses={
+        201: {"model": AgentGeneratorModel},
+        404: {"model": _agent_template_not_found_error.to_pydantic_model()},
+        422: {"model": AgentTemplateOptionsValidationErrorResponse},
+    },
+    summary="Create Agent Generator",
+    description="Create an agent generator from the specified template and supplied options.",
+)
+async def create_agent_generator(
+    create_agent_generator_request_body: CreateAgentGeneratorRequestBodyModel,
+    services: Services,
+) -> AgentGeneratorModel:
+    try:
+        agent_generator = services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
+            agent_template_id=create_agent_generator_request_body.agent_template_id,
+            parameters=create_agent_generator_request_body.options,
+            name=create_agent_generator_request_body.name,
+            description=create_agent_generator_request_body.description,
+        )
+    except templates_svc_excs.AgentTemplateNotFoundError as exc:
+        raise templates_api_excs.AgentTemplateNotFoundError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except agent_templates_framework_exceptions.AgentTemplateOptionNotFoundError as exc:
+        raise templates_api_excs.AgentTemplateOptionNotFoundError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except (
+        agent_templates_framework_exceptions.AgentTemplateOptionValueValidationError
+    ) as exc:
+        raise templates_api_excs.AgentTemplateOptionValueValidationError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except (
+        agent_templates_framework_exceptions.MissingRequiredAgentTemplateOptionError
+    ) as exc:
+        raise templates_api_excs.MissingRequiredAgentTemplateOptionError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except (
+        agent_templates_framework_exceptions.AgentTemplateValidatingFunctionError
+    ) as exc:
+        raise templates_api_excs.AgentTemplateValidatingFunctionError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+
+    return AgentGeneratorModel(**agent_generator.to_json())
+
+
 @router.get(
     "/{agent_generator_id}",
-    dependencies=[requires(UserPermissions.READ_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)],
+    dependencies=[requires(UserPermissions.READ_AGENT_GENERATOR)],
     responses={
         200: {"model": AgentGeneratorModel},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -99,7 +160,7 @@ async def get_all_agent_generators(
     summary="Get Agent Generator By ID",
     description="Return the specified agent generator with a page of its event log entries.",
 )
-async def get_agent_generator_by_agent_generator_id(
+async def get_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
     event_log_pagination: EventLogPagination,
@@ -121,9 +182,7 @@ async def get_agent_generator_by_agent_generator_id(
 
 @router.post(
     "/{agent_generator_id}/start",
-    dependencies=[
-        requires(UserPermissions.START_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
-    ],
+    dependencies=[requires(UserPermissions.START_AGENT_GENERATOR)],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -134,7 +193,7 @@ async def get_agent_generator_by_agent_generator_id(
     summary="Start Agent Generator",
     description="Request startup of the specified agent generator.",
 )
-async def start_agent_generator_by_agent_generator_id(
+async def start_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
 ) -> None:
@@ -165,7 +224,7 @@ async def start_agent_generator_by_agent_generator_id(
 
 @router.post(
     "/{agent_generator_id}/stop",
-    dependencies=[requires(UserPermissions.STOP_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)],
+    dependencies=[requires(UserPermissions.STOP_AGENT_GENERATOR)],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -176,7 +235,7 @@ async def start_agent_generator_by_agent_generator_id(
     summary="Stop Agent Generator",
     description="Request a graceful stop of the specified agent generator.",
 )
-async def stop_agent_generator_by_agent_generator_id(
+async def stop_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
 ) -> None:
@@ -205,9 +264,7 @@ async def stop_agent_generator_by_agent_generator_id(
 
 @router.post(
     "/{agent_generator_id}/cancel",
-    dependencies=[
-        requires(UserPermissions.CANCEL_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
-    ],
+    dependencies=[requires(UserPermissions.CANCEL_AGENT_GENERATOR)],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -218,7 +275,7 @@ async def stop_agent_generator_by_agent_generator_id(
     summary="Cancel Agent Generator",
     description="Cancel the specified running agent generator.",
 )
-async def cancel_agent_generator_by_agent_generator_id(
+async def cancel_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
 ) -> None:
@@ -247,9 +304,7 @@ async def cancel_agent_generator_by_agent_generator_id(
 
 @router.patch(
     "/{agent_generator_id}",
-    dependencies=[
-        requires(UserPermissions.UPDATE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
-    ],
+    dependencies=[requires(UserPermissions.UPDATE_AGENT_GENERATOR)],
     responses={
         200: {"model": AgentGeneratorModel},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -259,7 +314,7 @@ async def cancel_agent_generator_by_agent_generator_id(
     summary="Update Agent Generator",
     description="Update the name, description, or parameters of a stopped agent generator.",
 )
-async def update_agent_generator_by_agent_generator_id(
+async def update_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
     update_agent_generator_request_body: UpdateAgentGeneratorRequestBodyModel,
@@ -296,7 +351,7 @@ async def update_agent_generator_by_agent_generator_id(
     except (
         agent_templates_framework_exceptions.AgentTemplateValidatingFunctionError
     ) as exc:
-        raise AgentTemplateValidatingFunctionError.from_consortium_exception(
+        raise templates_api_excs.AgentTemplateValidatingFunctionError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
 
@@ -305,9 +360,7 @@ async def update_agent_generator_by_agent_generator_id(
 
 @router.delete(
     "/{agent_generator_id}",
-    dependencies=[
-        requires(UserPermissions.DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
-    ],
+    dependencies=[requires(UserPermissions.DELETE_AGENT_GENERATOR)],
     status_code=204,
     responses={
         204: {},
@@ -318,7 +371,7 @@ async def update_agent_generator_by_agent_generator_id(
     summary="Delete Agent Generator",
     description="Delete the specified stopped agent generator.",
 )
-async def delete_agent_generator_by_agent_generator_id(
+async def delete_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
 ) -> None:

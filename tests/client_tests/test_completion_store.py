@@ -66,7 +66,7 @@ async def test_start_and_events_do_not_fetch_until_get_is_requested(completion):
         "get_all_artifacts",
         "get_all_payloads",
         "get_all_agents",
-        "get_all_agent_tasks",
+        "get_all_tasks",
         "get_all_channels",
         "get_all_listeners",
         "get_all_listener_templates",
@@ -78,7 +78,7 @@ async def test_start_and_events_do_not_fetch_until_get_is_requested(completion):
     assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
     assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
     rest.get_all_assets.assert_awaited_once()
-    rest.get_all_agent_tasks.assert_not_awaited()
+    rest.get_all_tasks.assert_not_awaited()
     await store.stop()
 
 
@@ -260,7 +260,7 @@ _REFRESHING_EVENTS = [
         for event in ("AGENT_REGISTERED", "AGENT_DEREGISTERED", "AGENT_DELETED")
     ),
     *(
-        (event, Autocomplete.AGENT_TASK_ID, "get_all_agent_tasks", "task_id")
+        (event, Autocomplete.AGENT_TASK_ID, "get_all_tasks", "task_id")
         for event in ("AGENT_TASKED", "TASK_DELETED")
     ),
     *(
@@ -291,7 +291,7 @@ _REFRESHING_EVENTS = [
         )
     ),
     *(
-        (event, Autocomplete.USER_ID, "get_all_users_info", "user_id")
+        (event, Autocomplete.USER_ID, "get_all_users", "user_id")
         for event in ("USER_LOGGED_IN", "USER_LOGGED_OUT")
     ),
 ]
@@ -372,12 +372,12 @@ def test_manages_distinguishes_store_sentinels_from_local_sentinels():
 
 async def test_user_and_user_account_completion_sources(completion):
     store, rest, events, _ = completion
-    rest.get_all_users_info.return_value = [_row(user_id="user-1")]
+    rest.get_all_users.return_value = [_row(user_id="user-1")]
     rest.get_all_user_accounts.return_value = [_row(user_account_id="ua-1")]
     await store.start()
 
     assert await store.get(Autocomplete.USER_ID) == ["user-1"]
-    rest.get_all_users_info.return_value = [
+    rest.get_all_users.return_value = [
         _row(user_id="user-1"),
         _row(user_id="user-2"),
     ]
