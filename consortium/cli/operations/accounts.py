@@ -27,6 +27,7 @@ from consortium.framework.service_exceptions.user_accounts_service_exceptions im
     UserAccountPasswordTooLongError,
 )
 from consortium.server.services.user_accounts_service import UserAccountsService
+from consortium.server.utils.password_utils import verify_password
 
 MINIMUM_PREFIX_LENGTH = 4
 LIVE_SESSION_NOTE = (
@@ -276,8 +277,8 @@ async def update_account(
     if resolved_role is not None and resolved_role.role_id != account.role.role_id:
         changed.append("role")
     if dry_run:
-        if password is not None and not await service.password_matches(
-            account, password
+        if password is not None and not await verify_password(
+            password_hash=account.password_hash, password=password
         ):
             changed.append("password")
         projected = AccountEntry(
