@@ -4,6 +4,9 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from consortium.framework.service_exceptions.repository_service_exceptions import (
+    ResourceNotFoundError,
+)
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.services.agent_file_manager_service import (
@@ -115,3 +118,29 @@ async def test_the_agent_reads_file_assets_but_not_directories(services):
     assert b"".join(chunks) == b"asset content"
     with pytest.raises(IsADirectoryError):
         file_manager.read_asset(asset_id=directory.resource_id)
+
+
+# The artifact is created without the file manager, so no agent is recorded on it: the
+# agent is not limited to the artifacts it created itself.
+async def test_the_agent_reads_updates_and_deletes_any_artifact(services):
+    file_manager = services.file_manager
+    artifact = await services.artifacts.create_file(
+        content=b"artifact content", name="old", description="kept"
+    )
+    directory = await services.artifacts.create_directory(name="folder")
+    artifact_id = artifact.resource_id
+
+    assert file_manager.read_artifact(artifact_id=artifact_id) == "artifact content"
+    chunks = file_manager.read_artifact(
+        artifact_id=artifact_id, binary=True, chunk_size=5
+    )
+    assert b"".join(chunks) == b"artifact content"
+    with pytest.raises(IsADirectoryError):
+        file_manager.read_artifact(artifact_id=directory.resource_id)
+
+    updated = await file_manager.update_artifact(artifact_id=artifact_id, name="new")
+    assert (updated.name, updated.description) == ("new", "kept")
+
+    await file_manager.delete_artifact(artifact_id=artifact_id)
+    with pytest.raises(ResourceNotFoundError):
+        file_manager.get_artifact(artifact_id=artifact_id)
