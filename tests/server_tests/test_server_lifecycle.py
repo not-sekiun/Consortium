@@ -110,12 +110,12 @@ async def _create_listener_and_generator(services):
     listener_template = services.listener_templates.get_by_label(
         "consortium.listeners.mock_1"
     )
-    listener = services.listeners.create_from_template(
+    listener = services.listeners.create(
         listener_template_id=listener_template.listener_template_id,
         parameters=_defaults(listener_template),
     )
     agent_template = services.agent_templates.get_by_label("consortium.agents.mock_1")
-    generator = services.agent_generators.create_from_template(
+    generator = services.agent_generators.create(
         agent_template_id=agent_template.agent_template_id,
         parameters=_defaults(agent_template),
     )
@@ -173,7 +173,7 @@ class _SteppedEventHook(BaseEventHook):
     version = "0.1.0"
     compatible_framework_version = ">=0.1.0a1"
     authors = {"test"}
-    event_types = {EventType.LISTENER_STOPPED, EventType.LISTENER_REMOVED}
+    event_types = {EventType.LISTENER_STOPPED, EventType.LISTENER_DELETED}
 
     def __init__(self, steps):
         super().__init__()
@@ -843,7 +843,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     plugin = _SteppedPlugin(
         steps,
         emit_on_teardown=lambda: run_async_background_task(
-            events_service.trigger(event_type=EventType.LISTENER_REMOVED)
+            events_service.trigger(event_type=EventType.LISTENER_DELETED)
         ),
     )
     event_hook = _SteppedEventHook(steps)
@@ -862,7 +862,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     )
     # An event a plugin emits while it tears down reaches the event hooks before
     # they tear down.
-    assert steps.index(f"event hook got {EventType.LISTENER_REMOVED}") < steps.index(
+    assert steps.index(f"event hook got {EventType.LISTENER_DELETED}") < steps.index(
         "teardown event hook"
     )
     assert not event_hook.subscribed_event_types

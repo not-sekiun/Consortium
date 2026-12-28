@@ -26,9 +26,8 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 | EventType                  | Fires when                                                  |
 |----------------------------|-------------------------------------------------------------|
 | `LISTENER_CREATED`         | A new listener instance is created from a listener template |
-| `LISTENER_ADDED`           | A listener is added to the framework registry               |
 | `LISTENER_UPDATED`         | A listener's properties are modified                        |
-| `LISTENER_REMOVED`         | A listener is removed from the framework registry           |
+| `LISTENER_DELETED`         | A listener is deleted                                       |
 | `LISTENER_STARTED`         | A listener transitions to the RUNNING state                 |
 | `LISTENER_STOPPED`         | A listener transitions to the STOPPED state                 |
 | `LISTENER_CANCELLED`       | A listener's run is cancelled                               |
@@ -41,9 +40,8 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 | EventType                         | Fires when                                                 |
 |-----------------------------------|------------------------------------------------------------|
 | `AGENT_GENERATOR_CREATED`         | A new agent generator is created from an agent template    |
-| `AGENT_GENERATOR_ADDED`           | An agent generator is added to the framework registry      |
 | `AGENT_GENERATOR_UPDATED`         | An agent generator's properties are modified               |
-| `AGENT_GENERATOR_REMOVED`         | An agent generator is removed from the registry            |
+| `AGENT_GENERATOR_DELETED`         | An agent generator is deleted                              |
 | `AGENT_GENERATOR_STARTED`         | An agent generator transitions to the RUNNING state        |
 | `AGENT_GENERATOR_STOPPED`         | An agent generator transitions to the STOPPED state        |
 | `AGENT_GENERATOR_CANCELLED`       | An agent generator's run is cancelled                      |

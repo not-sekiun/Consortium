@@ -167,7 +167,7 @@ def agents(server_services):
 
 @pytest.fixture
 async def listener(anyio_backend, listeners, templates, provider):
-    return listeners.create_from_template(
+    return listeners.create(
         listener_template_id=templates.get_by_label(label=LABEL).listener_template_id,
         parameters={"domain": "example.com"},
     )
@@ -263,7 +263,7 @@ async def test_options_are_checked_when_a_listener_is_created(
 ):
     (template,) = templates.get_all()
     with pytest.raises(MissingRequiredListenerTemplateOptionError):
-        listeners.create_from_template(
+        listeners.create(
             listener_template_id=template.listener_template_id, parameters={}
         )
     assert listeners.get_all() == []
@@ -568,7 +568,7 @@ async def test_an_agent_belongs_to_the_listener_it_registered_with(
     provider, listeners, templates, run_id
 ):
     (template,) = templates.get_all()
-    other = listeners.create_from_template(
+    other = listeners.create(
         listener_template_id=template.listener_template_id,
         parameters={"domain": "example.org"},
     )

@@ -396,7 +396,7 @@ async def test_subscription_listing_and_lifecycle(ws, admin_client):
     await ws.send_json({"action": "get_unsubscribed_events"})
     assert sorted((await ws.receive_json())["data"]) == all_events
 
-    events = [str(EventType.LISTENER_CREATED), str(EventType.LISTENER_REMOVED)]
+    events = [str(EventType.LISTENER_CREATED), str(EventType.LISTENER_DELETED)]
     await ws.send_json({"action": "subscribe", "events": events})
     assert (await ws.receive_json())["success"] is True
 
@@ -610,7 +610,7 @@ async def test_disconnect_deregisters_event_handlers(ws, admin_client, services)
 
 
 async def test_listener_runtime_error_is_delivered_over_events_websocket(
-    ws, admin_client, services
+    ws, admin_client, services, monkeypatch
 ):
     class _ErrListener(BaseListener):
         async def on_running(self) -> None:
@@ -633,8 +633,12 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
     template = _ErrListenerTemplate()
     extension_services = services.to_extension_services(extension_label=template.label)
     template._services = extension_services
-    listener = template.create_listener(name="ws-err-listener", parameters={})
-    services.listeners.add(listener)
+    monkeypatch.setattr(services.listener_templates, "get", lambda **_: template)
+    listener = services.listeners.create(
+        listener_template_id=template.listener_template_id,
+        name="ws-err-listener",
+        parameters={},
+    )
 
     try:
         await _open_with_ticket(ws, admin_client)
@@ -644,7 +648,7 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
         await asyncio.wait_for(listener.wait_until_stopped(), 5)
         event_message = await asyncio.wait_for(ws.receive_json(), 5)
     finally:
-        services.listeners.remove(listener.listener_id)
+        services.listeners.delete(listener.listener_id)
 
     assert event_message["type"] == "event"
     assert event_message["event_type"] == str(EventType.LISTENER_RUNTIME_ERRORED)
@@ -657,7 +661,7 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
 
 
 async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
-    ws, admin_client, services
+    ws, admin_client, services, monkeypatch
 ):
     class _ErrBuildStep(BaseAgentGeneratorBuildStep):
         name = "Failing Step"
@@ -683,8 +687,12 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
 
     template = _ErrAgentTemplate()
     template._services = services.to_extension_services(extension_label=template.label)
-    generator = template.create_agent_generator(name="ws-err-generator", parameters={})
-    services.agent_generators.add(generator)
+    monkeypatch.setattr(services.agent_templates, "get", lambda **_: template)
+    generator = services.agent_generators.create(
+        agent_template_id=template.agent_template_id,
+        name="ws-err-generator",
+        parameters={},
+    )
 
     try:
         await _open_with_ticket(ws, admin_client)
@@ -694,7 +702,7 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
         await asyncio.wait_for(generator.wait_until_stopped(), 5)
         event_message = await asyncio.wait_for(ws.receive_json(), 5)
     finally:
-        services.agent_generators.remove(generator.agent_generator_id)
+        services.agent_generators.delete(generator.agent_generator_id)
 
     assert event_message["type"] == "event"
     assert event_message["event_type"] == str(EventType.AGENT_GENERATOR_RUNTIME_ERRORED)

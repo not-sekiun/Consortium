@@ -20,7 +20,6 @@ from consortium.framework.listeners.base_listener import BaseListener
 from consortium.framework.service_exceptions.listeners_service_exceptions import (
     InvalidListenerParameterNameError,
     InvalidListenerParameterValueError,
-    ListenerAlreadyExistsError,
     ListenerNotFoundError,
 )
 from consortium.framework.services.listeners_service import (
@@ -132,7 +131,7 @@ class ListenersService(ListenersServiceProtocol):
         return all_listeners
 
     @log_and_propagate_error_on_service_method
-    def create_from_template(
+    def create(
         self,
         listener_template_id: str | uuid.UUID,
         parameters: dict[str, Any],
@@ -163,41 +162,24 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    def add(self, listener: BaseListener) -> None:
-        if str(listener.listener_id) in self._listeners:
-            raise ListenerAlreadyExistsError(
-                listener_id=str(listener.listener_id),
-            )
-
-        run_async_background_task(
-            coroutine=self._events_service.trigger(
-                event_type=EventType.LISTENER_ADDED,
-                message=f"Added listener: {listener}",
-                data=listener.to_json(),
-            )
-        )
-        self._listeners[str(listener.listener_id)] = listener
-        self._attach_run_ended_handler(listener)
-
-    @log_and_propagate_error_on_service_method
-    def remove(self, listener_id: str | uuid.UUID) -> None:
+    def delete(self, listener_id: str | uuid.UUID) -> None:
         listener = self.get(listener_id=listener_id)
         if listener._is_in_use():
             raise ListenerAlreadyRunningError(
                 runnable_str=str(listener),
             )
 
-        removed_listener = self._listeners.pop(str(listener.listener_id))
-        self._detach_run_ended_handler(removed_listener)
+        deleted_listener = self._listeners.pop(str(listener.listener_id))
+        self._detach_run_ended_handler(deleted_listener)
         run_async_background_task(
             coroutine=self._events_service.trigger(
-                event_type=EventType.LISTENER_REMOVED,
-                message=f"Removed listener: {removed_listener}",
-                data=removed_listener.to_json(),
+                event_type=EventType.LISTENER_DELETED,
+                message=f"Deleted listener: {deleted_listener}",
+                data=deleted_listener.to_json(),
             )
         )
-        self._logger.info("Removed listener: {}", removed_listener)
-        self._logger.debug("- {!r}", removed_listener)
+        self._logger.info("Deleted listener: {}", deleted_listener)
+        self._logger.debug("- {!r}", deleted_listener)
 
     @log_and_propagate_error_on_service_method
     def update(

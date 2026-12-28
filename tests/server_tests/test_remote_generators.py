@@ -166,7 +166,7 @@ def templates(server_services):
 
 
 def _create(generators, templates, **parameters):
-    return generators.create_from_template(
+    return generators.create(
         agent_template_id=templates.get_by_label(label=LABEL).agent_template_id,
         parameters=parameters or {"host": "10.0.0.1"},
     )

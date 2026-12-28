@@ -105,7 +105,7 @@ async def create_listener(
     services: Services,
 ) -> ListenerModel:
     try:
-        listener = services.listeners.create_from_template(
+        listener = services.listeners.create(
             listener_template_id=create_listener_request_body.listener_template_id,
             parameters=create_listener_request_body.options,
             name=create_listener_request_body.name,
@@ -376,7 +376,7 @@ async def delete_listener(
     services: Services,
 ) -> None:
     try:
-        services.listeners.remove(listener_id=listener_id)
+        services.listeners.delete(listener_id=listener_id)
     except consortium_exceptions.ListenerNotFoundError as exc:
         raise api_excs.ListenerNotFoundError.from_consortium_exception(
             consortium_exception=exc,

@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from consortium.framework.agents import BaseAgentGenerator
     from consortium.framework.objects.agent_generator_objects import (
         AgentGeneratorProtocol,
     )
@@ -42,7 +41,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def create_from_template(
+    def create(
         self,
         agent_template_id: str | uuid.UUID,
         parameters: dict[str, Any],
@@ -87,34 +86,18 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def add(self, agent_generator: BaseAgentGenerator) -> None:
-        """Adds an already-instantiated agent generator to the service.
-
-        Unlike `create_from_template`, this
-        method accepts a pre-built agent generator instance rather than creating one from
-        a template. Emits an `AGENT_GENERATOR_ADDED` event.
-
-        Args:
-            agent_generator: The agent generator instance to add.
-
-        Raises:
-            AgentGeneratorAlreadyExistsError: If an agent generator with the same ID is
-                already registered.
-        """
-
-    @abstractmethod
-    def remove(
+    def delete(
         self,
         agent_generator_id: str | uuid.UUID,
     ) -> None:
-        """Removes an agent generator from the service.
+        """Deletes an agent generator.
 
-        Emits an `AGENT_GENERATOR_REMOVED` event. The agent generator must not currently
-        be running; stop it first before removing.
+        Emits an `AGENT_GENERATOR_DELETED` event. The agent generator must not currently
+        be running; stop it first before deleting.
 
         Args:
             agent_generator_id: The ID of the agent generator to
-                remove.
+                delete.
 
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.

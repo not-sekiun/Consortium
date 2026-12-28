@@ -33,10 +33,6 @@ from tests.services_tests.conftest import (
 
 pytestmark = pytest.mark.anyio
 
-# `create` used to write into the registry unconditionally while `add` guarded against a
-# duplicate ID, so the two registration paths enforced different invariants: a colliding
-# ID silently replaced a live generator instead of being rejected.
-
 
 @pytest.fixture
 def templates():
@@ -68,7 +64,7 @@ def _generator(agent_generator_id: uuid.UUID | None = None):
 
 
 def _create(service):
-    return service.create_from_template(agent_template_id=uuid.uuid4(), parameters={})
+    return service.create(agent_template_id=uuid.uuid4(), parameters={})
 
 
 async def test_a_created_generator_is_registered(service, templates):
@@ -79,8 +75,8 @@ async def test_a_created_generator_is_registered(service, templates):
 
 
 async def test_creating_a_generator_with_a_live_id_is_refused(service, templates):
-    existing = _generator()
-    service.add(agent_generator=existing)
+    templates.next_generator = existing = _generator()
+    _create(service)
     templates.next_generator = _generator(existing.agent_generator_id)
 
     with pytest.raises(AgentGeneratorAlreadyExistsError):
@@ -232,7 +228,7 @@ async def test_agent_generator_runtime_error_emits_event_once_with_errored_paylo
     template = _make_agent_template(template_cls)
     service, events_service = _make_generator_service(template)
 
-    generator = service.create_from_template(
+    generator = service.create(
         agent_template_id=uuid.uuid4(),
         parameters={},
         name="err-generator",
@@ -262,7 +258,7 @@ async def test_agent_generator_runtime_error_event_fires_when_on_errored_is_over
     template = _make_agent_template(_CustomOnErroredAgentTemplate)
     service, events_service = _make_generator_service(template)
 
-    generator = service.create_from_template(
+    generator = service.create(
         agent_template_id=uuid.uuid4(),
         parameters={},
     )
@@ -283,7 +279,7 @@ async def test_agent_generator_runtime_error_event_fires_even_if_on_errored_cras
     template = _make_agent_template(_FailingOnErroredAgentTemplate)
     service, events_service = _make_generator_service(template)
 
-    generator = service.create_from_template(
+    generator = service.create(
         agent_template_id=uuid.uuid4(),
         parameters={},
     )
@@ -302,11 +298,10 @@ async def test_agent_generator_runtime_error_event_fires_even_if_on_errored_cras
     assert model.status.error.code == "AGENT_GENERATOR_RUNTIME_ERROR"
 
 
-async def test_added_agent_generator_emits_runtime_error_on_repeated_runs_until_removed():
+async def test_an_agent_generator_emits_runtime_error_on_repeated_runs_until_deleted():
     template = _make_agent_template(_AgentTemplate)
     service, events_service = _make_generator_service(template)
-    generator = template.create_agent_generator(parameters={})
-    service.add(generator)
+    generator = service.create(agent_template_id=uuid.uuid4(), parameters={})
 
     for expected_count in (1, 2):
         await service.start(generator.agent_generator_id)
@@ -319,7 +314,7 @@ async def test_added_agent_generator_emits_runtime_error_on_repeated_runs_until_
             == expected_count
         )
 
-    service.remove(generator.agent_generator_id)
+    service.delete(generator.agent_generator_id)
     await generator.start()
     await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
     await flush_background_tasks()
@@ -352,9 +347,7 @@ async def test_an_agent_generator_that_crashes_or_completes_emits_its_event(
     service, events_service = _make_generator_service(
         _make_agent_template(template_cls)
     )
-    generator = service.create_from_template(
-        agent_template_id=uuid.uuid4(), parameters={}
-    )
+    generator = service.create(agent_template_id=uuid.uuid4(), parameters={})
 
     await service.start(generator.agent_generator_id)
     await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
@@ -370,9 +363,7 @@ async def test_an_agent_generator_that_crashes_or_completes_emits_its_event(
 
 async def test_an_agent_generator_that_is_starting_is_not_changed_or_removed():
     service, _ = _make_generator_service(_make_agent_template(_SlowHooksAgentTemplate))
-    generator = service.create_from_template(
-        agent_template_id=uuid.uuid4(), parameters={}
-    )
+    generator = service.create(agent_template_id=uuid.uuid4(), parameters={})
     generator_id = generator.agent_generator_id
     generator.environment.go_on = asyncio.Event()
     start = asyncio.create_task(service.start(generator_id))
@@ -380,14 +371,14 @@ async def test_an_agent_generator_that_is_starting_is_not_changed_or_removed():
     assert generator.status.state is State.STARTED
 
     with pytest.raises(AgentGeneratorAlreadyRunningError):
-        service.remove(generator_id)
+        service.delete(generator_id)
     with pytest.raises(AgentGeneratorAlreadyRunningError):
         service.update(generator_id, parameters={})
 
     generator.environment.go_on.set()
     await asyncio.wait_for(start, timeout=5)
     await asyncio.wait_for(generator.wait_until_stopped(), timeout=5)
-    service.remove(generator_id)
+    service.delete(generator_id)
 
 
 async def test_updating_agent_generator_rejects_none_for_optional_option_with_default():
@@ -405,7 +396,7 @@ async def test_updating_agent_generator_rejects_none_for_optional_option_with_de
     service, _ = _make_generator_service(
         _make_agent_template(_OptionalDefaultsTemplate)
     )
-    generator = service.create_from_template(
+    generator = service.create(
         agent_template_id=uuid.uuid4(),
         parameters={"without_default": "initial"},
     )

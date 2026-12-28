@@ -127,7 +127,6 @@ from consortium.framework.service_exceptions.listener_templates_service_exceptio
 from consortium.framework.service_exceptions.listeners_service_exceptions import (
     InvalidListenerParameterNameError,
     InvalidListenerParameterValueError,
-    ListenerAlreadyExistsError,
     ListenerNotFoundError,
     ListenerParameterUpdateError,
     ListenersServiceError,
@@ -298,7 +297,6 @@ __all__ = [
     "ListenerTemplateLabelInUseError",
     "ListenersServiceError",
     "ListenerNotFoundError",
-    "ListenerAlreadyExistsError",
     "ListenerParameterUpdateError",
     "InvalidListenerParameterNameError",
     "InvalidListenerParameterValueError",

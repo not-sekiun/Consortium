@@ -4,7 +4,6 @@ Exception hierarchy:
 - [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
     - [`ListenersServiceError`][consortium.framework.service_exceptions.listeners_service_exceptions.ListenersServiceError]
         - [`ListenerNotFoundError`][consortium.framework.service_exceptions.listeners_service_exceptions.ListenerNotFoundError]
-        - [`ListenerAlreadyExistsError`][consortium.framework.service_exceptions.listeners_service_exceptions.ListenerAlreadyExistsError]
         - [`ListenerParameterUpdateError`][consortium.framework.service_exceptions.listeners_service_exceptions.ListenerParameterUpdateError]
             - [`InvalidListenerParameterNameError`][consortium.framework.service_exceptions.listeners_service_exceptions.InvalidListenerParameterNameError]
             - [`InvalidListenerParameterValueError`][consortium.framework.service_exceptions.listeners_service_exceptions.InvalidListenerParameterValueError]
@@ -42,22 +41,6 @@ class ListenerNotFoundError(ListenersServiceError):
         super().__init__(
             f"Failed to find the requested listener. No listener was found with the "
             f"provided listener ID '{listener_id}'.",
-        )
-
-
-class ListenerAlreadyExistsError(ListenersServiceError):
-    """Raised when attempting to create a listener with a listener ID that already exists
-    in the listeners service.
-    """
-
-    code = "LISTENER_ALREADY_EXISTS_ERROR"
-
-    def __init__(self, listener_id: str):
-        super().__init__(
-            message=(
-                f"Failed to add the specified listener. A listener already exists with "
-                f"the listener ID '{listener_id}'."
-            ),
         )
 
 
