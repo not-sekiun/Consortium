@@ -657,6 +657,26 @@ async def test_a_listener_and_its_agents_go_on_after_a_reconnect(
     )
 
 
+# Whether anything reads the status while the listener is stopped makes no difference.
+@pytest.mark.parametrize("is_read_while_stopped", [True, False])
+async def test_an_agent_is_inactive_after_a_restart_until_it_checks_in(
+    provider, listeners, listener, agents, run_id, is_read_while_stopped
+):
+    agent_id = await provider.register_agent(run_id)
+    agent = agents.get_agent_by_agent_id(agent_id=agent_id)
+    assert agent.status is AgentStatus.ACTIVE
+
+    await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
+    await provider.receive("cancel_listener")
+    if is_read_while_stopped:
+        assert agent.status is AgentStatus.ORPHANED
+    await _start_run(listeners, listener, provider)
+
+    assert agent.status is AgentStatus.INACTIVE
+    agents.check_in_agent_by_agent_id(agent_id=agent_id)
+    assert agent.status is AgentStatus.ACTIVE
+
+
 async def test_a_listener_can_be_updated_after_a_template_changes_options(
     provider, connect_provider, listeners, listener
 ):

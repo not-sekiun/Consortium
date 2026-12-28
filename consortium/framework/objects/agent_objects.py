@@ -77,7 +77,8 @@ class AgentProtocol(Protocol):
         """The status of the agent.
 
         `ORPHANED` while its listener is not running, `UNREACHABLE` once its listener is
-        deleted, and otherwise what the agent was last marked as.
+        deleted, and otherwise what the agent was last marked as. After its listener was
+        restarted it is `INACTIVE` until it checks in or is marked as active again.
         """
 
     @abstractmethod
