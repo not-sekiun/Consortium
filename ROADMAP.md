@@ -92,7 +92,7 @@ Support live unloading, loading, and reloading of HTTP-owning extensions without
 
 #### Current State & Limitations
 
-At shutdown, listeners, agent generators and plugins are stopped one after another. A listener or agent generator has 10 seconds to stop, and 10 more to end once it is cancelled. A plugin has 5 and 5. The limits add up, so a few that are stuck can use up the 60 seconds that Docker Compose allows. The server is then killed before its extensions are torn down.
+At shutdown, listeners, agent generators and plugins are stopped one after another. Each has 10 seconds to stop by default, and 10 more to end once it is cancelled (`server.extensions.timeouts.shutdown`). The limits add up, so a few that are stuck can use up the 60 seconds that Docker Compose allows. The server is then killed before its extensions are torn down.
 
 #### Goal
 

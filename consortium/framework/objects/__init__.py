@@ -19,6 +19,8 @@ from consortium.framework.objects.repository_objects import (
 from consortium.framework.objects.role_objects import Role, RoleReference
 from consortium.framework.objects.server_config_objects import (
     DatabaseConfigProtocol,
+    ExtensionsConfigProtocol,
+    ExtensionTimeoutsConfigProtocol,
     GrpcAuthConfigProtocol,
     GrpcConfigProtocol,
     GrpcSSLConfigProtocol,
@@ -38,6 +40,8 @@ __all__ = [
     "ArtifactProtocol",
     "AssetProtocol",
     "DatabaseConfigProtocol",
+    "ExtensionTimeoutsConfigProtocol",
+    "ExtensionsConfigProtocol",
     "GrpcAuthConfigProtocol",
     "GrpcConfigProtocol",
     "GrpcSSLConfigProtocol",

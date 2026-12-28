@@ -12,10 +12,6 @@ from consortium.server.utils.background_task_utils import (
 if TYPE_CHECKING:
     from loguru import Logger
 
-# How long an operator waits for a runnable to start, to stop or to end once cancelled.
-TRANSITION_TIMEOUT_SECONDS = 30.0
-
-
 # These run in the task of the caller, not in one of their own like `run_with_time_limit`:
 # a runnable tells by the task that one of its own hooks called, which must not wait for
 # the run that it is part of.
@@ -23,7 +19,7 @@ TRANSITION_TIMEOUT_SECONDS = 30.0
 
 # A runnable whose `on_started` does not return in time is INITIALIZED again afterwards.
 async def start_within_time_limit(
-    runnable: RunnableLifeCycle, blocking: bool, timeout: float | None
+    runnable: RunnableLifeCycle, blocking: bool, timeout: float
 ) -> None:
     try:
         async with asyncio.timeout(timeout):
@@ -83,9 +79,7 @@ async def cancel_within_time_limit(
 # A runnable that is still starting (its `on_started` is running, or its run loop has not
 # reached RUNNING yet) cannot be stopped. Waits for the start to finish, and returns whether
 # it is still starting when the wait gives up.
-async def wait_for_pending_start(
-    runnable: RunnableLifeCycle, timeout: float | None
-) -> bool:
+async def wait_for_pending_start(runnable: RunnableLifeCycle, timeout: float) -> bool:
     if runnable.status.state is not State.STARTED:
         return False
     try:
@@ -97,9 +91,7 @@ async def wait_for_pending_start(
 
 
 # Returns whether the start ended.
-async def cancel_pending_start(
-    runnable: RunnableLifeCycle, timeout: float | None
-) -> bool:
+async def cancel_pending_start(runnable: RunnableLifeCycle, timeout: float) -> bool:
     try:
         async with asyncio.timeout(timeout):
             await runnable._cancel_pending_start()
@@ -116,22 +108,21 @@ async def stop_or_cancel(
     runnable: RunnableLifeCycle,
     stop: Callable[[], Awaitable[object]],
     cancel: Callable[[], Awaitable[object]],
-    start_timeout: float,
-    stop_timeout: float,
+    timeout: float,
     logger: Logger,
 ) -> None:
-    if await wait_for_pending_start(runnable=runnable, timeout=start_timeout):
-        if await cancel_pending_start(runnable=runnable, timeout=start_timeout):
+    if await wait_for_pending_start(runnable=runnable, timeout=timeout):
+        if await cancel_pending_start(runnable=runnable, timeout=timeout):
             logger.warning(
                 "  - {} was still starting after {} seconds and its start was cancelled.",
                 runnable,
-                start_timeout,
+                timeout,
             )
         else:
             logger.error(
                 "  - {} was still starting {} seconds after its start was cancelled.",
                 runnable,
-                start_timeout,
+                timeout,
             )
     # One stopped just before shutdown can still be finishing its run.
     if runnable.status.state != State.RUNNING and runnable._runtime_loop_task is None:
@@ -167,20 +158,20 @@ async def stop_or_cancel(
             )
 
     try:
-        await run_with_time_limit(coroutine=stop_and_wait(), timeout=stop_timeout)
+        await run_with_time_limit(coroutine=stop_and_wait(), timeout=timeout)
         logger.success("  - Stopped: {}.", runnable)
         return
     except TaskInterruptedError:
-        logger.warning("  - {} did not stop within {} seconds.", runnable, stop_timeout)
+        logger.warning("  - {} did not stop within {} seconds.", runnable, timeout)
     except Exception as exc:
         logger.error("  - Failed to stop {} due to error: {}", runnable, exc)
     try:
-        await run_with_time_limit(coroutine=cancel_and_wait(), timeout=stop_timeout)
+        await run_with_time_limit(coroutine=cancel_and_wait(), timeout=timeout)
     except TaskInterruptedError:
         logger.error(
             "  - {} was still running {} seconds after it was cancelled.",
             runnable,
-            stop_timeout,
+            timeout,
         )
     except Exception as exc:
         logger.error("  - Failed to cancel {} due to error: {}", runnable, exc)

@@ -21,9 +21,8 @@ from consortium.framework.service_exceptions.plugins_service_exceptions import (
 from consortium.framework.signal_exceptions import (
     plugins_signal_exceptions as plugins_signal_excs,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.extensions.kinds.extension_kind import (
-    SETUP_TIMEOUT_SECONDS,
-    TEARDOWN_TIMEOUT_SECONDS,
     ExtensionKind,
 )
 from consortium.server.utils.background_task_utils import (
@@ -41,6 +40,9 @@ class PluginKind(ExtensionKind[BasePlugin]):
     # What the registry raises when no extension of this kind has the ID asked for.
     not_found = PluginNotFoundError
 
+    def __init__(self, extension_timeouts: ExtensionTimeoutsConfigModel) -> None:
+        self._extension_timeouts = extension_timeouts
+
     def get_id(self, loaded: BasePlugin) -> uuid.UUID:
         return loaded.plugin_id
 
@@ -54,7 +56,7 @@ class PluginKind(ExtensionKind[BasePlugin]):
         loaded._is_unloaded = False
         try:
             await run_with_time_limit(
-                coroutine=loaded.on_setup(), timeout=SETUP_TIMEOUT_SECONDS
+                coroutine=loaded.on_setup(), timeout=self._extension_timeouts.setup
             )
         except plugins_signal_excs.PluginSetupError as exc:
             raise PluginSetupError(
@@ -95,7 +97,8 @@ class PluginKind(ExtensionKind[BasePlugin]):
         # teardown itself: that would replace the exception that is being propagated.
         try:
             await run_with_time_limit(
-                coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                coroutine=loaded.on_teardown(),
+                timeout=self._extension_timeouts.teardown,
             )
         except BaseException as teardown_exc:
             default_logger.opt(exception=teardown_exc).error(
@@ -183,7 +186,8 @@ class PluginKind(ExtensionKind[BasePlugin]):
 
         try:
             await run_with_time_limit(
-                coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                coroutine=loaded.on_teardown(),
+                timeout=self._extension_timeouts.teardown,
             )
         except (
             plugins_signal_excs.PluginTeardownError,
@@ -220,7 +224,8 @@ class PluginKind(ExtensionKind[BasePlugin]):
         logger = context.get("logger", default_logger)
         try:
             await run_with_time_limit(
-                coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                coroutine=loaded.on_teardown(),
+                timeout=self._extension_timeouts.teardown,
             )
         except Exception as exc:
             logger.error(

@@ -158,4 +158,4 @@ Invalid template registrations do not terminate `Connect`; inspect
 | Maximum payload or task output size      | 512 MiB    | `server.grpc.max_payload_bytes` |
 | Maximum single gRPC message size         | 4 MiB      | Fixed (gRPC default) |
 | Start acknowledgement timeout            | 10 seconds | Fixed |
-| Stop acknowledgement timeout             | 30 seconds | Fixed |
+| Stop acknowledgement timeout             | 30 seconds | `server.extensions.timeouts.stop` |

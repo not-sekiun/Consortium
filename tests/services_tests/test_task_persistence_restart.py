@@ -17,6 +17,7 @@ from consortium.server.database.tasks_database import (
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (
     DatabaseConfigModel,
+    ExtensionsConfigModel,
     ServerConfigModel,
 )
 from consortium.server.server import Server
@@ -45,7 +46,7 @@ def _build_server(
             server_header=None,
             database=DatabaseConfigModel(url=database_url),
             # An installed extension would run for real, such as a configured webhook.
-            disabled_extension_types="all",
+            extensions=ExtensionsConfigModel(disabled_types="all"),
         ),
         logging_config=LoggingConfigModel(
             level="WARNING",

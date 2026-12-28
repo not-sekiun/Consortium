@@ -20,6 +20,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (
     DatabaseConfigModel,
+    ExtensionsConfigModel,
     InMemoryAdminConfigModel,
     ServerConfigModel,
 )
@@ -448,7 +449,7 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
                     username="root", password=SecretStr("root-secret")
                 )
             ),
-            disabled_extension_types="all",
+            extensions=ExtensionsConfigModel(disabled_types="all"),
         ),
         logging_config=LoggingConfigModel(),
         log_color=False,
@@ -487,7 +488,7 @@ async def test_server_startup_warns_when_a_persistent_database_has_no_accounts(
             database=DatabaseConfigModel(
                 url=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
             ),
-            disabled_extension_types="all",
+            extensions=ExtensionsConfigModel(disabled_types="all"),
         ),
         logging_config=LoggingConfigModel(),
         log_color=False,

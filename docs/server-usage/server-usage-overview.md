@@ -22,7 +22,7 @@ The server reads its configuration from `data/server/server_config.yaml`:
 
 | Section   | Purpose                                                       | Reference                                                     |
 |-----------|---------------------------------------------------------------|---------------------------------------------------------------|
-| `server`  | Socket address, host allow/deny lists, server header, TLS paths, session lifetime, remote providers, database and disabled extension types. | [Server Configuration](server-configuration.md) |
+| `server`  | Socket address, host allow/deny lists, server header, TLS paths, session lifetime, remote providers, database, and the types and time limits of extensions. | [Server Configuration](server-configuration.md) |
 | `logging` | Log level, destination, rotation, and retention.              | [Logging](logging.md)                                         |
 
 See [Configuration precedence](server-configuration.md#configuration-precedence)
@@ -37,9 +37,10 @@ for how flags, `CONSORTIUM_DATABASE_URL`, file settings and defaults interact.
 
 ### Configuration overrides
 
-Every setting in the configuration file has a flag that replaces it for this run. Relative
-paths are resolved against the current working directory. `none` stands for `null` in the
-flags that accept it.
+Every setting in the configuration file, except the
+[extension time limits](server-configuration.md#extension-time-limits), has a flag that
+replaces it for this run. Relative paths are resolved against the current working
+directory. `none` stands for `null` in the flags that accept it.
 
 | Flag                     | Setting                        | Description                                                                                    |
 |--------------------------|--------------------------------|------------------------------------------------------------------------------------------------|
@@ -49,7 +50,7 @@ flags that accept it.
 | `--blacklist <host>`     | `server.remote_host_blacklist` | IP address or subnet refused a connection; repeat for each.                                      |
 | `--server-header <val>`  | `server.server_header`         | Value of the `Server` HTTP response header.                                                    |
 | `--rate-limiting`, `--no-rate-limiting` | `server.rate_limiting` | [Limit](../server-api/rest-api/limits.md#rate-limits) how often an address can log in and ask for websocket tickets. |
-| `--disable-extensions <type>` | `server.disabled_extension_types` | Extension type not to load (`plugin`, `event-hook`, `listener`, `agent`, `agent-handler` or `all`); repeat for each type. |
+| `--disable-extensions <type>` | `server.extensions.disabled_types` | Extension type not to load (`plugin`, `event-hook`, `listener`, `agent`, `agent-handler` or `all`); repeat for each type. |
 | `--ssl-keyfile <path>`   | `server.ssl.keyfile`           | TLS private key file, or `none`.                                                               |
 | `--ssl-certfile <path>`  | `server.ssl.certfile`          | TLS certificate file, or `none`.                                                               |
 | `--session-lifetime-hours <hours>` | `server.sessions.lifetime_hours` | End a session this many hours after its login.                                     |

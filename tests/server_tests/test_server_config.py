@@ -50,7 +50,17 @@ def test_missing_ok_uses_defaults(path):
             "remote_host_blacklist": (),
             "server_header": None,
             "rate_limiting": True,
-            "disabled_extension_types": (),
+            "extensions": {
+                "disabled_types": (),
+                "timeouts": {
+                    "setup": 60,
+                    "start": 30,
+                    "stop": 30,
+                    "cancel": 30,
+                    "teardown": 10,
+                    "shutdown": 10,
+                },
+            },
             "ssl": {"keyfile": None, "certfile": None},
             "sessions": {"lifetime_hours": 24},
             "grpc": {
@@ -143,6 +153,10 @@ logging:
         ("server: {local_port: bad}", "server.local_port: .*type=int_parsing"),
         ("logging: {level: bad}", "logging.level: .*type=literal_error"),
         ("server: {sessions: {lifetime_hours: 0}}", "lifetime_hours: .*greater_than"),
+        (
+            "server: {extensions: {timeouts: {setup: 0}}}",
+            "server.extensions.timeouts.setup: .*greater_than",
+        ),
         (
             "server: {sessions: {lifetime_hours: 1000000}}",
             "lifetime_hours: .*less_than_equal",

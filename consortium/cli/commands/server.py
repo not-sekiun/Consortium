@@ -102,7 +102,7 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
     )
     server.add_argument(
         "--disable-extensions",
-        dest="server.disabled_extension_types",
+        dest="server.extensions.disabled_types",
         action="append",
         choices=(*get_args(ExtensionType), "all"),
         metavar="TYPE",

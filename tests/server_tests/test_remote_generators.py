@@ -23,7 +23,12 @@ from consortium.server.grpc.generated import (
     provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import GrpcConfigModel, ServerConfigModel
+from consortium.server.models.server_models import (
+    ExtensionsConfigModel,
+    ExtensionTimeoutsConfigModel,
+    GrpcConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.remote import remote_agent_generator
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
@@ -151,6 +156,7 @@ def generators(server_services, events):
     return AgentGeneratorsService(
         agent_templates_service=server_services.agent_templates_service,
         events_service=events,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
 
 
@@ -777,7 +783,7 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
             local_host="127.0.0.1",
             local_port=0,
             # Keeps the extensions installed in `consortium/extensions` out.
-            disabled_extension_types="all",
+            extensions=ExtensionsConfigModel(disabled_types="all"),
             grpc=GrpcConfigModel(enabled=True, local_port=port),
         ),
         logging_config=LoggingConfigModel(),

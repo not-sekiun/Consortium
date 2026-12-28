@@ -7,6 +7,7 @@ from consortium.framework.service_exceptions.extensions_service_exceptions impor
     ExtensionDependencyNotFoundError,
     ExtensionHasDependentsError,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.extensions.extension_registry import (
@@ -72,8 +73,11 @@ def env():
         agent_handler_kind=handler_kind,
     )
     listener_kind = ListenerTemplateKind()
-    event_hook_kind = EventHookKind(events_service=RecordingEventsService())
-    plugin_kind = PluginKind()
+    event_hook_kind = EventHookKind(
+        events_service=RecordingEventsService(),
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
+    )
+    plugin_kind = PluginKind(extension_timeouts=ExtensionTimeoutsConfigModel())
     agent_handlers_service = AgentHandlersService(
         extension_registry=registry,
         agent_handler_kind=handler_kind,
@@ -104,6 +108,7 @@ def env():
         app_service=make_app_service(),
         get_extension_services=lambda extension_label: extension_services,
         extensions_directory=_EXTENSIONS_ROOT,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     return SimpleNamespace(
         extensions=extensions_service,

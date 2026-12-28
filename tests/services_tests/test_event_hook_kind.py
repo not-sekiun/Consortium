@@ -23,7 +23,10 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.extensions_service import ExtensionsService
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
 from consortium.server.services.release_service import ReleaseService
-from tests.services_tests.conftest import make_app_service
+from tests.services_tests.conftest import (
+    make_app_service,
+    with_extension_timeouts,
+)
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 pytestmark = pytest.mark.anyio
@@ -74,8 +77,10 @@ def events_service():
 
 
 @pytest.fixture
-def registry(events_service):
-    kind = EventHookKind(events_service=events_service)
+def registry(events_service, extension_timeouts):
+    kind = EventHookKind(
+        events_service=events_service, extension_timeouts=extension_timeouts
+    )
     return SimpleNamespace(
         kind=kind,
         service=ExtensionsService(
@@ -88,6 +93,7 @@ def registry(events_service):
             app_service=make_app_service(),
             get_extension_services=MagicMock(),
             extensions_directory=_CONSORTIUM_ROOT,
+            extension_timeouts=extension_timeouts,
         ),
     )
 
@@ -452,15 +458,14 @@ async def test_a_cancelled_unload_restores_what_a_running_handler_subscribed_to(
             await asyncio.gather(unload, *triggers, return_exceptions=True)
 
 
+@with_extension_timeouts(shutdown=2)
 async def test_shutdown_waits_for_a_running_handler_before_tearing_the_hook_down(
     registry, events_service, slow_hook
 ):
     await _load(registry, slow_hook)
     trigger = await _hold_in_on_triggered(events_service, slow_hook)
 
-    shutdown = asyncio.create_task(
-        registry.service.shutdown_framework_extensions(timeout=2)
-    )
+    shutdown = asyncio.create_task(registry.service.shutdown_framework_extensions())
     try:
         await asyncio.sleep(0.01)
         assert not shutdown.done()
@@ -477,6 +482,7 @@ async def test_shutdown_waits_for_a_running_handler_before_tearing_the_hook_down
     assert _subscriptions(slow_hook) == set()
 
 
+@with_extension_timeouts(shutdown=0.01)
 async def test_shutdown_cancels_a_handler_running_past_the_timeout_then_tears_down(
     registry, events_service, slow_hook
 ):
@@ -484,7 +490,7 @@ async def test_shutdown_cancels_a_handler_running_past_the_timeout_then_tears_do
     trigger = await _hold_in_on_triggered(events_service, slow_hook)
     try:
         async with asyncio.timeout(1):
-            await registry.service.shutdown_framework_extensions(timeout=0.01)
+            await registry.service.shutdown_framework_extensions()
     finally:
         slow_hook.gate.set()
         async with asyncio.timeout(2):
@@ -494,6 +500,7 @@ async def test_shutdown_cancels_a_handler_running_past_the_timeout_then_tears_do
     assert _subscriptions(slow_hook) == set()
 
 
+@with_extension_timeouts(shutdown=0.2)
 async def test_shutdown_waits_for_a_refused_load_to_finish_tearing_down(
     registry, slow_hook
 ):
@@ -514,9 +521,7 @@ async def test_shutdown_waits_for_a_refused_load_to_finish_tearing_down(
     slow_hook.on_teardown = on_teardown
     load = asyncio.create_task(_load(registry, slow_hook))
     await _until(lambda: slow_hook.calls)
-    shutdown = asyncio.create_task(
-        registry.service.shutdown_framework_extensions(timeout=0.2)
-    )
+    shutdown = asyncio.create_task(registry.service.shutdown_framework_extensions())
     await asyncio.sleep(0.01)
     setup_gate.set()
 
@@ -647,6 +652,7 @@ async def test_a_forced_unload_leaves_no_subscription_added_during_teardown(
     "how",
     ["unload", "forced_unload_after_error", "shutdown", "shutdown_after_error"],
 )
+@with_extension_timeouts(shutdown=1)
 async def test_a_subscription_added_by_teardown_is_removed(
     registry, events_service, hook_factory, how
 ):
@@ -663,7 +669,7 @@ async def test_a_subscription_added_by_teardown_is_removed(
     elif how == "forced_unload_after_error":
         await registry.service.unload_extension(label=hook.label, force=True)
     else:
-        await registry.service.shutdown_framework_extensions(timeout=1)
+        await registry.service.shutdown_framework_extensions()
 
     assert _loaded(registry) == []
     assert _subscriptions(hook) == set()

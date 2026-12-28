@@ -110,6 +110,52 @@ class GrpcConfigModel(BaseModel):
         return self
 
 
+# How long extensions get for each step, in seconds: plugins and event hooks, and the
+# listeners and agent generators that extensions provide.
+class ExtensionTimeoutsConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    # `on_setup`. Setting up can be slow for a good reason.
+    setup: float = Field(default=60, gt=0)
+    # `on_started`, whether an operator starts it or loading does.
+    start: float = Field(default=30, gt=0)
+    # `on_stopped`, for an operator's stop and an unload.
+    stop: float = Field(default=30, gt=0)
+    # For the run to end once an operator cancels it.
+    cancel: float = Field(default=30, gt=0)
+    # `on_teardown`.
+    teardown: float = Field(default=10, gt=0)
+    # At shutdown: for a load or unload under way, to finish starting, to stop (or to
+    # finish handling an event), and again to end once cancelled for not doing so.
+    shutdown: float = Field(default=10, gt=0)
+
+
+class ExtensionsConfigModel(BaseModel):
+    model_config = _CONFIG_SECTION
+
+    # Extensions of these types are not loaded at startup, whatever their manifests say.
+    # "all", in place of the list or in it, stands for every type.
+    disabled_types: Sequence[ExtensionType] = ()
+    timeouts: ExtensionTimeoutsConfigModel = ExtensionTimeoutsConfigModel()
+
+    @field_validator("disabled_types", mode="before")
+    @classmethod
+    def _expand_all_extension_types(cls, value: Any) -> Any:
+        if value == "all" or (isinstance(value, list) and "all" in value):
+            # The other items stay, so a misspelt one is still reported.
+            others = [] if value == "all" else [item for item in value if item != "all"]
+            every_type = get_args(ExtensionType)
+            return [*every_type, *(item for item in others if item not in every_type)]
+        return value
+
+    @field_validator("disabled_types", mode="after")
+    @classmethod
+    def _freeze_disabled_types(
+        cls, value: Sequence[ExtensionType]
+    ) -> tuple[ExtensionType, ...]:
+        return tuple(value)
+
+
 class ServerConfigModel(BaseModel):
     model_config = _CONFIG_SECTION
 
@@ -121,23 +167,11 @@ class ServerConfigModel(BaseModel):
     server_header: str | None = None
     # Whether to limit how often an address can log in and ask for websocket tickets.
     rate_limiting: bool = True
-    # Extensions of these types are not loaded at startup, whatever their manifests say.
-    # "all", in place of the list or in it, stands for every type.
-    disabled_extension_types: Sequence[ExtensionType] = ()
+    extensions: ExtensionsConfigModel = ExtensionsConfigModel()
     ssl: SSLConfigModel = SSLConfigModel()
     sessions: SessionsConfigModel = SessionsConfigModel()
     grpc: GrpcConfigModel = GrpcConfigModel()
     database: DatabaseConfigModel = DatabaseConfigModel()
-
-    @field_validator("disabled_extension_types", mode="before")
-    @classmethod
-    def _expand_all_extension_types(cls, value: Any) -> Any:
-        if value == "all" or (isinstance(value, list) and "all" in value):
-            # The other items stay, so a misspelt one is still reported.
-            others = [] if value == "all" else [item for item in value if item != "all"]
-            every_type = get_args(ExtensionType)
-            return [*every_type, *(item for item in others if item not in every_type)]
-        return value
 
     # An entry that is neither would never match a client, so a blacklist would silently
     # let it in.
@@ -148,12 +182,7 @@ class ServerConfigModel(BaseModel):
             ipaddress.ip_network(host)
         return value
 
-    @field_validator(
-        "remote_host_whitelist",
-        "remote_host_blacklist",
-        "disabled_extension_types",
-        mode="after",
-    )
+    @field_validator("remote_host_whitelist", "remote_host_blacklist", mode="after")
     @classmethod
     def _freeze_sequences(cls, value: Sequence[str]) -> tuple[str, ...]:
         return tuple(value)

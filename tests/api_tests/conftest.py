@@ -8,7 +8,10 @@ import pytest
 from consortium.api.models.enums import UserPermissions
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import (
+    ExtensionsConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.server import Server
 from consortium.server.server_services import ServerServices, build_server_services
 from consortium.server.services import websocket_tickets_service as tickets_module
@@ -54,7 +57,7 @@ async def app(
             rate_limiting=False,
             # Only the extensions the tests load themselves: the ones installed in
             # `consortium/extensions` could contact outside services.
-            disabled_extension_types="all",
+            extensions=ExtensionsConfigModel(disabled_types="all"),
         ),
         logging_config=logging_config,
         log_color=False,
