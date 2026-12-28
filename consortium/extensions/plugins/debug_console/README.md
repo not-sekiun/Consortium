@@ -23,7 +23,7 @@ Expressions execute directly on the server's asyncio event loop, so both synchro
 
 ```text
 Consortium (Debug) > listeners.get_all()
-Consortium (Debug) > await agents.get(agent_id)
+Consortium (Debug) > await listeners.start(listener_id)
 ```
 
 Key behaviors:
