@@ -372,17 +372,19 @@ Settle a convention for each and apply it across the suite and call sites, rathe
 
 **Status:** deferred, not decided. The framework no longer imports the server: it describes the services as protocols in `consortium/framework/services`, with their exceptions and the objects they return, and the server implements them.
 
-**Touches:** `pyproject.toml` and the build; `consortium/extensions`; `tests/architecture_tests`.
+**Touches:** `pyproject.toml` and the build; `consortium/extensions`; `consortium/framework` (exports); `docs/framework-api`; `tests/architecture_tests`.
 
 #### Current State & Limitations
 
 * **One package:** `consortium.framework` is only installable as part of `consortium`, with everything the server depends on.
 * **Nothing stops an extension importing the server:** No bundled extension does, but no test checks it.
+* **Some types can only be imported from `consortium.api`:** The framework uses the enums `UserPermissions`, `AgentStatus`, `TaskState`, `State` and `EventLogEntryType` but does not export them, so an extension has to import them from `consortium.api.models.enums`. The persistence and repository web UI plugins do. Other enums from the same module are exported, such as `EventType` from `consortium.framework.event_hooks`.
 
 #### What It Will Take
 
 1. Add an architecture test that stops extensions importing `consortium.server`.
-2. Build a distribution with `consortium.framework` and `consortium.api`, and only the dependencies they need. FastAPI, Starlette and SQLAlchemy are only needed for type checking.
+2. Export those enums from the framework, next to the objects that use them (for example `UserPermissions` next to `Role` in `consortium.framework.objects`), and import them from there in the bundled extensions and the docs. They stay defined in `consortium.api`, which the clients use too.
+3. Build a distribution with `consortium.framework` and `consortium.api`, and only the dependencies they need. FastAPI, Starlette and SQLAlchemy are only needed for type checking.
 
 #### Constraints
 
