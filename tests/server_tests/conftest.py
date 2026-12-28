@@ -86,23 +86,21 @@ async def make_server_services(server_data_directory: pathlib.Path) -> ServerSer
         log_color=False,
         server_data_directory=server_data_directory,
     )
-    await services.extensions_service.load_extension(
-        loaded=_Handler(), kind=services.agent_handler_kind
-    )
+    await services.extensions.load(loaded=_Handler(), kind=services.agent_handler_kind)
     return services
 
 
 @pytest.fixture
 async def server_services(anyio_backend, tmp_path):
     services = await make_server_services(server_data_directory=tmp_path)
-    await services.database_service.start()
+    await services.database.start()
     yield services
-    await services.database_service.stop()
+    await services.database.stop()
 
 
 @pytest.fixture
 def remote_providers_service(server_services):
-    return server_services.remote_providers_service
+    return server_services.remote_providers
 
 
 @pytest.fixture

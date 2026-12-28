@@ -55,7 +55,7 @@ _No dedicated client-only items tracked yet. Operator-facing work currently live
 
 #### Current State & Limitations
 
-Extensions can contribute FastAPI routers (`extension_app_service.include_router`) and ASGI mounts (`extension_app_service.mount`) during startup. Each registration has a small app of its own, which `ExtensionDispatcher` calls for the requests under its path. Once startup completes, `AppService.freeze()` locks further HTTP mutations (`AppConfigurationFrozenError`), and each mount's lifespan is entered in a task of its own.
+Extensions can contribute FastAPI routers (`extension_app.include_router`) and ASGI mounts (`extension_app.mount`) during startup. Each registration has a small app of its own, which `ExtensionDispatcher` calls for the requests under its path. Once startup completes, `AppService.freeze()` locks further HTTP mutations (`AppConfigurationFrozenError`), and each mount's lifespan is entered in a task of its own.
 
 Because of this design, unloading or reloading any extension that owns HTTP routes or mounts is currently blocked with `ExtensionRequiresServerRestartError`:
 
@@ -63,7 +63,7 @@ Because of this design, unloading or reloading any extension that owns HTTP rout
 * **Server-scoped ASGI lifespans:** Mounted ASGI app lifespans (for example, `consortium_mcp`'s `FastMCP` app) run in separate tasks, but are entered together when the server starts and only exit on full server shutdown.
 * **Zombie HTTP surfaces & leaked resources:** Allowing an unload without detaching HTTP registrations would either leave endpoints permanently returning `503 Service Unavailable` (with stale `/openapi.json` entries and leaked references) or route traffic into a torn-down plugin after `on_teardown()` has run.
 * **No re-registration after unload:** Even if an HTTP plugin were unloaded, reloading it or reusing its URL prefix would fail against the frozen `AppService`.
-* **Workaround today:** HTTP-owning plugins can still be stopped, started, cancelled, and restarted (`stop_plugin_by_plugin_id` / `start_plugin_by_plugin_id`). While stopped, `ExtensionDispatcher` returns `503 Service Unavailable` for their paths.
+* **Workaround today:** HTTP-owning plugins can still be stopped, started, cancelled, and restarted (`plugins.stop` / `plugins.start`). While stopped, `ExtensionDispatcher` returns `503 Service Unavailable` for their paths.
 
 #### Goal
 
@@ -78,7 +78,7 @@ Support live unloading, loading, and reloading of HTTP-owning extensions without
 3. **In-Flight Request Draining**
    * Track active requests per plugin registration. On unload/reload, immediately reject new requests to that plugin's paths with `503`, wait for in-flight HTTP/SSE/WebSocket requests to drain (with a configurable timeout/force-cancel), and only then exit the plugin's lifespan and run `on_teardown()`.
 4. **OpenAPI & Middleware Consistency**
-   * Invalidate and rebuild the OpenAPI schema (`/openapi.json`, `/docs`) when plugin routes change, and ensure the lookup `ExtensionDispatcher` makes for each request (`get_registration_for_path`) reads from a consistent snapshot during swaps.
+   * Invalidate and rebuild the OpenAPI schema (`/openapi.json`, `/docs`) when plugin routes change, and ensure the lookup `ExtensionDispatcher` makes for each request (`find_registration_for_path`) reads from a consistent snapshot during swaps.
 5. **Cross-Plugin Schema Consumers**
    * Handle plugins that snapshot the parent app's OpenAPI schema at startup (such as `consortium_mcp`, through `get_openapi_schema()`), either via a schema-change notification hook or coordinated re-sync/reload.
 6. **Transactional Rollback on Reload Failure**
@@ -88,7 +88,7 @@ Support live unloading, loading, and reloading of HTTP-owning extensions without
 
 **Status:** something to consider, not decided.
 
-**Touches:** `consortium/server` (`Server._server_shutdown_procedure`, `ExtensionsService.shutdown_framework_extensions`); `docker-compose.yml` (`stop_grace_period`).
+**Touches:** `consortium/server` (`Server._server_shutdown_procedure`, `ExtensionsService.shutdown`); `docker-compose.yml` (`stop_grace_period`).
 
 #### Current State & Limitations
 
@@ -116,7 +116,7 @@ Have the time a shutdown takes depend on the slowest item, not on how many are s
 Only the events in the `EventType` enum exist. An extension cannot announce something of its own, such as a plugin finishing a scan, for event hooks and WebSocket clients to react to:
 
 * **Subscribing is refused:** `EventsService`, `BaseEventHook.subscribe_to_event_type()` and the events WebSocket reject any name that is not an `EventType` member.
-* **Triggering does nothing:** `trigger_event()` does not check the name, so a custom event is dropped without an error because nothing can be subscribed to it.
+* **Triggering does nothing:** `events.trigger()` does not check the name, so a custom event is dropped without an error because nothing can be subscribed to it.
 * **Clients cannot read one:** The WebSocket models type event names as `EventType`, so a custom name fails validation.
 
 #### Goal
@@ -276,7 +276,7 @@ Have the framework own the rule for labels and the database follow it, so that e
 
 #### Decide at the Same Time
 
-* Whether to keep `delete_namespace` and `list_namespaces` on `ExtensionStoreService`. Only tests call them today, but an administrator could use `delete_namespace` to remove an extension's stored data.
+* Whether to keep `delete_namespace` and `get_all_namespaces` on `ExtensionStoreService`. Only tests call them today, but an administrator could use `delete_namespace` to remove an extension's stored data.
 
 ### Idempotent Subclassing of Normalized Extension Metadata
 

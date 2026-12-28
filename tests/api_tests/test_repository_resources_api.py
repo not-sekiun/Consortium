@@ -37,7 +37,7 @@ async def _seed_resource(
         return body["resource_id"], body["data"]
 
     if resource_kind == "artifacts":
-        artifact = await services.artifacts_service.create_artifact_file(
+        artifact = await services.artifacts.create_file(
             content=b"artifact content",
             name="original.txt",
             description="original description",
@@ -52,7 +52,7 @@ async def _seed_resource(
         for name, opt in template["options"].items()
         if opt["default_value"] is not None
     }
-    payload = await services.payloads_service.create_payload_file(
+    payload = await services.payloads.create_file(
         agent_template_id=template_id,
         build_parameters=build_parameters,
         content=b"payload content",
@@ -191,8 +191,8 @@ async def test_a_repository_database_failure_is_hidden_by_api(
     try:
         with monkeypatch.context() as patch:
             patch.setattr(
-                services.assets_repository_service._repository_database,
-                "update_resource_by_resource_id",
+                services.assets_repository._repository_database,
+                "update",
                 AsyncMock(
                     side_effect=BaseDatabaseError(message="Internal database fault.")
                 ),

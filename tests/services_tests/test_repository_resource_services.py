@@ -42,15 +42,14 @@ pytestmark = pytest.mark.anyio
 class _ResourceService:
     service: Any
     events: RecordingEventsService
-    prefix: str  # method name stem, e.g. "asset" for create_asset_file
     created_event: EventType
     extra_kwargs: dict[str, Any]  # arguments only payloads require
 
     def method(self, verb: str, shape: str):
-        return getattr(self.service, f"{verb}_{self.prefix}_{shape}")
+        return getattr(self.service, f"{verb}_{shape}")
 
     def all_resources(self) -> list:
-        return getattr(self.service, f"get_all_{self.prefix}s")()
+        return self.service.get_all()
 
 
 def _assets(repo: RepositoryService, events: RecordingEventsService):
@@ -58,12 +57,9 @@ def _assets(repo: RepositoryService, events: RecordingEventsService):
         service=AssetsService(
             events_service=events,
             repository_service=repo,
-            user_accounts_service=MagicMock(
-                spec=["get_user_account_by_user_account_id"]
-            ),
+            user_accounts_service=MagicMock(spec=["get"]),
         ),
         events=events,
-        prefix="asset",
         created_event=EventType.ASSET_CREATED,
         extra_kwargs={},
     )
@@ -74,10 +70,9 @@ def _artifacts(repo: RepositoryService, events: RecordingEventsService):
         service=ArtifactsService(
             events_service=events,
             repository_service=repo,
-            agents_service=MagicMock(spec=["get_agent_by_agent_id"]),
+            agents_service=MagicMock(spec=["get"]),
         ),
         events=events,
-        prefix="artifact",
         created_event=EventType.ARTIFACT_CREATED,
         extra_kwargs={},
     )
@@ -92,11 +87,9 @@ def _payloads(repo: RepositoryService, events: RecordingEventsService):
         SimpleNamespace(parameters=parameters or {})
     )
     agent_templates_service = MagicMock(spec=AgentTemplatesService)
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        agent_template
-    )
-    agent_templates_service.get_agent_template_by_label.side_effect = (
-        AgentTemplateLabelNotFoundError(label="test.label")
+    agent_templates_service.get.return_value = agent_template
+    agent_templates_service.get_by_label.side_effect = AgentTemplateLabelNotFoundError(
+        label="test.label"
     )
     return _ResourceService(
         service=PayloadsService(
@@ -105,7 +98,6 @@ def _payloads(repo: RepositoryService, events: RecordingEventsService):
             agent_templates_service=agent_templates_service,
         ),
         events=events,
-        prefix="payload",
         created_event=EventType.PAYLOAD_CREATED,
         extra_kwargs={"agent_template_id": "template-id", "build_parameters": {}},
     )
@@ -194,12 +186,12 @@ async def test_failed_placement_emits_no_event_and_keeps_source_and_reservation(
 ):
     source = tmp_path / "source"
     verb, shape, kwargs = _operation_kwargs(operation, source)
-    reserved = resources.service.reserve_resource_id()
+    reserved = resources.service.reserve_id()
 
     with monkeypatch.context() as patched:
         patched.setattr(
             repository_database,
-            "create_resource",
+            "create",
             AsyncMock(side_effect=BaseDatabaseError(message="injected db failure")),
         )
         with pytest.raises(RepositoryDatabaseError):

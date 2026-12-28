@@ -78,7 +78,7 @@ async def _welcome(stream) -> pb2.Welcome:
 # A provider can see that its stream has ended just before the server removes it.
 async def _wait_for_providers(service: RemoteProvidersService, expected: list) -> None:
     async with asyncio.timeout(5):
-        while service.get_all_remote_providers() != expected:
+        while service.get_all() != expected:
             await asyncio.sleep(0.01)
 
 
@@ -91,7 +91,7 @@ async def test_a_provider_is_listed_while_it_is_connected(
 
     welcomes = [await _welcome(stream) for stream in streams]
 
-    remote_providers = remote_providers_service.get_all_remote_providers()
+    remote_providers = remote_providers_service.get_all()
     assert len(remote_providers) == 2
     assert remote_providers[0].provider_id != remote_providers[1].provider_id
     assert welcomes[0].heartbeat_timeout_seconds == 20
@@ -115,12 +115,12 @@ async def test_heartbeats_keep_a_provider_connected(
     _, port = await start_server(heartbeat_timeout_seconds=0.5)
     stream = await connect(port)
     await _welcome(stream)
-    (remote_provider,) = remote_providers_service.get_all_remote_providers()
+    (remote_provider,) = remote_providers_service.get_all()
 
     for _ in range(8):
         await asyncio.sleep(0.1)
         await stream.write(HEARTBEAT)
-    assert remote_providers_service.get_all_remote_providers() == [remote_provider]
+    assert remote_providers_service.get_all() == [remote_provider]
     assert remote_provider.datetime_last_seen > remote_provider.datetime_connected
 
     assert await stream.code() == grpc.StatusCode.DEADLINE_EXCEEDED
@@ -137,7 +137,7 @@ async def test_a_provider_that_never_says_hello_is_disconnected(start_server, co
 @pytest.mark.anyio
 async def test_an_upload_that_sends_nothing_is_ended(start_server, open_channel):
     _, port = await start_server(heartbeat_timeout_seconds=0.2)
-    upload = pb2_grpc.GeneratorBridgeStub(await open_channel(port)).UploadPayload()
+    upload = pb2_grpc.AgentGeneratorBridgeStub(await open_channel(port)).UploadPayload()
     assert await upload.code() == grpc.StatusCode.DEADLINE_EXCEEDED
 
 
@@ -160,7 +160,7 @@ async def test_a_bad_first_event_is_refused(
     stream = await connect(port)
     await stream.write(event)
     assert await stream.code() == grpc.StatusCode.FAILED_PRECONDITION
-    assert remote_providers_service.get_all_remote_providers() == []
+    assert remote_providers_service.get_all() == []
 
 
 @pytest.mark.anyio
@@ -205,14 +205,14 @@ async def test_every_call_without_the_token_is_refused(start_server, metadata):
         listener_bridge = pb2_grpc.ListenerBridgeStub(channel)
         for call in (
             pb2_grpc.ProviderControlStub(channel).Connect(metadata=metadata),
-            pb2_grpc.GeneratorBridgeStub(channel).UploadPayload(metadata=metadata),
+            pb2_grpc.AgentGeneratorBridgeStub(channel).UploadPayload(metadata=metadata),
             listener_bridge.RegisterAgent(
                 pb2.RegisterAgentRequest(), metadata=metadata
             ),
             listener_bridge.GetNextTaskMessage(
                 pb2.GetNextTaskMessageRequest(), metadata=metadata
             ),
-            listener_bridge.SubmitTaskOutput(metadata=metadata),
+            listener_bridge.SubmitTaskMessage(metadata=metadata),
         ):
             assert await call.code() == grpc.StatusCode.UNAUTHENTICATED
 
@@ -279,7 +279,7 @@ async def main(port):
     services = await make_server_services(server_data_directory=pathlib.Path(sys.argv[2]))
     server = await start_grpc_server(
         grpc_config=GrpcConfigModel(local_port=port),
-        remote_providers_service=services.remote_providers_service,
+        remote_providers_service=services.remote_providers,
     )
     hello = pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
     for _ in range(10):

@@ -41,7 +41,7 @@ async def _require_role(session: AsyncSession, role_id: str | uuid.UUID) -> uuid
 
 
 class UserAccountsDatabase(BaseDatabase):
-    async def create_user_account(
+    async def create(
         self,
         username: str,
         password_hash: str,
@@ -58,12 +58,12 @@ class UserAccountsDatabase(BaseDatabase):
             await session.refresh(account, attribute_names=["role"])
             return account.to_domain_model()
 
-    async def get_all_user_accounts(self) -> list[UserAccount]:
+    async def get_all(self) -> list[UserAccount]:
         async with self._session(action="get all user accounts") as session:
             result = await session.scalars(select(UserAccountDBModel))
             return [row.to_domain_model() for row in result.all()]
 
-    async def get_user_account_by_user_account_id(
+    async def find(
         self,
         user_account_id: str | uuid.UUID,
     ) -> UserAccount | None:
@@ -75,7 +75,7 @@ class UserAccountsDatabase(BaseDatabase):
             result = await session.get(UserAccountDBModel, user_account_id)
             return result.to_domain_model() if result else None
 
-    async def get_user_account_by_username(self, username: str) -> UserAccount | None:
+    async def find_by_username(self, username: str) -> UserAccount | None:
         async with self._session(action="get the user account by username") as session:
             result = (
                 await session.scalars(
@@ -86,7 +86,7 @@ class UserAccountsDatabase(BaseDatabase):
             ).one_or_none()
             return result.to_domain_model() if result else None
 
-    async def update_user_account_by_user_account_id(
+    async def update(
         self,
         user_account_id: str | uuid.UUID,
         username: str | None = None,
@@ -116,7 +116,7 @@ class UserAccountsDatabase(BaseDatabase):
         except StaleDataError:
             return None
 
-    async def delete_user_account_by_user_account_id(
+    async def delete(
         self,
         user_account_id: str | uuid.UUID,
     ) -> bool:

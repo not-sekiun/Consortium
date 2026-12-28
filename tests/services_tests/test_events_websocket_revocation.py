@@ -156,7 +156,7 @@ async def stack():
 
 
 def _attach_session(users_service: UsersService, user_account) -> User:
-    return users_service.create_user(user_account=user_account)
+    return users_service.create(user_account=user_account)
 
 
 async def _open_and_subscribe(
@@ -182,10 +182,10 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
     users_service = stack.users
     ws_service = stack.websockets
 
-    target_account = await accounts_service.create_user_account(
+    target_account = await accounts_service.create(
         username="victim", password="pw", role_id=OPERATOR_ID
     )
-    other_account = await accounts_service.create_user_account(
+    other_account = await accounts_service.create(
         username="survivor", password="pw", role_id=OPERATOR_ID
     )
     target_user = _attach_session(users_service, target_account)
@@ -198,14 +198,12 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
 
     # Deleting the account invalidates target_user's session without preemptively
     # closing the websocket; the next event send detects it before sending.
-    await accounts_service.delete_user_account_by_user_account_id(
-        user_account_id=target_account.user_account_id
-    )
+    await accounts_service.delete(user_account_id=target_account.user_account_id)
     assert not users_service.has_active_session(target_user.user_id)
     assert target_ws.closed_codes == []
 
     other_sent_before = len(other_ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="must not reach victim",
         data={},
@@ -219,14 +217,7 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
     assert other_ws.sent_json[-1]["type"] == "event"
     assert other_ws.sent_json[-1]["message"] == "must not reach victim"
     assert other_ws.closed_codes == []
-    assert (
-        len(
-            events_service.get_registered_event_handlers_from_event_type(
-                EventType.LISTENER_CREATED
-            )
-        )
-        == 1
-    )
+    assert len(events_service.get_handlers(EventType.LISTENER_CREATED)) == 1
 
     await other_ws.push_disconnect()
     await asyncio.wait_for(other_task, timeout=2.0)
@@ -241,7 +232,7 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
     users_service = stack.users
     ws_service = stack.websockets
 
-    account = await accounts_service.create_user_account(
+    account = await accounts_service.create(
         username="op1", password="pw", role_id=OPERATOR_ID
     )
     user = _attach_session(users_service, account)
@@ -249,7 +240,7 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
     task = await _open_and_subscribe(ws_service, user, ws, EventType.LISTENER_CREATED)
     responses_before = len(ws.sent_json)
 
-    users_service.delete_user_by_user_id(user.user_id)
+    users_service.delete(user.user_id)
     await ws.push_json(
         {"action": "subscribe", "events": [str(EventType.ASSET_CREATED)]}
     )
@@ -257,18 +248,8 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
 
     assert ws.closed_codes == [status.WS_1008_POLICY_VIOLATION]
     assert len(ws.sent_json) == responses_before
-    assert (
-        events_service.get_registered_event_handlers_from_event_type(
-            EventType.LISTENER_CREATED
-        )
-        == []
-    )
-    assert (
-        events_service.get_registered_event_handlers_from_event_type(
-            EventType.ASSET_CREATED
-        )
-        == []
-    )
+    assert events_service.get_handlers(EventType.LISTENER_CREATED) == []
+    assert events_service.get_handlers(EventType.ASSET_CREATED) == []
 
 
 @pytest.mark.anyio
@@ -280,7 +261,7 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
     users_service = stack.users
     ws_service = stack.websockets
 
-    account = await accounts_service.create_user_account(
+    account = await accounts_service.create(
         username="op1", password="pw", role_id=OPERATOR_ID
     )
     user = _attach_session(users_service, account)
@@ -288,13 +269,13 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
     task = await _open_and_subscribe(ws_service, user, ws)
 
     # Non-role updates and no-op role updates leave the live session and socket valid.
-    await accounts_service.update_user_account_by_user_account_id(
+    await accounts_service.update(
         user_account_id=account.user_account_id,
         username="op1-renamed",
         role_id=OPERATOR_ID,
     )
     sent_before = len(ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="still authorized",
         data={},
@@ -306,11 +287,11 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
 
     # Changing the account's role updates live sessions; the next send
     # closes the socket because SPECTATOR lacks USE_EVENTS_WEBSOCKET.
-    await accounts_service.update_user_account_by_user_account_id(
+    await accounts_service.update(
         user_account_id=account.user_account_id,
         role_id=SPECTATOR_ID,
     )
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="must be blocked",
         data={},
@@ -331,10 +312,10 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     users_service = stack.users
     ws_service = stack.websockets
 
-    admin_account = await accounts_service.create_user_account(
+    admin_account = await accounts_service.create(
         username="adm", password="pw", role_id=ADMIN_ID
     )
-    op_account = await accounts_service.create_user_account(
+    op_account = await accounts_service.create(
         username="op1", password="pw", role_id=OPERATOR_ID
     )
 
@@ -348,11 +329,11 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     op_ws_1 = FakeWebSocket()
     op_task_1 = await _open_and_subscribe(ws_service, op_user_1, op_ws_1)
 
-    await auth_service.update_role_by_role_id(
+    await auth_service.update_role(
         role_id=OPERATOR_ID, permissions=[UserPermissions.READ_OWN_USER]
     )
     admin_sent_before = len(admin_ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="after perm removal",
         data={},
@@ -366,7 +347,7 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     assert admin_ws.closed_codes == []
 
     # 2) Removing the permission closes a socket on its next received action.
-    await auth_service.update_role_by_role_id(
+    await auth_service.update_role(
         role_id=OPERATOR_ID, permissions=OPERATOR_PERMISSIONS
     )
     op_user_2 = _attach_session(users_service, op_account)
@@ -374,7 +355,7 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     op_task_2 = await _open_and_subscribe(ws_service, op_user_2, op_ws_2)
     responses_before = len(op_ws_2.sent_json)
 
-    await auth_service.update_role_by_role_id(
+    await auth_service.update_role(
         role_id=OPERATOR_ID, permissions=[UserPermissions.READ_OWN_USER]
     )
     await op_ws_2.push_json({"action": "get_all_events"})
@@ -388,15 +369,15 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
     temporary_role = await auth_service.create_role(
         name="TEMPORARY", description="", permissions=OPERATOR_PERMISSIONS
     )
-    op_user_3 = users_service.create_user(
+    op_user_3 = users_service.create(
         username="plugin-user", role=temporary_role.to_reference()
     )
     op_ws_3 = FakeWebSocket()
     op_task_3 = await _open_and_subscribe(ws_service, op_user_3, op_ws_3)
 
-    await auth_service.delete_role_by_role_id(role_id=temporary_role.role_id)
+    await auth_service.delete_role(role_id=temporary_role.role_id)
     admin_sent_before = len(admin_ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="after role delete",
         data={},
@@ -420,15 +401,13 @@ async def test_handshake_race_rejects_session_revoked_before_serving(
     users_service = stack.users
     ws_service = stack.websockets
 
-    account = await accounts_service.create_user_account(
+    account = await accounts_service.create(
         username="op1", password="pw", role_id=OPERATOR_ID
     )
     user = _attach_session(users_service, account)
 
     # Simulate revocation landing after auth passed, during `await websocket.accept()`.
-    await accounts_service.delete_user_account_by_user_account_id(
-        user_account_id=account.user_account_id
-    )
+    await accounts_service.delete(user_account_id=account.user_account_id)
 
     ws = FakeWebSocket()
     await ws_service.handle_connection(websocket=ws, user=user)
@@ -446,10 +425,10 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
     users_service = stack.users
     ws_service = stack.websockets
 
-    revoked_account = await accounts_service.create_user_account(
+    revoked_account = await accounts_service.create(
         username="op1", password="pw", role_id=OPERATOR_ID
     )
-    healthy_account = await accounts_service.create_user_account(
+    healthy_account = await accounts_service.create(
         username="op2", password="pw", role_id=OPERATOR_ID
     )
     revoked_user = _attach_session(users_service, revoked_account)
@@ -460,14 +439,12 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
     task_1 = await _open_and_subscribe(ws_service, revoked_user, failing_ws)
     task_2 = await _open_and_subscribe(ws_service, healthy_user, healthy_ws)
 
-    await accounts_service.delete_user_account_by_user_account_id(
-        user_account_id=revoked_account.user_account_id
-    )
+    await accounts_service.delete(user_account_id=revoked_account.user_account_id)
 
     # Triggering an event must cleanly handle the failing close without raising and
     # still deliver to the healthy socket.
     healthy_sent_before = len(healthy_ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="delivered to healthy",
         data={},
@@ -478,14 +455,7 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
     assert failing_ws.close_started.is_set()
     assert all(msg.get("type") != "event" for msg in failing_ws.sent_json)
     assert healthy_ws.sent_json[-1]["message"] == "delivered to healthy"
-    assert (
-        len(
-            events_service.get_registered_event_handlers_from_event_type(
-                EventType.LISTENER_CREATED
-            )
-        )
-        == 1
-    )
+    assert len(events_service.get_handlers(EventType.LISTENER_CREATED)) == 1
 
     await healthy_ws.push_disconnect()
     await asyncio.wait_for(task_2, timeout=2.0)
@@ -500,7 +470,7 @@ async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
     users_service = stack.users
     ws_service = stack.websockets
 
-    account = await accounts_service.create_user_account(
+    account = await accounts_service.create(
         username="op1", password="pw", role_id=OPERATOR_ID
     )
     user = _attach_session(users_service, account)
@@ -516,12 +486,7 @@ async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(conn_task, timeout=2.0)
 
-    assert (
-        events_service.get_registered_event_handlers_from_event_type(
-            EventType.LISTENER_CREATED
-        )
-        == []
-    )
+    assert events_service.get_handlers(EventType.LISTENER_CREATED) == []
 
 
 @pytest.mark.anyio
@@ -533,7 +498,7 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
     users_service = stack.users
     ws_service = stack.websockets
 
-    account = await accounts_service.create_user_account(
+    account = await accounts_service.create(
         username="op1",
         password="pw",
         role_id=OPERATOR_ID,
@@ -549,14 +514,14 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
         event_type=EventType.LISTENER_CREATED,
     )
 
-    await accounts_service.delete_user_account_by_user_account_id(
+    await accounts_service.delete(
         user_account_id=account.user_account_id,
     )
 
     # Event publication returns immediately without waiting for `ws.close()`, and
     # the connection task owns closing and stays alive until `ws.close()` finishes.
     await asyncio.wait_for(
-        events_service.trigger_event(
+        events_service.trigger(
             event_type=EventType.LISTENER_CREATED,
             message="revoked",
             data={},
@@ -567,7 +532,7 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
     assert not conn_task.done()
     assert all(msg.get("type") != "event" for msg in ws.sent_json)
     assert (
-        events_service.get_registered_event_handlers_from_event_type(
+        events_service.get_handlers(
             event_type=EventType.LISTENER_CREATED,
         )
         == []

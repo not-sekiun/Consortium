@@ -24,7 +24,7 @@ class EventHook(BaseEventHook):
         EventType.AGENT_REGISTERED,
         EventType.AGENT_CHECKED_IN,
         EventType.AGENT_TASKED,
-        EventType.AGENT_TASK_COMPLETED,
+        EventType.TASK_COMPLETED,
         EventType.AGENT_DEREGISTERED,
     }
 
@@ -33,7 +33,7 @@ class EventHook(BaseEventHook):
             EventType.AGENT_REGISTERED: 0,
             EventType.AGENT_CHECKED_IN: 0,
             EventType.AGENT_TASKED: 0,
-            EventType.AGENT_TASK_COMPLETED: 0,
+            EventType.TASK_COMPLETED: 0,
             EventType.AGENT_DEREGISTERED: 0,
         }
         self.logger.info("Agent Activity Tracker is ready.")
@@ -47,7 +47,7 @@ class EventHook(BaseEventHook):
             self.logger.info("Agent disconnected: {}", event.message)
         elif event.event_type == EventType.AGENT_TASKED:
             self.logger.info("Task dispatched: {}", event.message)
-        elif event.event_type == EventType.AGENT_TASK_COMPLETED:
+        elif event.event_type == EventType.TASK_COMPLETED:
             self.logger.success("Task completed: {}", event.message)
         else:
             self.logger.debug("[{}] {}", event.event_type, event.message)

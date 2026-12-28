@@ -13,7 +13,7 @@ class TasksServiceProtocol(Protocol):
     """Gives access to the tasks of every agent."""
 
     @abstractmethod
-    async def get_all_tasks(
+    async def get_all(
         self,
         agent_id: str | uuid.UUID | None = None,
         status: TaskState | None = None,
@@ -36,7 +36,7 @@ class TasksServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def get_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
+    async def get(self, task_id: str | uuid.UUID) -> Task:
         """Returns a global task snapshot by its ID.
 
         Args:
@@ -51,7 +51,7 @@ class TasksServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def get_task_with_event_log_page(
+    async def get_with_event_log_page(
         self,
         task_id: str | uuid.UUID,
         limit: int = 10,
@@ -105,7 +105,7 @@ class TasksServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
+    async def delete(self, task_id: str | uuid.UUID) -> None:
         """Deletes a finished task and emits a `TASK_DELETED` event.
 
         The channels that are still open for the task are disposed.
@@ -120,7 +120,7 @@ class TasksServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def find_task(
+    async def find(
         self,
         task_id: str | uuid.UUID,
         agent_id: str | uuid.UUID | None = None,

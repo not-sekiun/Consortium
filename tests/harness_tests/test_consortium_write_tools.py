@@ -592,9 +592,9 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 "start_listener",
                 "stop_listener",
                 "cancel_listener",
-                "start_generator",
-                "stop_generator",
-                "cancel_generator",
+                "start_agent_generator",
+                "stop_agent_generator",
+                "cancel_agent_generator",
                 "list_payloads",
                 "get_payload",
                 "delete_asset",
@@ -680,7 +680,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
 
             # Generators CRUD & lifecycle
             created_g = json.loads(
-                await by_name["create_generator"].ainvoke(
+                await by_name["create_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_template_id": _AGENT_TEMPLATE_ID,
@@ -702,7 +702,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             )
 
             updated_g = json.loads(
-                await by_name["update_generator"].ainvoke(
+                await by_name["update_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -713,7 +713,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             assert updated_g["parameters"] == {"callback_host": "10.0.0.3"}
 
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -722,7 +722,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"start_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -731,7 +731,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"stop_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -740,7 +740,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"cancel_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["delete_generator"].ainvoke(
+                await by_name["delete_agent_generator"].ainvoke(
                     {"server": "lab", "agent_generator_id": _GENERATOR_ID}
                 )
             ) == {"deleted": True, "agent_generator_id": _GENERATOR_ID}
@@ -807,7 +807,7 @@ async def test_empty_update_calls_return_error_without_hitting_server() -> None:
             for name, args in (
                 ("update_listener", {"server": "lab", "listener_id": _LISTENER_ID}),
                 (
-                    "update_generator",
+                    "update_agent_generator",
                     {"server": "lab", "agent_generator_id": _GENERATOR_ID},
                 ),
                 ("update_agent", {"server": "lab", "agent_id": _AGENT_ID}),
@@ -1328,7 +1328,7 @@ async def test_crafted_ids_are_forbidden_even_under_safe_rules(
                     "task_agent",
                     {"server": "lab", "agent_id": bad_id, "command": "whoami"},
                 ),
-                ("list_agent_tasks", {"server": "lab", "agent_id": bad_id}),
+                ("list_tasks", {"server": "lab", "agent_id": bad_id}),
                 ("get_task", {"server": "lab", "task_id": bad_id}),
                 ("wait_for_task", {"server": "lab", "task_id": bad_id}),
                 ("delete_task", {"server": "lab", "task_id": bad_id}),
@@ -1348,12 +1348,24 @@ async def test_crafted_ids_are_forbidden_even_under_safe_rules(
                     {"server": "lab", "listener_id": bad_id, "action": "start"},
                 ),
                 ("get_agent_template", {"server": "lab", "agent_template_id": bad_id}),
-                ("create_generator", {"server": "lab", "agent_template_id": bad_id}),
-                ("get_generator", {"server": "lab", "agent_generator_id": bad_id}),
-                ("update_generator", {"server": "lab", "agent_generator_id": bad_id}),
-                ("delete_generator", {"server": "lab", "agent_generator_id": bad_id}),
                 (
-                    "manage_generator",
+                    "create_agent_generator",
+                    {"server": "lab", "agent_template_id": bad_id},
+                ),
+                (
+                    "get_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "update_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "delete_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "manage_agent_generator",
                     {"server": "lab", "agent_generator_id": bad_id, "action": "start"},
                 ),
                 (
@@ -1428,7 +1440,7 @@ async def test_consolidated_discriminators_emit_precise_reasons_and_forbid_inval
             assert (
                 "immediately aborts agent generator"
                 in plain_policy.classify(
-                    "manage_generator",
+                    "manage_agent_generator",
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -1481,7 +1493,7 @@ async def test_consolidated_discriminators_emit_precise_reasons_and_forbid_inval
                     {"server": "lab", "listener_id": _LISTENER_ID, "action": "restart"},
                 ),
                 (
-                    "manage_generator",
+                    "manage_agent_generator",
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -2235,7 +2247,7 @@ async def test_wait_for_task_releases_session_lock_between_polls() -> None:
 
 
 class _EventsConsortiumServer(_FullConsortiumServer):
-    """Fake server that also serves `/api/ws/ticket` and `/api/ws/events`."""
+    """Fake server that also serves `/api/ws/tickets` and `/api/ws/events`."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -2254,7 +2266,7 @@ class _EventsConsortiumServer(_FullConsortiumServer):
 
     def build_app(self) -> web.Application:
         app = super().build_app()
-        app.router.add_post("/api/ws/ticket", self._issue_ticket)
+        app.router.add_post("/api/ws/tickets", self._issue_ticket)
         app.router.add_get("/api/ws/events", self._ws_events)
         return app
 
@@ -2395,7 +2407,7 @@ async def test_wait_for_task_uses_events_websocket_without_polling() -> None:
                 # Event for a different task must be ignored.
                 other_id = str(uuid.uuid4())
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {"agent_id": _AGENT_ID, "task": _sample_task(task_id=other_id)},
                 )
                 await asyncio.sleep(0.05)
@@ -2403,7 +2415,7 @@ async def test_wait_for_task_uses_events_websocket_without_polling() -> None:
 
                 # Matching event wakes wait_for_task immediately.
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {"agent_id": _AGENT_ID, "task": completed_task},
                 )
                 result = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
@@ -2558,7 +2570,7 @@ async def test_wait_for_task_catches_completion_arriving_during_initial_fetch() 
         if not emitted:
             emitted = True
             await fake.emit(
-                "AGENT_TASK_COMPLETED",
+                "TASK_COMPLETED",
                 {"agent_id": _AGENT_ID, "task": completed},
             )
 
@@ -2696,7 +2708,7 @@ async def test_wait_for_task_concurrent_waiters_cancellation_and_cleanup() -> No
 
                 # Waiter B still receives its event immediately on the same socket.
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {
                         "agent_id": _AGENT_ID,
                         "task": _sample_task(

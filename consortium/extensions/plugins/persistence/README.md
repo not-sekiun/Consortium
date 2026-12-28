@@ -12,12 +12,12 @@ the next startup. Listeners that were running at shutdown are started again auto
 
 ## Behavior
 
-The plugin subscribes to `STOP_SERVER` and `START_SERVER` in `on_setup()` and unsubscribes
+The plugin subscribes to `SERVER_STOPPING` and `SERVER_STARTED` in `on_setup()` and unsubscribes
 in `on_teardown()`. It handles those events only while in the `RUNNING` state.
 
 ### Saving state on shutdown
 
-On `STOP_SERVER` (emitted before the server stops active listeners and generators), the
+On `SERVER_STOPPING` (emitted before the server stops active listeners and generators), the
 plugin writes all existing listeners (including whether each was running) and all agent
 generators to `persistence.json` in the plugin's root directory, grouped by template label:
 
@@ -47,7 +47,7 @@ generators to `persistence.json` in the plugin's root directory, grouped by temp
 
 ### Restoring state on startup
 
-On `START_SERVER`, the plugin reads `persistence.json` and recreates each saved entry from
+On `SERVER_STARTED`, the plugin reads `persistence.json` and recreates each saved entry from
 its matching template using the saved `name`, `description`, and `parameters`:
 
 1. **Listeners** are restored first. Entries with `"previously_running": true` are created
@@ -89,7 +89,7 @@ To clear saved state, stop the server and either delete `persistence.json` in
 
 - Snapshots are captured only on clean shutdown. If the process is killed abruptly,
   `persistence.json` retains the previous clean shutdown snapshot.
-- Restoration occurs only during `START_SERVER`. Loading or reloading the plugin while the
+- Restoration occurs only during `SERVER_STARTED`. Loading or reloading the plugin while the
   server is already running neither restores nor overwrites the snapshot until the next
   restart.
 - Entries are matched by template `label`. Relabeling a template orphans its saved entries,

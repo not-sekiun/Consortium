@@ -146,7 +146,7 @@ async def test_extension_store_collections_prefix_and_clearing(
     await store_service.put("p1", "items", "other_1", {"n": 4})
     await store_service.put("p1", "cache", "k", "v")
 
-    assert await store_service.list_collections("p1") == [
+    assert await store_service.get_all_collections("p1") == [
         "cache",
         "items",
     ]
@@ -166,11 +166,11 @@ async def test_extension_store_collections_prefix_and_clearing(
     deleted = await store_service.clear_collection("p1", "items")
     assert deleted == 4
     assert await store_service.get_all("p1", "items") == {}
-    assert await store_service.list_collections("p1") == ["cache"]
+    assert await store_service.get_all_collections("p1") == ["cache"]
 
     removed = await store_service.delete_namespace("p1")
     assert removed == 1
-    assert await store_service.list_collections("p1") == []
+    assert await store_service.get_all_collections("p1") == []
 
 
 # --- Validation & error wrapping ---
@@ -194,7 +194,7 @@ async def test_extension_store_rejects_invalid_identifiers(
     with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.get_all("ns", bad_ident)
     with pytest.raises(ExtensionStoreInvalidIdentifierError):
-        await store_service.list_collections(bad_ident)
+        await store_service.get_all_collections(bad_ident)
     with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.clear_collection("ns", bad_ident)
     with pytest.raises(ExtensionStoreInvalidIdentifierError):
@@ -240,9 +240,8 @@ async def test_extension_database_service_isolates_namespaces_and_exposes_engine
         "start",
         "stop",
         "session_factory",
-        "extension_store_delete_namespace",
-        "get_namespace",
         "delete_namespace",
+        "get_all_namespaces",
     ):
         assert not hasattr(store_a, forbidden)
 
@@ -257,8 +256,8 @@ async def test_extension_database_service_isolates_namespaces_and_exposes_engine
     assert await store_b.get("state", "token") == "secret-b"
 
     await store_a.put("c1", "k", 1)
-    assert await store_a.list_collections() == ["c1"]
-    assert await store_b.list_collections() == ["state"]
+    assert await store_a.get_all_collections() == ["c1"]
+    assert await store_b.get_all_collections() == ["state"]
     assert await store_a.clear_collection("state") == 0
     assert await store_b.get_all("state") == {"token": "secret-b"}
 
@@ -319,11 +318,11 @@ def test_extension_services_carry_a_database_scoped_to_the_extension(tmp_path):
     extension_a = services.to_extension_services(extension_label="acme.a")
     extension_b = services.to_extension_services(extension_label="acme.b")
 
-    assert isinstance(extension_a.extension_database_service, ExtensionDatabaseService)
-    assert extension_a.extension_database_service.namespace == "acme.a"
-    assert extension_b.extension_database_service.namespace == "acme.b"
+    assert isinstance(extension_a.extension_database, ExtensionDatabaseService)
+    assert extension_a.extension_database.namespace == "acme.a"
+    assert extension_b.extension_database.namespace == "acme.b"
     # Extensions get only their scoped handle, never the server-wide services.
-    for server_only in ("database_service", "extension_store_service"):
+    for server_only in ("database", "extension_store"):
         assert not hasattr(extension_a, server_only)
 
 
@@ -333,28 +332,26 @@ async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
     services = _build_services(tmp_path=tmp_path)
 
     if binding == "loader":
-        plugin = await services.extensions_service.load_extension_from_directory(
+        plugin = await services.extensions.load_from_directory(
             directory=Plugin.root_directory
         )
     else:
         plugin = Plugin()
-        await services.extensions_service.load_extension(
-            loaded=plugin, kind=services.plugin_kind
-        )
+        await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
 
-    assert plugin.services.extension_database_service.namespace == plugin.label
+    assert plugin.services.extension_database.namespace == plugin.label
 
 
 @pytest.mark.anyio
 async def test_the_objects_of_a_template_share_its_database_namespace(tmp_path):
     services = _build_services(tmp_path=tmp_path)
-    await services.extensions_service.load_extension_from_directory(
+    await services.extensions.load_from_directory(
         directory=_API_MOCKS / "mock_handler_1"
     )
-    agent_template = await services.extensions_service.load_extension_from_directory(
+    agent_template = await services.extensions.load_from_directory(
         directory=_API_MOCKS / "mock_agent_1", kind=services.agent_template_kind
     )
-    listener_template = await services.extensions_service.load_extension_from_directory(
+    listener_template = await services.extensions.load_from_directory(
         directory=_API_MOCKS / "mock_listener_1", kind=services.listener_template_kind
     )
 
@@ -366,8 +363,7 @@ async def test_the_objects_of_a_template_share_its_database_namespace(tmp_path):
     ]
     for agent_object in agent_objects:
         assert (
-            agent_object.services.extension_database_service.namespace
-            == agent_template.label
+            agent_object.services.extension_database.namespace == agent_template.label
         )
     listener = listener_template.create_listener(
         parameters={
@@ -380,7 +376,7 @@ async def test_the_objects_of_a_template_share_its_database_namespace(tmp_path):
         listener,
     ):
         assert (
-            listener_object.services.extension_database_service.namespace
+            listener_object.services.extension_database.namespace
             == listener_template.label
         )
 
@@ -415,16 +411,16 @@ async def test_a_failed_query_logs_its_values_only_when_told_to(
     )
     store = services.to_extension_services(
         extension_label="acme.logged"
-    ).extension_database_service
-    await services.database_service.start()
+    ).extension_database
+    await services.database.start()
     try:
-        async with services.database_service.engine.begin() as connection:
+        async with services.database.engine.begin() as connection:
             await connection.execute(text("DROP TABLE extension_store_entries"))
         with pytest.raises(DatabaseOperationError) as raised:
             await store.get("state", secret)
         logger.opt(exception=raised.value).error("An extension failed")
     finally:
-        await services.database_service.stop()
+        await services.database.stop()
         await logger.complete()
 
     logged = log_file.read_text(encoding="utf-8")
@@ -455,26 +451,26 @@ async def test_server_startup_and_shutdown_manage_database_lifecycle(tmp_path):
         log_color=False,
         server_data_directory=tmp_path,
     )
-    assert not services.database_service.is_started
+    assert not services.database.is_started
 
     server = Server(services=services)
     server._prepare_app()
     await server._server_startup_procedure()
     try:
-        assert services.database_service.is_started
-        assert services.database_service.is_in_memory
-        roles = await services.authorization_service.get_all_roles()
+        assert services.database.is_started
+        assert services.database.is_in_memory
+        roles = await services.authorization.get_all_roles()
         assert {role.name for role in roles} == {"ADMIN", "OPERATOR", "SPECTATOR"}
         # An in-memory database gets the configured admin account.
-        [account] = await services.user_accounts_service.get_all_user_accounts()
+        [account] = await services.user_accounts.get_all()
         assert (account.username, account.role.name) == ("root", "ADMIN")
-        await services.user_accounts_service.authenticate_user_account_credentials(
+        await services.user_accounts.authenticate(
             username="root", password="root-secret"
         )
     finally:
         await server._server_shutdown_procedure()
 
-    assert not services.database_service.is_started
+    assert not services.database.is_started
 
 
 @pytest.mark.anyio
@@ -500,8 +496,8 @@ async def test_server_startup_warns_when_a_persistent_database_has_no_accounts(
     server._prepare_app()
     try:
         await server._server_startup_procedure()
-        assert not services.database_service.is_in_memory
-        assert await services.user_accounts_service.get_all_user_accounts() == []
+        assert not services.database.is_in_memory
+        assert await services.user_accounts.get_all() == []
         assert any("No user accounts exist" in warning for warning in warnings)
     finally:
         logger.remove(sink_id)
@@ -524,12 +520,12 @@ async def test_server_only_operations_and_for_extension_validation(
     b = store_service.for_extension(extension_label="acme.b")
     await a.put("c", "k", 1)
     await b.put("c", "k", 2)
-    assert await store_service.list_namespaces() == ["acme.a", "acme.b"]
+    assert await store_service.get_all_namespaces() == ["acme.a", "acme.b"]
     assert await store_service.delete_namespace("acme.a") == 1
-    assert await store_service.list_namespaces() == ["acme.b"]
+    assert await store_service.get_all_namespaces() == ["acme.b"]
     assert await b.get("c", "k") == 2
 
-    for forbidden in ("delete_namespace", "list_namespaces"):
+    for forbidden in ("delete_namespace", "get_all_namespaces"):
         assert not hasattr(b, forbidden)
 
 

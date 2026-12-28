@@ -19,19 +19,15 @@ async def delete_custom_roles_after_test(services):
     # Accounts holding a custom role go first, or the role cannot be deleted.
     custom_roles = [
         role
-        for role in await services.authorization_service.get_all_roles()
+        for role in await services.authorization.get_all_roles()
         if role.name not in DEFAULT_ROLE_NAMES
     ]
     custom_role_ids = {role.role_id for role in custom_roles}
-    for account in await services.user_accounts_service.get_all_user_accounts():
+    for account in await services.user_accounts.get_all():
         if account.role.role_id in custom_role_ids:
-            await services.user_accounts_service.delete_user_account_by_user_account_id(
-                user_account_id=account.user_account_id
-            )
+            await services.user_accounts.delete(user_account_id=account.user_account_id)
     for role in custom_roles:
-        await services.authorization_service.delete_role_by_role_id(
-            role_id=role.role_id
-        )
+        await services.authorization.delete_role(role_id=role.role_id)
 
 
 async def _create_role(admin_client, name, permissions) -> dict:

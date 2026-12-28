@@ -16,8 +16,8 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 async def connected_agents_service():
     service = MagicMock()
-    service.register_agent.return_value = SimpleNamespace(agent_id=uuid.uuid4())
-    service.dispatch_task_output_message = AsyncMock(return_value=True)
+    service.register.return_value = SimpleNamespace(agent_id=uuid.uuid4())
+    service.submit_task_message = AsyncMock(return_value=True)
     return service
 
 
@@ -35,9 +35,7 @@ async def client(connected_agents_service):
             "registration_url_paths": ["/register"],
         }
     )
-    listener._services = SimpleNamespace(
-        connected_agents_service=connected_agents_service
-    )
+    listener._services = SimpleNamespace(connected_agents=connected_agents_service)
     await listener.on_started()
     try:
         async with aiohttp.ClientSession(f"http://127.0.0.1:{port}") as session:
@@ -61,7 +59,7 @@ async def test_a_registration_with_unencodable_text_is_registered_readable(
     )
 
     assert response.status == 200
-    [call] = connected_agents_service.register_agent.call_args_list
+    [call] = connected_agents_service.register.call_args_list
     # Escaped, as the test runner cannot report a text that has no encoding either.
     assert ascii(call.kwargs["registration_message"].hostname) == "'h?'"
 
@@ -79,7 +77,7 @@ async def test_a_result_with_unencodable_text_is_delivered_readable(
         response = await client.post("/results", json=_OUTPUT, headers={"Cookie": "id"})
 
     assert response.status == 200
-    [call] = connected_agents_service.dispatch_task_output_message.call_args_list
+    [call] = connected_agents_service.submit_task_message.call_args_list
     output = call.kwargs["task_output_message"]
     assert output.data == {"name": "caf?.txt"}
     if with_payload:

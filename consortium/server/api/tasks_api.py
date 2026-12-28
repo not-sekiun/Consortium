@@ -69,9 +69,7 @@ async def get_all_tasks(
     status: TaskState | None = None,
 ) -> list[TaskModel]:
     try:
-        tasks = await services.tasks_service.get_all_tasks(
-            agent_id=agent_id, status=status
-        )
+        tasks = await services.tasks.get_all(agent_id=agent_id, status=status)
     except svc_excs.TasksDatabaseError:
         raise InternalServerError() from None
     # Collection responses omit event entries so response size is bounded. The detail
@@ -99,7 +97,7 @@ async def get_task(
         (
             task,
             event_log_page,
-        ) = await services.tasks_service.get_task_with_event_log_page(
+        ) = await services.tasks.get_with_event_log_page(
             task_id=task_id,
             limit=event_log_pagination.limit,
             offset=event_log_pagination.offset,
@@ -132,7 +130,7 @@ async def cancel_task(
     services: Services,
 ) -> None:
     try:
-        await services.task_execution_service.cancel_task(task_id=task_id)
+        await services.task_execution.cancel(task_id=task_id)
     except svc_excs.TaskNotFoundError as exc:
         raise api_excs.TaskNotFoundError.from_consortium_exception(
             consortium_exception=exc
@@ -163,7 +161,7 @@ async def delete_task(
     services: Services,
 ) -> None:
     try:
-        await services.tasks_service.delete_task_by_task_id(task_id=task_id)
+        await services.tasks.delete(task_id=task_id)
     except svc_excs.TaskNotFoundError as exc:
         raise api_excs.TaskNotFoundError.from_consortium_exception(
             consortium_exception=exc

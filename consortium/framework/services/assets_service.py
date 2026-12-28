@@ -18,7 +18,7 @@ class AssetsServiceProtocol(Protocol):
     repository_directory_path: pathlib.Path
 
     @abstractmethod
-    def reserve_resource_id(self) -> uuid.UUID:
+    def reserve_id(self) -> uuid.UUID:
         """Reserves and returns a new resource ID without creating any asset.
 
         The returned ID can later be passed as `resource_id` to one of the asset
@@ -31,7 +31,7 @@ class AssetsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_asset_file(
+    async def create_file(
         self,
         content: str | bytes | TextIO | BinaryIO,
         name: str | None = None,
@@ -79,7 +79,7 @@ class AssetsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def add_asset_file(
+    async def add_file(
         self,
         path: pathlib.Path | str,
         name: str | None = None,
@@ -90,7 +90,7 @@ class AssetsServiceProtocol(Protocol):
     ) -> AssetProtocol:
         """Registers an existing file on disk as an asset.
 
-        Unlike `create_asset_file`, no new content is written: the file at `path` is
+        Unlike `create_file`, no new content is written: the file at `path` is
         moved (or copied when `copy=True`) into the assets repository, registered as a
         resource, and an `ASSET_CREATED` event is emitted. When a `user_account_id` is
         supplied the uploading user account is resolved and recorded for attribution.
@@ -128,7 +128,7 @@ class AssetsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_asset_directory(
+    async def create_directory(
         self,
         content: bytes | BinaryIO | str | pathlib.Path | None = None,
         archive_file_format: Literal["zip", "tar", "gztar", "bztar", "xztar"]
@@ -186,7 +186,7 @@ class AssetsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def add_asset_directory(
+    async def add_directory(
         self,
         path: pathlib.Path | str,
         name: str | None = None,
@@ -197,7 +197,7 @@ class AssetsServiceProtocol(Protocol):
     ) -> AssetProtocol:
         """Registers an existing directory on disk as an asset.
 
-        Unlike `create_asset_directory`, no new directory is created: the directory at
+        Unlike `create_directory`, no new directory is created: the directory at
         `path` is moved (or copied when `copy=True`) into the assets repository,
         registered as a resource, and an `ASSET_CREATED` event is emitted. When a
         `user_account_id` is supplied the uploading user account is resolved and recorded
@@ -237,7 +237,7 @@ class AssetsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def update_asset_by_resource_id(
+    async def update(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
@@ -265,7 +265,7 @@ class AssetsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def delete_asset_by_resource_id(self, resource_id: str | uuid.UUID) -> None:
+    async def delete(self, resource_id: str | uuid.UUID) -> None:
         """Deletes an asset from disk and the repository.
 
         The asset's metadata is snapshotted before removal so it can be carried on the
@@ -287,7 +287,7 @@ class AssetsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_assets(self) -> Sequence[AssetProtocol]:
+    def get_all(self) -> Sequence[AssetProtocol]:
         """Returns every asset currently tracked by the assets service.
 
         Returns:
@@ -295,7 +295,7 @@ class AssetsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_asset_by_resource_id(
+    def get(
         self,
         resource_id: str | uuid.UUID,
     ) -> AssetProtocol:

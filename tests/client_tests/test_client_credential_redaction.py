@@ -140,7 +140,7 @@ async def test_debug_logs_omit_response_bodies_and_credentials(
     combined = "\n".join(captured_debug_logs)
     assert "POST" in combined
     assert "/login" in combined
-    assert "/ws/ticket" in combined
+    assert "/ws/tickets" in combined
     assert "/user-accounts" in combined
     assert "200 OK 42" in combined
     assert "ms" in combined
