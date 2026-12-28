@@ -35,6 +35,10 @@ from consortium.framework.agents.base_agent_generator import (
     BaseAgentGeneratorBuildStep,
 )
 from consortium.framework.agents.base_agent_handler import BaseAgentHandler
+from consortium.framework.agents.base_agent_hook import (
+    AgentLifecycleEvent,
+    BaseAgentHook,
+)
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.agents.capability_reference import CapabilityReference
 from consortium.framework.agents.opsec import OpSec
@@ -44,11 +48,17 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
     AgentCapabilityLaunchError,
 )
+from consortium.framework.signal_exceptions.agent_hooks_signal_exceptions import (
+    AgentRegistrationDeniedError,
+)
 
 __all__ = [
     "BaseAgentGenerator",
     "BaseAgentGeneratorBuildStep",
     "BaseAgentHandler",
+    "BaseAgentHook",
+    "AgentLifecycleEvent",
+    "AgentRegistrationDeniedError",
     "BaseAgentTemplate",
     "CapabilityReference",
     "SupportedOS",

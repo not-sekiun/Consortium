@@ -121,8 +121,8 @@ class AgentHarness:
             agent_handlers_service=agent_handlers_service,
         )
 
-    def register_agent(self) -> Agent:
-        return self.agents_service.register(
+    async def register_agent(self) -> Agent:
+        return await self.agents_service.register(
             listener_id=uuid.uuid4(), agent_type=self.agent_handler.agent_type
         )
 
@@ -224,7 +224,7 @@ async def harness(tmp_path: pathlib.Path):
         yield harness
 
 
-# Async because registration schedules its AGENT_REGISTERED event on the running loop.
+# Async because registration awaits ON_REGISTERED hooks and schedules AGENT_REGISTERED.
 @pytest.fixture
 async def agent(harness: AgentHarness) -> Agent:
-    return harness.register_agent()
+    return await harness.register_agent()

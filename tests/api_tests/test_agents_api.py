@@ -131,7 +131,7 @@ async def test_an_agent_whose_type_no_loaded_handler_owns_is_not_registered(
     agents = services.agents.get_all()
 
     with pytest.raises(AgentTypeResolutionError, match="'unowned_type'"):
-        services.agents.register(
+        await services.agents.register(
             listener_id=mock_agent["listener_id"],
             registration_message=RegistrationMessageModel(agent_type="unowned_type"),
         )
@@ -147,7 +147,7 @@ async def test_an_agent_registered_by_payload_id_gets_the_payloads_agent_type(
         build_parameters={},
         content=b"payload content",
     )
-    agent = services.agents.register(
+    agent = await services.agents.register(
         listener_id=mock_agent["listener_id"],
         registration_message=RegistrationMessageModel(payload_id=payload.resource_id),
     )

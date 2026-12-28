@@ -625,7 +625,7 @@ async def test_shutdown_ends_the_running_tasks_before_the_extensions(server):
 
     async def while_serving():
         listener, _ = await _create_listener_and_generator(services)
-        agent = services.agents.register(
+        agent = await services.agents.register(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
         await services.agents.task(
@@ -671,7 +671,7 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
 
     async def while_serving():
         listener, _ = await _create_listener_and_generator(services=services)
-        agent = services.agents.register(
+        agent = await services.agents.register(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
         services.events.register_handler(

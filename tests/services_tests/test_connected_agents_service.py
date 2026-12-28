@@ -54,6 +54,7 @@ def listener_id():
 def agents_service():
     service = MagicMock()
     for name in (
+        "register",
         "deregister",
         "get_next_task_message",
         "get_next_task_message_sequential",
@@ -130,8 +131,10 @@ def test_get_all_agents_lists_only_this_listeners_agents(
     assert service.get_all() == [mine]
 
 
-def test_agents_register_through_this_listener(service, agents_service, listener_id):
-    result = service.register(agent_type="mock_alpha", hostname="host-1")
+async def test_agents_register_through_this_listener(
+    service, agents_service, listener_id
+):
+    result = await service.register(agent_type="mock_alpha", hostname="host-1")
 
     kwargs = agents_service.register.call_args.kwargs
     assert (kwargs["listener_id"], kwargs["agent_type"], kwargs["hostname"]) == (

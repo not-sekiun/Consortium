@@ -8,6 +8,7 @@ import aiohttp
 import pytest
 
 from consortium.extensions.listeners.consortium.http.listener import Listener
+from consortium.framework.object_exceptions import AgentRegistrationDeniedError
 
 pytestmark = pytest.mark.anyio
 
@@ -16,7 +17,9 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 async def connected_agents_service():
     service = MagicMock()
-    service.register.return_value = SimpleNamespace(agent_id=uuid.uuid4())
+    service.register = AsyncMock(
+        return_value=SimpleNamespace(agent_id=uuid.uuid4())
+    )
     service.submit_task_message = AsyncMock(return_value=True)
     return service
 
@@ -97,5 +100,17 @@ async def test_malformed_messages_get_an_empty_401(client, path, body):
         data=body,
         headers={"Cookie": "id", "Content-Type": "application/json"},
     )
+
+    assert (response.status, await response.read()) == (401, b"")
+
+
+async def test_denied_registration_gets_an_empty_401(client, connected_agents_service):
+    connected_agents_service.register.side_effect = AgentRegistrationDeniedError(
+        agent_type="eula",
+        hook_name="sandbox-gate",
+        reason="Rejected sandbox host.",
+    )
+
+    response = await client.post("/register", json={"agent_type": "eula"})
 
     assert (response.status, await response.read()) == (401, b"")
