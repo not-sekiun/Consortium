@@ -38,7 +38,11 @@ def default_server_data_directory() -> pathlib.Path:
 
 
 class PathsService(PathsServiceProtocol):
-    def __init__(self, server_data_directory: pathlib.Path | None = None) -> None:
+    def __init__(
+        self,
+        server_data_directory: pathlib.Path | None = None,
+        server_config_yaml_file: pathlib.Path | None = None,
+    ) -> None:
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -69,7 +73,9 @@ class PathsService(PathsServiceProtocol):
         # the top of this module for why). Kept as an attribute regardless so plugins
         # and extensions have a single place to resolve it.
         self.server_config_yaml_file: pathlib.Path = (
-            self.server_data_directory / SERVER_CONFIG_FILE_NAME
+            server_config_yaml_file.absolute()
+            if server_config_yaml_file is not None
+            else self.server_data_directory / SERVER_CONFIG_FILE_NAME
         )
 
         # Data directory paths

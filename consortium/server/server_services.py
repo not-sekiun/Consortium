@@ -253,6 +253,7 @@ def build_server_services(
     # Injectable server data directory allows for tests to spin up temporary directories
     # without mutating anything in the actual development environment.
     server_data_directory: pathlib.Path | None = None,
+    server_config_yaml_file: pathlib.Path | None = None,
 ) -> ServerServices:
     """Builds every server service from the server and logging configuration.
 
@@ -265,6 +266,8 @@ def build_server_services(
         log_color: Whether the logs on the terminal are colored.
         server_data_directory: Overrides the directory the server reads and writes its
             data files from. Defaults to the project's `data/server` directory.
+        server_config_yaml_file: The file `server_config` was loaded from. Defaults to
+            `server_config.yaml` in the server data directory.
 
     Raises:
         LoggingServiceError: If the logging configuration cannot be applied.
@@ -288,7 +291,10 @@ def build_server_services(
         logging_config=logging_config, color=log_color
     )
     server_config_service = ServerConfigService(server_config=server_config)
-    paths_service = PathsService(server_data_directory=server_data_directory)
+    paths_service = PathsService(
+        server_data_directory=server_data_directory,
+        server_config_yaml_file=server_config_yaml_file,
+    )
     # Must run before anything reads a path off `paths_service`, so a missing or
     # invalid framework file aborts startup with a clear typed error naming the file.
     paths_service._run_preflight_path_validations()

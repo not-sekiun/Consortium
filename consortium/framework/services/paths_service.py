@@ -10,7 +10,7 @@ class PathsServiceProtocol(Protocol):
         server_data_directory: The directory holding the server's data: its
             configuration, logs, assets, artifacts and payloads.
         release_json_file: The release metadata JSON file.
-        server_config_yaml_file: The server configuration YAML file.
+        server_config_yaml_file: The server configuration YAML file that is in use.
         server_logs_directory: The directory where server log files are written.
         assets_directory: The directory where asset resources are stored.
         artifacts_directory: The directory where artifact resources are stored.
