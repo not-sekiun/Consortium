@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
     from consortium.framework.agents.agent_message_models import (
         Payload,
         RegistrationMessageModel,
@@ -148,7 +149,7 @@ class AgentsServiceProtocol(Protocol):
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | END_OF_STREAM:
         """Get the next task message produced by a running capability of an agent for a
         specific task.
 
