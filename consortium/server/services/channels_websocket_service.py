@@ -1,5 +1,5 @@
 import asyncio
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 from fastapi import WebSocket, WebSocketDisconnect, status
 from loguru import logger
@@ -181,7 +181,7 @@ class _ChannelsWebsocketHandler:
                 raise _CloseConnection(code=status.WS_1000_NORMAL_CLOSURE)
             self._outbound_credit -= cost
             if not await self._send(
-                message={"type": "websocket.send", "bytes": cast(bytes, message)}
+                message={"type": "websocket.send", "bytes": message}
             ):
                 return
 

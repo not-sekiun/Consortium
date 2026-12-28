@@ -267,9 +267,7 @@ class _FullConsortiumServer(FakeConsortiumServer):
         app.router.add_get("/api/server/config", self._server_config)
 
         # Listeners
-        app.router.add_post(
-            "/api/listener-templates/{listener_template_id}", self._create_listener
-        )
+        app.router.add_post("/api/listeners", self._create_listener)
         app.router.add_patch("/api/listeners/{listener_id}", self._update_listener)
         app.router.add_delete("/api/listeners/{listener_id}", self._delete_listener)
         app.router.add_post("/api/listeners/{listener_id}/start", self._start_listener)
@@ -279,9 +277,7 @@ class _FullConsortiumServer(FakeConsortiumServer):
         )
 
         # Agent generators
-        app.router.add_post(
-            "/api/agent-templates/{agent_template_id}", self._create_generator
-        )
+        app.router.add_post("/api/agent-generators", self._create_generator)
         app.router.add_patch(
             "/api/agent-generators/{agent_generator_id}", self._update_generator
         )
@@ -306,18 +302,18 @@ class _FullConsortiumServer(FakeConsortiumServer):
         app.router.add_delete("/api/tasks/{task_id}", self._delete_task)
 
         # Repository: payloads, artifacts, assets
-        app.router.add_get("/api/payloads/download/{resource_id}", self._dl_payload)
+        app.router.add_get("/api/payloads/{resource_id}/download", self._dl_payload)
         app.router.add_get("/api/payloads/{resource_id}", self._get_payload)
         app.router.add_patch("/api/payloads/{resource_id}", self._update_payload)
         app.router.add_delete("/api/payloads/{resource_id}", self._delete_payload)
 
-        app.router.add_get("/api/artifacts/download/{resource_id}", self._dl_artifact)
+        app.router.add_get("/api/artifacts/{resource_id}/download", self._dl_artifact)
         app.router.add_get("/api/artifacts/{resource_id}", self._get_artifact)
         app.router.add_patch("/api/artifacts/{resource_id}", self._update_artifact)
         app.router.add_delete("/api/artifacts/{resource_id}", self._delete_artifact)
 
-        app.router.add_post("/api/assets/upload", self._upload_asset)
-        app.router.add_get("/api/assets/download/{resource_id}", self._dl_asset)
+        app.router.add_post("/api/assets", self._upload_asset)
+        app.router.add_get("/api/assets/{resource_id}/download", self._dl_asset)
         app.router.add_get("/api/assets/{resource_id}", self._get_asset)
         app.router.add_patch("/api/assets/{resource_id}", self._update_asset)
         app.router.add_delete("/api/assets/{resource_id}", self._delete_asset)
@@ -596,9 +592,9 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 "start_listener",
                 "stop_listener",
                 "cancel_listener",
-                "start_generator",
-                "stop_generator",
-                "cancel_generator",
+                "start_agent_generator",
+                "stop_agent_generator",
+                "cancel_agent_generator",
                 "list_payloads",
                 "get_payload",
                 "delete_asset",
@@ -629,8 +625,9 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             assert created_l["parameters"] == {"local_port": 8443}
             assert fake.calls[-1] == (
                 "POST",
-                f"/api/listener-templates/{_LISTENER_TEMPLATE_ID}",
+                "/api/listeners",
                 {
+                    "listener_template_id": _LISTENER_TEMPLATE_ID,
                     "options": {"local_port": 8443},
                     "name": "https-edge",
                     "description": "Edge",
@@ -683,7 +680,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
 
             # Generators CRUD & lifecycle
             created_g = json.loads(
-                await by_name["create_generator"].ainvoke(
+                await by_name["create_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_template_id": _AGENT_TEMPLATE_ID,
@@ -695,8 +692,9 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             assert created_g["name"] == "gen-2"
             assert fake.calls[-1] == (
                 "POST",
-                f"/api/agent-templates/{_AGENT_TEMPLATE_ID}",
+                "/api/agent-generators",
                 {
+                    "agent_template_id": _AGENT_TEMPLATE_ID,
                     "options": {"callback_host": "10.0.0.2"},
                     "name": "gen-2",
                     "description": "",
@@ -704,7 +702,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             )
 
             updated_g = json.loads(
-                await by_name["update_generator"].ainvoke(
+                await by_name["update_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -715,7 +713,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             assert updated_g["parameters"] == {"callback_host": "10.0.0.3"}
 
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -724,7 +722,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"start_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -733,7 +731,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"stop_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -742,7 +740,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"cancel_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["delete_generator"].ainvoke(
+                await by_name["delete_agent_generator"].ainvoke(
                     {"server": "lab", "agent_generator_id": _GENERATOR_ID}
                 )
             ) == {"deleted": True, "agent_generator_id": _GENERATOR_ID}
@@ -809,7 +807,7 @@ async def test_empty_update_calls_return_error_without_hitting_server() -> None:
             for name, args in (
                 ("update_listener", {"server": "lab", "listener_id": _LISTENER_ID}),
                 (
-                    "update_generator",
+                    "update_agent_generator",
                     {"server": "lab", "agent_generator_id": _GENERATOR_ID},
                 ),
                 ("update_agent", {"server": "lab", "agent_id": _AGENT_ID}),
@@ -1298,7 +1296,7 @@ async def test_engine_wires_workspace_into_consortium_tools_and_enforces_review(
     "bad_id",
     [
         "../user-accounts/00000000-0000-0000-0000-000000000000",
-        "../../user-accounts/all",
+        "../../user-accounts",
         "../tasks/123",
         "../logout/user-account/victim#",
         "foo?bar=1",
@@ -1330,7 +1328,7 @@ async def test_crafted_ids_are_forbidden_even_under_safe_rules(
                     "task_agent",
                     {"server": "lab", "agent_id": bad_id, "command": "whoami"},
                 ),
-                ("list_agent_tasks", {"server": "lab", "agent_id": bad_id}),
+                ("list_tasks", {"server": "lab", "agent_id": bad_id}),
                 ("get_task", {"server": "lab", "task_id": bad_id}),
                 ("wait_for_task", {"server": "lab", "task_id": bad_id}),
                 ("delete_task", {"server": "lab", "task_id": bad_id}),
@@ -1350,12 +1348,24 @@ async def test_crafted_ids_are_forbidden_even_under_safe_rules(
                     {"server": "lab", "listener_id": bad_id, "action": "start"},
                 ),
                 ("get_agent_template", {"server": "lab", "agent_template_id": bad_id}),
-                ("create_generator", {"server": "lab", "agent_template_id": bad_id}),
-                ("get_generator", {"server": "lab", "agent_generator_id": bad_id}),
-                ("update_generator", {"server": "lab", "agent_generator_id": bad_id}),
-                ("delete_generator", {"server": "lab", "agent_generator_id": bad_id}),
                 (
-                    "manage_generator",
+                    "create_agent_generator",
+                    {"server": "lab", "agent_template_id": bad_id},
+                ),
+                (
+                    "get_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "update_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "delete_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "manage_agent_generator",
                     {"server": "lab", "agent_generator_id": bad_id, "action": "start"},
                 ),
                 (
@@ -1430,7 +1440,7 @@ async def test_consolidated_discriminators_emit_precise_reasons_and_forbid_inval
             assert (
                 "immediately aborts agent generator"
                 in plain_policy.classify(
-                    "manage_generator",
+                    "manage_agent_generator",
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -1483,7 +1493,7 @@ async def test_consolidated_discriminators_emit_precise_reasons_and_forbid_inval
                     {"server": "lab", "listener_id": _LISTENER_ID, "action": "restart"},
                 ),
                 (
-                    "manage_generator",
+                    "manage_agent_generator",
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -1541,17 +1551,17 @@ async def test_rest_api_rejects_path_traversal_segments_and_accepts_uuid_objects
                 with pytest.raises(
                     InvalidRestAPIPathParameterError, match="single path segment"
                 ) as exc_info:
-                    await api.delete_payload_by_resource_id(bad)
+                    await api.delete_payload(bad)
                 assert isinstance(exc_info.value, RestAPIError)
                 assert isinstance(exc_info.value, ValueError)
                 with pytest.raises(
                     InvalidRestAPIPathParameterError, match="single path segment"
                 ):
-                    api.download_payload_by_resource_id(bad)
+                    api.download_payload(bad)
             assert fake.calls == []
 
             # Passing a UUID object (such as model.resource_id) continues to work.
-            payload = await api.get_payload_by_resource_id(uuid.UUID(_PAYLOAD_ID))  # type: ignore[arg-type]
+            payload = await api.get_payload(uuid.UUID(_PAYLOAD_ID))  # type: ignore[arg-type]
             assert str(payload.resource_id) == _PAYLOAD_ID
 
 
@@ -1565,7 +1575,7 @@ async def test_mid_stream_drop_and_size_limit_preserve_existing_file(
     class _CleanDroppingServer(FakeConsortiumServer):
         def build_app(self) -> web.Application:
             app = super().build_app()
-            app.router.add_get("/api/payloads/download/{resource_id}", self._dl)
+            app.router.add_get("/api/payloads/{resource_id}/download", self._dl)
             return app
 
         async def _dl(self, request: web.Request) -> web.StreamResponse:
@@ -1640,7 +1650,7 @@ async def test_download_detects_link_swap_mid_transfer(tmp_path: Path) -> None:
     class _SlowDownloadServer(FakeConsortiumServer):
         def build_app(self) -> web.Application:
             app = super().build_app()
-            app.router.add_get("/api/payloads/download/{resource_id}", self._dl)
+            app.router.add_get("/api/payloads/{resource_id}/download", self._dl)
             return app
 
         async def _dl(self, request: web.Request) -> web.StreamResponse:
@@ -1688,7 +1698,7 @@ async def test_download_detects_link_swap_mid_transfer(tmp_path: Path) -> None:
     class _DelayedFirstChunkServer(FakeConsortiumServer):
         def build_app(self) -> web.Application:
             app = super().build_app()
-            app.router.add_get("/api/payloads/download/{resource_id}", self._dl)
+            app.router.add_get("/api/payloads/{resource_id}/download", self._dl)
             return app
 
         async def _dl(self, request: web.Request) -> web.StreamResponse:
@@ -2237,7 +2247,7 @@ async def test_wait_for_task_releases_session_lock_between_polls() -> None:
 
 
 class _EventsConsortiumServer(_FullConsortiumServer):
-    """Fake server that also serves `/api/ws/ticket` and `/api/ws/events`."""
+    """Fake server that also serves `/api/ws/tickets` and `/api/ws/events`."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -2256,7 +2266,7 @@ class _EventsConsortiumServer(_FullConsortiumServer):
 
     def build_app(self) -> web.Application:
         app = super().build_app()
-        app.router.add_post("/api/ws/ticket", self._issue_ticket)
+        app.router.add_post("/api/ws/tickets", self._issue_ticket)
         app.router.add_get("/api/ws/events", self._ws_events)
         return app
 
@@ -2397,7 +2407,7 @@ async def test_wait_for_task_uses_events_websocket_without_polling() -> None:
                 # Event for a different task must be ignored.
                 other_id = str(uuid.uuid4())
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {"agent_id": _AGENT_ID, "task": _sample_task(task_id=other_id)},
                 )
                 await asyncio.sleep(0.05)
@@ -2405,7 +2415,7 @@ async def test_wait_for_task_uses_events_websocket_without_polling() -> None:
 
                 # Matching event wakes wait_for_task immediately.
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {"agent_id": _AGENT_ID, "task": completed_task},
                 )
                 result = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
@@ -2560,7 +2570,7 @@ async def test_wait_for_task_catches_completion_arriving_during_initial_fetch() 
         if not emitted:
             emitted = True
             await fake.emit(
-                "AGENT_TASK_COMPLETED",
+                "TASK_COMPLETED",
                 {"agent_id": _AGENT_ID, "task": completed},
             )
 
@@ -2698,7 +2708,7 @@ async def test_wait_for_task_concurrent_waiters_cancellation_and_cleanup() -> No
 
                 # Waiter B still receives its event immediately on the same socket.
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {
                         "agent_id": _AGENT_ID,
                         "task": _sample_task(

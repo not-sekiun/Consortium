@@ -13,7 +13,7 @@ from consortium.framework.services import ExtensionServicesProtocol
 
 
 def find_asset(services: ExtensionServicesProtocol, name: str) -> AssetProtocol | None:
-    for asset in services.assets_service.get_all_assets():
+    for asset in services.assets.get_all():
         if asset.name == name:
             return asset
     return None
@@ -26,15 +26,15 @@ anything from `consortium.server`.
 The server binds `self.services` before it calls the object's `__init__`. Every
 extension receives the shared services in
 [`ExtensionServicesProtocol`](extension-services-reference.md). Two of them are scoped to
-the extension by its label: [`extension_app_service`](extension-app-service-reference.md)
-and [`extension_database_service`](../../framework-api/persisting-extension-data.md). Some
+the extension by its label: [`extension_app`](extension-app-service-reference.md)
+and [`extension_database`](../../framework-api/persisting-extension-data.md). Some
 objects receive one additional service scoped to their work.
 
 | Object | Type of `self.services` | Additional attribute |
 |---|---|---|
-| Listener | `ListenerServicesProtocol` | [`connected_agents_service`](connected-agents-service-reference.md) |
-| Agent generator and its build steps | `AgentGeneratorServicesProtocol` | [`agent_templates_payloads_service`](agent-templates-payloads-service-reference.md) |
-| Agent capability | `AgentCapabilityServicesProtocol` | [`agent_file_manager_service`](agent-file-manager-service-reference.md) |
+| Listener | `ListenerServicesProtocol` | [`connected_agents`](connected-agents-service-reference.md) |
+| Agent generator and its build steps | `AgentGeneratorServicesProtocol` | [`agent_templates_payloads`](agent-templates-payloads-service-reference.md) |
+| Agent capability | `AgentCapabilityServicesProtocol` | [`agent_file_manager`](agent-file-manager-service-reference.md) |
 
 Plugins, event hooks, templates and agent handlers receive the shared services only.
 The server keeps extension loading and unloading internal.

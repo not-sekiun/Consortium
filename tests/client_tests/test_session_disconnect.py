@@ -108,10 +108,10 @@ async def test_disconnect_tears_the_target_down_and_selects_the_correct_signal(
     # A failed logout still removes and tears down the local session.
     _assert_torn_down(target, fake_server, "target")
     if context_type == "other":
-        assert client_sessions.get_all_client_sessions() == [current]
+        assert client_sessions.get_all() == [current]
         _assert_untouched(current, fake_server, "current")
     else:
-        assert client_sessions.get_all_client_sessions() == []
+        assert client_sessions.get_all() == []
     assert (_LOGOUT_UNAVAILABLE in capsys.readouterr().out) is logout_fails
 
 
@@ -128,7 +128,7 @@ async def test_disconnecting_the_current_session_leaves_the_interpreter_without_
         )
 
     assert isinstance(signal, ExitClientSessionSignal)
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     _assert_torn_down(session, fake_server, "operator")
     assert _LOGOUT_UNAVAILABLE in capsys.readouterr().out
 
@@ -142,7 +142,7 @@ async def test_exit_command_leaves_the_session_connected(client_sessions, fake_s
         )
 
     assert isinstance(signal, ExitClientSignal)
-    assert client_sessions.get_all_client_sessions() == [session]
+    assert client_sessions.get_all() == [session]
     _assert_untouched(session, fake_server, "operator")
 
 
@@ -157,7 +157,7 @@ async def test_client_exit_disconnects_every_session_even_after_a_logout_failure
     with typed_input("exit"):
         await asyncio.wait_for(client.run(), 10)
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     _assert_torn_down(other, fake_server, "other")
     assert fake_server.calls("POST", "/logout", user="failing") == 1
     assert all(http.closed for http in fake_server.http_sessions_of("failing"))
@@ -236,7 +236,7 @@ async def test_failed_completion_refresh_is_reported_without_breaking_the_sessio
     client_sessions, fake_server, capsys
 ):
     session = await connect_session(client_sessions, "operator")
-    fake_server.fail("GET", "/assets/all", 503, "UNAVAILABLE", "Assets unavailable")
+    fake_server.fail("GET", "/assets", 503, "UNAVAILABLE", "Assets unavailable")
 
     resolved = await session.completion_store.get(Autocomplete.ASSET_ID)
 
@@ -249,7 +249,7 @@ async def test_completions_without_permission_are_empty_and_say_nothing(
     client_sessions, fake_server, capsys
 ):
     session = await connect_session(client_sessions, "operator")
-    fake_server.fail("GET", "/roles/all", 403, "FORBIDDEN_ERROR", "No permission")
+    fake_server.fail("GET", "/roles", 403, "FORBIDDEN_ERROR", "No permission")
     capsys.readouterr()
 
     assert not await session.completion_store.get(Autocomplete.ROLE_ID)

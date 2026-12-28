@@ -24,7 +24,7 @@ class AuthorizationServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def get_role_by_role_id(self, role_id: str | uuid.UUID) -> Role:
+    async def get_role(self, role_id: str | uuid.UUID) -> Role:
         """Returns a role by its ID.
 
         Raises:
@@ -50,7 +50,7 @@ class AuthorizationServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def update_role_by_role_id(
+    async def update_role(
         self,
         role_id: str | uuid.UUID,
         name: str | None = None,
@@ -70,7 +70,7 @@ class AuthorizationServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def delete_role_by_role_id(self, role_id: str | uuid.UUID) -> None:
+    async def delete_role(self, role_id: str | uuid.UUID) -> None:
         """Deletes a role that no user account holds.
 
         Raises:
@@ -82,6 +82,8 @@ class AuthorizationServiceProtocol(Protocol):
     @abstractmethod
     def has_permission(self, role_id: uuid.UUID, permission: UserPermissions) -> bool:
         """Returns whether the role grants the permission.
+
+        A role with `UserPermissions.ALL` grants every permission.
 
         A role that no longer exists, or that another process created since the server
         started, grants nothing.

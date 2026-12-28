@@ -42,9 +42,9 @@ class ListenerCreateCommand(BaseTemplateCreateCommand[UseListenerTemplateContext
         name: str | None,
         description: str,
     ) -> ListenerModel:
-        return await rest_api.create_listener_through_listener_template_by_listener_template_id(
+        return await rest_api.create_listener(
             listener_template_id=template_id,
-            listener_template_option_values=option_values,
+            options=option_values,
             name=name,
             description=description,
         )
@@ -54,6 +54,6 @@ class ListenerCreateCommand(BaseTemplateCreateCommand[UseListenerTemplateContext
         rest_api: RestAPI,
         resource_id: str,
     ) -> None:
-        await rest_api.start_listener_by_listener_id(
+        await rest_api.start_listener(
             listener_id=resource_id,
         )

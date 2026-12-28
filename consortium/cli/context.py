@@ -34,6 +34,7 @@ class CLIContext:
             None if server_config_path is None else pathlib.Path(server_config_path)
         )
         self._paths_service: PathsService | None = None
+        self._server_config: ServerConfigModel | None = None
         self._server_services: ServerServices | None = None
         self._database_open = False
         self._logging_configured = False
@@ -70,8 +71,12 @@ class CLIContext:
         """Loads the server configuration the way `consortium server` does.
 
         A missing default file yields default values (so only the environment can
-        supply a database); a missing explicitly requested file is an error.
+        supply a database); a missing explicitly requested file is an error. It is loaded
+        once, so a command that opens the database again after asking for confirmation
+        cannot end up in another one.
         """
+        if self._server_config is not None:
+            return self._server_config
         from consortium.cli.output import CLIUsageError
         from consortium.server.exceptions.infrastructure_exceptions.config_exceptions import (
             ServerConfigLoadError,
@@ -93,13 +98,14 @@ class CLIContext:
             else default_server_data_directory()
         )
         try:
-            return load_server_config(
+            self._server_config = load_server_config(
                 self._server_config_path
                 or server_data_directory / SERVER_CONFIG_FILE_NAME,
                 missing_ok=self._server_config_path is None,
             ).server
         except ServerConfigLoadError as exc:
             raise CLIUsageError(exc.message) from None
+        return self._server_config
 
     def get_server_services(self) -> ServerServices:
         if self._server_services is None:
@@ -117,14 +123,13 @@ class CLIContext:
             )
             # Never keep the server's stdout or file sinks: stdout is reserved for the
             # command's primary output.
-            for sink in services.logging_service.get_all_sinks():
-                services.logging_service.remove_sink(label=sink.label)
+            services.logging.remove_all_sinks()
             # Constructing LoggingService calls logger.remove(), which wipes the
             # --verbose sink along with every other sink, so add it back here. The
             # services' "Started ... Service" lines were logged before this point and
             # so stay out of --verbose output, which is intended: it shows what the
             # command does, not startup chatter.
-            self._add_verbose_sink(logging_service=services.logging_service)
+            self._add_verbose_sink(logging_service=services.logging)
             self._server_services = services
         return self._server_services
 
@@ -136,7 +141,7 @@ class CLIContext:
         """
         services = self.get_server_services()
         if not self._database_open:
-            await services.database_service.start(require_persistent=True)
+            await services.database.start(require_persistent=True)
             self._database_open = True
         return services
 
@@ -158,7 +163,7 @@ class CLIContext:
     async def aclose(self) -> None:
         try:
             if self._database_open and self._server_services is not None:
-                await self._server_services.database_service.stop()
+                await self._server_services.database.stop()
         finally:
             self._database_open = False
             self._server_services = None

@@ -360,18 +360,18 @@ class TaskCommand(BaseConnectedCommand):
         display_completed: bool,
     ) -> list[TaskModel]:
         if not display_queued and not display_running and not display_completed:
-            return await rest_api.get_all_agent_tasks(agent_id=agent_id)
+            return await rest_api.get_all_tasks(agent_id=agent_id)
 
         if not display_completed:
             tasks_by_id: dict[UUID, TaskModel] = {}
             if display_queued:
-                for task in await rest_api.get_all_agent_tasks(
+                for task in await rest_api.get_all_tasks(
                     agent_id=agent_id,
                     status="QUEUED",
                 ):
                     tasks_by_id[task.task_id] = task
             if display_running:
-                for task in await rest_api.get_all_agent_tasks(
+                for task in await rest_api.get_all_tasks(
                     agent_id=agent_id,
                     status="RUNNING",
                 ):
@@ -385,7 +385,7 @@ class TaskCommand(BaseConnectedCommand):
             allowed_states.add("RUNNING")
 
         # Completed covers every terminal state, so fetch once and filter locally.
-        tasks = await rest_api.get_all_agent_tasks(agent_id=agent_id)
+        tasks = await rest_api.get_all_tasks(agent_id=agent_id)
         return [task for task in tasks if task.status.state in allowed_states]
 
     @staticmethod
@@ -445,7 +445,7 @@ class TaskCommand(BaseConnectedCommand):
         offset: int | None = None,
         raw: bool = False,
     ) -> None:
-        task = await rest_api.get_agent_task_by_task_id(
+        task = await rest_api.get_task(
             task_id=task_id,
             limit=limit,
             offset=offset,
@@ -478,7 +478,7 @@ class TaskCommand(BaseConnectedCommand):
         limit: int | None = None,
         offset: int | None = None,
     ) -> tuple[Group, str]:
-        task = await rest_api.get_agent_task_by_task_id(
+        task = await rest_api.get_task(
             task_id=task_id,
             limit=limit,
             offset=offset,
@@ -556,9 +556,7 @@ class TaskCommand(BaseConnectedCommand):
                 )
         else:
             try:
-                agent = await rest_api.get_agent_by_agent_id(
-                    agent_id=parsed_args.agent_id
-                )
+                agent = await rest_api.get_agent(agent_id=parsed_args.agent_id)
             except RestAPIOperationError as exc:
                 if exc.status_code != 404:
                     raise
@@ -698,7 +696,7 @@ class TaskCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        task = await rest_api.get_agent_task_by_task_id(task_id=parsed_args.task_id)
+        task = await rest_api.get_task(task_id=parsed_args.task_id)
         if not task.channels:
             print_info(f"Task '{task.task_id}' has no channels.")
             return ContinueSignal()
@@ -765,7 +763,7 @@ class TaskCommand(BaseConnectedCommand):
         rest_api = context.client_session.rest_api
         task_id = parsed_args.task_id
 
-        await rest_api.cancel_task_by_task_id(task_id=task_id)
+        await rest_api.cancel_task(task_id=task_id)
         # The server accepts the request (202) and the task ends shortly after; a result
         # its capability produced first still wins, so this is acceptance, not a
         # confirmed CANCELLED state.
@@ -784,7 +782,7 @@ class TaskCommand(BaseConnectedCommand):
         rest_api = context.client_session.rest_api
         task_id = parsed_args.task_id
 
-        await rest_api.delete_task_by_task_id(task_id=task_id)
+        await rest_api.delete_task(task_id=task_id)
         print_success(f"Deleted task '{task_id}'")
 
         return ContinueSignal()

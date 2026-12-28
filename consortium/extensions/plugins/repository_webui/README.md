@@ -23,7 +23,7 @@ http://<server-host>:<server-port>/repository/
 (Use `https://` when server TLS is enabled.)
 
 Sign in with any Consortium user account. All operations honor the signed-in user's RBAC
-permissions (`READ_*`, `DOWNLOAD_*`, `UPLOAD_ASSETS`, `UPDATE_*`, `DELETE_*`, and
+permissions (`READ_*`, `DOWNLOAD_*`, `UPLOAD_ASSET`, `UPDATE_*`, `DELETE_*`, and
 `USE_EVENTS_WEBSOCKET`).
 
 ## Features

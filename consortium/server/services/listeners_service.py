@@ -20,7 +20,6 @@ from consortium.framework.listeners.base_listener import BaseListener
 from consortium.framework.service_exceptions.listeners_service_exceptions import (
     InvalidListenerParameterNameError,
     InvalidListenerParameterValueError,
-    ListenerAlreadyExistsError,
     ListenerNotFoundError,
 )
 from consortium.framework.services.listeners_service import (
@@ -72,7 +71,7 @@ class ListenersService(ListenersServiceProtocol):
             f")"
         )
 
-    def _handle_listener_run_ended(
+    def _handle_run_ended(
         self,
         listener: BaseListener,
         state: State,
@@ -92,7 +91,7 @@ class ListenersService(ListenersServiceProtocol):
             self._logger.error("{}", message)
         self._logger.debug("- {!r}", listener)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=event_type,
                 message=message,
                 data=listener.to_json(),
@@ -102,7 +101,7 @@ class ListenersService(ListenersServiceProtocol):
     def _attach_run_ended_handler(self, listener: BaseListener) -> None:
         if not isinstance(listener, RunnableLifeCycle):
             return
-        callback = functools.partial(self._handle_listener_run_ended, listener)
+        callback = functools.partial(self._handle_run_ended, listener)
         self._run_ended_callbacks[str(listener.listener_id)] = callback
         listener._add_on_run_ended_callback(callback)
 
@@ -112,7 +111,7 @@ class ListenersService(ListenersServiceProtocol):
             listener._remove_on_run_ended_callback(callback)
 
     @log_and_propagate_error_on_service_method
-    def get_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> BaseListener:
+    def get(self, listener_id: str | uuid.UUID) -> BaseListener:
         listener_id = normalize_uuid(listener_id)
 
         try:
@@ -123,7 +122,7 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    def get_all_listeners(self) -> list[BaseListener]:
+    def get_all(self) -> list[BaseListener]:
         all_listeners = list(self._listeners.values())
         self._logger.debug(
             "Retrieved all listeners ({} retrieved)",
@@ -132,14 +131,14 @@ class ListenersService(ListenersServiceProtocol):
         return all_listeners
 
     @log_and_propagate_error_on_service_method
-    def create_listener_from_listener_template_by_listener_template_id(
+    def create(
         self,
         listener_template_id: str | uuid.UUID,
         parameters: dict[str, Any],
         name: str | None = None,
         description: str = "",
     ) -> BaseListener:
-        listener_template = self._listener_templates_service.get_listener_template_by_listener_template_id(
+        listener_template = self._listener_templates_service.get(
             listener_template_id=listener_template_id,
         )
 
@@ -151,7 +150,7 @@ class ListenersService(ListenersServiceProtocol):
         self._listeners[str(listener.listener_id)] = listener
         self._attach_run_ended_handler(listener)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_CREATED,
                 message=f"Created listener: {listener}",
                 data=listener.to_json(),
@@ -163,51 +162,34 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    def add_listener(self, listener: BaseListener) -> None:
-        if str(listener.listener_id) in self._listeners:
-            raise ListenerAlreadyExistsError(
-                listener_id=str(listener.listener_id),
-            )
-
-        run_async_background_task(
-            coroutine=self._events_service.trigger_event(
-                event_type=EventType.LISTENER_ADDED,
-                message=f"Added listener: {listener}",
-                data=listener.to_json(),
-            )
-        )
-        self._listeners[str(listener.listener_id)] = listener
-        self._attach_run_ended_handler(listener)
-
-    @log_and_propagate_error_on_service_method
-    def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+    def delete(self, listener_id: str | uuid.UUID) -> None:
+        listener = self.get(listener_id=listener_id)
         if listener._is_in_use():
             raise ListenerAlreadyRunningError(
                 runnable_str=str(listener),
             )
 
-        removed_listener = self._listeners.pop(str(listener.listener_id))
-        self._detach_run_ended_handler(removed_listener)
+        deleted_listener = self._listeners.pop(str(listener.listener_id))
+        self._detach_run_ended_handler(deleted_listener)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
-                event_type=EventType.LISTENER_REMOVED,
-                message=f"Removed listener: {removed_listener}",
-                data=removed_listener.to_json(),
+            coroutine=self._events_service.trigger(
+                event_type=EventType.LISTENER_DELETED,
+                message=f"Deleted listener: {deleted_listener}",
+                data=deleted_listener.to_json(),
             )
         )
-        self._logger.info("Removed listener: {}", removed_listener)
-        self._logger.debug("- {!r}", removed_listener)
+        self._logger.info("Deleted listener: {}", deleted_listener)
+        self._logger.debug("- {!r}", deleted_listener)
 
     @log_and_propagate_error_on_service_method
-    def update_listener_by_listener_id(
+    def update(
         self,
         listener_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
         parameters: dict[str, Any] | None = None,
     ) -> BaseListener:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+        listener = self.get(listener_id=listener_id)
 
         # Changed dictionary is used to track what attributes were updated. This data
         # is sent as part of the `LISTENER_UPDATED` event.
@@ -343,7 +325,7 @@ class ListenersService(ListenersServiceProtocol):
         # occurred.
         if updated:
             run_async_background_task(
-                coroutine=self._events_service.trigger_event(
+                coroutine=self._events_service.trigger(
                     event_type=EventType.LISTENER_UPDATED,
                     message=f"Updated listener: {listener}",
                     data={
@@ -362,17 +344,17 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    async def start_listener_by_listener_id(
+    async def start(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+        listener = self.get(listener_id=listener_id)
 
         await start_within_time_limit(
             runnable=listener, blocking=blocking, timeout=self._extension_timeouts.start
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_STARTED,
                 message=f"Started listener: {listener}",
                 data=listener.to_json(),
@@ -384,17 +366,17 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    async def stop_listener_by_listener_id(
+    async def stop(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+        listener = self.get(listener_id=listener_id)
 
         await stop_within_time_limit(
             runnable=listener, blocking=blocking, timeout=self._extension_timeouts.stop
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_STOPPED,
                 message=f"Stopped listener: {listener}",
                 data=listener.to_json(),
@@ -406,10 +388,10 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    async def cancel_listener_by_listener_id(
+    async def cancel(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+        listener = self.get(listener_id=listener_id)
 
         await cancel_within_time_limit(
             runnable=listener,
@@ -418,7 +400,7 @@ class ListenersService(ListenersServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_CANCELLED,
                 message=f"Cancelled listener: {listener}",
                 data=listener.to_json(),

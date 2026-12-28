@@ -7,8 +7,10 @@ from consortium.api.models.enums import State
 from consortium.framework._core.utils import utc_now
 
 if TYPE_CHECKING:
+    from consortium.server.remote.remote_agent_generator_run import (
+        RemoteAgentGeneratorRun,
+    )
     from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
-    from consortium.server.remote.remote_generator_run import RemoteGeneratorRun
     from consortium.server.remote.remote_listener_run import RemoteListenerRun
     from consortium.server.remote.remote_listener_template import (
         RemoteListenerTemplate,
@@ -34,14 +36,14 @@ class RemoteProvider:
         # By label.
         self.agent_templates: dict[str, RemoteAgentTemplate] = {}
         # The runs of generators that are not over, by ID.
-        self.generator_runs: dict[str, RemoteGeneratorRun] = {}
+        self.agent_generator_runs: dict[str, RemoteAgentGeneratorRun] = {}
         # By label.
         self.listener_templates: dict[str, RemoteListenerTemplate] = {}
         # The runs of listeners that are not over, by ID.
         self.listener_runs: dict[str, RemoteListenerRun] = {}
         # Sent by the task that owns the connection.
         self.outgoing_commands: asyncio.Queue[
-            tuple[RunCommand, RemoteGeneratorRun | RemoteListenerRun]
+            tuple[RunCommand, RemoteAgentGeneratorRun | RemoteListenerRun]
         ] = asyncio.Queue()
 
     def __str__(self) -> str:
@@ -62,12 +64,14 @@ class RemoteProvider:
     def record_contact(self) -> None:
         self.datetime_last_seen = utc_now()
 
-    def start_generator_run(self, run: RemoteGeneratorRun) -> None:
-        self.generator_runs[str(run.run_id)] = run
+    def start_agent_generator_run(self, run: RemoteAgentGeneratorRun) -> None:
+        self.agent_generator_runs[str(run.run_id)] = run
         self.outgoing_commands.put_nowait((RunCommand.START, run))
 
     # Returns why the provider refused, or None if the run has ended.
-    async def stop_generator_run(self, run: RemoteGeneratorRun) -> str | None:
+    async def stop_agent_generator_run(
+        self, run: RemoteAgentGeneratorRun
+    ) -> str | None:
         if run.finished.done():
             return None
         run.stop_answer = asyncio.get_running_loop().create_future()
@@ -75,8 +79,8 @@ class RemoteProvider:
         return await run.stop_answer
 
     # Does not wait, so a cancellation cannot interrupt it.
-    def close_generator_run(self, run: RemoteGeneratorRun) -> None:
-        del self.generator_runs[str(run.run_id)]
+    def close_agent_generator_run(self, run: RemoteAgentGeneratorRun) -> None:
+        del self.agent_generator_runs[str(run.run_id)]
         if not run.finished.done():
             self.outgoing_commands.put_nowait((RunCommand.CANCEL, run))
 

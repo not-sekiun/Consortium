@@ -35,13 +35,6 @@ class ListenerTemplate(BaseListenerTemplate):
             greater_than_or_equal_to=1,
             less_than_or_equal_to=65535,
         ),
-        SingleValueOption(
-            name="name",
-            description="Display name for this listener instance.",
-            required=True,
-            default_value="",
-            value_type=str,
-        ),
     }
 
     # The returned string becomes self.endpoint on the listener instance.

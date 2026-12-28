@@ -5,7 +5,7 @@ file or a directory on disk.
 
 ## Uploading assets
 
-`POST /api/assets/upload` accepts `multipart/form-data`, has no `1 MiB` request-body size
+`POST /api/assets` accepts `multipart/form-data`, has no `1 MiB` request-body size
 cap, and allows chunked transfer encoding.
 
 - **Single files (`is_directory=false`):** The uploaded file is stored directly. If `name`
@@ -20,9 +20,9 @@ cap, and allows chunked transfer encoding.
 
 All three repository download endpoints share the same behavior:
 
-- `GET /api/assets/download/{resource_id}`
-- `GET /api/payloads/download/{resource_id}`
-- `GET /api/artifacts/download/{resource_id}`
+- `GET /api/assets/{resource_id}/download`
+- `GET /api/payloads/{resource_id}/download`
+- `GET /api/artifacts/{resource_id}/download`
 
 Key behaviors:
 

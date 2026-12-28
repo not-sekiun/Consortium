@@ -54,8 +54,8 @@ _task_not_cancellable_error = (
 
 
 @router.get(
-    "/all",
-    dependencies=[requires(UserPermissions.READ_ALL_AGENT_TASKS)],
+    "",
+    dependencies=[requires(UserPermissions.READ_ALL_TASKS)],
     responses={
         200: {"model": list[TaskModel]},
         422: {"model": RequestValidationErrorResponse},
@@ -69,9 +69,7 @@ async def get_all_tasks(
     status: TaskState | None = None,
 ) -> list[TaskModel]:
     try:
-        tasks = await services.tasks_service.get_all_tasks(
-            agent_id=agent_id, status=status
-        )
+        tasks = await services.tasks.get_all(agent_id=agent_id, status=status)
     except svc_excs.TasksDatabaseError:
         raise InternalServerError() from None
     # Collection responses omit event entries so response size is bounded. The detail
@@ -81,7 +79,7 @@ async def get_all_tasks(
 
 @router.get(
     "/{task_id}",
-    dependencies=[requires(UserPermissions.READ_AGENT_TASK_BY_TASK_ID)],
+    dependencies=[requires(UserPermissions.READ_TASK)],
     responses={
         200: {"model": TaskModel},
         404: {"model": _task_not_found_error.to_pydantic_model()},
@@ -90,7 +88,7 @@ async def get_all_tasks(
     summary="Get Task By ID",
     description="Return the specified task with a page of its event log entries.",
 )
-async def get_task_by_task_id(
+async def get_task(
     task_id: UUID4,
     services: Services,
     event_log_pagination: EventLogPagination,
@@ -99,7 +97,7 @@ async def get_task_by_task_id(
         (
             task,
             event_log_page,
-        ) = await services.tasks_service.get_task_with_event_log_page(
+        ) = await services.tasks.get_with_event_log_page(
             task_id=task_id,
             limit=event_log_pagination.limit,
             offset=event_log_pagination.offset,
@@ -116,7 +114,7 @@ async def get_task_by_task_id(
 
 @router.post(
     "/{task_id}/cancel",
-    dependencies=[requires(UserPermissions.CANCEL_AGENT_TASK_BY_TASK_ID)],
+    dependencies=[requires(UserPermissions.CANCEL_TASK)],
     status_code=202,
     responses={
         202: {},
@@ -127,12 +125,12 @@ async def get_task_by_task_id(
     summary="Cancel Task",
     description="Cancel the specified queued or running task.",
 )
-async def cancel_task_by_task_id(
+async def cancel_task(
     task_id: UUID4,
     services: Services,
 ) -> None:
     try:
-        await services.task_execution_service.cancel_task(task_id=task_id)
+        await services.task_execution.cancel(task_id=task_id)
     except svc_excs.TaskNotFoundError as exc:
         raise api_excs.TaskNotFoundError.from_consortium_exception(
             consortium_exception=exc
@@ -147,7 +145,7 @@ async def cancel_task_by_task_id(
 
 @router.delete(
     "/{task_id}",
-    dependencies=[requires(UserPermissions.DELETE_AGENT_TASK_BY_TASK_ID)],
+    dependencies=[requires(UserPermissions.DELETE_TASK)],
     status_code=204,
     responses={
         204: {},
@@ -158,12 +156,12 @@ async def cancel_task_by_task_id(
     summary="Delete Task",
     description="Delete the specified task if its state permits deletion.",
 )
-async def delete_task_by_task_id(
+async def delete_task(
     task_id: UUID4,
     services: Services,
 ) -> None:
     try:
-        await services.tasks_service.delete_task_by_task_id(task_id=task_id)
+        await services.tasks.delete(task_id=task_id)
     except svc_excs.TaskNotFoundError as exc:
         raise api_excs.TaskNotFoundError.from_consortium_exception(
             consortium_exception=exc

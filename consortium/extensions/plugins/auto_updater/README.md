@@ -14,7 +14,7 @@ operator on an interactive terminal, pulls the update and syncs dependencies in 
 
 During `on_running`, the plugin fetches `data/release.json` from the repository's default
 branch (`https://raw.githubusercontent.com/not-sekiun/Consortium/HEAD/data/release.json`)
-and compares its version against `services.release_service.release` using PEP 440 version
+and compares its version against `services.release.current` using PEP 440 version
 ordering (so `0.1.0a1` is older than `0.1.0`). Release dates are displayed for context only
 and are not used for comparison because development builds do not set one.
 
@@ -29,7 +29,7 @@ Update the framework automatically? [y/N]:
 - Before prompting, the plugin verifies that both `git` and `uv` are available on `PATH`.
 
 When confirmed, the plugin runs the following commands in the project root
-(`services.paths_service.consortium_root`):
+(`services.paths.consortium_root`):
 
 1. `git pull --ff-only`
 2. `uv sync --all-packages --inexact` (`--inexact` preserves opt-in dependency groups such

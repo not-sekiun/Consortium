@@ -18,7 +18,7 @@ class PayloadsServiceProtocol(Protocol):
     repository_directory_path: pathlib.Path
 
     @abstractmethod
-    def reserve_resource_id(self) -> uuid.UUID:
+    def reserve_id(self) -> uuid.UUID:
         """Generates and reserves a resource ID to be claimed later during payload creation.
 
         Reservations are required when the caller needs to know the resource ID before
@@ -31,7 +31,7 @@ class PayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_payload_file(
+    async def create_file(
         self,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -45,7 +45,7 @@ class PayloadsServiceProtocol(Protocol):
 
         Build parameters are validated against the agent template before creating the
         resource. If `resource_id` is provided it must have been previously reserved via
-        `reserve_resource_id`. Emits a `PAYLOAD_CREATED` event.
+        `reserve_id`. Emits a `PAYLOAD_CREATED` event.
 
         Args:
             agent_template_id: The ID of the agent template to
@@ -87,7 +87,7 @@ class PayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def add_payload_file(
+    async def add_file(
         self,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -100,10 +100,10 @@ class PayloadsServiceProtocol(Protocol):
     ) -> PayloadProtocol:
         """Registers an existing file on disk as a file-based payload.
 
-        Unlike `create_payload_file`, no new file is written. The file at `path`
+        Unlike `create_file`, no new file is written. The file at `path`
         is moved (or copied when `copy=True`) into the repository. Build parameters
         are validated against the agent template before registration. If `resource_id`
-        is provided it must have been previously reserved via `reserve_resource_id`.
+        is provided it must have been previously reserved via `reserve_id`.
         Emits a `PAYLOAD_CREATED` event.
 
         Args:
@@ -148,7 +148,7 @@ class PayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_payload_directory(
+    async def create_directory(
         self,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -163,7 +163,7 @@ class PayloadsServiceProtocol(Protocol):
 
         Build parameters are validated against the agent template before creating the
         resource. If `resource_id` is provided it must have been previously reserved via
-        `reserve_resource_id`. Emits a `PAYLOAD_CREATED` event.
+        `reserve_id`. Emits a `PAYLOAD_CREATED` event.
 
         Args:
             agent_template_id: The ID of the agent template to
@@ -208,7 +208,7 @@ class PayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def add_payload_directory(
+    async def add_directory(
         self,
         agent_template_id: str | uuid.UUID,
         build_parameters: dict[str, Any],
@@ -221,11 +221,11 @@ class PayloadsServiceProtocol(Protocol):
     ) -> PayloadProtocol:
         """Registers an existing directory on disk as a directory-based payload.
 
-        Unlike `create_payload_directory`, no archive is extracted and no new
+        Unlike `create_directory`, no archive is extracted and no new
         directory is created. The directory at `path` is moved (or copied when
         `copy=True`) into the repository. Build parameters are validated against
         the agent template before registration. If `resource_id` is provided it
-        must have been previously reserved via `reserve_resource_id`. Emits a
+        must have been previously reserved via `reserve_id`. Emits a
         `PAYLOAD_CREATED` event.
 
         Args:
@@ -271,7 +271,7 @@ class PayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def update_payload_by_resource_id(
+    async def update(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
@@ -324,7 +324,7 @@ class PayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def delete_payload_by_resource_id(self, resource_id: str | uuid.UUID) -> None:
+    async def delete(self, resource_id: str | uuid.UUID) -> None:
         """Deletes a payload from disk and the repository.
 
         Emits a `PAYLOAD_DELETED` event that carries the payload as it was before it was
@@ -345,9 +345,7 @@ class PayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_payload_by_resource_id(
-        self, resource_id: str | uuid.UUID
-    ) -> PayloadProtocol:
+    def get(self, resource_id: str | uuid.UUID) -> PayloadProtocol:
         """Returns a payload by its ID.
 
         Args:
@@ -361,7 +359,7 @@ class PayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_payloads(self) -> Sequence[PayloadProtocol]:
+    def get_all(self) -> Sequence[PayloadProtocol]:
         """Returns every payload currently tracked by the payloads service.
 
         Returns:

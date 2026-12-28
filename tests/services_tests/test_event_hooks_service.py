@@ -91,7 +91,7 @@ class EventHook(BaseEventHook):
         event_hooks_directory=extension_directory,
         consortium_root=extension_directory.parent,
     )
-    hook = await wired.extensions.load_extension_from_directory(
+    hook = await wired.extensions.load_from_directory(
         directory=directory, kind=wired.kind
     )
     return wired, hook
@@ -102,8 +102,8 @@ async def test_a_loaded_hook_is_triggered_only_by_its_event_types(
 ):
     _, hook = recording_hook
 
-    await events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
-    await events_service.trigger_event(event_type=EventType.AGENT_DELETED)
+    await events_service.trigger(event_type=EventType.AGENT_REGISTERED)
+    await events_service.trigger(event_type=EventType.AGENT_DELETED)
 
     assert [event.event_type for event in hook.events] == [EventType.AGENT_REGISTERED]
 
@@ -113,18 +113,15 @@ async def test_an_unloaded_hook_is_gone_and_no_longer_triggered(
 ):
     wired, hook = recording_hook
     service = wired.service
-    assert (
-        service.get_event_hook_by_event_hook_id(event_hook_id=hook.event_hook_id)
-        is hook
-    )
+    assert service.get(event_hook_id=hook.event_hook_id) is hook
 
-    await wired.extensions.unload_extension(label=hook.label)
-    await events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
+    await wired.extensions.unload(label=hook.label)
+    await events_service.trigger(event_type=EventType.AGENT_REGISTERED)
 
     assert hook.events == []
-    assert service.get_all_event_hooks() == []
+    assert service.get_all() == []
     with pytest.raises(EventHookNotFoundError):
-        service.get_event_hook_by_event_hook_id(event_hook_id=hook.event_hook_id)
+        service.get(event_hook_id=hook.event_hook_id)
 
 
 async def test_a_reloaded_hook_is_a_new_instance_that_is_triggered(
@@ -133,9 +130,9 @@ async def test_a_reloaded_hook_is_a_new_instance_that_is_triggered(
     wired, old = recording_hook
     service = wired.service
 
-    new = await wired.extensions.reload_extension(label=old.label)
-    await events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
+    new = await wired.extensions.reload(label=old.label)
+    await events_service.trigger(event_type=EventType.AGENT_REGISTERED)
 
     assert new.event_hook_id != old.event_hook_id
-    assert service.get_all_event_hooks() == [new]
+    assert service.get_all() == [new]
     assert (old.events, len(new.events)) == ([], 1)

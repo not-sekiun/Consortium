@@ -1,51 +1,94 @@
 import dataclasses
-import json
-import pathlib
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from typing import Any
+
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from consortium.api.models.enums import EventType, State
 from consortium.framework.plugins import BasePlugin
-from consortium.framework.utils import atomic_write_bytes
 
-PERSISTENCE_FILE_NAME = "persistence.json"
+CONFIG_FILE_NAME = "config.json"
+# The collection of the extension store with one entry for each kind. An entry maps the
+# labels of the templates to the objects saved from them.
+SAVED_COLLECTION = "saved"
+
+
+class _ConfigModel(BaseModel):
+    # An unknown key is a typo, which would otherwise go unnoticed.
+    model_config = ConfigDict(extra="forbid")
+
+
+class LabelConfigModel(_ConfigModel):
+    # `None` uses the setting of the kind.
+    persist: bool | None = None
+
+
+class ListenerLabelConfigModel(LabelConfigModel):
+    autostart: bool | None = None
+
+
+class KindConfigModel(_ConfigModel):
+    persist: bool = True
+    # Overrides by the label of the listener or agent template.
+    labels: Mapping[str, LabelConfigModel] = {}
+
+    def persists(self, template_label: str) -> bool:
+        override = self.labels.get(template_label)
+        if override is None or override.persist is None:
+            return self.persist
+        return override.persist
+
+
+class ListenersConfigModel(KindConfigModel):
+    autostart: bool = True
+    labels: Mapping[str, ListenerLabelConfigModel] = {}
+
+    def autostarts(self, template_label: str) -> bool:
+        override = self.labels.get(template_label)
+        if override is None or override.autostart is None:
+            return self.autostart
+        return override.autostart
+
+
+class PersistenceConfigModel(_ConfigModel):
+    listeners: ListenersConfigModel = ListenersConfigModel()
+    agent_generators: KindConfigModel = KindConfigModel()
 
 
 @dataclasses.dataclass(frozen=True)
 class _Kind:
-    """One kind of object the plugin saves and restores, as a section of the file."""
+    """One kind of object the plugin saves and restores."""
 
+    # Names both the entry in the store and the section of the config.
     key: str
     noun: str
     template_noun: str
     profile_noun: str
-    entry_keys: frozenset[str]
     get_templates: Callable[[Any], Iterable[Any]]
     get_items: Callable[[Any], Iterable[Any]]
-    template_label_of: Callable[[Any], object]
+    template_label_of: Callable[[Any], str]
     to_entry: Callable[[Any], dict[str, Any]]
-    # Creates the object from a checked entry, and starts it if it needs to.
+    # Creates the object from its saved values, and starts it if it needs to.
     restore_entry: Callable[[Plugin, Any, dict[str, Any]], Awaitable[None]]
 
 
 async def _restore_listener(
     plugin: Plugin, listener_template: Any, entry: dict[str, Any]
 ) -> None:
-    # Checked before anything is created, so a bad entry leaves no listener behind.
-    if not isinstance(entry["previously_running"], bool):
-        raise ValueError("previously_running must be true or false")
-    listeners_service = plugin.services.listeners_service
-    listener = listeners_service.create_listener_from_listener_template_by_listener_template_id(
+    listeners_service = plugin.services.listeners
+    listener = listeners_service.create(
         listener_template_id=str(listener_template.listener_template_id),
         parameters=entry["parameters"],
         name=entry["name"],
         description=entry["description"],
     )
-    if not entry["previously_running"]:
+    if not entry["previously_running"] or not plugin.config.listeners.autostarts(
+        template_label=listener_template.label
+    ):
         await plugin.event_logger.success(f"Created listener '{listener.name}'.")
         return
     try:
-        await listeners_service.start_listener_by_listener_id(
+        await listeners_service.start(
             listener_id=str(listener.listener_id),
         )
     except Exception as exc:
@@ -63,7 +106,7 @@ async def _restore_listener(
 async def _restore_agent_generator(
     plugin: Plugin, agent_template: Any, entry: dict[str, Any]
 ) -> None:
-    agent_generator = plugin.services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
+    agent_generator = plugin.services.agent_generators.create(
         agent_template_id=str(agent_template.agent_template_id),
         parameters=entry["parameters"],
         name=entry["name"],
@@ -81,13 +124,8 @@ _KINDS = (
         noun="listener",
         template_noun="listener template",
         profile_noun="listener profile",
-        entry_keys=frozenset(
-            {"previously_running", "name", "description", "parameters"}
-        ),
-        get_templates=lambda services: (
-            services.listener_templates_service.get_all_listener_templates()
-        ),
-        get_items=lambda services: services.listeners_service.get_all_listeners(),
+        get_templates=lambda services: services.listener_templates.get_all(),
+        get_items=lambda services: services.listeners.get_all(),
         template_label_of=lambda listener: listener.creating_listener_template.label,
         to_entry=lambda listener: {
             "previously_running": listener.status.state == State.RUNNING,
@@ -102,13 +140,8 @@ _KINDS = (
         noun="agent generator",
         template_noun="agent template",
         profile_noun="agent profile",
-        entry_keys=frozenset({"name", "description", "parameters"}),
-        get_templates=lambda services: (
-            services.agent_templates_service.get_all_agent_templates()
-        ),
-        get_items=lambda services: (
-            services.agent_generators_service.get_all_agent_generators()
-        ),
+        get_templates=lambda services: services.agent_templates.get_all(),
+        get_items=lambda services: services.agent_generators.get_all(),
         template_label_of=lambda agent_generator: (
             agent_generator.creating_agent_template.label
         ),
@@ -138,35 +171,30 @@ class Plugin(BasePlugin):
     # be stopped: while it is not running, it neither restores nor saves.
     autostart = True
 
-    @property
-    def persistence_file(self) -> pathlib.Path:
-        return self.root_directory / PERSISTENCE_FILE_NAME
-
     async def on_setup(self) -> None:
-        # Saving replaces the file, so it is done only once a restore has finished at
-        # this server start. Otherwise a startup that fails or is cancelled before or
-        # during the restore, or a file that could not be read, would be overwritten
-        # with nothing, or only part, of what was saved.
-        self._restore_finished = False
-        # The sections that could not be restored, written back as they were on save.
-        self._kept_sections: dict[str, dict[str, list]] = {}
-        events_service = self.services.events_service
-        events_service.register_event_handler_to_event_type(
-            event_type=EventType.START_SERVER, event_handler=self._restore
+        self.config = self._load_config()
+        # Saving a kind replaces what was saved before, so it is done only once that kind
+        # was restored at this server start. Otherwise a startup that fails or is
+        # cancelled before or during the restore would replace what was saved with
+        # nothing, or only part of it.
+        self._restored_kinds: set[str] = set()
+        events_service = self.services.events
+        events_service.register_handler(
+            event_type=EventType.SERVER_STARTED, event_handler=self._restore
         )
         # The server emits this before it stops anything, so whether each listener is
         # running is still known.
-        events_service.register_event_handler_to_event_type(
-            event_type=EventType.STOP_SERVER, event_handler=self._save
+        events_service.register_handler(
+            event_type=EventType.SERVER_STOPPING, event_handler=self._save
         )
 
     async def on_teardown(self) -> None:
-        events_service = self.services.events_service
-        events_service.deregister_event_handler_from_event_type(
-            event_type=EventType.START_SERVER, event_handler=self._restore
+        events_service = self.services.events
+        events_service.deregister_handler(
+            event_type=EventType.SERVER_STARTED, event_handler=self._restore
         )
-        events_service.deregister_event_handler_from_event_type(
-            event_type=EventType.STOP_SERVER, event_handler=self._save
+        events_service.deregister_handler(
+            event_type=EventType.SERVER_STOPPING, event_handler=self._save
         )
 
     async def on_running(self) -> None:
@@ -178,86 +206,52 @@ class Plugin(BasePlugin):
         # STARTED when the server emits an event right after loading it.
         return self.status.state in (State.STARTED, State.RUNNING)
 
+    def _load_config(self) -> PersistenceConfigModel:
+        config_file = self.root_directory / CONFIG_FILE_NAME
+        try:
+            return PersistenceConfigModel.model_validate_json(
+                config_file.read_text(encoding="utf-8")
+            )
+        except ValidationError as exc:
+            raise ValueError(
+                f"Invalid persistence plugin config at {config_file}: {exc}"
+            ) from None
+
     async def _restore(self, event: object = None) -> None:
         if not self._is_running():
             await self.event_logger.info(
                 "The plugin is not running, so nothing was restored."
             )
             return
-        try:
-            saved = await self._read_persistence_file()
-        except Exception as exc:
-            await self.event_logger.error(
-                f"Failed to read the persistence file {self.persistence_file}, so "
-                "nothing was restored and the file is left as it is for you to fix. "
-                f"{type(exc).__name__}: {exc}"
-            )
-            return
-        kept_sections = {}
         for kind in _KINDS:
-            section = saved.get(kind.key, {})
-            if not await self._restore_section(kind, section):
-                kept_sections[kind.key] = section
-        self._kept_sections = kept_sections
-        self._restore_finished = True
+            try:
+                await self._restore_kind(kind=kind)
+            except Exception as exc:
+                await self.event_logger.error(
+                    f"Failed to restore the saved {kind.noun}s, so they are kept as "
+                    f"they are. {type(exc).__name__}: {exc}"
+                )
+                continue
+            self._restored_kinds.add(kind.key)
 
-    async def _save(self, event: object = None) -> None:
-        if not self._is_running():
-            await self.event_logger.info(
-                "The plugin is not running, so nothing is saved. The file keeps what "
-                "was saved before."
-            )
-            return
-        if not self._restore_finished:
-            await self.event_logger.warning(
-                f"Nothing was restored from {self.persistence_file} at this server "
-                "start, so nothing is saved over it."
-            )
-            return
-        saved: dict[str, dict[str, list]] = {}
-        try:
-            for kind in _KINDS:
-                if kind.key in self._kept_sections:
-                    saved[kind.key] = self._kept_sections[kind.key]
-                    continue
-                section: dict[str, list] = {}
-                for item in kind.get_items(self.services):
-                    section.setdefault(str(kind.template_label_of(item)), []).append(
-                        kind.to_entry(item)
-                    )
-                saved[kind.key] = section
-            atomic_write_bytes(
-                self.persistence_file, json.dumps(saved, indent=4).encode()
-            )
-        except Exception as exc:
-            await self.event_logger.error(
-                f"Failed to save to {self.persistence_file}. "
-                f"{type(exc).__name__}: {exc}"
-            )
-            return
-        counts = ", ".join(
-            f"{sum(map(len, saved[kind.key].values()))} {kind.noun}(s)"
-            for kind in _KINDS
+    async def _restore_kind(self, kind: _Kind) -> None:
+        saved = await self.services.extension_database.get(
+            collection=SAVED_COLLECTION, key=kind.key, default={}
         )
-        await self.event_logger.success(f"Saved {counts} to {self.persistence_file}")
-
-    async def _restore_section(self, kind: _Kind, section: dict[str, list]) -> bool:
-        """Restores one section. Returns False if none of it could be restored."""
-        if not section:
-            return True
-        try:
-            templates = {
-                template.label: template
-                for template in kind.get_templates(self.services)
-            }
-        except Exception as exc:
-            await self.event_logger.error(
-                f"Failed to get the {kind.template_noun}s, so no {kind.noun} was "
-                f"restored and the saved {kind.noun}s are kept as they are. "
-                f"{type(exc).__name__}: {exc}"
-            )
-            return False
-        for template_label, entries in section.items():
+        if not saved:
+            return
+        templates = {
+            template.label: template for template in kind.get_templates(self.services)
+        }
+        config = getattr(self.config, kind.key)
+        for template_label, entries in saved.items():
+            if not config.persists(template_label=template_label):
+                await self.event_logger.info(
+                    f"Skipped {len(entries)} saved {kind.noun}(s) from "
+                    f"{kind.template_noun} '{template_label}', because the config "
+                    "excludes them."
+                )
+                continue
             template = templates.get(template_label)
             if template is None:
                 await self.event_logger.warning(
@@ -268,7 +262,6 @@ class Plugin(BasePlugin):
                 continue
             for entry in entries:
                 try:
-                    _check_entry(kind, entry)
                     await kind.restore_entry(self, template, entry)
                 except Exception as exc:
                     await self.event_logger.error(
@@ -276,49 +269,38 @@ class Plugin(BasePlugin):
                         f"{kind.template_noun} '{template_label}'. "
                         f"{type(exc).__name__}: {exc}"
                     )
-        return True
 
-    async def _read_persistence_file(self) -> dict[str, dict[str, list]]:
-        if not self.persistence_file.exists():
+    async def _save(self, event: object = None) -> None:
+        if not self._is_running():
             await self.event_logger.info(
-                f"No persistence file at {self.persistence_file}, so there is nothing "
-                "to restore."
+                "The plugin is not running, so nothing is saved. What was saved before "
+                "is kept."
             )
-            return {}
-        content = self.persistence_file.read_text(encoding="utf-8").strip()
-        if not content:
-            await self.event_logger.warning(
-                "The persistence file is empty. Treating it as nothing saved."
-            )
-            return {}
-        saved = json.loads(content)
-        section_keys = [kind.key for kind in _KINDS]
-        if not isinstance(saved, dict):
-            raise ValueError(
-                f"expected an object with the sections {', '.join(section_keys)}"
-            )
-        if unknown_keys := saved.keys() - set(section_keys):
-            raise ValueError(
-                f"unknown section(s) {', '.join(sorted(unknown_keys))}; expected "
-                f"{', '.join(section_keys)}"
-            )
+            return
         for kind in _KINDS:
-            section = saved.get(kind.key, {})
-            if not isinstance(section, dict) or not all(
-                isinstance(entries, list) for entries in section.values()
-            ):
-                raise ValueError(
-                    f"expected the {kind.key} section to map {kind.template_noun} "
-                    "labels to lists"
+            if kind.key not in self._restored_kinds:
+                await self.event_logger.warning(
+                    f"The saved {kind.noun}s were not restored at this server start, so "
+                    "nothing is saved over them."
                 )
-        return saved
+                continue
+            try:
+                count = await self._save_kind(kind=kind)
+            except Exception as exc:
+                await self.event_logger.error(
+                    f"Failed to save the {kind.noun}s. {type(exc).__name__}: {exc}"
+                )
+                continue
+            await self.event_logger.success(f"Saved {count} {kind.noun}(s).")
 
-
-def _check_entry(kind: _Kind, entry: object) -> None:
-    # Checked before anything is created, so a bad entry leaves nothing behind.
-    if not isinstance(entry, dict):
-        raise ValueError(f"expected an object for each saved {kind.noun}")
-    if missing_keys := kind.entry_keys - entry.keys():
-        raise ValueError(
-            f"the saved {kind.noun} has no {', '.join(sorted(missing_keys))}"
+    async def _save_kind(self, kind: _Kind) -> int:
+        config = getattr(self.config, kind.key)
+        saved: dict[str, list[dict[str, Any]]] = {}
+        for item in kind.get_items(self.services):
+            template_label = kind.template_label_of(item)
+            if config.persists(template_label=template_label):
+                saved.setdefault(template_label, []).append(kind.to_entry(item))
+        await self.services.extension_database.put(
+            collection=SAVED_COLLECTION, key=kind.key, value=saved
         )
+        return sum(len(entries) for entries in saved.values())

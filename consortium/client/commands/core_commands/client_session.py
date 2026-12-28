@@ -5,7 +5,7 @@ from pydantic import SecretStr
 
 import consortium.client.client_singletons as client_singletons
 from consortium.api.exceptions import ConsortiumAPIError
-from consortium.client.client_config import CLIENT_CONFIG_YAML_FILE, load_client_config
+from consortium.client.client_config import load_client_config, pick_server
 from consortium.client.client_session import ClientSession
 from consortium.client.exceptions.client_session_exceptions import (
     BaseClientSessionError,
@@ -39,6 +39,7 @@ from consortium.client.utils.commands.client_sessions import (
     describe_client_session,
     disconnect_client_session,
     display_all_client_sessions,
+    display_all_servers,
     display_client_session_info,
     rename_client_session,
 )
@@ -52,13 +53,14 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
     name = "session"
     description = "Manage client sessions through its sub-commands"
     autocompletes = {
-        "connect": None,
+        "connect": Autocomplete.SERVER_NAME,
         "disconnect": Autocomplete.CLIENT_SESSION_ID,
         "info": Autocomplete.CLIENT_SESSION_ID,
         "interact": Autocomplete.CLIENT_SESSION_ID,
         "list": None,
         "describe": Autocomplete.CLIENT_SESSION_ID,
         "rename": Autocomplete.CLIENT_SESSION_ID,
+        "servers": None,
     }
     # Sub-command ID help/nargs are class attributes so connected and disconnected
     # variants share the same sub-parser setup while differing on required IDs.
@@ -88,25 +90,34 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             epilog=format_argparse_epilog(
                 """
                 Examples:
-                  session connect  # Connect using the default filepath to the client configuration file.
-                  session connect -c path/to/client_config.yaml  # Connect using a custom configuration file.
-                  session connect -u username  # Override the username from the default configuration file.
+                  session connect  # Connect to the first server of the client configuration.
+                  session connect production  # Connect to a server of the client configuration by its name.
+                  session connect production -u username  # Connect to it as another user.
+                  session connect -c path/to/client_config.yaml  # Connect to the first server of another configuration file.
                   session connect -u username -p password -rh server.com -rp 1234  # Connect through manually provided connection details.
                   session connect -u username -p password -rh server.com -rp 1234 --tls  # Connect to a server that uses TLS.
 
-                Connection flags override values from the configuration file. When all
-                four connection flags are supplied, the default configuration file is
-                not read. An explicitly selected configuration file is always read.
+                Connection flags override the details of the server in the
+                configuration. When all four connection flags are supplied without a
+                server name or a configuration file, only the flags are used.
                 """,
             ),
+        )
+        parser_connect.add_argument(
+            "server",
+            help=(
+                "Name of the server to connect to, as `session servers` lists it "
+                "(defaults to the first one)."
+            ),
+            nargs="?",
+            default=None,
         )
         parser_connect.add_argument(
             "-c",
             "--config",
             help=(
-                "Filepath of the client configuration file to use when connecting to a "
-                "server. If omitted, `data/client/client_config.yaml` fills in any "
-                "missing connection details."
+                "Filepath of a client configuration file to take the server from, "
+                "instead of the one the client was started with."
             ),
             default=None,
             metavar="PATH",
@@ -241,6 +252,18 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             help="New name for the client session.",
         )
 
+        subparsers.add_parser(
+            "servers",
+            help="List the servers of the client configuration.",
+            formatter_class=RawDescriptionHelpFormatter,
+            epilog=format_argparse_epilog(
+                """
+                Examples:
+                  session servers
+                """,
+            ),
+        )
+
     @abstractmethod
     def _resolve_client_session_id(
         self,
@@ -261,7 +284,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         use_tls: bool,
         tls_ca_file: str | None,
     ) -> ClientSession:
-        return await client_sessions_service.create_client_session(
+        return await client_sessions_service.create(
             username=username,
             password=password,
             remote_host=remote_host,
@@ -281,28 +304,56 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             "remote_port": parsed_args.remote_port,
         }
         config_path = parsed_args.config
-        if config_path is None and any(
-            value is None for value in connection_details.values()
-        ):
-            config_path = CLIENT_CONFIG_YAML_FILE
+        try:
+            servers = (
+                client_sessions_service.servers
+                if config_path is None
+                else load_client_config(path=config_path).servers
+            )
+            # Four details given by hand are a server of their own, which has nothing to
+            # do with the first one of the configuration.
+            is_manual = (
+                config_path is None
+                and parsed_args.server is None
+                and None not in connection_details.values()
+            )
+            picked = (
+                None
+                if is_manual
+                else pick_server(servers=servers, name=parsed_args.server)
+            )
+        except ConfigLoadError as exc:
+            print_error(str(exc))
+            return ContinueSignal()
 
-        config_data = {}
-        if config_path is not None:
-            try:
-                config_data = load_client_config(config_path).connection.model_dump()
-            except ConfigLoadError as exc:
-                print_error(str(exc))
-                return ContinueSignal()
+        server_name, config_data = "", {}
+        if picked is not None:
+            server_name, server = picked
+            config_data = server.model_dump()
+        # With other details, it is not the server that the name stands for.
+        if (
+            any(value is not None for value in connection_details.values())
+            or parsed_args.tls
+            or parsed_args.tls_ca_file is not None
+        ):
+            server_name = ""
 
         connection_details = {
             name: value if value is not None else config_data.get(name)
             for name, value in connection_details.items()
         }
+        tls_ca_file = (
+            config_data.get("tls_ca_file")
+            if parsed_args.tls_ca_file is None
+            else parsed_args.tls_ca_file
+        )
         missing_fields = [
             name
             for name, value in connection_details.items()
             if value is None or (isinstance(value, (str, SecretStr)) and not value)
         ]
+        if tls_ca_file == "":
+            missing_fields.append("tls_ca_file")
         if missing_fields:
             print_error(f"Missing connection details: {', '.join(missing_fields)}.")
             return ContinueSignal()
@@ -311,7 +362,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             client_session = await self._connect(
                 **connection_details,
                 use_tls=parsed_args.tls or config_data.get("use_tls", False),
-                tls_ca_file=parsed_args.tls_ca_file or config_data.get("tls_ca_file"),
+                tls_ca_file=tls_ca_file,
             )
         except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(
@@ -322,6 +373,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             )
             return ContinueSignal()
 
+        client_session.name = server_name
         print_success(
             f"Connected to server {connection_details['remote_host']}:"
             f"{connection_details['remote_port']} as '{connection_details['username']}'"
@@ -373,10 +425,8 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         context: TContext,
     ) -> InterpreterSignal:
         try:
-            client_session = (
-                client_sessions_service.get_client_session_by_client_session_id(
-                    parsed_args.client_session_id,
-                )
+            client_session = client_sessions_service.get(
+                parsed_args.client_session_id,
             )
         except ClientSessionNotFoundError as exc:
             print_error(str(exc))
@@ -455,6 +505,9 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
                 )
             case "list":
                 return await self._handle_list_sub_command(parsed_args=parsed_args)
+            case "servers":
+                display_all_servers()
+                return ContinueSignal()
             case "describe":
                 return await self._handle_describe_sub_command(
                     parsed_args=parsed_args,

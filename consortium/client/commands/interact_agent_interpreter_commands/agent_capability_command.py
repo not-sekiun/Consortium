@@ -40,7 +40,7 @@ from consortium.client.utils.commands.options import (
 
 _RESERVED_OPTION_NAMES = frozenset({"help", "value_type", "help_full"})
 _VALUE_TYPE_CHOICES = ("str", "int", "float", "bool")
-_UNSET = object()
+_UNSET = sentinel("_UNSET")
 
 
 def _escape_percent_signs(text: str) -> str:
@@ -579,7 +579,7 @@ def construct_agent_capability_command(
                     print_error(str(exc))
                     return ContinueSignal()
 
-            task = await client_rest_api_connection.task_agent_by_agent_id(
+            task = await client_rest_api_connection.task_agent(
                 agent_id=context.agent.agent_id,
                 command=capability_name,
                 arguments=arguments,

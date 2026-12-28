@@ -76,7 +76,7 @@ class ListenerInfoCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
-        listener = await rest_api.get_listener_by_listener_id(
+        listener = await rest_api.get_listener(
             parsed_args.listener_id[0],
             limit=parsed_args.limit,
             offset=parsed_args.offset,

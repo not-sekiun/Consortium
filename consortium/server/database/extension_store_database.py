@@ -13,7 +13,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 )
 
 # Returned by `get` when no entry exists, since `None` is a valid stored JSON value.
-MISSING = object()
+MISSING = sentinel("MISSING")
 
 
 class ExtensionStoreDatabase(BaseDatabase):
@@ -100,18 +100,18 @@ class ExtensionStoreDatabase(BaseDatabase):
             rows = (await session.scalars(statement)).all()
             return {row.key: row.value for row in rows}
 
-    async def list_namespaces(self) -> list[str]:
+    async def get_all_namespaces(self) -> list[str]:
         statement = (
             select(ExtensionStoreEntryDBModel.namespace)
             .distinct()
             .order_by(ExtensionStoreEntryDBModel.namespace)
         )
         async with self._session(
-            action="list the extension store namespaces"
+            action="get the extension store namespaces"
         ) as session:
             return list((await session.scalars(statement)).all())
 
-    async def list_collections(self, namespace: str) -> list[str]:
+    async def get_all_collections(self, namespace: str) -> list[str]:
         statement = (
             select(ExtensionStoreEntryDBModel.collection)
             .where(ExtensionStoreEntryDBModel.namespace == namespace)
@@ -119,7 +119,7 @@ class ExtensionStoreDatabase(BaseDatabase):
             .order_by(ExtensionStoreEntryDBModel.collection)
         )
         async with self._session(
-            action="list the extension store collections"
+            action="get the extension store collections"
         ) as session:
             return list((await session.scalars(statement)).all())
 

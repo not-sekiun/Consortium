@@ -169,7 +169,7 @@ class TaskExecutionService:
 
     # Takes the agent itself, as the capability runs with it and with its handler. It cannot
     # be looked up here: AgentsService is built on top of this service.
-    async def submit_task(
+    async def submit(
         self,
         agent: Agent,
         command: str,
@@ -257,7 +257,7 @@ class TaskExecutionService:
                     if not channel.is_disposed
                 )
 
-    async def cancel_task(self, task_id: str | uuid.UUID) -> None:
+    async def cancel(self, task_id: str | uuid.UUID) -> None:
         """Cancels a queued or running task so it ends as CANCELLED.
 
         The task's capability is stopped and the task ends shortly after this returns. A
@@ -280,7 +280,7 @@ class TaskExecutionService:
         if execution is None:
             # No cancellable execution: the task is finished, deleted, or never existed.
             # A finished row is reported as not cancellable.
-            finished = await self._tasks_service.find_task(task_id=task_id)
+            finished = await self._tasks_service.find(task_id=task_id)
             if finished is not None:
                 raise TaskNotCancellableError(
                     task_str=str(finished), state=finished.state
@@ -291,7 +291,7 @@ class TaskExecutionService:
 
     # Ends every unfinished task, and any submitted from now on. What has not ended after
     # `timeout` seconds is abandoned: the next start of the server ends its record.
-    async def stop_all_tasks(self, timeout: float) -> None:
+    async def stop_all(self, timeout: float) -> None:
         self._shutting_down = True
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
@@ -327,7 +327,7 @@ class TaskExecutionService:
         )
         await asyncio.wait(still_running, timeout=_ABANDON_UNWIND_TIMEOUT_SECONDS)
 
-    async def stop_tasks_of_removed_agent(
+    async def stop_for_removed_agent(
         self, agent_id: uuid.UUID, error_message: str
     ) -> None:
         for execution in self._executions.values():
@@ -342,7 +342,7 @@ class TaskExecutionService:
         # Nothing can collect these once the agent is gone.
         outboxes = self._outboxes.pop(agent_id, None)
         for channel_id in self._finished_channel_ids.pop(agent_id, []):
-            if self._channels_service.find_channel(channel_id=channel_id) is not None:
+            if self._channels_service.find(channel_id=channel_id) is not None:
                 self._channels_service.dispose(channel_id=channel_id)
         if outboxes is not None:
             await outboxes.close()
@@ -364,7 +364,7 @@ class TaskExecutionService:
             return None
         return execution
 
-    async def dispatch_task_output_message(
+    async def submit_task_message(
         self,
         agent_id: uuid.UUID,
         task_output_message: TaskOutputMessageModel,

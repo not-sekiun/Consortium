@@ -128,7 +128,7 @@ cannot correct an invalid file.
 |---|---|---|
 | Server database | `-db` or `--database` → non-empty `CONSORTIUM_DATABASE_URL` → `server.database.url` in the file | In-memory SQLite |
 | Other server settings | [Server flags](server-usage-overview.md#configuration-overrides) → file | Defaults above |
-| [Client settings](../client-usage/client-usage-overview.md#launching-the-client) at startup | Client flags → file | Four connection settings required. TLS defaults to off. |
+| [Client settings](../client-usage/client-usage-overview.md#launching-the-client) at startup | Client flags → file | No servers: starts disconnected. Each server needs its four connection settings, and its TLS defaults to off. |
 | [Harness settings](../harness-usage/harness-usage-overview.md#configuration-overrides) | Harness flags → file | `llm.provider` and `llm.model` required |
 
 `--server-config`, `--client-config` and `--harness-config` select the file for the
@@ -136,7 +136,7 @@ process you start. The database URL is the only setting that an
 [environment variable](../getting-started/environment-variables.md) overrides, and the files
 cannot refer to environment variables: `${NAME}` is read as plain text. Repeated list flags such as `--whitelist` replace the entire
 list in the file. The interactive client's [`session connect`](../client-usage/client-sessions/managing-client-sessions.md#connecting-to-a-server)
-has its own rules for when it reads a file.
+has its own rules for what it takes from the configuration.
 
 ## Database
 
@@ -291,7 +291,7 @@ uv run consortium.py server --grpc
 The server does not start if gRPC is enabled but not installed, or if its port is taken.
 
 To see which providers are connected, use `remote_provider list` in the client or
-`GET /api/remote-providers/all` in the REST API. For details about a specific provider,
+`GET /api/remote-providers` in the REST API. For details about a specific provider,
 including the agent and listener templates it has registered, use
 `remote_provider info <provider_id>` or `GET /api/remote-providers/{provider_id}`. A provider
 gets a new provider ID each time it connects.
@@ -381,7 +381,7 @@ Setting `tls_ca_file` alone does not enable TLS.
 
 | Client | Enable TLS | Relative `tls_ca_file` paths start at |
 |---|---|---|
-| [Interactive client](../client-usage/client-usage-overview.md#connecting-over-tls) | `connection.use_tls: true` or `--tls` | Project root in the file, current working directory for `--tls-ca-file` |
+| [Interactive client](../client-usage/client-usage-overview.md#connecting-over-tls) | `use_tls: true` for the server, or `--tls` | Project root in the file, current working directory for `--tls-ca-file` |
 | [Harness](../harness-usage/configuration.md#servers-section-optional) | `use_tls: true` for the server | Project root |
 | [Python client](../server-api/python-client/python-client-overview.md#connecting-over-tls) | `use_tls=True` | Current working directory |
 

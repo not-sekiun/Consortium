@@ -1,0 +1,11 @@
+{
+    "listeners": {
+        "persist": true,
+        "autostart": true,
+        "labels": {}
+    },
+    "agent_generators": {
+        "persist": true,
+        "labels": {}
+    }
+}

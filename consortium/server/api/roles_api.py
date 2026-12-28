@@ -4,7 +4,7 @@ from pydantic import UUID4
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.request_body_models import CreateRoleRequestBodyModel
 from consortium.api.models.request_data_models import (
-    UpdateRoleByRoleIDRequestDataModel,
+    UpdateRoleRequestDataModel,
 )
 from consortium.api.models.role_models import RoleModel
 from consortium.framework.service_exceptions import (
@@ -67,7 +67,7 @@ async def create_role(
     services: Services,
 ) -> RoleModel:
     try:
-        role = await services.authorization_service.create_role(
+        role = await services.authorization.create_role(
             name=create_role_request_body.name,
             description=create_role_request_body.description,
             permissions=create_role_request_body.permissions,
@@ -86,7 +86,7 @@ async def create_role(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_ROLES)],
     responses={200: {"model": list[RoleModel]}},
     summary="Get All Roles",
@@ -94,7 +94,7 @@ async def create_role(
 )
 async def get_all_roles(services: Services) -> list[RoleModel]:
     try:
-        roles = await services.authorization_service.get_all_roles()
+        roles = await services.authorization.get_all_roles()
     except svc_excs.RolesDatabaseError:
         raise InternalServerError() from None
     return [role_to_model(role=role) for role in roles]
@@ -102,7 +102,7 @@ async def get_all_roles(services: Services) -> list[RoleModel]:
 
 @router.get(
     "/{role_id}",
-    dependencies=[requires(UserPermissions.READ_ROLE_BY_ROLE_ID)],
+    dependencies=[requires(UserPermissions.READ_ROLE)],
     responses={
         200: {"model": RoleModel},
         404: {"model": _role_not_found_error.to_pydantic_model()},
@@ -111,9 +111,9 @@ async def get_all_roles(services: Services) -> list[RoleModel]:
     summary="Get Role By ID",
     description="Return the specified role.",
 )
-async def get_role_by_role_id(role_id: UUID4, services: Services) -> RoleModel:
+async def get_role(role_id: UUID4, services: Services) -> RoleModel:
     try:
-        role = await services.authorization_service.get_role_by_role_id(role_id=role_id)
+        role = await services.authorization.get_role(role_id=role_id)
     except svc_excs.RolesDatabaseError:
         raise InternalServerError() from None
     except svc_excs.RoleIDNotFoundError:
@@ -123,7 +123,7 @@ async def get_role_by_role_id(role_id: UUID4, services: Services) -> RoleModel:
 
 @router.patch(
     "/{role_id}",
-    dependencies=[requires(UserPermissions.UPDATE_ROLE_BY_ROLE_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_ROLE)],
     responses={
         200: {"model": RoleModel},
         404: {"model": _role_not_found_error.to_pydantic_model()},
@@ -136,13 +136,13 @@ async def get_role_by_role_id(role_id: UUID4, services: Services) -> RoleModel:
         "to every session holding the role from its next request."
     ),
 )
-async def update_role_by_role_id(
+async def update_role(
     role_id: UUID4,
-    request_data: UpdateRoleByRoleIDRequestDataModel,
+    request_data: UpdateRoleRequestDataModel,
     services: Services,
 ) -> RoleModel:
     try:
-        role = await services.authorization_service.update_role_by_role_id(
+        role = await services.authorization.update_role(
             role_id=role_id,
             name=request_data.name,
             description=request_data.description,
@@ -165,7 +165,7 @@ async def update_role_by_role_id(
 
 @router.delete(
     "/{role_id}",
-    dependencies=[requires(UserPermissions.DELETE_ROLE_BY_ROLE_ID)],
+    dependencies=[requires(UserPermissions.DELETE_ROLE)],
     status_code=204,
     responses={
         204: {},
@@ -176,9 +176,9 @@ async def update_role_by_role_id(
     summary="Delete Role",
     description="Delete a role. A role that user accounts hold cannot be deleted.",
 )
-async def delete_role_by_role_id(role_id: UUID4, services: Services) -> None:
+async def delete_role(role_id: UUID4, services: Services) -> None:
     try:
-        await services.authorization_service.delete_role_by_role_id(role_id=role_id)
+        await services.authorization.delete_role(role_id=role_id)
     except svc_excs.RolesDatabaseError:
         raise InternalServerError() from None
     except svc_excs.RoleIDNotFoundError:

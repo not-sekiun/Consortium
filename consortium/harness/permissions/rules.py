@@ -47,7 +47,7 @@ _SHELL_CONTROL = re.compile(r"[;&|<>`($\{\r\n]")
 # A Windows drive such as `C:`, kept apart while `..` segments are collapsed.
 _DRIVE = re.compile(r"[A-Za-z]:")
 
-_MISSING = object()
+_MISSING = sentinel("_MISSING")
 
 type _Test = Callable[[Any], bool]
 

@@ -1,6 +1,8 @@
 import argparse
+import asyncio
 import pathlib
 import sys
+from collections.abc import Awaitable, Callable
 from typing import Any, get_args
 
 from rich.text import Text
@@ -27,6 +29,7 @@ from consortium.cli.output import (
     print_fields,
     print_line,
     print_listing,
+    print_note,
     status_text,
     supports_layout,
 )
@@ -39,6 +42,20 @@ DESTINATION_HELP = (
     "discouraged: folders are a convention, and the server loads an extension "
     "wherever it is."
 )
+SERVER_CONFIG_HELP = (
+    "Server configuration file naming the database to use. Defaults to "
+    "data/server/server_config.yaml."
+)
+LIVE_SERVER_NOTE = (
+    "A running server keeps its extensions loaded until it restarts, so they can store "
+    "data again until then."
+)
+
+
+def _add_server_config_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "-s", "--server-config", metavar="PATH", help=SERVER_CONFIG_HELP
+    )
 
 
 def _register_browse_parser(commands: argparse._SubParsersAction) -> None:
@@ -84,11 +101,40 @@ def _register_disable_parser(commands: argparse._SubParsersAction) -> None:
 
 def _register_uninstall_parser(commands: argparse._SubParsersAction) -> None:
     parser = commands.add_parser(
-        name="uninstall", help="Remove installed extension directories"
+        name="uninstall",
+        help="Remove installed extension directories and the data they stored",
     )
     parser.add_argument("extensions", nargs="+")
+    parser.add_argument(
+        "--keep-data",
+        action="store_true",
+        help="Keep what the extensions stored in the database, for example to upgrade",
+    )
     add_yes_option(parser=parser)
     add_dry_run_option(parser=parser)
+    _add_server_config_option(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_list_data_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="list-data",
+        help="List the labels of extensions that have stored data, installed or not",
+    )
+    _add_server_config_option(parser=parser)
+    add_json_option(parser=parser)
+
+
+def _register_clear_data_parser(commands: argparse._SubParsersAction) -> None:
+    parser = commands.add_parser(
+        name="clear-data", help="Delete the data extensions stored in the database"
+    )
+    parser.add_argument(
+        "labels", nargs="+", metavar="label", help="Label, as list-data shows it"
+    )
+    add_yes_option(parser=parser)
+    add_dry_run_option(parser=parser)
+    _add_server_config_option(parser=parser)
     add_json_option(parser=parser)
 
 
@@ -146,6 +192,8 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
     _register_enable_parser(commands=commands)
     _register_disable_parser(commands=commands)
     _register_uninstall_parser(commands=commands)
+    _register_list_data_parser(commands=commands)
+    _register_clear_data_parser(commands=commands)
     _register_create_parser(commands=commands)
     _register_install_parser(commands=commands)
     add_verbose_option_to_direct_commands(commands=commands)
@@ -160,7 +208,10 @@ def handle(arguments: argparse.Namespace) -> int:
                 context=context, initial_type=getattr(arguments, "type", None)
             )
     try:
-        with CLIContext(verbose=arguments.verbose) as context:
+        with CLIContext(
+            verbose=arguments.verbose,
+            server_config_path=getattr(arguments, "server_config", None),
+        ) as context:
             result = execute(arguments=arguments, context=context)
         if result is None:
             if arguments.json:
@@ -188,13 +239,35 @@ def handle(arguments: argparse.Namespace) -> int:
         return error.exit_code
 
 
-def uninstall_prompt(targets: list[Any]) -> str:
-    """Asks to confirm an uninstall, saying what each bundle involved loses or keeps."""
-    from consortium.cli.operations.extensions import DiscoveredBundle
+def run_async(
+    context: CLIContext, execute: Callable[[CLIContext], Awaitable[Any]]
+) -> Any:
+    async def main() -> Any:
+        # The context disposes the database on this same event loop.
+        async with context:
+            return await execute(context)
+
+    return asyncio.run(main())
+
+
+def _confirm(message: str) -> bool:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise CLIUsageError(
+            "Confirmation is required; pass --yes (or --dry-run to preview)."
+        )
+    from consortium.cli.ui import widgets
+
+    return widgets.confirm(message=message, default=False, danger=True) is True
+
+
+def uninstall_prompt(plan: Any) -> str:
+    """Asks to confirm an uninstall, saying what each bundle involved loses or keeps,
+    and whose stored data goes."""
+    from consortium.cli.operations.extensions import DiscoveredBundle, labels_to_clear
 
     names = []
     partial_bundles = {}
-    for target in targets:
+    for target in plan.targets:
         if isinstance(target, DiscoveredBundle):
             contents = ", ".join(
                 extension.directory.relative_to(target.directory).as_posix()
@@ -210,6 +283,12 @@ def uninstall_prompt(targets: list[Any]) -> str:
         message += (
             f" The rest of {', '.join(partial_bundles)} stays installed and may depend "
             "on what is removed."
+        )
+    labels = labels_to_clear(plan=plan, targets=plan.targets)
+    if labels:
+        message += (
+            f" This also deletes the data stored by {', '.join(labels)}. To keep it, "
+            "cancel and use --keep-data."
         )
     return message
 
@@ -253,26 +332,44 @@ def execute(arguments: argparse.Namespace, context: CLIContext) -> Any:
             dry_run=arguments.dry_run,
         )
     if command == "uninstall":
-        targets = extensions.resolve_uninstall_targets(
-            extensions_directory=directory, selectors=arguments.extensions
+        plan = run_async(
+            context=context,
+            execute=lambda context: extensions.plan_uninstall(
+                context=context,
+                selectors=arguments.extensions,
+                keep_data=arguments.keep_data,
+            ),
         )
-        if not arguments.dry_run and not arguments.yes:
-            if not (sys.stdin.isatty() and sys.stdout.isatty()):
-                raise CLIUsageError(
-                    "Uninstall requires terminal confirmation; pass --yes or --dry-run."
-                )
-            from consortium.cli.ui import widgets
-
-            if (
-                widgets.confirm(
-                    message=uninstall_prompt(targets=targets),
-                    default=False,
-                    danger=True,
-                )
-                is not True
-            ):
-                return None
-        return extensions.uninstall_targets(targets=targets, dry_run=arguments.dry_run)
+        if not (arguments.dry_run or arguments.yes) and not _confirm(
+            message=uninstall_prompt(plan=plan)
+        ):
+            return None
+        return run_async(
+            context=context,
+            execute=lambda context: extensions.uninstall(
+                context=context, plan=plan, dry_run=arguments.dry_run
+            ),
+        )
+    if command == "list-data":
+        return run_async(context=context, execute=extensions.list_data)
+    if command == "clear-data":
+        # The labels are checked before asking, so a command that would fail never asks.
+        labels = run_async(
+            context=context,
+            execute=lambda context: extensions.resolve_data_labels(
+                context=context, labels=arguments.labels
+            ),
+        )
+        if not (arguments.dry_run or arguments.yes) and not _confirm(
+            message=f"Delete the data stored by {', '.join(labels)}?"
+        ):
+            return None
+        return run_async(
+            context=context,
+            execute=lambda context: extensions.clear_data(
+                context=context, labels=labels, dry_run=arguments.dry_run
+            ),
+        )
     if command == "create":
         return create(
             arguments=arguments,
@@ -496,6 +593,15 @@ def show_plan(result: Any, json_output: bool) -> None:
     )
 
 
+def _render_cleared_data(labels: list[str], dry_run: bool) -> None:
+    for label in labels:
+        print_line(
+            ("Dry run: " if dry_run else "") + f"Cleared the data stored by {label}."
+        )
+    if labels and not dry_run:
+        print_note(message=LIVE_SERVER_NOTE)
+
+
 def render_result(arguments: argparse.Namespace, result: Any) -> None:
     from consortium.cli.operations.installation import outside_category_note
 
@@ -522,6 +628,18 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             print_listing(
                 "Extensions", ("Identifier", "Type", "Manifest"), rows, min_width=48
             )
+    elif command == "list-data":
+        for label in result:
+            print_line(label)
+        if not result:
+            print_line("No extension has stored data.")
+    elif command == "clear-data":
+        _render_cleared_data(
+            labels=[item.identifier for item in result.successes],
+            dry_run=arguments.dry_run,
+        )
+        for failure in result.failures:
+            print_error(message=f"{failure.identifier}: {failure.error}")
     elif hasattr(result, "successes"):
         for item in result.successes:
             if command in ("enable", "disable"):
@@ -541,6 +659,14 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
                         identifier=plan.identifier,
                         extension_type=plan.extension_type,
                     )
+                )
+        if command == "uninstall":
+            _render_cleared_data(labels=result.cleared_data, dry_run=arguments.dry_run)
+            if result.unknown_labels:
+                print_note(
+                    message="Could not read the label of "
+                    f"{', '.join(result.unknown_labels)}, so stored data that may "
+                    "belong to it was kept. See `consortium extension list-data`."
                 )
         for failure in result.failures:
             print_error(message=f"{failure.identifier}: {failure.error}")

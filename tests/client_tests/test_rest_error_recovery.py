@@ -66,14 +66,14 @@ async def test_a_failed_command_returns_to_the_prompt(
     client_sessions, fake_server, failure
 ):
     session = await connect_session(client_sessions)
-    _break_route(fake_server, "GET", "/assets/all", failure)
+    _break_route(fake_server, "GET", "/assets", failure)
 
     # Reaching `exit` proves the interpreter went back to the prompt after the error.
     with typed_input("asset list", "exit"):
         signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
 
     assert isinstance(signal, ExitClientSignal)
-    assert client_sessions.get_all_client_sessions() == [session]
+    assert client_sessions.get_all() == [session]
     assert session.connected
 
 
@@ -82,13 +82,13 @@ async def test_a_lost_or_revoked_session_is_removed_and_left(
     client_sessions, fake_server, failure
 ):
     session = await connect_session(client_sessions)
-    _break_route(fake_server, "GET", "/assets/all", failure)
+    _break_route(fake_server, "GET", "/assets", failure)
 
     with typed_input("asset list"):
         signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
 
     assert isinstance(signal, ExitClientSessionSignal)
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert not session.connected
 
 
@@ -98,7 +98,7 @@ async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
 ):
     session = await connect_session(client_sessions)
     # Entering the agents interpreter lists the agents.
-    _break_route(fake_server, "GET", "/agents/all", failure)
+    _break_route(fake_server, "GET", "/agents", failure)
     interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
 
     # Nothing is typed: a prompt would block until the timeout.
@@ -107,29 +107,29 @@ async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
 
     assert isinstance(signal, ExitClientSessionSignal)
     # Only a revoked session is dropped; other entry errors keep it for a retry.
-    assert (client_sessions.get_all_client_sessions() == []) is (failure == "revoked")
+    assert (client_sessions.get_all() == []) is (failure == "revoked")
 
 
 @pytest.mark.parametrize(
     ("interpreter_type", "refused", "missing", "other_list"),
     [
-        (AgentsInterpreter, "/agents/all", "agents", None),
-        (ListenersInterpreter, "/listeners/all", "listeners", "Listener Templates"),
+        (AgentsInterpreter, "/agents", "agents", None),
+        (ListenersInterpreter, "/listeners", "listeners", "Listener Templates"),
         (
             ListenersInterpreter,
-            "/listener-templates/all",
+            "/listener-templates",
             "listener templates",
             "Listeners",
         ),
         (
             GeneratorsInterpreter,
-            "/agent-generators/all",
+            "/agent-generators",
             "agent generators",
             "Agent Templates",
         ),
         (
             GeneratorsInterpreter,
-            "/agent-templates/all",
+            "/agent-templates",
             "agent templates",
             "Agent Generators",
         ),
@@ -174,7 +174,7 @@ async def test_a_closed_events_websocket_says_why_and_removes_the_session(
         signal = await asyncio.wait_for(run, 5)
 
     assert isinstance(signal, ExitClientSessionSignal)
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     output = capsys.readouterr().out
     assert reported in output
     # The websockets framing detail stays out of what the operator reads.
@@ -227,7 +227,7 @@ async def test_a_failed_startup_login_falls_back_to_the_disconnected_prompt(
     with typed_input("exit"):
         await asyncio.wait_for(client.run(), 10)
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert "'operator'" in capsys.readouterr().out
 
 
@@ -261,7 +261,7 @@ async def test_an_unexpected_error_still_disconnects_every_session(
     with typed_input("agents"), pytest.raises(KeyError):
         await asyncio.wait_for(client.run(), 10)
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert not other.connected
     assert fake_server.calls("POST", "/logout", user="operator") == 1
 
@@ -278,7 +278,7 @@ async def test_a_file_that_cannot_be_written_ends_only_the_command(
     async def content():
         yield b"data"
 
-    fake_server.respond("GET", f"/assets/download/{asset['resource_id']}", 200, content)
+    fake_server.respond("GET", f"/assets/{asset['resource_id']}/download", 200, content)
     command = f"asset download {asset['resource_id']} -o missing/a.bin"
     with typed_input(command, "exit"):
         signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
