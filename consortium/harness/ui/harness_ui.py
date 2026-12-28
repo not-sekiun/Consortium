@@ -164,12 +164,15 @@ class HarnessUI:
         ] = fetch_server_details,
         permissions: Permissions | None = None,
         overrides: dict[str, Any] | None = None,
+        # The server to connect to at startup: the first one if None.
+        server: str | None = None,
         *,
         clock: Callable[[], float] = time.monotonic,
         approval_guard_seconds: float = DEFAULT_APPROVAL_GUARD_SECONDS,
     ) -> None:
         self._config_path = Path(config_path)
         self._overrides = overrides
+        self._startup_server = server
         self._permissions = Permissions() if permissions is None else permissions
         # Without permissions from the caller, the config file sets the mode.
         self._mode_from_config = permissions is None
@@ -286,7 +289,9 @@ class HarnessUI:
         self._load_config()
         try:
             if self._servers.configs:
-                session = self._servers.open(name=next(iter(self._servers.configs)))
+                session = self._servers.open(
+                    name=self._startup_server or next(iter(self._servers.configs))
+                )
                 self._details = asyncio.ensure_future(self._details_fetcher(session))
                 self._details.add_done_callback(
                     lambda _: self._terminal_app.notify_state_changed()

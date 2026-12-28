@@ -66,5 +66,5 @@ permissions:
     `arguments`.
 
 In one-shot mode (`--prompt`) nobody can approve a connection, so with the default
-`ask_risky` mode the agent has only the first server unless a rule like this one allows
-more.
+`ask_risky` mode the agent has only the server connected to at startup unless a rule like
+this one allows more.

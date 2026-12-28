@@ -25,9 +25,10 @@ llm:
     num_ctx: 32768
 
 # The Consortium servers the harness can log in to, each under a name you choose. It
-# connects to the first at startup, and to the others with /connect <name>, or when the
-# agent asks to and you approve. The agent sees the names, never the passwords. This one
-# matches the REPL client's defaults in data/client/client_config.yaml.
+# connects to the first at startup, or to the one named with --server, and to the others
+# with /connect <name>, or when the agent asks to and you approve. The agent sees the
+# names, never the passwords. This one matches the REPL client's in
+# data/client/client_config.yaml, which has a list of its own in the same format.
 servers:
   local:
     remote_host: 127.0.0.1
