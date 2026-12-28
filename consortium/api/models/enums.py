@@ -409,9 +409,11 @@ class StageStatus(StrEnum):
 
     `ACTIVE` serves deliveries normally. `DISABLED` is paused by an operator.
     `EXHAUSTED` has reached its `max_downloads` limit and refuses further deliveries
-    until updated or deleted.
+    until updated or deleted. `RESOURCE_MISSING` has lost its payload or asset, which was
+    deleted or is missing on disk. It takes precedence over the other statuses.
     """
 
     ACTIVE = "ACTIVE"
     DISABLED = "DISABLED"
     EXHAUSTED = "EXHAUSTED"
+    RESOURCE_MISSING = "RESOURCE_MISSING"

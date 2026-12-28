@@ -399,6 +399,7 @@ def format_stage_status_string_with_color(
         "ACTIVE": "[bold green]ACTIVE[/]",
         "DISABLED": "[bold yellow]DISABLED[/]",
         "EXHAUSTED": "[bold red]EXHAUSTED[/]",
+        "RESOURCE_MISSING": "[bold red]RESOURCE_MISSING[/]",
     }
 
     return status_string_to_colored_status_string_map.get(

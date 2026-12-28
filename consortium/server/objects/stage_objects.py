@@ -11,7 +11,7 @@ import zipfile
 from collections.abc import AsyncIterator
 from datetime import datetime
 from types import TracebackType
-from typing import BinaryIO, Self
+from typing import TYPE_CHECKING, BinaryIO, Self
 
 from pydantic import JsonValue
 
@@ -30,6 +30,10 @@ from consortium.framework.objects.stage_objects import (
     StageProtocol,
 )
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
+
+if TYPE_CHECKING:
+    from consortium.server.services.assets_service import AssetsService
+    from consortium.server.services.payloads_service import PayloadsService
 
 _DEFAULT_CHUNK_SIZE = 64 * 1024
 _RESOURCE_MISSING_ERRORS = (FileNotFoundError, NotADirectoryError)
@@ -130,6 +134,8 @@ class Stage(StageProtocol):
         self,
         source_type: StageSourceType,
         resource_id: uuid.UUID,
+        payloads_service: PayloadsService,
+        assets_service: AssetsService,
         key: str | None = None,
         name: str | None = None,
         description: str = "",
@@ -138,6 +144,8 @@ class Stage(StageProtocol):
         enabled: bool = True,
         stage_data: dict[str, JsonValue] | None = None,
     ) -> None:
+        self._payloads_service = payloads_service
+        self._assets_service = assets_service
         self.stage_id: uuid.UUID = uuid.uuid4()
         self.key: str | None = key
         self.name: str = generate_random_human_readable_name() if name is None else name
@@ -174,6 +182,16 @@ class Stage(StageProtocol):
 
     @property
     def status(self) -> StageStatus:
+        resource_service = (
+            self._payloads_service
+            if self.source_type is StageSourceType.PAYLOAD
+            else self._assets_service
+        )
+        resource = resource_service.find(resource_id=self.resource_id)
+        # First, because enabling the stage or resetting its count does not bring the
+        # resource back.
+        if resource is None or not resource.exists_on_disk:
+            return StageStatus.RESOURCE_MISSING
         if not self.enabled:
             return StageStatus.DISABLED
         if self.max_downloads is not None and self.download_count >= self.max_downloads:
