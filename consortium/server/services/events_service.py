@@ -44,7 +44,7 @@ class EventsService(EventsServiceProtocol):
         self._handler_event_types = {}
         # The invocations of each handler that are running, `handler -> {task: depth}`,
         # so a handler can be deregistered and its running invocations waited for
-        # (`deregister_event_handler_from_all_event_types_and_wait`). Keyed by task so
+        # (`deregister_handler_from_all_and_wait`). Keyed by task so
         # the wait can leave out the task that asks for it. A handler's key is deleted
         # once nothing of it runs, for the same reason as above.
         self._in_flight_invocations: dict[
@@ -69,7 +69,7 @@ class EventsService(EventsServiceProtocol):
         return "EventsService()"
 
     @log_and_propagate_error_on_service_method
-    def register_event_handler_to_event_type(
+    def register_handler(
         self,
         event_type: EventType,
         event_handler: Callable[[Event], Awaitable[None] | None],
@@ -90,7 +90,7 @@ class EventsService(EventsServiceProtocol):
         self._event_handlers.setdefault(str(event_type), []).append(event_handler)
 
     @log_and_propagate_error_on_service_method
-    def deregister_event_handler_from_event_type(
+    def deregister_handler(
         self,
         event_type: EventType,
         event_handler: Callable[[Event], Awaitable[None] | None],
@@ -112,7 +112,7 @@ class EventsService(EventsServiceProtocol):
             del self._handler_event_types[event_handler]
 
     @log_and_propagate_error_on_service_method
-    def get_registered_event_handlers_from_event_type(
+    def get_handlers(
         self,
         event_type: EventType,
     ) -> list[Callable[[Event], Awaitable[None] | None]]:
@@ -124,7 +124,7 @@ class EventsService(EventsServiceProtocol):
             return []
 
     @log_and_propagate_error_on_service_method
-    def get_event_types_from_registered_event_handler(
+    def get_event_types_of_handler(
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
     ) -> list[EventType]:
@@ -138,22 +138,20 @@ class EventsService(EventsServiceProtocol):
         return list(EventType)
 
     @log_and_propagate_error_on_service_method
-    def deregister_event_handler_from_all_event_types(
+    def deregister_handler_from_all(
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
     ) -> list[EventType]:
-        event_types = self.get_event_types_from_registered_event_handler(
-            event_handler=event_handler
-        )
+        event_types = self.get_event_types_of_handler(event_handler=event_handler)
         for event_type in event_types:
-            self.deregister_event_handler_from_event_type(
+            self.deregister_handler(
                 event_type=event_type,
                 event_handler=event_handler,
             )
         return event_types
 
     @log_and_propagate_error_on_service_method
-    async def deregister_event_handler_from_all_event_types_and_wait(
+    async def deregister_handler_from_all_and_wait(
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
         timeout: float | None = 5,
@@ -162,7 +160,7 @@ class EventsService(EventsServiceProtocol):
         removed: list[EventType] = []
 
         def _deregister() -> None:
-            for event_type in self.deregister_event_handler_from_all_event_types(
+            for event_type in self.deregister_handler_from_all(
                 event_handler=event_handler
             ):
                 if event_type not in removed:
@@ -199,11 +197,11 @@ class EventsService(EventsServiceProtocol):
         extension kinds, to escalate a forced unload or a shutdown. An extension that
         could call it could quietly cancel any other extension's handlers.
 
-        What to escalate to once `deregister_event_handler_from_all_event_types_and_wait`
+        What to escalate to once `deregister_handler_from_all_and_wait`
         has given up, so that the handler's owner is not torn down under it. Each
-        invocation runs in its own task, the one `trigger_event` starts for it, so only
+        invocation runs in its own task, the one `trigger` starts for it, so only
         those invocations are cancelled. A cancelled invocation ends quietly:
-        `trigger_event` does not report it as a failed handler, since the event's
+        `trigger` does not report it as a failed handler, since the event's
         sender did nothing wrong. An invocation that subscribes the handler again while
         it winds down is undone, and one started meanwhile is cancelled too.
 
@@ -216,7 +214,7 @@ class EventsService(EventsServiceProtocol):
             timeout: The seconds to wait for them to finish once cancelled. `None` waits
                 for as long as they take.
             deregistered: As for
-                `deregister_event_handler_from_all_event_types_and_wait`.
+                `deregister_handler_from_all_and_wait`.
 
         Returns:
             Whether none was left running. `False` means one ignored its cancellation
@@ -224,7 +222,7 @@ class EventsService(EventsServiceProtocol):
         """
 
         def _deregister() -> None:
-            for event_type in self.deregister_event_handler_from_all_event_types(
+            for event_type in self.deregister_handler_from_all(
                 event_handler=event_handler
             ):
                 if deregistered is not None and event_type not in deregistered:
@@ -283,7 +281,7 @@ class EventsService(EventsServiceProtocol):
         # gathered uniformly: a sync handler's return (or raise) is captured by the
         # gather rather than escaping while the argument tuple is being built.
         #
-        # `trigger_event` snapshots the handlers before `gather` starts this a tick
+        # `trigger` snapshots the handlers before `gather` starts this a tick
         # later, so a handler deregistered in between must not run: check again here.
         # Nothing is awaited between the check and recording the invocation as running,
         # so a deregister-and-wait either stops it here or waits for it to finish.
@@ -299,7 +297,7 @@ class EventsService(EventsServiceProtocol):
                 await result
         except asyncio.CancelledError as exc:
             # Cancelled by `cancel_in_flight_invocations`, and by nothing else (the
-            # caller of `trigger_event` being cancelled too, say): end quietly.
+            # caller of `trigger` being cancelled too, say): end quietly.
             ours = self._cancelled_invocations.pop(current_task, 0)
             remaining = current_task.cancelling()
             for _ in range(ours):
@@ -335,7 +333,7 @@ class EventsService(EventsServiceProtocol):
                     finished.set()
 
     @log_and_propagate_error_on_service_method
-    async def trigger_event(
+    async def trigger(
         self, event_type: EventType, message: str = "", data: JSON | None = None
     ) -> None:
         if str(event_type) not in self._event_handlers:

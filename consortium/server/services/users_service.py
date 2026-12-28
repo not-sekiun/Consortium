@@ -170,7 +170,7 @@ class UsersService(UsersServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.USER_LOGGED_IN,
                 message=f"User logged in: {user}",
                 data=user.to_json(),
@@ -189,7 +189,7 @@ class UsersService(UsersServiceProtocol):
         self._expiry_timers.pop(str(user.user_id)).cancel()
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.USER_LOGGED_OUT,
                 message=f"User logged out: {deleted_user}",
                 data={"user_id": str(user.user_id)},

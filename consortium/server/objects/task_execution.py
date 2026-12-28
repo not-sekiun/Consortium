@@ -158,7 +158,7 @@ class TaskExecution:
         # Announced here rather than by the submitter, which may be gone. In the
         # background, so that a slow handler does not hold up the task.
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_TASKED,
                 message=f"Tasked agent: {self.agent}",
                 data={
@@ -502,7 +502,7 @@ class TaskExecution:
 
     async def _announce_completion(self, completion: TaskCompletionResult) -> None:
         try:
-            await self._events_service.trigger_event(
+            await self._events_service.trigger(
                 event_type=EventType.AGENT_TASK_COMPLETED,
                 message=(
                     f"Agent {self.agent} completed task {completion.task} with status "

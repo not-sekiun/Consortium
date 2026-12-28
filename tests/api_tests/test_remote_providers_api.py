@@ -25,10 +25,10 @@ async def remote_provider(services, load_mock_agent_profiles):
         protocol_version="1.0",
         remote_address="ipv4:127.0.0.1:53124",
     )
-    providers.add_remote_provider(remote_provider=remote_provider)
+    providers.add(remote_provider=remote_provider)
     yield remote_provider
-    if remote_provider in providers.get_all_remote_providers():
-        providers.remove_remote_provider(remote_provider=remote_provider)
+    if remote_provider in providers.get_all():
+        providers.remove(remote_provider=remote_provider)
 
 
 async def _get_remote_providers(client) -> list[dict]:
@@ -59,7 +59,7 @@ async def test_a_provider_is_listed_until_it_disconnects(
     assert listed.items() < provider.items()
     assert listed["provider_id"] == str(remote_provider.provider_id)
 
-    services.remote_providers.remove_remote_provider(remote_provider=remote_provider)
+    services.remote_providers.remove(remote_provider=remote_provider)
     assert await _get_remote_providers(client) == []
 
 
@@ -113,7 +113,7 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     assert updated["datetime_connected"] == provider["datetime_connected"]
     assert updated["datetime_last_seen"] > provider["datetime_last_seen"]
 
-    services.remote_providers.remove_remote_provider(remote_provider=remote_provider)
+    services.remote_providers.remove(remote_provider=remote_provider)
     validate_response(
         test_response=await client.get(
             f"/api/remote-providers/{remote_provider.provider_id}"

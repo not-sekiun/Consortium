@@ -38,9 +38,7 @@ class EventHooksService(EventHooksServiceProtocol):
         return "EventHooksService()"
 
     @log_and_propagate_error_on_service_method
-    def get_event_hook_by_event_hook_id(
-        self, event_hook_id: str | uuid.UUID
-    ) -> BaseEventHook:
+    def get(self, event_hook_id: str | uuid.UUID) -> BaseEventHook:
         event_hook = self._extension_registry.get_extension_by_id(
             self._event_hook_kind, event_hook_id
         )
@@ -48,7 +46,7 @@ class EventHooksService(EventHooksServiceProtocol):
         return event_hook
 
     @log_and_propagate_error_on_service_method
-    def get_all_event_hooks(self) -> list[BaseEventHook]:
+    def get_all(self) -> list[BaseEventHook]:
         event_hooks = self._extension_registry.get_extensions(self._event_hook_kind)
         self._logger.debug(
             "Retrieved all event hooks ({} event hook(s) retrieved)",

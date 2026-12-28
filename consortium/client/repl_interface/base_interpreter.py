@@ -134,7 +134,7 @@ class _BaseInterpreter(ABC):
             case Autocomplete.CLIENT_SESSION_ID:
                 return tuple(
                     str(client_session.client_session_id)
-                    for client_session in _client_sessions_service.get_all_client_sessions()
+                    for client_session in _client_sessions_service.get_all()
                 )
             case _:
                 return ()
@@ -361,7 +361,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
 
     async def _remove_failed_session(self) -> None:
         try:
-            await _client_sessions_service.remove_client_session_by_client_session_id(
+            await _client_sessions_service.remove(
                 client_session_id=self.client_session.client_session_id
             )
         except (BaseClientError, ConsortiumAPIError) as exc:

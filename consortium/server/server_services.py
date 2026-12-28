@@ -204,7 +204,7 @@ class ServerServices:
     # Only here, not in `ExtensionServices`: an extension must not load or unload others.
     extensions: ExtensionsService
     # The kinds `extensions_service` was built with, for its calls that take the kind of
-    # what they load (`load_extension` of an already-instantiated extension).
+    # what they load (`load` of an already-instantiated extension).
     plugin_kind: PluginKind
     event_hook_kind: EventHookKind
     agent_handler_kind: AgentHandlerKind

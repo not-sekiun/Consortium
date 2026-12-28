@@ -68,7 +68,7 @@ class Client:
     @with_spinner()
     async def _connect(self) -> ClientSession | None:
         try:
-            client_session = await self._client_sessions_service.create_client_session(
+            client_session = await self._client_sessions_service.create(
                 username=self._connection_config.username,
                 password=self._connection_config.password,
                 remote_host=self._connection_config.remote_host,
@@ -161,7 +161,7 @@ class Client:
     async def _disconnect_all_sessions(self) -> None:
         connected_sessions = [
             client_session
-            for client_session in self._client_sessions_service.get_all_client_sessions()
+            for client_session in self._client_sessions_service.get_all()
             if client_session.connected
         ]
         if not connected_sessions:
@@ -170,7 +170,7 @@ class Client:
         print_info("Disconnecting all client sessions...")
         for client_session in connected_sessions:
             try:
-                await self._client_sessions_service.remove_client_session_by_client_session_id(
+                await self._client_sessions_service.remove(
                     client_session_id=client_session.client_session_id
                 )
                 print_success(

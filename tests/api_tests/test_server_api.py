@@ -49,7 +49,7 @@ async def test_get_server_config_redacts_the_database_password(
     # Requests read the app's services, so a copy with a config service built for this
     # database stands in for the running server's.
     config_service = ServerConfigService(
-        server_config=services.server_config.server_config.model_copy(
+        server_config=services.server_config.current.model_copy(
             update={"database": DatabaseConfigModel(url=database)}
         )
     )
@@ -67,4 +67,4 @@ async def test_get_server_config_redacts_the_database_password(
     assert secret not in response.text
     assert response.json()["database"] == shown
     # Redaction must not change the live config.
-    assert config_service.server_config.database.url == database
+    assert config_service.current.database.url == database

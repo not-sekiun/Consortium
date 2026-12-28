@@ -40,7 +40,7 @@ class _RecordingEventsService:
     def __init__(self):
         self.events: list[tuple[EventType, dict]] = []
 
-    async def trigger_event(self, event_type: EventType, message: str, data, **_kwargs):
+    async def trigger(self, event_type: EventType, message: str, data, **_kwargs):
         self.events.append((event_type, data))
 
     def events_of_type(self, event_type: EventType) -> list[dict]:

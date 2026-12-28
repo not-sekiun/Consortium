@@ -128,20 +128,18 @@ def c2(extension_directory):
 
 
 async def _load_handler(c2):
-    return await c2.extensions.load_extension_from_directory(
-        directory=c2.handler_directory
-    )
+    return await c2.extensions.load_from_directory(directory=c2.handler_directory)
 
 
 # Needs the handler to be loaded.
 async def _load_agent(c2):
-    return await c2.extensions.load_extension_from_directory(
+    return await c2.extensions.load_from_directory(
         directory=c2.agent_directory, kind=c2.agent_kind
     )
 
 
 async def _load_listener(c2):
-    return await c2.extensions.load_extension_from_directory(
+    return await c2.extensions.load_from_directory(
         directory=c2.listener_directory, kind=c2.listener_kind
     )
 
@@ -172,10 +170,10 @@ async def test_a_reloaded_template_keeps_its_compatibility(c2, kind):
     listener = await _load_listener(c2)
 
     if kind == "agent":
-        reloaded = await c2.extensions.reload_extension(label=agent.label)
+        reloaded = await c2.extensions.reload(label=agent.label)
         assert c2.agents.get_all() == [reloaded]
     else:
-        reloaded = await c2.extensions.reload_extension(label=listener.label)
+        reloaded = await c2.extensions.reload(label=listener.label)
         assert c2.listeners.get_all() == [reloaded]
 
     (agent_template,) = c2.agents.get_all()
@@ -209,7 +207,7 @@ async def test_compatible_agent_templates_on_the_wire_follow_agent_template_load
     await _load_second_agent(c2)
     assert wire_compatible_agent_templates() == [[agent.to_json_reference()]] * 2
 
-    await c2.extensions.unload_extension(label=agent.label)
+    await c2.extensions.unload(label=agent.label)
     assert wire_compatible_agent_templates() == [[], []]
 
 
@@ -219,8 +217,8 @@ async def test_unloaded_templates_are_gone(c2):
     listener = await _load_listener(c2)
     assert c2.agents.get(agent_template_id=agent.agent_template_id) is agent
 
-    await c2.extensions.unload_extension(label=agent.label)
-    await c2.extensions.unload_extension(label=listener.label)
+    await c2.extensions.unload(label=agent.label)
+    await c2.extensions.unload(label=listener.label)
 
     assert c2.agents.get_all() == []
     assert c2.listeners.get_all() == []
@@ -259,7 +257,7 @@ def _write_second_agent(
 
 
 async def _load_second_agent(c2, **replacements):
-    return await c2.extensions.load_extension_from_directory(
+    return await c2.extensions.load_from_directory(
         directory=_write_second_agent(c2, **replacements),
         kind=c2.agent_kind,
     )
@@ -275,14 +273,14 @@ async def test_a_handler_stays_loaded_while_templates_of_its_agent_type_are(c2):
     second = await _load_second_agent(c2)
     assert c2.agents.get_all() == [agent, second]
 
-    for change in (c2.extensions.reload_extension, c2.extensions.unload_extension):
+    for change in (c2.extensions.reload, c2.extensions.unload):
         with pytest.raises(ExtensionHasDependentsError):
             await change(label=handler.label)
 
     # Once no template needs it, it reloads, and the templates load again over it.
-    await c2.extensions.unload_extension(label=second.label)
-    await c2.extensions.unload_extension(label=agent.label)
-    await c2.extensions.reload_extension(label=handler.label)
+    await c2.extensions.unload(label=second.label)
+    await c2.extensions.unload(label=agent.label)
+    await c2.extensions.reload(label=handler.label)
     reloaded = await _load_agent(c2)
     assert c2.agents.get_all() == [reloaded]
 

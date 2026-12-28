@@ -10,9 +10,7 @@ class EventHooksServiceProtocol(Protocol):
     """Gives access to the loaded event hooks."""
 
     @abstractmethod
-    def get_event_hook_by_event_hook_id(
-        self, event_hook_id: str | uuid.UUID
-    ) -> BaseEventHook:
+    def get(self, event_hook_id: str | uuid.UUID) -> BaseEventHook:
         """Returns a loaded event hook by its ID.
 
         Args:
@@ -26,7 +24,7 @@ class EventHooksServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_event_hooks(self) -> list[BaseEventHook]:
+    def get_all(self) -> list[BaseEventHook]:
         """Returns all currently loaded event hooks.
 
         Returns:

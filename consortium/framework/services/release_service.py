@@ -10,7 +10,7 @@ class ReleaseServiceProtocol(Protocol):
 
     @property
     @abstractmethod
-    def release(self) -> ReleaseFileModel:
+    def current(self) -> ReleaseFileModel:
         """Loads and returns the release information from the release JSON file.
 
         The result is cached, so the file is not read again once it was read

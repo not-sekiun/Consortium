@@ -86,9 +86,7 @@ async def make_server_services(server_data_directory: pathlib.Path) -> ServerSer
         log_color=False,
         server_data_directory=server_data_directory,
     )
-    await services.extensions.load_extension(
-        loaded=_Handler(), kind=services.agent_handler_kind
-    )
+    await services.extensions.load(loaded=_Handler(), kind=services.agent_handler_kind)
     return services
 
 

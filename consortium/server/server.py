@@ -168,7 +168,7 @@ class Server:
         # Signal to event hooks that the server is stopping first.
         try:
             await run_with_time_limit(
-                coroutine=self._services.events.trigger_event(
+                coroutine=self._services.events.trigger(
                     event_type=EventType.STOP_SERVER,
                     message="Stopping server",
                 ),
@@ -183,9 +183,7 @@ class Server:
         except Exception as exc:
             self._logger.opt(exception=exc).error("Failed to emit server stop event")
 
-        timeout = (
-            self._services.server_config.server_config.extensions.timeouts.shutdown
-        )
+        timeout = self._services.server_config.current.extensions.timeouts.shutdown
         self._logger.info("Stopping all running listeners...")
         for listener in self._services.listeners.get_all():
             await stop_or_cancel(
@@ -285,9 +283,7 @@ class Server:
                     "`consortium account create <username> --role ADMIN`."
                 )
             return
-        in_memory_admin = (
-            self._services.server_config.server_config.database.in_memory_admin
-        )
+        in_memory_admin = self._services.server_config.current.database.in_memory_admin
         # A new in-memory database always holds the default roles, ADMIN included.
         admin_role = next(
             role
@@ -309,8 +305,8 @@ class Server:
         if self._status == ServerStatus.RUNNING:
             return
 
-        server_release = self._services.release.release
-        server_config = self._services.server_config.server_config
+        server_release = self._services.release.current
+        server_config = self._services.server_config.current
         self._logger.info(
             f"Starting server (v{server_release.version} ({server_release.codename}) "
             f"released {server_release.datetime_released}) at "
@@ -359,7 +355,7 @@ class Server:
     # Whether what the config asks for can be served, so that a taken port or a missing
     # package is reported before anything loads.
     async def _can_serve(self) -> bool:
-        server_config = self._services.server_config.server_config
+        server_config = self._services.server_config.current
         if not await self._is_port_available(
             host=server_config.local_host, port=server_config.local_port
         ):
@@ -397,7 +393,7 @@ class Server:
         return True
 
     async def _start_grpc_server(self) -> None:
-        grpc_config = self._services.server_config.server_config.grpc
+        grpc_config = self._services.server_config.current.grpc
         if not grpc_config.enabled:
             return
         # Imported here: gRPC is an optional dependency.
@@ -415,7 +411,7 @@ class Server:
 
     # Serves until the process is signalled to stop or the caller is cancelled.
     async def _serve(self, app: FastAPI) -> None:
-        server_config = self._services.server_config.server_config
+        server_config = self._services.server_config.current
         uvicorn_server = uvicorn.Server(
             uvicorn.Config(
                 app,
@@ -445,7 +441,7 @@ class Server:
             while not uvicorn_server.started:
                 await asyncio.sleep(0.05)
             try:
-                await self._services.events.trigger_event(
+                await self._services.events.trigger(
                     event_type=EventType.START_SERVER,
                     message="Started server",
                 )

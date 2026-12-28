@@ -107,9 +107,7 @@ def prepared_app_service(server_config):
         authorization=MagicMock(),
         # Every extension is loaded and running. The tests of the 503 gate swap in a
         # real extensions service.
-        extensions=SimpleNamespace(
-            get_extension_by_label=lambda label: _running_plugin()
-        ),
+        extensions=SimpleNamespace(get_by_label=lambda label: _running_plugin()),
     )
     Server(services=services)._prepare_app()
     return service
@@ -324,7 +322,7 @@ def test_other_auth_policies_need_no_ticket_for_a_websocket(app_service, owner, 
 def test_a_websocket_is_refused_while_its_plugin_is_not_running(app_service):
     plugin = Plugin()
     app_service.get_app().state.services.extensions = SimpleNamespace(
-        get_extension_by_label=lambda label: plugin
+        get_by_label=lambda label: plugin
     )
     register_websocket(
         app_service=app_service, plugin=plugin, kind="mount", auth="public"
@@ -1179,10 +1177,10 @@ def _long_running_plugin():
 @pytest.mark.parametrize(
     "method,kwargs",
     [
-        ("unload_extension", {}),
-        ("unload_extension", {"force": True, "timeout": 0}),
-        ("reload_extension", {}),
-        ("reload_extension", {"force": True}),
+        ("unload", {}),
+        ("unload", {"force": True, "timeout": 0}),
+        ("reload", {}),
+        ("reload", {"force": True}),
     ],
 )
 @pytest.mark.parametrize("running", [True, False], ids=["running", "initialized"])
@@ -1192,20 +1190,18 @@ async def test_http_owner_cannot_be_unloaded_or_reloaded(
     wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
     service = wired.service
     plugin = _long_running_plugin()
-    await wired.extensions.load_extension(loaded=plugin, kind=wired.kind)
+    await wired.extensions.load(loaded=plugin, kind=wired.kind)
     app_service.include_router(
         router=make_router(), extension_label=plugin.label, prefix="/http"
     )
     if running:
-        await service.start_plugin_by_plugin_id(
-            plugin_id=plugin.plugin_id, blocking=True
-        )
+        await service.start(plugin_id=plugin.plugin_id, blocking=True)
 
     with pytest.raises(ExtensionRequiresServerRestartError, match="server restart"):
         await getattr(wired.extensions, method)(label=plugin.label, **kwargs)
 
     assert plugin.status.state == (State.RUNNING if running else State.INITIALIZED)
-    assert service.get_plugin_by_plugin_id(plugin_id=plugin.plugin_id) is plugin
+    assert service.get(plugin_id=plugin.plugin_id) is plugin
     if running:
         await plugin.cancel()
 
@@ -1217,18 +1213,18 @@ async def test_http_owner_can_be_started_stopped_restarted_and_cancelled(
     wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
     service = wired.service
     plugin = _long_running_plugin()
-    await wired.extensions.load_extension(loaded=plugin, kind=wired.kind)
+    await wired.extensions.load(loaded=plugin, kind=wired.kind)
     app_service.include_router(
         router=make_router(), extension_label=plugin.label, prefix="/http"
     )
     plugin_id = plugin.plugin_id
 
     for action, state in [
-        (service.start_plugin_by_plugin_id, State.RUNNING),
-        (service.restart_plugin_by_plugin_id, State.RUNNING),
-        (service.stop_plugin_by_plugin_id, State.STOPPED),
-        (service.start_plugin_by_plugin_id, State.RUNNING),
-        (service.cancel_plugin_by_plugin_id, State.CANCELLED),
+        (service.start, State.RUNNING),
+        (service.restart, State.RUNNING),
+        (service.stop, State.STOPPED),
+        (service.start, State.RUNNING),
+        (service.cancel, State.CANCELLED),
     ]:
         await action(plugin_id=plugin_id, blocking=True)
         assert plugin.status.state == state
@@ -1239,7 +1235,7 @@ async def test_plugin_gate_middleware_tracks_plugin_state(app_service, tmp_path)
     wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
     app_service.get_app().state.services.extensions = wired.extensions
     plugin = _long_running_plugin()
-    await wired.extensions.load_extension(loaded=plugin, kind=wired.kind)
+    await wired.extensions.load(loaded=plugin, kind=wired.kind)
     child = FastAPI()
 
     @child.get("/ping")
@@ -1307,7 +1303,7 @@ async def test_routes_of_an_extension_that_is_not_loaded_are_unavailable(
     )
     app_service.freeze()
     with pytest.raises(ExtensionLabelNotFoundError):
-        wired.extensions.get_extension_by_label(label="tests.never_loaded")
+        wired.extensions.get_by_label(label="tests.never_loaded")
 
     async with make_client(app=app_service.get_app()) as client:
         response = await client.get("/orphan/docs", headers=auth_headers())
@@ -1327,8 +1323,8 @@ def test_server_config_view_is_read_only_and_cached(server_config):
     service = ServerConfigService(server_config=copied)
     whitelist.append("192.0.2.3")
     blacklist.clear()
-    view = service.server_config
-    assert service.server_config is view
+    view = service.current
+    assert service.current is view
     assert view.remote_host_whitelist == ("192.0.2.1",)
     assert view.remote_host_blacklist == ("192.0.2.2",)
     assert view.local_port == 0
@@ -1339,7 +1335,7 @@ def test_server_config_view_is_read_only_and_cached(server_config):
     with pytest.raises(AttributeError):
         view.remote_host_blacklist.clear()
     with pytest.raises(AttributeError):
-        service.server_config = server_config
+        service.current = server_config
 
 
 @pytest.mark.anyio
@@ -1384,11 +1380,11 @@ def test_services_and_app_expose_config_without_server_control(server_services):
     app = server._prepare_app()
     assert app.state.services is server_services
     assert app is server_services.app.get_app()
-    config = server_services.server_config.server_config
-    assert server_services.server_config.server_config is config
+    config = server_services.server_config.current
+    assert server_services.server_config.current is config
     with pytest.raises(AttributeError):
         config.remote_host_whitelist.append("192.0.2.1")
-    assert server_services.server_config.server_config.remote_host_whitelist == ()
+    assert server_services.server_config.current.remote_host_whitelist == ()
 
 
 @pytest.mark.anyio
@@ -1398,12 +1394,12 @@ async def test_extension_app_service_is_bound_automatically(
 ):
     Server(services=server_services)._prepare_app()
     if binding == "loader":
-        plugin = await server_services.extensions.load_extension_from_directory(
+        plugin = await server_services.extensions.load_from_directory(
             directory=owner.root_directory
         )
     else:
         plugin = owner
-        await server_services.extensions.load_extension(
+        await server_services.extensions.load(
             loaded=plugin, kind=server_services.plugin_kind
         )
     facade = plugin.services.extension_app
@@ -1434,7 +1430,7 @@ class _HttpEventHook(BaseEventHook):
 @pytest.mark.anyio
 async def test_an_event_hook_serves_http_while_it_is_loaded(server_services):
     app = Server(services=server_services)._prepare_app()
-    await server_services.extensions.load_extension(
+    await server_services.extensions.load(
         loaded=_HttpEventHook(), kind=server_services.event_hook_kind
     )
     server_services.app.freeze()
@@ -1459,7 +1455,7 @@ class _HttpListenerTemplate(MockListenerTemplate):
 @pytest.mark.anyio
 async def test_a_listener_template_serves_http_registered_in_its_init(server_services):
     app = Server(services=server_services)._prepare_app()
-    server_services.extensions.discover_extensions = MagicMock(
+    server_services.extensions.discover = MagicMock(
         return_value=DiscoveryResult(
             found=[
                 DiscoveredExtension(
@@ -1486,7 +1482,7 @@ async def test_a_plugin_sees_its_app_service_errors_before_its_base_constructor_
 ):
     # The server has not prepared its app, so the call fails, and the plugin sees that
     # failure rather than one from the service reading a `plugin_id` not yet created.
-    plugin = await server_services.extensions.load_extension_from_directory(
+    plugin = await server_services.extensions.load_from_directory(
         directory=Plugin.root_directory.parent / "mock_plugin_early_app_service",
     )
 

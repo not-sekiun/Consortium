@@ -198,7 +198,7 @@ class Plugin(BasePlugin):
         latest_release = await self._get_latest_release()
         if latest_release is None:
             return
-        current_release = self.services.release.release
+        current_release = self.services.release.current
         try:
             newer = is_newer_release(latest=latest_release, current=current_release)
         except InvalidVersion as exc:

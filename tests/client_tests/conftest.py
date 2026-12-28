@@ -626,19 +626,17 @@ async def client_sessions(fake_server):
     # The client's real sessions service: everything that reads it (commands,
     # interpreters, the Client) sees the sessions a test creates through it.
     service = client_singletons.client_sessions_service
-    assert service.get_all_client_sessions() == []
+    assert service.get_all() == []
     try:
         yield service
     finally:
-        for session in service.get_all_client_sessions():
+        for session in service.get_all():
             with contextlib.suppress(Exception):
-                await service.remove_client_session_by_client_session_id(
-                    client_session_id=session.client_session_id
-                )
+                await service.remove(client_session_id=session.client_session_id)
 
 
 async def connect_session(service, username: str = "operator"):
-    return await service.create_client_session(
+    return await service.create(
         username=username,
         password=SecretStr(f"{username}-password"),
         remote_host="localhost",

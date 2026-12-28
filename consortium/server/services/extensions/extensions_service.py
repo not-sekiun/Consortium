@@ -67,7 +67,7 @@ from consortium.server.utils.runnable_utils import (
 )
 
 
-# What `ExtensionsService.discover_extensions` found. Internal: nothing here crosses
+# What `ExtensionsService.discover` found. Internal: nothing here crosses
 # the API.
 @dataclass
 class DiscoveryResult:
@@ -174,7 +174,7 @@ class ExtensionsService:
             ) from None
 
     @log_and_propagate_error_on_service_method
-    def discover_extensions(
+    def discover(
         self,
         directory: pathlib.Path | None = None,
         ignore_enabled: bool = False,
@@ -271,7 +271,7 @@ class ExtensionsService:
         return result
 
     @overload
-    async def load_extension_from_directory[ExtensionT: ExtensionMetadata](
+    async def load_from_directory[ExtensionT: ExtensionMetadata](
         self,
         directory: pathlib.Path,
         kind: ExtensionKind[ExtensionT],
@@ -280,7 +280,7 @@ class ExtensionsService:
     ) -> ExtensionT | None: ...
 
     @overload
-    async def load_extension_from_directory(
+    async def load_from_directory(
         self,
         directory: pathlib.Path,
         kind: None = None,
@@ -289,7 +289,7 @@ class ExtensionsService:
     ) -> Any | None: ...
 
     @log_and_propagate_error_on_service_method
-    async def load_extension_from_directory(
+    async def load_from_directory(
         self,
         directory: pathlib.Path,
         kind: ExtensionKind | None = None,
@@ -354,13 +354,13 @@ class ExtensionsService:
         )
 
     @log_and_propagate_error_on_service_method
-    async def load_extension[ExtensionT: ExtensionMetadata](
+    async def load[ExtensionT: ExtensionMetadata](
         self,
         loaded: ExtensionT,
         kind: ExtensionKind[ExtensionT],
         timeout: float | None = None,
     ) -> ExtensionT:
-        """Loads an extension that is already instantiated, as `load_extension_from_directory` does.
+        """Loads an extension that is already instantiated, as `load_from_directory` does.
 
         The extension is bound to the server's services, as one loaded from its
         directory is, unless services are already bound to it. It is then registered
@@ -509,7 +509,7 @@ class ExtensionsService:
         )
 
     @log_and_propagate_error_on_service_method
-    async def unload_extension(
+    async def unload(
         self,
         label: str,
         force: bool = False,
@@ -632,7 +632,7 @@ class ExtensionsService:
             )
 
     @log_and_propagate_error_on_service_method
-    async def reload_extension(
+    async def reload(
         self,
         label: str,
         force: bool = False,
@@ -647,10 +647,10 @@ class ExtensionsService:
 
         Args:
             label: The label of the extension.
-            force: As for `unload_extension`.
-            unload_timeout: The `timeout` of the unload, as for `unload_extension`.
+            force: As for `unload`.
+            unload_timeout: The `timeout` of the unload, as for `unload`.
             load_timeout: The `timeout` of the load, as for
-                `load_extension_from_directory`.
+                `load_from_directory`.
             ignore_enabled: When `True`, the extension loads again even if its manifest
                 now marks it as disabled.
 
@@ -660,15 +660,15 @@ class ExtensionsService:
 
         Raises:
             ExtensionsServiceShuttingDownError: If shutdown has begun.
-            Whatever `unload_extension` and `load_extension_from_directory` raise.
+            Whatever `unload` and `load_from_directory` raise.
         """
         # Checked first, so a reload after shutdown is not mistaken for one of an
         # extension that is not loaded.
         self._registry.ensure_open()
         kind, loaded = self._registry.get_entry(label)
         directory = loaded.root_directory
-        await self.unload_extension(label=label, force=force, timeout=unload_timeout)
-        return await self.load_extension_from_directory(
+        await self.unload(label=label, force=force, timeout=unload_timeout)
+        return await self.load_from_directory(
             directory=directory,
             kind=kind,
             ignore_enabled=ignore_enabled,
@@ -726,7 +726,7 @@ class ExtensionsService:
                 "Extensions of these types are disabled and will not be loaded: {}",
                 ", ".join(sorted(disabled_types)),
             )
-        discovered = self.discover_extensions(
+        discovered = self.discover(
             directory=directory,
             ignore_enabled=ignore_enabled,
             disabled_types=disabled_types,
@@ -841,7 +841,7 @@ class ExtensionsService:
            unload that does not finish in time is logged and left out of what follows:
            its unload tears its extension down, and if that unload is then refused or
            cancelled, it stops the extension and tears it down as shutdown would have
-           (see `unload_extension`). Shutdown does not wait for such an unload before
+           (see `unload`). Shutdown does not wait for such an unload before
            tearing down what its extension depends on: it already outlasted the limit.
         2. Every runnable is stopped, last loaded first, so a running extension never
            sees one it depends on go away. One that is still starting gets the time
@@ -1034,7 +1034,7 @@ class ExtensionsService:
         )
 
     @log_and_propagate_error_on_service_method
-    def get_extension_by_label(self, label: str) -> Any:
+    def get_by_label(self, label: str) -> Any:
         """Returns the loaded extension with a label, of whatever kind.
 
         Raises:
@@ -1043,14 +1043,14 @@ class ExtensionsService:
         return self._registry.get_entry(label)[1]
 
     @overload
-    def get_extensions[ExtensionT: ExtensionMetadata](
+    def get_all[ExtensionT: ExtensionMetadata](
         self, kind: ExtensionKind[ExtensionT]
     ) -> list[ExtensionT]: ...
 
     @overload
-    def get_extensions(self, kind: None = None) -> list[Any]: ...
+    def get_all(self, kind: None = None) -> list[Any]: ...
 
-    def get_extensions(self, kind: ExtensionKind | None = None) -> list[Any]:
+    def get_all(self, kind: ExtensionKind | None = None) -> list[Any]:
         """Returns the loaded extensions of a kind, or of every kind, in load order."""
         if kind is not None:
             self._get_loader(kind)

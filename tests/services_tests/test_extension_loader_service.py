@@ -50,7 +50,7 @@ _CONSORTIUM_ROOT = _HERE.parent.parent
 @pytest.fixture(scope="module")
 def mock_release_service():
     svc = MagicMock()
-    svc.release.version = "0.1.0"
+    svc.current.version = "0.1.0"
     return svc
 
 

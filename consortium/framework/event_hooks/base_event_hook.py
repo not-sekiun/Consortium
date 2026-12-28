@@ -148,7 +148,7 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
             A read-only view of the currently subscribed event types.
         """
         return frozenset(
-            self.services.events.get_event_types_from_registered_event_handler(
+            self.services.events.get_event_types_of_handler(
                 event_handler=self._handle_event,
             )
         )
@@ -222,7 +222,7 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         # `consortium.server.api.websockets_api`. The no-op contract documented above is
         # honoured here instead, locally, by catching and swallowing it.
         try:
-            self.services.events.register_event_handler_to_event_type(
+            self.services.events.register_handler(
                 event_type=event_type,
                 event_handler=self._handle_event,
             )
@@ -241,7 +241,7 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         """
         # Strict service, no-op hook: see the comment in `subscribe_to_event_type`.
         try:
-            self.services.events.deregister_event_handler_from_event_type(
+            self.services.events.deregister_handler(
                 event_type=event_type,
                 event_handler=self._handle_event,
             )

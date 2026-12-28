@@ -113,17 +113,15 @@ def registry(extension_timeouts):
 
 
 def _loaded(registry) -> list[_Plugin]:
-    return registry.service.get_extensions(registry.kind)
+    return registry.service.get_all(registry.kind)
 
 
 async def _load(registry, plugin):
-    return await registry.service.load_extension(
-        loaded=plugin, kind=registry.kind, timeout=1
-    )
+    return await registry.service.load(loaded=plugin, kind=registry.kind, timeout=1)
 
 
 async def _unload(registry, plugin, **context):
-    await registry.service.unload_extension(
+    await registry.service.unload(
         label=plugin.label, **({"timeout": 0.2, "force": False} | context)
     )
 
@@ -148,7 +146,7 @@ async def test_loading_sets_a_plugin_up_and_starts_it_only_with_autostart(
 
     assert plugin.calls == (["on_setup", "on_started"] if autostart else ["on_setup"])
     assert _loaded(registry) == [plugin]
-    assert registry.service.get_extension_by_label(plugin.label) is plugin
+    assert registry.service.get_by_label(plugin.label) is plugin
 
 
 async def test_a_plugin_id_is_validated_before_setup(registry):
@@ -189,9 +187,7 @@ async def test_a_plugin_whose_autostart_times_out_stays_loaded_and_is_not_torn_d
     plugin = _Plugin(autostart=True, on_started="hang")
 
     with pytest.raises(PluginStartError, match="0.05 seconds"):
-        await registry.service.load_extension(
-            loaded=plugin, kind=registry.kind, timeout=0.05
-        )
+        await registry.service.load(loaded=plugin, kind=registry.kind, timeout=0.05)
 
     # The failed start does not undo the load: the plugin is still registered, and
     # can be started again or unloaded.

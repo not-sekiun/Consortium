@@ -333,7 +333,7 @@ class TasksService(TasksServiceProtocol):
                 self._channels_service.dispose(channel_id=channel["channel_id"])
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.TASK_DELETED,
                 message=f"Deleted task: {deleted_task}",
                 data=deleted_task.to_json(

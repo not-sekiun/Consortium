@@ -88,7 +88,7 @@ class AssetsService(AssetsServiceProtocol):
         data = await self._build_asset_resource_data(user_account_id=user_account_id)
         resource = await operation(data=data, **kwargs)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ASSET_CREATED,
                 message=f"{event_message or message}: {resource.resource_id}",
                 data=resource.to_json(),
@@ -221,7 +221,7 @@ class AssetsService(AssetsServiceProtocol):
             description=description,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ASSET_UPDATED,
                 message=f"Updated asset: {asset.resource_id}",
                 data=asset.to_json(),
@@ -239,7 +239,7 @@ class AssetsService(AssetsServiceProtocol):
             resource_id=resource_id,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ASSET_DELETED,
                 message=f"Deleted asset: {resource_id}",
                 data=asset_json,

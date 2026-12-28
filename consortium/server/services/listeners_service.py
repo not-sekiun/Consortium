@@ -92,7 +92,7 @@ class ListenersService(ListenersServiceProtocol):
             self._logger.error("{}", message)
         self._logger.debug("- {!r}", listener)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=event_type,
                 message=message,
                 data=listener.to_json(),
@@ -151,7 +151,7 @@ class ListenersService(ListenersServiceProtocol):
         self._listeners[str(listener.listener_id)] = listener
         self._attach_run_ended_handler(listener)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_CREATED,
                 message=f"Created listener: {listener}",
                 data=listener.to_json(),
@@ -170,7 +170,7 @@ class ListenersService(ListenersServiceProtocol):
             )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_ADDED,
                 message=f"Added listener: {listener}",
                 data=listener.to_json(),
@@ -190,7 +190,7 @@ class ListenersService(ListenersServiceProtocol):
         removed_listener = self._listeners.pop(str(listener.listener_id))
         self._detach_run_ended_handler(removed_listener)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_REMOVED,
                 message=f"Removed listener: {removed_listener}",
                 data=removed_listener.to_json(),
@@ -343,7 +343,7 @@ class ListenersService(ListenersServiceProtocol):
         # occurred.
         if updated:
             run_async_background_task(
-                coroutine=self._events_service.trigger_event(
+                coroutine=self._events_service.trigger(
                     event_type=EventType.LISTENER_UPDATED,
                     message=f"Updated listener: {listener}",
                     data={
@@ -372,7 +372,7 @@ class ListenersService(ListenersServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_STARTED,
                 message=f"Started listener: {listener}",
                 data=listener.to_json(),
@@ -394,7 +394,7 @@ class ListenersService(ListenersServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_STOPPED,
                 message=f"Stopped listener: {listener}",
                 data=listener.to_json(),
@@ -418,7 +418,7 @@ class ListenersService(ListenersServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.LISTENER_CANCELLED,
                 message=f"Cancelled listener: {listener}",
                 data=listener.to_json(),
