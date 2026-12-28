@@ -733,7 +733,7 @@ async def test_a_generator_starts_again_after_its_provider_reconnects(
     port = _option("port", True, pb2.VALUE_TYPE_INTEGER)
     assert (
         await provider.register(
-            options=[HOST, JITTER, NOTE, port],
+            options=[HOST, NOTE, port],
             build_steps=[pb2.BuildStepSpec(name="link")],
         )
     ).accepted
@@ -747,6 +747,8 @@ async def test_a_generator_starts_again_after_its_provider_reconnects(
     start = await provider.receive("start_generator")
     assert start.parameters["port"].primitive.integer_value == 443
     assert start.parameters["host"].primitive.string_value == "10.0.0.1"
+    # The update dropped the option that the template no longer has.
+    assert "jitter" not in start.parameters
     await provider.send(
         start_generator_ack=pb2.StartGeneratorAck(run_id=start.run_id, accepted=True)
     )

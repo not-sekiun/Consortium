@@ -290,7 +290,11 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
             # reference sharing.
             resolved_parameters = dict(parameters)
             for parameter_name, parameter_value in agent_generator.parameters.items():
-                if parameter_name not in resolved_parameters:
+                if (
+                    parameter_name not in resolved_parameters
+                    and parameter_name
+                    in agent_generator.creating_agent_template.options
+                ):
                     resolved_parameters[parameter_name] = copy.deepcopy(parameter_value)
 
             # Perform validation of the resolved parameters if they are being updated.
