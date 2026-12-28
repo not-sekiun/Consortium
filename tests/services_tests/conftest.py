@@ -136,7 +136,6 @@ def build_event_hooks_service(
     )
     return KindServices(
         service=EventHooksService(
-            events_service=events_service,
             extension_registry=registry,
             event_hook_kind=kind,
         ),
