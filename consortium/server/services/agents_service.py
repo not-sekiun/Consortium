@@ -503,7 +503,10 @@ class AgentsService(AgentsServiceProtocol):
                 coroutine=self._events_service.trigger_event(
                     event_type=EventType.AGENT_UPDATED,
                     message=f"Updated agent: {agent}",
-                    data=agent.to_json(),
+                    data={
+                        "agent": agent.to_json(),
+                        "updated": updated,
+                    },
                 )
             )
         else:
