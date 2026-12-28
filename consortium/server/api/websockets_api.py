@@ -155,8 +155,7 @@ async def websocket_endpoint(
 )
 async def get_all_channels(services: Services) -> list[ChannelModel]:
     return [
-        ChannelModel(**channel.to_json())
-        for channel in services.channels.list_channels()
+        ChannelModel(**channel.to_json()) for channel in services.channels.get_all()
     ]
 
 
@@ -177,7 +176,7 @@ async def get_channel(
     services: Services,
 ) -> ChannelModel:
     try:
-        channel = services.channels.get_channel(channel_id=channel_id)
+        channel = services.channels.get(channel_id=channel_id)
     except svc_excs.ChannelNotFoundError as exc:
         raise api_excs.ChannelNotFoundError.from_consortium_exception(
             consortium_exception=exc

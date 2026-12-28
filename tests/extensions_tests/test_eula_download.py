@@ -61,16 +61,14 @@ class _Download:
     async def run(self, agent_side, **arguments):
         agent_id = self.agent.agent_id
         agents_service = self.harness.agents_service
-        task = await agents_service.task_agent_by_agent_id(
+        task = await agents_service.task(
             agent_id=agent_id, command="download", arguments=arguments
         )
-        launch = await agents_service.get_next_task_message_by_task_id(
+        launch = await agents_service.get_next_task_message(
             agent_id=agent_id, task_id=task.task_id, timeout=5
         )
         for item in agent_side(launch.arguments):
-            task = await self.harness.tasks_service.get_task_by_task_id(
-                task_id=task.task_id
-            )
+            task = await self.harness.tasks_service.get(task_id=task.task_id)
             if task.state != TaskState.RUNNING:
                 break
             if len(item) == 2:
@@ -92,7 +90,7 @@ class _Download:
 
     # An agent that sends many chunks waits for a reply, so a refusal has to reach it.
     async def was_aborted(self, task) -> bool:
-        message = await self.harness.agents_service.get_next_task_message_by_task_id(
+        message = await self.harness.agents_service.get_next_task_message(
             agent_id=self.agent.agent_id, task_id=task.task_id, timeout=5
         )
         return message.data == {"type": "abort"}

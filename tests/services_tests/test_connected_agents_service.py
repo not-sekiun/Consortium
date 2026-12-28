@@ -23,13 +23,13 @@ _OUTPUT = TaskOutputMessageModel(task_id=_TASK_ID, success=True, message="done")
 # (method, extra arguments, the agents service method it forwards to, or None when the
 # method only returns the agent)
 _SCOPED_METHODS = [
-    ("get_agent_by_agent_id", {}, None),
-    ("deregister_agent_by_agent_id", {}, "deregister_agent_by_agent_id"),
-    ("check_in_agent_by_agent_id", {}, "check_in_agent_by_agent_id"),
+    ("get", {}, None),
+    ("deregister", {}, "deregister"),
+    ("check_in", {}, "check_in"),
     (
-        "get_next_task_message_by_task_id",
+        "get_next_task_message",
         {"task_id": _TASK_ID, "timeout": 1.0},
-        "get_next_task_message_by_task_id",
+        "get_next_task_message",
     ),
     (
         "get_next_task_message_sequential",
@@ -54,8 +54,8 @@ def listener_id():
 def agents_service():
     service = MagicMock()
     for name in (
-        "deregister_agent_by_agent_id",
-        "get_next_task_message_by_task_id",
+        "deregister",
+        "get_next_task_message",
         "get_next_task_message_sequential",
         "get_next_task_message_any",
         "dispatch_task_output_message",
@@ -90,7 +90,7 @@ async def test_operations_on_this_listeners_agents_are_forwarded(
     service, agents_service, listener_id, method, arguments, forwards_to
 ):
     agent = _agent(listener_id)
-    agents_service.get_agent_by_agent_id.return_value = agent
+    agents_service.get.return_value = agent
 
     result = await _call(service, method, agent_id=agent.agent_id, **arguments)
 
@@ -108,7 +108,7 @@ async def test_operations_on_other_agents_are_refused_as_not_found(
     service, agents_service, method, arguments, forwards_to, connected_to
 ):
     agent = _agent(uuid.uuid4() if connected_to == "other listener" else None)
-    agents_service.get_agent_by_agent_id.return_value = agent
+    agents_service.get.return_value = agent
 
     with pytest.raises(AgentNotFoundError):
         await _call(service, method, agent_id=agent.agent_id, **arguments)
@@ -121,30 +121,30 @@ def test_get_all_agents_lists_only_this_listeners_agents(
     service, agents_service, listener_id
 ):
     mine = _agent(listener_id)
-    agents_service.get_all_agents.return_value = [
+    agents_service.get_all.return_value = [
         mine,
         _agent(uuid.uuid4()),
         _agent(None),
     ]
 
-    assert service.get_all_agents() == [mine]
+    assert service.get_all() == [mine]
 
 
 def test_agents_register_through_this_listener(service, agents_service, listener_id):
-    result = service.register_agent(agent_type="mock_alpha", hostname="host-1")
+    result = service.register(agent_type="mock_alpha", hostname="host-1")
 
-    kwargs = agents_service.register_agent.call_args.kwargs
+    kwargs = agents_service.register.call_args.kwargs
     assert (kwargs["listener_id"], kwargs["agent_type"], kwargs["hostname"]) == (
         listener_id,
         "mock_alpha",
         "host-1",
     )
-    assert result is agents_service.register_agent.return_value
+    assert result is agents_service.register.return_value
 
 
 async def test_task_output_can_be_given_as_fields(service, agents_service, listener_id):
     agent = _agent(listener_id)
-    agents_service.get_agent_by_agent_id.return_value = agent
+    agents_service.get.return_value = agent
 
     await service.dispatch_task_output_message(
         agent_id=agent.agent_id,
@@ -155,9 +155,7 @@ async def test_task_output_can_be_given_as_fields(service, agents_service, liste
     )
 
     # Output checks the agent in.
-    agents_service.check_in_agent_by_agent_id.assert_called_with(
-        agent_id=agent.agent_id
-    )
+    agents_service.check_in.assert_called_with(agent_id=agent.agent_id)
     sent = agents_service.dispatch_task_output_message.call_args.kwargs[
         "task_output_message"
     ]
@@ -177,7 +175,7 @@ async def test_dispatch_task_output_returns_delivery_status_and_checks_in(
     service, agents_service, listener_id, delivered
 ):
     agent = _agent(listener_id)
-    agents_service.get_agent_by_agent_id.return_value = agent
+    agents_service.get.return_value = agent
     agents_service.dispatch_task_output_message.return_value = delivered
 
     result = await service.dispatch_task_output_message(
@@ -185,9 +183,7 @@ async def test_dispatch_task_output_returns_delivery_status_and_checks_in(
     )
 
     assert result is delivered
-    agents_service.check_in_agent_by_agent_id.assert_called_once_with(
-        agent_id=agent.agent_id
-    )
+    agents_service.check_in.assert_called_once_with(agent_id=agent.agent_id)
     agents_service.dispatch_task_output_message.assert_called_once_with(
         agent_id=agent.agent_id, task_output_message=_OUTPUT
     )
@@ -196,7 +192,7 @@ async def test_dispatch_task_output_returns_delivery_status_and_checks_in(
 async def test_a_result_given_as_fields_is_cleaned_like_a_whole_message(
     service, agents_service, listener_id
 ):
-    agents_service.get_agent_by_agent_id.return_value = _agent(listener_id)
+    agents_service.get.return_value = _agent(listener_id)
 
     await service.dispatch_task_output_message(
         agent_id=uuid.uuid4(),

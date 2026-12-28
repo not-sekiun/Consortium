@@ -92,7 +92,7 @@ class Artifact(ArtifactProtocol):
         if agent_id is None:
             return None
         try:
-            return self._agents_service.get_agent_by_agent_id(agent_id=agent_id)
+            return self._agents_service.get(agent_id=agent_id)
         except AgentNotFoundError:
             return None
 

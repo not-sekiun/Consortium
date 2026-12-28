@@ -87,11 +87,9 @@ async def test_payload_create_get_and_delete_lifecycle_emits_events(
     events_service: RecordingEventsService,
     agent_templates_service: MagicMock,
 ):
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        _make_agent_template()
-    )
-    agent_templates_service.get_agent_template_by_label.side_effect = (
-        AgentTemplateLabelNotFoundError(label="test.label")
+    agent_templates_service.get.return_value = _make_agent_template()
+    agent_templates_service.get_by_label.side_effect = AgentTemplateLabelNotFoundError(
+        label="test.label"
     )
 
     reserved_id = service.reserve_resource_id()
@@ -136,15 +134,11 @@ async def test_payload_resolves_live_agent_template_or_none_when_missing(
     template_exists: bool,
 ):
     sentinel_template = _make_agent_template(label="test.label")
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        sentinel_template
-    )
+    agent_templates_service.get.return_value = sentinel_template
     if template_exists:
-        agent_templates_service.get_agent_template_by_label.return_value = (
-            sentinel_template
-        )
+        agent_templates_service.get_by_label.return_value = sentinel_template
     else:
-        agent_templates_service.get_agent_template_by_label.side_effect = (
+        agent_templates_service.get_by_label.side_effect = (
             AgentTemplateLabelNotFoundError(label="test.label")
         )
 
@@ -168,9 +162,7 @@ async def test_update_payload_with_agent_template_id_defaults_omitted_params_to_
     service: PayloadsService,
     agent_templates_service: MagicMock,
 ):
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        _make_agent_template()
-    )
+    agent_templates_service.get.return_value = _make_agent_template()
     created = await service.create_payload_file(
         agent_template_id="ignored-by-mock",
         build_parameters={"foo": "bar"},

@@ -187,15 +187,15 @@ class Server:
             self._services.server_config.server_config.extensions.timeouts.shutdown
         )
         self._logger.info("Stopping all running listeners...")
-        for listener in self._services.listeners.get_all_listeners():
+        for listener in self._services.listeners.get_all():
             await stop_or_cancel(
                 runnable=listener,
                 stop=functools.partial(
-                    self._services.listeners.stop_listener_by_listener_id,
+                    self._services.listeners.stop,
                     listener_id=listener.listener_id,
                 ),
                 cancel=functools.partial(
-                    self._services.listeners.cancel_listener_by_listener_id,
+                    self._services.listeners.cancel,
                     listener_id=listener.listener_id,
                 ),
                 timeout=timeout,
@@ -203,17 +203,15 @@ class Server:
             )
 
         self._logger.info("Stopping all running agent generators...")
-        for (
-            agent_generator
-        ) in self._services.agent_generators.get_all_agent_generators():
+        for agent_generator in self._services.agent_generators.get_all():
             await stop_or_cancel(
                 runnable=agent_generator,
                 stop=functools.partial(
-                    self._services.agent_generators.stop_agent_generator_by_agent_generator_id,
+                    self._services.agent_generators.stop,
                     agent_generator_id=agent_generator.agent_generator_id,
                 ),
                 cancel=functools.partial(
-                    self._services.agent_generators.cancel_agent_generator_by_agent_generator_id,
+                    self._services.agent_generators.cancel,
                     agent_generator_id=agent_generator.agent_generator_id,
                 ),
                 timeout=timeout,
@@ -228,9 +226,7 @@ class Server:
         # Before the extensions, which a capability can use, and while event hooks can
         # still be told how the tasks ended.
         self._logger.info("Stopping all unfinished tasks...")
-        await self._services.task_execution.stop_all_tasks(
-            timeout=_STOP_TIMEOUT_SECONDS
-        )
+        await self._services.task_execution.stop_all(timeout=_STOP_TIMEOUT_SECONDS)
 
         # Stop and tear down every extension: every plugin is stopped first, so a
         # running plugin never sees another one torn down, then every extension is torn
@@ -247,7 +243,7 @@ class Server:
 
         # Drain any tasks submitted while plugins were stopping or tearing down, and
         # their completion announcements, before closing the database.
-        await self._services.task_execution.stop_all_tasks(
+        await self._services.task_execution.stop_all(
             timeout=_PENDING_EVENTS_TIMEOUT_SECONDS
         )
         await self._wait_for_pending_events(abandoned_event_tasks)
@@ -328,7 +324,7 @@ class Server:
         # Recover any tasks left QUEUED or RUNNING by a previous server lifetime
         # before extensions load or clients connect, since their owning agents and
         # in-memory runtimes no longer exist.
-        await self._services.tasks.recover_interrupted_tasks()
+        await self._services.tasks.recover_interrupted()
 
         # Report container networking misconfigurations up front. The server would
         # otherwise start, pass its health check, and be silently unreachable from

@@ -640,17 +640,17 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
     extension_services = services.to_extension_services(extension_label=template.label)
     template._services = extension_services
     listener = template.create_listener(name="ws-err-listener", parameters={})
-    services.listeners.add_listener(listener)
+    services.listeners.add(listener)
 
     try:
         await _open_with_ticket(ws, admin_client)
         await _subscribe(ws, EventType.LISTENER_RUNTIME_ERRORED)
 
-        await services.listeners.start_listener_by_listener_id(listener.listener_id)
+        await services.listeners.start(listener.listener_id)
         await asyncio.wait_for(listener.wait_until_stopped(), 5)
         event_message = await asyncio.wait_for(ws.receive_json(), 5)
     finally:
-        services.listeners.remove_listener_by_listener_id(listener.listener_id)
+        services.listeners.remove(listener.listener_id)
 
     assert event_message["type"] == "event"
     assert event_message["event_type"] == str(EventType.LISTENER_RUNTIME_ERRORED)
@@ -690,21 +690,17 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
     template = _ErrAgentTemplate()
     template._services = services.to_extension_services(extension_label=template.label)
     generator = template.create_agent_generator(name="ws-err-generator", parameters={})
-    services.agent_generators.add_agent_generator(generator)
+    services.agent_generators.add(generator)
 
     try:
         await _open_with_ticket(ws, admin_client)
         await _subscribe(ws, EventType.AGENT_GENERATOR_RUNTIME_ERRORED)
 
-        await services.agent_generators.start_agent_generator_by_agent_generator_id(
-            generator.agent_generator_id
-        )
+        await services.agent_generators.start(generator.agent_generator_id)
         await asyncio.wait_for(generator.wait_until_stopped(), 5)
         event_message = await asyncio.wait_for(ws.receive_json(), 5)
     finally:
-        services.agent_generators.remove_agent_generator_by_agent_generator_id(
-            generator.agent_generator_id
-        )
+        services.agent_generators.remove(generator.agent_generator_id)
 
     assert event_message["type"] == "event"
     assert event_message["event_type"] == str(EventType.AGENT_GENERATOR_RUNTIME_ERRORED)

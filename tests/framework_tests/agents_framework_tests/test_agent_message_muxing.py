@@ -171,7 +171,7 @@ async def test_reading_a_launch_message_transitions_the_task_to_running(harness,
     # outbox returns, so the decode has to hand back a real launch model, not a dict.
     assert isinstance(result, TaskLaunchMessageModel)
     assert result == launch
-    refreshed = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    refreshed = await harness.tasks_service.get(task_id=task.task_id)
     assert refreshed.state == TaskState.RUNNING
     assert refreshed.datetime_started is not None
 
@@ -190,7 +190,7 @@ async def test_output_only_reaches_a_task_its_own_agent_is_running(harness):
     await harness.launch(first_agent, running_task, running)
     cancelled_task, cancelled = await harness.submit(first_agent, _GatedCapability)
     await harness.launch(first_agent, cancelled_task, cancelled)
-    await harness.task_execution_service.cancel_task(task_id=cancelled_task.task_id)
+    await harness.task_execution_service.cancel(task_id=cancelled_task.task_id)
     await harness.wait_for_terminal(cancelled_task.task_id)
 
     async def _dispatch(agent, task):
@@ -223,7 +223,7 @@ async def test_deleting_a_terminal_task_discards_its_buffered_output(harness, ag
     task, capability = await harness.submit(agent, _GatedCapability)
     await _complete(harness, capability, input_message(task, n=1))
 
-    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+    await harness.tasks_service.delete(task_id=task.task_id)
 
     assert await _read(harness, agent, "any") is None
     with pytest.raises(AgentTaskNotFoundError):
@@ -264,7 +264,7 @@ async def test_a_message_selected_before_its_task_is_deleted_is_not_returned(
     reader = asyncio.create_task(_read(harness, agent, mode, task, timeout=None))
     await asyncio.wait_for(message_selected.wait(), timeout=1)
 
-    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+    await harness.tasks_service.delete(task_id=task.task_id)
     resume_reader.set()
 
     expected = END_OF_STREAM if mode == "by_id" else other_message
@@ -350,12 +350,12 @@ async def test_a_rejected_tasking_registers_nothing(
     arguments: dict = {}
 
     with pytest.raises(error):
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id, command=command, arguments=arguments
         )
 
     assert arguments == {}
-    assert await harness.tasks_service.get_all_tasks() == []
+    assert await harness.tasks_service.get_all() == []
     assert await harness.outboxes(agent).get_next_task_message_any(timeout=0) is None
     if capability is not None:
         assert not capability.constructed
@@ -378,7 +378,7 @@ async def test_a_validating_function_rejection_carries_its_message_and_detail(
     harness.offer(capability)
 
     with pytest.raises(AgentCapabilityValidatingFunctionError) as exc_info:
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id, command=capability.name, arguments={}
         )
 
@@ -402,7 +402,7 @@ async def test_a_rejected_option_value_carries_the_detail_of_its_validating_func
     harness.offer(capability)
 
     with pytest.raises(AgentCapabilityOptionValueValidationError) as exc_info:
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id, command=capability.name, arguments={"port": 22}
         )
 
@@ -427,7 +427,7 @@ async def test_a_validating_function_cannot_change_the_default_of_an_option(
         assert task.arguments == {"hosts": ["a", "added"]}
 
     given = {"hosts": ["b"]}
-    task = await harness.agents_service.task_agent_by_agent_id(
+    task = await harness.agents_service.task(
         agent_id=agent.agent_id, command=capability.name, arguments=given
     )
     assert task.arguments == {"hosts": ["b", "added"]}
@@ -454,15 +454,13 @@ async def test_agent_removal_keeps_records_and_drops_waiting_messages(
     )
     await asyncio.sleep(0)
 
-    remove = getattr(harness.agents_service, f"{removal}_agent_by_agent_id")
+    remove = getattr(harness.agents_service, removal)
     await remove(agent_id=agent.agent_id)
 
     assert await outboxes.get_next_task_message_any(timeout=0) is END_OF_STREAM
     errored = await harness.wait_for_terminal(unfinished_task.task_id)
     assert errored.state == TaskState.ERRORED
-    kept = await harness.tasks_service.get_task_by_task_id(
-        task_id=finished_task.task_id
-    )
+    kept = await harness.tasks_service.get(task_id=finished_task.task_id)
     assert kept.state == TaskState.SUCCEEDED
     assert await asyncio.wait_for(reader, timeout=1) is END_OF_STREAM
 
@@ -488,7 +486,7 @@ async def test_removing_an_agent_ends_a_read_waiting_for_its_next_task(
     assert not read.done()
     assert not drain.done()
 
-    await service.delete_agent_by_agent_id(agent_id=agent.agent_id)
+    await service.delete(agent_id=agent.agent_id)
 
     with pytest.raises(AgentNotFoundError):
         await asyncio.wait_for(read, timeout=1)
@@ -503,12 +501,12 @@ async def test_a_removed_agent_is_not_retained_by_its_surviving_task_record(
     await _complete(harness, capability, input_message(task, buffered=True))
     agent_reference = weakref.ref(agent)
 
-    await harness.agents_service.deregister_agent_by_agent_id(agent_id=agent.agent_id)
+    await harness.agents_service.deregister(agent_id=agent.agent_id)
     del agent, capability
     await harness.wait_for_completions()
     gc.collect()
 
-    reloaded = await harness.tasks_service.find_task(task_id=task.task_id)
+    reloaded = await harness.tasks_service.find(task_id=task.task_id)
     assert reloaded is not None
     assert reloaded.task_id == task.task_id
     assert agent_reference() is None

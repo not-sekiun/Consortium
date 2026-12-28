@@ -22,8 +22,8 @@ Expressions execute directly on the server's asyncio event loop, so both synchro
 `await` expressions run without wrapping them in `asyncio.run`:
 
 ```text
-Consortium (Debug) > listeners.get_all_listeners()
-Consortium (Debug) > await agents.get_agent_by_agent_id(agent_id)
+Consortium (Debug) > listeners.get_all()
+Consortium (Debug) > await agents.get(agent_id)
 ```
 
 Key behaviors:

@@ -8,11 +8,11 @@ capabilities for one agent to make progress at the same time.
 A listener reads task messages through `self.services.connected_agents`. Choose the reader
 that matches the ordering your wire protocol needs.
 
-| Reader | Use when | Ordering |
-|--------|----------|----------|
-| `get_next_task_message_sequential(agent_id, timeout)` | An agent processes one task stream at a time | Fully drains the earliest tasked outbox before reading the next |
-| `get_next_task_message_any(agent_id, timeout)` | A polling or long-polling endpoint serves concurrent task streams | Returns the next available message across all capability outboxes |
-| `get_next_task_message_by_task_id(agent_id, task_id, timeout)` | The agent is continuing a specific task stream | Returns only that task's messages, in order |
+| Reader                                                | Use when                                                          | Ordering                                                          |
+|-------------------------------------------------------|-------------------------------------------------------------------|-------------------------------------------------------------------|
+| `get_next_task_message_sequential(agent_id, timeout)` | An agent processes one task stream at a time                      | Fully drains the earliest tasked outbox before reading the next   |
+| `get_next_task_message_any(agent_id, timeout)`        | A polling or long-polling endpoint serves concurrent task streams | Returns the next available message across all capability outboxes |
+| `get_next_task_message(agent_id, task_id, timeout)`   | The agent is continuing a specific task stream                    | Returns only that task's messages, in order                       |
 
 `get_next_task_message_sequential` and `get_next_task_message_any` return a task message
 or `None` when `timeout` elapses with nothing ready. `timeout=None` waits indefinitely;
@@ -21,7 +21,7 @@ if the agent is removed while they wait. `drain_task_messages_sequential` and
 `drain_task_messages_any` end instead, so a listener that holds a connection open per
 agent can close it when the loop finishes.
 
-`get_next_task_message_by_task_id` distinguishes a transient miss from an exhausted
+`get_next_task_message` distinguishes a transient miss from an exhausted
 stream:
 
 - **Task message**: the next message in that task's outbox.
@@ -87,7 +87,7 @@ already have a message ready, the service uses a stable task-start order to sele
 Streaming transports can keep a task stream open and drain that task's outbox directly:
 
 ```python
-async for task_message in self.services.connected_agents.drain_task_messages_by_task_id(
+async for task_message in self.services.connected_agents.drain_task_messages(
     agent_id=agent_id,
     task_id=task_id,
 ):

@@ -99,21 +99,19 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         tasks_svc = services_1.tasks
 
         # 1. Completed SUCCEEDED task with multiple entries and progress snapshot.
-        succeeded = await tasks_svc.create_task(
+        succeeded = await tasks_svc.create(
             agent_id=agent_a,
             command="download",
             arguments={"path": "/etc/hosts"},
             channels={},
         )
-        await tasks_svc.mark_task_running(task_id=succeeded.task_id)
-        succeeded_logger = tasks_svc.create_event_logger_for_task(
-            task_id=succeeded.task_id
-        )
+        await tasks_svc.mark_running(task_id=succeeded.task_id)
+        succeeded_logger = tasks_svc.create_event_logger(task_id=succeeded.task_id)
         await succeeded_logger.info("opening file", data={"path": "/etc/hosts"})
         await succeeded_logger.update_progress(
             message="downloaded", percent_complete=100.0, data={"bytes": 256}
         )
-        await tasks_svc.complete_task(
+        await tasks_svc.complete(
             task_id=succeeded.task_id,
             state=TaskState.SUCCEEDED,
             event_type=EventLogEntryType.SUCCESS,
@@ -122,13 +120,13 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         )
 
         # 2. Completed FAILED task with error details.
-        failed = await tasks_svc.create_task(
+        failed = await tasks_svc.create(
             agent_id=agent_a,
             command="cat",
             arguments={"path": "/root/secret"},
             channels={},
         )
-        await tasks_svc.mark_task_running(task_id=failed.task_id)
+        await tasks_svc.mark_running(task_id=failed.task_id)
         failed_error = TaskErrorRecord.from_framework_error(
             error=AgentCapabilityExecutionError(
                 agent_capability_name="cat",
@@ -136,7 +134,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
                 detail={"errno": 13},
             )
         )
-        await tasks_svc.complete_task(
+        await tasks_svc.complete(
             task_id=failed.task_id,
             state=TaskState.FAILED,
             error=failed_error,
@@ -146,24 +144,24 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         )
 
         # 3. Interrupted QUEUED task (never picked up by agent before shutdown).
-        queued = await tasks_svc.create_task(
+        queued = await tasks_svc.create(
             agent_id=agent_b,
             command="ping",
             arguments={},
             channels={},
         )
-        queued_logger = tasks_svc.create_event_logger_for_task(task_id=queued.task_id)
+        queued_logger = tasks_svc.create_event_logger(task_id=queued.task_id)
         await queued_logger.info("queued before restart")
 
         # 4. Interrupted RUNNING task (in flight when server stopped).
-        running = await tasks_svc.create_task(
+        running = await tasks_svc.create(
             agent_id=agent_b,
             command="shell",
             arguments={"cmd": "sleep 60"},
             channels={},
         )
-        await tasks_svc.mark_task_running(task_id=running.task_id)
-        running_logger = tasks_svc.create_event_logger_for_task(task_id=running.task_id)
+        await tasks_svc.mark_running(task_id=running.task_id)
+        running_logger = tasks_svc.create_event_logger(task_id=running.task_id)
         await running_logger.info("command started")
         await running_logger.update_progress(message="running", percent_complete=35.0)
     finally:
@@ -280,10 +278,10 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         (
             reloaded_queued,
             queued_page,
-        ) = await services_3.tasks.get_task_with_event_log_page(task_id=queued.task_id)
+        ) = await services_3.tasks.get_with_event_log_page(task_id=queued.task_id)
         assert reloaded_queued.state == TaskState.ERRORED
         assert queued_page.total_count == 2
-        assert await services_3.tasks.find_task(task_id=running.task_id) is None
+        assert await services_3.tasks.find(task_id=running.task_id) is None
     finally:
         await server_3._server_shutdown_procedure()
 
@@ -299,13 +297,13 @@ async def test_in_memory_fallback_database_does_not_persist_tasks_across_restart
     await server_1._server_startup_procedure()
     try:
         assert services_1.database.is_in_memory
-        task = await services_1.tasks.create_task(
+        task = await services_1.tasks.create(
             agent_id=uuid.uuid4(),
             command="ephemeral",
             arguments={},
             channels={},
         )
-        assert await services_1.tasks.find_task(task_id=task.task_id) == task
+        assert await services_1.tasks.find(task_id=task.task_id) == task
     finally:
         await server_1._server_shutdown_procedure()
 
@@ -314,6 +312,6 @@ async def test_in_memory_fallback_database_does_not_persist_tasks_across_restart
     await server_2._server_startup_procedure()
     try:
         assert services_2.database.is_in_memory
-        assert await services_2.tasks.get_all_tasks() == []
+        assert await services_2.tasks.get_all() == []
     finally:
         await server_2._server_shutdown_procedure()

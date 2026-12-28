@@ -83,15 +83,15 @@ async def test_a_handler_is_found_by_the_agent_type_it_owns_while_it_is_loaded(e
         _write_handler(env, "second", agent_type="type_2")
     )
 
-    assert env.handlers.get_all_agent_handlers() == [first, second]
-    assert env.handlers.get_agent_handler_by_agent_type("type_1") is first
-    assert env.handlers.get_agent_handler_by_agent_type("type_2") is second
+    assert env.handlers.get_all() == [first, second]
+    assert env.handlers.get_by_agent_type("type_1") is first
+    assert env.handlers.get_by_agent_type("type_2") is second
 
     await env.extensions.unload_extension(label=first.label)
 
-    assert env.handlers.get_all_agent_handlers() == [second]
+    assert env.handlers.get_all() == [second]
     with pytest.raises(AgentHandlerNotFoundError, match="'type_1'"):
-        env.handlers.get_agent_handler_by_agent_type("type_1")
+        env.handlers.get_by_agent_type("type_1")
 
 
 async def test_a_handler_cannot_own_the_agent_type_of_a_loaded_handler(env):
@@ -102,14 +102,14 @@ async def test_a_handler_cannot_own_the_agent_type_of_a_loaded_handler(env):
 
     with pytest.raises(DuplicateAgentTypeNameError):
         await env.extensions.load_extension_from_directory(second)
-    assert env.handlers.get_all_agent_handlers() == [first]
+    assert env.handlers.get_all() == [first]
 
     # The agent type is free again once its owner is gone, so a reload keeps it too.
     reloaded = await env.extensions.reload_extension(label=first.label)
-    assert env.handlers.get_agent_handler_by_agent_type("shared") is reloaded
+    assert env.handlers.get_by_agent_type("shared") is reloaded
     await env.extensions.unload_extension(label=first.label)
     replacement = await env.extensions.load_extension_from_directory(second)
-    assert env.handlers.get_agent_handler_by_agent_type("shared") is replacement
+    assert env.handlers.get_by_agent_type("shared") is replacement
 
 
 _REUSING_HANDLER = """\
@@ -176,7 +176,7 @@ async def _load_handlers(env) -> dict:
     await env.extensions.load_framework_extensions()
     return {
         handler.label.removeprefix("fake."): handler
-        for handler in env.handlers.get_all_agent_handlers()
+        for handler in env.handlers.get_all()
     }
 
 
@@ -288,7 +288,7 @@ async def test_handlers_without_an_agent_type_load_together_and_own_none(env):
 
     assert handlers.keys() == {"first", "second"}
     with pytest.raises(AgentHandlerNotFoundError):
-        env.handlers.get_agent_handler_by_agent_type("fake.first")
+        env.handlers.get_by_agent_type("fake.first")
 
 
 @pytest.mark.parametrize("disabled", [False, True], ids=["missing", "disabled"])
@@ -316,7 +316,7 @@ async def test_a_handler_cannot_reference_an_extension_that_is_not_a_handler(env
 
     with pytest.raises(InvalidCapabilityReferenceTargetError):
         await env.extensions.load_extension_from_directory(agent)
-    assert env.handlers.get_all_agent_handlers() == []
+    assert env.handlers.get_all() == []
 
 
 @pytest.mark.parametrize("parameter", ["include", "exclude"])
@@ -334,7 +334,7 @@ async def test_a_handler_cannot_name_a_capability_the_referenced_handler_lacks(
 
     with pytest.raises(ReferencedAgentCapabilityNotFoundError, match="absent"):
         await env.extensions.load_extension_from_directory(agent)
-    assert env.handlers.get_all_agent_handlers() == [loaded_base]
+    assert env.handlers.get_all() == [loaded_base]
 
 
 @pytest.mark.parametrize(
@@ -362,7 +362,7 @@ async def test_a_handler_cannot_have_two_capabilities_of_one_name(env, own, refe
 
     with pytest.raises(ConflictingAgentCapabilityNameError, match="'ls'"):
         await env.extensions.load_extension_from_directory(agent)
-    assert env.handlers.get_all_agent_handlers() == loaded
+    assert env.handlers.get_all() == loaded
 
 
 async def test_a_referenced_handler_stays_loaded_while_it_is_reused(env):
@@ -374,14 +374,14 @@ async def test_a_referenced_handler_stays_loaded_while_it_is_reused(env):
 
     with pytest.raises(ExtensionHasDependentsError):
         await env.extensions.unload_extension(label="fake.base")
-    assert env.handlers.get_all_agent_handlers() == [
+    assert env.handlers.get_all() == [
         handlers["base"],
         handlers["agent"],
     ]
 
     await env.extensions.unload_extension(label="fake.agent")
     await env.extensions.unload_extension(label="fake.base")
-    assert env.handlers.get_all_agent_handlers() == []
+    assert env.handlers.get_all() == []
 
 
 # The base is loaded afresh in between, so the same handler gets its new classes.

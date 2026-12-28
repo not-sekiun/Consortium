@@ -48,7 +48,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
     ) -> pb2.RegisterAgentResponse:
         run = await self._get_run(run_id=request.run_id, context=context)
         try:
-            agent = run.listener.services.connected_agents.register_agent(
+            agent = run.listener.services.connected_agents.register(
                 registration_message=RegistrationMessageModel.from_json(
                     message_json=request.message_json
                 )

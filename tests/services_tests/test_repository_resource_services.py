@@ -74,7 +74,7 @@ def _artifacts(repo: RepositoryService, events: RecordingEventsService):
         service=ArtifactsService(
             events_service=events,
             repository_service=repo,
-            agents_service=MagicMock(spec=["get_agent_by_agent_id"]),
+            agents_service=MagicMock(spec=["get"]),
         ),
         events=events,
         prefix="artifact",
@@ -92,11 +92,9 @@ def _payloads(repo: RepositoryService, events: RecordingEventsService):
         SimpleNamespace(parameters=parameters or {})
     )
     agent_templates_service = MagicMock(spec=AgentTemplatesService)
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        agent_template
-    )
-    agent_templates_service.get_agent_template_by_label.side_effect = (
-        AgentTemplateLabelNotFoundError(label="test.label")
+    agent_templates_service.get.return_value = agent_template
+    agent_templates_service.get_by_label.side_effect = AgentTemplateLabelNotFoundError(
+        label="test.label"
     )
     return _ResourceService(
         service=PayloadsService(

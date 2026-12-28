@@ -166,10 +166,8 @@ def templates(server_services):
 
 
 def _create(generators, templates, **parameters):
-    return generators.create_agent_generator_from_agent_template_by_agent_template_id(
-        agent_template_id=templates.get_agent_template_by_label(
-            label=LABEL
-        ).agent_template_id,
+    return generators.create_from_template(
+        agent_template_id=templates.get_by_label(label=LABEL).agent_template_id,
         parameters=parameters or {"host": "10.0.0.1"},
     )
 
@@ -181,9 +179,7 @@ async def generator(anyio_backend, generators, templates, provider):
 
 def _start(generators, generator) -> asyncio.Task:
     return asyncio.create_task(
-        generators.start_agent_generator_by_agent_generator_id(
-            agent_generator_id=generator.agent_generator_id, blocking=True
-        )
+        generators.start(agent_generator_id=generator.agent_generator_id, blocking=True)
     )
 
 
@@ -226,23 +222,18 @@ def _step_states(generator) -> list[State]:
 
 
 async def test_a_registered_template_is_like_a_local_one(provider, templates):
-    template = templates.get_agent_template_by_label(label=LABEL)
+    template = templates.get_by_label(label=LABEL)
     model = AgentTemplateModel(**template.to_json())
 
     assert model.name == "Remote"
     assert model.version == "1.2.0"
     assert model.agent_type == AGENT_TYPE
     assert set(model.options) == {"host", "jitter", "note"}
-    assert templates.get_all_agent_templates() == [template]
-    assert templates.get_agent_templates_by_compatible_listener_type(
-        listener_type="http"
-    ) == [template]
-    assert (
-        templates.get_agent_template_by_agent_template_id(
-            agent_template_id=template.agent_template_id
-        )
-        is template
-    )
+    assert templates.get_all() == [template]
+    assert templates.get_all_by_compatible_listener_type(listener_type="http") == [
+        template
+    ]
+    assert templates.get(agent_template_id=template.agent_template_id) is template
 
 
 @pytest.mark.parametrize(
@@ -268,7 +259,7 @@ async def test_a_bad_template_is_refused(connect_provider, templates, fields, me
     assert not ack.accepted
     assert ack.label == fields.get("label", LABEL)
     assert message in ack.error_message
-    assert templates.get_all_agent_templates() == []
+    assert templates.get_all() == []
     # The connection is still good.
     assert (await provider.register()).accepted
 
@@ -282,11 +273,11 @@ async def test_a_label_can_be_registered_again_once_it_is_free(
     await provider.send(
         unregister_agent_template=pb2.UnregisterAgentTemplate(label=LABEL)
     )
-    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+    await _wait_for(lambda: templates.get_all() == [])
     assert (await other.register()).accepted
 
     await other.disconnect()
-    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+    await _wait_for(lambda: templates.get_all() == [])
     assert (await provider.register()).accepted
 
 
@@ -297,7 +288,7 @@ async def test_unregistering_a_template_of_another_provider_does_nothing(
     await other.send(unregister_agent_template=pb2.UnregisterAgentTemplate(label=LABEL))
     # Still connected: it is answered.
     assert not (await other.register()).accepted
-    assert len(templates.get_all_agent_templates()) == 1
+    assert len(templates.get_all()) == 1
 
 
 async def test_options_are_checked_when_a_generator_is_created(
@@ -476,7 +467,7 @@ async def test_a_generator_can_be_stopped(provider, generators, generator):
 
     def stop() -> asyncio.Task:
         return asyncio.create_task(
-            generators.stop_agent_generator_by_agent_generator_id(
+            generators.stop(
                 agent_generator_id=generator.agent_generator_id, blocking=True
             )
         )
@@ -524,9 +515,7 @@ async def test_a_generator_that_finishes_while_it_is_stopped_is_stopped(
 ):
     run_id = await _start_and_get_run_id(generators, generator, provider)
     stopping = asyncio.create_task(
-        generators.stop_agent_generator_by_agent_generator_id(
-            agent_generator_id=generator.agent_generator_id, blocking=True
-        )
+        generators.stop(agent_generator_id=generator.agent_generator_id, blocking=True)
     )
     await provider.receive("stop_generator")
     await _finish(provider, run_id, success=True)
@@ -540,9 +529,7 @@ async def test_a_cancelled_generator_is_cancelled_at_the_provider(
 ):
     run_id = await _start_and_get_run_id(generators, generator, provider)
     cancelling = asyncio.create_task(
-        generators.cancel_agent_generator_by_agent_generator_id(
-            agent_generator_id=generator.agent_generator_id
-        )
+        generators.cancel(agent_generator_id=generator.agent_generator_id)
     )
     if is_cancel_cancelled:
         # Lets it begin, but not finish.
@@ -602,9 +589,7 @@ async def test_a_generator_uploads_its_payload(
     assert data["agent_template"]["label"] == LABEL
     assert data["build_parameters"] == generator.parameters
     assert data["payload_data"] == {"entry_point": "main"}
-    assert payload.resolved_agent_template is templates.get_agent_template_by_label(
-        label=LABEL
-    )
+    assert payload.resolved_agent_template is templates.get_by_label(label=LABEL)
     entries = generator.to_json()["event_log"]["entries"]
     assert "agent.exe" in entries[-1]["message"]
 
@@ -683,9 +668,7 @@ async def test_only_a_running_generator_can_upload(
         pb2.UploadPayloadRequest(header=pb2.UploadPayloadHeader(run_id=start.run_id))
     )
     await upload.write(pb2.UploadPayloadRequest(chunk=b"a"))
-    await generators.cancel_agent_generator_by_agent_generator_id(
-        agent_generator_id=generator.agent_generator_id
-    )
+    await generators.cancel(agent_generator_id=generator.agent_generator_id)
     await upload.done_writing()
     await _assert_refused(upload, grpc.StatusCode.PERMISSION_DENIED)
     assert payloads.get_all_payloads() == []
@@ -698,7 +681,7 @@ async def test_a_template_has_to_stay_registered_for_an_upload(
     await provider.send(
         unregister_agent_template=pb2.UnregisterAgentTemplate(label=LABEL)
     )
-    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+    await _wait_for(lambda: templates.get_all() == [])
 
     await _assert_refused(
         provider.upload(start, b"a"), grpc.StatusCode.FAILED_PRECONDITION
@@ -729,7 +712,7 @@ async def test_a_generator_starts_again_after_its_provider_reconnects(
     provider, connect_provider, generators, generator, templates
 ):
     await provider.disconnect()
-    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+    await _wait_for(lambda: templates.get_all() == [])
     with pytest.raises(AgentGeneratorStartError, match=LABEL):
         await _start(generators, generator)
     AgentGeneratorModel(**generator.to_json())
@@ -746,7 +729,7 @@ async def test_a_generator_starts_again_after_its_provider_reconnects(
     with pytest.raises(AgentGeneratorStartError, match="port"):
         await _start(generators, generator)
 
-    generators.update_agent_generator_by_agent_generator_id(
+    generators.update(
         agent_generator_id=generator.agent_generator_id, parameters={"port": 443}
     )
     starting = _start(generators, generator)
@@ -766,9 +749,7 @@ async def test_a_generator_that_does_not_run_cannot_be_stopped(
     provider, generators, generator
 ):
     with pytest.raises(AgentGeneratorNotRunningError):
-        await generators.stop_agent_generator_by_agent_generator_id(
-            agent_generator_id=generator.agent_generator_id
-        )
+        await generators.stop(agent_generator_id=generator.agent_generator_id)
 
 
 # ---- The whole server ----
@@ -822,6 +803,6 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
         )
 
     await accepting
-    (generator,) = generators.get_all_agent_generators()
+    (generator,) = generators.get_all()
     assert generator.status.state is State.STOPPED
-    assert services.agent_templates.get_all_agent_templates() == []
+    assert services.agent_templates.get_all() == []

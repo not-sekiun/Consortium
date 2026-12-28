@@ -109,7 +109,7 @@ def c2(extension_directory):
     extension_services = make_extension_services(
         agent_templates=agent_templates_service,
         # A listener lists its connected agents when serialized; there are none here.
-        agents=SimpleNamespace(get_all_agents=lambda: []),
+        agents=SimpleNamespace(get_all=lambda: []),
     )
     return SimpleNamespace(
         agents=agent_templates_service,
@@ -147,9 +147,7 @@ async def _load_listener(c2):
 
 
 def _compatible_agent_templates(c2) -> list:
-    return c2.agents.get_agent_templates_by_compatible_listener_type(
-        listener_type=_LISTENER_TYPE
-    )
+    return c2.agents.get_all_by_compatible_listener_type(listener_type=_LISTENER_TYPE)
 
 
 @pytest.mark.parametrize("listener_first", [True, False], ids=["listener", "agent"])
@@ -159,8 +157,8 @@ async def test_compatibility_holds_whichever_template_loads_first(c2, listener_f
     for load in loads if listener_first else reversed(loads):
         await load(c2)
 
-    (agent_template,) = c2.agents.get_all_agent_templates()
-    (listener_template,) = c2.listeners.get_all_listener_templates()
+    (agent_template,) = c2.agents.get_all()
+    (listener_template,) = c2.listeners.get_all()
     assert _compatible_agent_templates(c2) == [agent_template]
     assert listener_template.to_json()["compatible_agent_templates"] == [
         agent_template.to_json_reference()
@@ -175,13 +173,13 @@ async def test_a_reloaded_template_keeps_its_compatibility(c2, kind):
 
     if kind == "agent":
         reloaded = await c2.extensions.reload_extension(label=agent.label)
-        assert c2.agents.get_all_agent_templates() == [reloaded]
+        assert c2.agents.get_all() == [reloaded]
     else:
         reloaded = await c2.extensions.reload_extension(label=listener.label)
-        assert c2.listeners.get_all_listener_templates() == [reloaded]
+        assert c2.listeners.get_all() == [reloaded]
 
-    (agent_template,) = c2.agents.get_all_agent_templates()
-    (listener_template,) = c2.listeners.get_all_listener_templates()
+    (agent_template,) = c2.agents.get_all()
+    (listener_template,) = c2.listeners.get_all()
     assert listener_template.to_json()["compatible_agent_templates"] == [
         agent_template.to_json_reference()
     ]
@@ -219,26 +217,17 @@ async def test_unloaded_templates_are_gone(c2):
     await _load_handler(c2)
     agent = await _load_agent(c2)
     listener = await _load_listener(c2)
-    assert (
-        c2.agents.get_agent_template_by_agent_template_id(
-            agent_template_id=agent.agent_template_id
-        )
-        is agent
-    )
+    assert c2.agents.get(agent_template_id=agent.agent_template_id) is agent
 
     await c2.extensions.unload_extension(label=agent.label)
     await c2.extensions.unload_extension(label=listener.label)
 
-    assert c2.agents.get_all_agent_templates() == []
-    assert c2.listeners.get_all_listener_templates() == []
+    assert c2.agents.get_all() == []
+    assert c2.listeners.get_all() == []
     with pytest.raises(AgentTemplateIDNotFoundError):
-        c2.agents.get_agent_template_by_agent_template_id(
-            agent_template_id=agent.agent_template_id
-        )
+        c2.agents.get(agent_template_id=agent.agent_template_id)
     with pytest.raises(ListenerTemplateIDNotFoundError):
-        c2.listeners.get_listener_template_by_listener_template_id(
-            listener_template_id=listener.listener_template_id
-        )
+        c2.listeners.get(listener_template_id=listener.listener_template_id)
 
 
 # A second agent profile, copied from the API suite's other mock agent. By default it
@@ -277,14 +266,14 @@ async def _load_second_agent(c2, **replacements):
 
 
 def _loaded_labels(c2) -> list[str]:
-    return sorted(template.label for template in c2.agents.get_all_agent_templates())
+    return sorted(template.label for template in c2.agents.get_all())
 
 
 async def test_a_handler_stays_loaded_while_templates_of_its_agent_type_are(c2):
     handler = await _load_handler(c2)
     agent = await _load_agent(c2)
     second = await _load_second_agent(c2)
-    assert c2.agents.get_all_agent_templates() == [agent, second]
+    assert c2.agents.get_all() == [agent, second]
 
     for change in (c2.extensions.reload_extension, c2.extensions.unload_extension):
         with pytest.raises(ExtensionHasDependentsError):
@@ -295,7 +284,7 @@ async def test_a_handler_stays_loaded_while_templates_of_its_agent_type_are(c2):
     await c2.extensions.unload_extension(label=agent.label)
     await c2.extensions.reload_extension(label=handler.label)
     reloaded = await _load_agent(c2)
-    assert c2.agents.get_all_agent_templates() == [reloaded]
+    assert c2.agents.get_all() == [reloaded]
 
 
 @pytest.mark.parametrize(
@@ -322,18 +311,18 @@ async def test_a_template_that_does_not_depend_on_its_handler_is_refused(
     with pytest.raises(error):
         await _load_second_agent(c2, agent_type=agent_type, dependencies=dependencies)
 
-    assert c2.agents.get_all_agent_templates() == [agent]
+    assert c2.agents.get_all() == [agent]
 
 
 async def test_a_template_loaded_before_its_handler_is_refused_until_it_loads(c2):
     with pytest.raises(ExtensionDependencyNotFoundError):
         await _load_agent(c2)
-    assert c2.agents.get_all_agent_templates() == []
+    assert c2.agents.get_all() == []
 
     await _load_handler(c2)
     agent = await _load_agent(c2)
 
-    assert c2.agents.get_all_agent_templates() == [agent]
+    assert c2.agents.get_all() == [agent]
 
 
 @pytest.mark.parametrize(

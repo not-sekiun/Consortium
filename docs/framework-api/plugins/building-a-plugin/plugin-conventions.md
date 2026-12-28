@@ -9,7 +9,7 @@ intended interface.
 ```python
 async def on_running(self) -> None:
     while True:
-        agents = self.services.agents.get_all_agents()
+        agents = self.services.agents.get_all()
         # _build_report is private: internal to this class
         self.logger.info(self._build_report(agents))
         ...

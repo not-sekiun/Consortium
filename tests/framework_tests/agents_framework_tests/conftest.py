@@ -112,9 +112,7 @@ class AgentHarness:
             artifacts=AsyncMock(), channels=self.channels_service
         )
         agent_handlers_service = MagicMock()
-        agent_handlers_service.get_agent_handler_by_agent_type.return_value = (
-            self.agent_handler
-        )
+        agent_handlers_service.get_by_agent_type.return_value = self.agent_handler
         self.agents_service = AgentsService(
             events_service=self.events,
             task_execution_service=self.task_execution_service,
@@ -124,7 +122,7 @@ class AgentHarness:
         )
 
     def register_agent(self) -> Agent:
-        return self.agents_service.register_agent(
+        return self.agents_service.register(
             listener_id=uuid.uuid4(), agent_type=self.agent_handler.agent_type
         )
 
@@ -155,7 +153,7 @@ class AgentHarness:
 
     async def task(self, agent: Agent, capability: type) -> Task:
         self.offer(capability)
-        return await self.agents_service.task_agent_by_agent_id(
+        return await self.agents_service.task(
             agent_id=agent.agent_id, command=capability.name, arguments={}
         )
 
@@ -171,14 +169,14 @@ class AgentHarness:
         await self.outboxes(agent).get_next_task_message_by_task_id(
             task_id=task.task_id, timeout=0
         )
-        refreshed = await self.tasks_service.get_task_by_task_id(task_id=task.task_id)
+        refreshed = await self.tasks_service.get(task_id=task.task_id)
         assert refreshed.state == TaskState.RUNNING
 
     async def wait_for_terminal(self, task_id: uuid.UUID) -> Task:
         # Long, because a slow machine can take half a second for each database write.
         async with asyncio.timeout(30):
             while True:
-                task = await self.tasks_service.find_task(task_id=task_id)
+                task = await self.tasks_service.find(task_id=task_id)
                 if task is not None and task.state not in (
                     TaskState.QUEUED,
                     TaskState.RUNNING,
@@ -213,11 +211,9 @@ async def running_harness(tmp_path: pathlib.Path):
         yield harness
     finally:
         # End every task still unfinished so no execution outlives its test.
-        for agent in harness.agents_service.get_all_agents():
-            await harness.agents_service.delete_agent_by_agent_id(
-                agent_id=agent.agent_id
-            )
-        for task in await harness.tasks_service.get_all_tasks():
+        for agent in harness.agents_service.get_all():
+            await harness.agents_service.delete(agent_id=agent.agent_id)
+        for task in await harness.tasks_service.get_all():
             await harness.wait_for_terminal(task.task_id)
         await engine.dispose()
 

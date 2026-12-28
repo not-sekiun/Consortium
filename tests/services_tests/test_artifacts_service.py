@@ -52,7 +52,7 @@ def events_service() -> RecordingEventsService:
 
 @pytest.fixture
 def agents_service() -> MagicMock:
-    return MagicMock(spec=["get_agent_by_agent_id"])
+    return MagicMock(spec=["get"])
 
 
 @pytest.fixture
@@ -99,14 +99,14 @@ async def test_create_artifact_records_agent_attribution(
 ):
     anon = await service.create_artifact_file(content="anon", name="anon.txt")
     assert anon.data == {"agent": None}
-    agents_service.get_agent_by_agent_id.assert_not_called()
+    agents_service.get.assert_not_called()
 
     agent_id = uuid.uuid4()
     mock_agent = MagicMock(agent_id=agent_id)
     mock_agent.name = "agent-name"
     mock_agent.agent_type = "test_agent_type"
     mock_agent.to_json.return_value = {"agent_id": str(agent_id), "name": "agent-name"}
-    agents_service.get_agent_by_agent_id.return_value = mock_agent
+    agents_service.get.return_value = mock_agent
 
     owned = await service.create_artifact_file(
         content="owned", name="owned.txt", agent_id=agent_id
@@ -118,7 +118,7 @@ async def test_create_artifact_records_agent_attribution(
             "agent_type": "test_agent_type",
         }
     }
-    agents_service.get_agent_by_agent_id.assert_called_once_with(agent_id=agent_id)
+    agents_service.get.assert_called_once_with(agent_id=agent_id)
 
     serialized = await owned.to_json()
     assert serialized["data"]["resolved_agent"] == {

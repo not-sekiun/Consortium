@@ -210,7 +210,7 @@ async def mock_agent(
     listener_id = create_response.json()["listener_id"]
 
     # Register an agent directly via the service; no listener start is required.
-    agent = services.agents.register_agent(
+    agent = services.agents.register(
         listener_id=listener_id,
         registration_message=RegistrationMessageModel(agent_type="mock_alpha"),
         name="test-agent",
@@ -221,7 +221,7 @@ async def mock_agent(
 
     # Deregister the agent before deleting the listener to avoid orphan state.
     try:
-        await services.agents.deregister_agent_by_agent_id(agent_id=agent_id)
+        await services.agents.deregister(agent_id=agent_id)
     except Exception:
         pass
     await admin_client.delete(f"/api/listeners/{listener_id}")

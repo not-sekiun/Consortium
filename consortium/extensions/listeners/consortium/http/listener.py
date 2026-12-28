@@ -65,7 +65,7 @@ class Listener(BaseListener):
 
             # Register the agent and create an agent record
             try:
-                agent = self.services.connected_agents.register_agent(
+                agent = self.services.connected_agents.register(
                     registration_message=registration,
                 )
             except AgentTypeResolutionError:

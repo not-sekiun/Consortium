@@ -54,7 +54,7 @@ async def get_all_listener_templates(
 ):
     return [
         ListenerTemplateModel(**listener_template.to_json())
-        for listener_template in services.listener_templates.get_all_listener_templates()
+        for listener_template in services.listener_templates.get_all()
     ]
 
 
@@ -74,10 +74,8 @@ async def get_listener_template(
     services: Services,
 ):
     try:
-        listener_template = (
-            services.listener_templates.get_listener_template_by_listener_template_id(
-                listener_template_id=listener_template_id,
-            )
+        listener_template = services.listener_templates.get(
+            listener_template_id=listener_template_id,
         )
     except svc_excs.ListenerTemplateNotFoundError as exc:
         raise api_excs.ListenerTemplateNotFoundError.from_consortium_exception(

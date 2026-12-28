@@ -104,7 +104,7 @@ class RemoteProvidersService:
     def remove_remote_provider(self, remote_provider: RemoteProvider) -> None:
         del self._remote_providers[str(remote_provider.provider_id)]
         for agent_template in remote_provider.agent_templates.values():
-            self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
+            self._agent_templates_service.remove_remote(
                 agent_template_id=agent_template.agent_template_id
             )
         for run in remote_provider.generator_runs.values():
@@ -113,7 +113,7 @@ class RemoteProvidersService:
                 error_message="The remote provider disconnected.",
             )
         for listener_template in remote_provider.listener_templates.values():
-            self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
+            self._listener_templates_service.remove_remote(
                 listener_template_id=listener_template.listener_template_id
             )
         for run in remote_provider.listener_runs.values():
@@ -138,7 +138,7 @@ class RemoteProvidersService:
             },
         )
         # Raises if no handler of this type is loaded.
-        self._agent_handlers_service.get_agent_handler_by_agent_type(
+        self._agent_handlers_service.get_by_agent_type(
             agent_type=registration.agent_type
         )
         agent_template = RemoteAgentTemplate(
@@ -147,9 +147,7 @@ class RemoteProvidersService:
             payloads_service=self._payloads_service,
             registration=registration,
         )
-        self._agent_templates_service.add_remote_agent_template(
-            agent_template=agent_template
-        )
+        self._agent_templates_service.add_remote(agent_template=agent_template)
         remote_provider.agent_templates[agent_template.label] = agent_template
         self._logger.info(
             "Remote provider {} registered agent template {}",
@@ -166,7 +164,7 @@ class RemoteProvidersService:
         if label not in remote_provider.agent_templates:
             raise RemoteAgentTemplateNotFoundError(label=label)
         agent_template = remote_provider.agent_templates.pop(label)
-        self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
+        self._agent_templates_service.remove_remote(
             agent_template_id=agent_template.agent_template_id
         )
         self._logger.info(
@@ -195,9 +193,7 @@ class RemoteProvidersService:
             services=self._get_extension_services(registration.label),
             registration=registration,
         )
-        self._listener_templates_service.add_remote_listener_template(
-            listener_template=listener_template
-        )
+        self._listener_templates_service.add_remote(listener_template=listener_template)
         remote_provider.listener_templates[listener_template.label] = listener_template
         self._logger.info(
             "Remote provider {} registered listener template {}",
@@ -215,7 +211,7 @@ class RemoteProvidersService:
         listener_template = remote_provider.listener_templates.pop(label, None)
         if listener_template is None:
             return
-        self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
+        self._listener_templates_service.remove_remote(
             listener_template_id=listener_template.listener_template_id
         )
         self._logger.info(

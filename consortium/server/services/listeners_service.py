@@ -112,7 +112,7 @@ class ListenersService(ListenersServiceProtocol):
             listener._remove_on_run_ended_callback(callback)
 
     @log_and_propagate_error_on_service_method
-    def get_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> BaseListener:
+    def get(self, listener_id: str | uuid.UUID) -> BaseListener:
         listener_id = normalize_uuid(listener_id)
 
         try:
@@ -123,7 +123,7 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    def get_all_listeners(self) -> list[BaseListener]:
+    def get_all(self) -> list[BaseListener]:
         all_listeners = list(self._listeners.values())
         self._logger.debug(
             "Retrieved all listeners ({} retrieved)",
@@ -132,14 +132,14 @@ class ListenersService(ListenersServiceProtocol):
         return all_listeners
 
     @log_and_propagate_error_on_service_method
-    def create_listener_from_listener_template_by_listener_template_id(
+    def create_from_template(
         self,
         listener_template_id: str | uuid.UUID,
         parameters: dict[str, Any],
         name: str | None = None,
         description: str = "",
     ) -> BaseListener:
-        listener_template = self._listener_templates_service.get_listener_template_by_listener_template_id(
+        listener_template = self._listener_templates_service.get(
             listener_template_id=listener_template_id,
         )
 
@@ -163,7 +163,7 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    def add_listener(self, listener: BaseListener) -> None:
+    def add(self, listener: BaseListener) -> None:
         if str(listener.listener_id) in self._listeners:
             raise ListenerAlreadyExistsError(
                 listener_id=str(listener.listener_id),
@@ -180,8 +180,8 @@ class ListenersService(ListenersServiceProtocol):
         self._attach_run_ended_handler(listener)
 
     @log_and_propagate_error_on_service_method
-    def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+    def remove(self, listener_id: str | uuid.UUID) -> None:
+        listener = self.get(listener_id=listener_id)
         if listener._is_in_use():
             raise ListenerAlreadyRunningError(
                 runnable_str=str(listener),
@@ -200,14 +200,14 @@ class ListenersService(ListenersServiceProtocol):
         self._logger.debug("- {!r}", removed_listener)
 
     @log_and_propagate_error_on_service_method
-    def update_listener_by_listener_id(
+    def update(
         self,
         listener_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
         parameters: dict[str, Any] | None = None,
     ) -> BaseListener:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+        listener = self.get(listener_id=listener_id)
 
         # Changed dictionary is used to track what attributes were updated. This data
         # is sent as part of the `LISTENER_UPDATED` event.
@@ -362,10 +362,10 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    async def start_listener_by_listener_id(
+    async def start(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+        listener = self.get(listener_id=listener_id)
 
         await start_within_time_limit(
             runnable=listener, blocking=blocking, timeout=self._extension_timeouts.start
@@ -384,10 +384,10 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    async def stop_listener_by_listener_id(
+    async def stop(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+        listener = self.get(listener_id=listener_id)
 
         await stop_within_time_limit(
             runnable=listener, blocking=blocking, timeout=self._extension_timeouts.stop
@@ -406,10 +406,10 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    async def cancel_listener_by_listener_id(
+    async def cancel(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
-        listener = self.get_listener_by_listener_id(listener_id=listener_id)
+        listener = self.get(listener_id=listener_id)
 
         await cancel_within_time_limit(
             runnable=listener,

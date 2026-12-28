@@ -46,7 +46,7 @@ list follows agent profiles as they are loaded and unloaded.
 
 Creating an agent generator does not
 select a listener or check `compatible_listener_types`. Agent registration via
-`connected_agents.register_agent()` resolves the agent type from either a
+`connected_agents.register()` resolves the agent type from either a
 `payload_id` (the ID of a generated payload stored in the framework) or a raw
 `agent_type` name.
 
@@ -91,7 +91,7 @@ transport (HTTP, raw TCP, DNS, etc.) but does require the listener to fulfill th
 obligations via `self.services.connected_agents`:
 
 1. **Registration**: accept an agent's initial check-in and call
-   `connected_agents.register_agent()` to create an agent record.
+   `connected_agents.register()` to create an agent record.
 2. **Task delivery**: respond to agents requesting pending task messages with the reader
    that matches the wire protocol, such as
    `connected_agents.get_next_task_message_sequential()`.

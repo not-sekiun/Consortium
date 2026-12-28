@@ -324,8 +324,8 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
         listener_id = uuid.uuid4()
 
         class _ConnectedAgentsBridge:
-            def register_agent(self, registration_message):
-                agent = harness.agents_service.register_agent(
+            def register(self, registration_message):
+                agent = harness.agents_service.register(
                     listener_id=listener_id,
                     agent_type=registration_message.agent_type,
                 )
@@ -375,7 +375,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
         async def _wait_terminal(task_id: uuid.UUID, timeout: float = 15.0):
             deadline = asyncio.get_running_loop().time() + timeout
             while asyncio.get_running_loop().time() < deadline:
-                task = await harness.tasks_service.find_task(task_id=task_id)
+                task = await harness.tasks_service.find(task_id=task_id)
                 if task is not None and task.state not in (
                     TaskState.QUEUED,
                     TaskState.RUNNING,
@@ -386,7 +386,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
 
         async def _run_task(cmd: str, args: dict | None = None):
             agent = registered_agents[-1]
-            task = await harness.agents_service.task_agent_by_agent_id(
+            task = await harness.agents_service.task(
                 agent_id=agent.agent_id,
                 command=cmd,
                 arguments=args or {},

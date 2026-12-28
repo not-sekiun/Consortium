@@ -62,7 +62,7 @@ _agent_not_found_error = api_excs.AgentNotFoundError.from_consortium_exception(
 async def get_all_agents(
     services: Services,
 ):
-    return [AgentModel(**agent.to_json()) for agent in services.agents.get_all_agents()]
+    return [AgentModel(**agent.to_json()) for agent in services.agents.get_all()]
 
 
 @router.get(
@@ -81,7 +81,7 @@ async def get_agent(
     services: Services,
 ):
     try:
-        return AgentModel(**services.agents.get_agent_by_agent_id(agent_id).to_json())
+        return AgentModel(**services.agents.get(agent_id).to_json())
     except svc_excs.AgentNotFoundError as exc:
         raise api_excs.AgentNotFoundError.from_consortium_exception(
             consortium_exception=exc
@@ -109,7 +109,7 @@ async def task_agent(
     arguments = agent_task_request_body.arguments
 
     try:
-        task = await services.agents.task_agent_by_agent_id(
+        task = await services.agents.task(
             agent_id=agent_id, command=command, arguments=arguments
         )
     except svc_excs.AgentNotFoundError as exc:
@@ -162,7 +162,7 @@ async def update_agent(
     description = update_agent_request_body.description
 
     try:
-        agent = services.agents.update_agent_by_agent_id(
+        agent = services.agents.update(
             agent_id=agent_id, name=name, description=description
         )
     except svc_excs.AgentNotFoundError as exc:
@@ -190,7 +190,7 @@ async def delete_agent(
     services: Services,
 ) -> None:
     try:
-        await services.agents.delete_agent_by_agent_id(agent_id=agent_id)
+        await services.agents.delete(agent_id=agent_id)
     except svc_excs.AgentNotFoundError as exc:
         raise api_excs.AgentNotFoundError.from_consortium_exception(
             consortium_exception=exc
