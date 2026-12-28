@@ -434,8 +434,7 @@ class AppService:
 
         A registration that conflicts with another one by now, because its router gained
         routes after it was registered, is logged and becomes unavailable. The others
-        are not affected. The cached OpenAPI schema is invalidated. Calling `freeze()`
-        when already frozen is a no-op.
+        are not affected. Calling `freeze()` when already frozen is a no-op.
 
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
@@ -471,7 +470,6 @@ class AppService:
                 )
             else:
                 checked.extend(routes)
-        app.openapi_schema = None
         self._frozen = True
 
     @asynccontextmanager
@@ -572,6 +570,11 @@ class AppService:
         self._registrations = {}
         self._lifespan_states = {}
         self._failed_prefixes = set()
+
+    @property
+    def is_frozen(self) -> bool:
+        """Whether HTTP configuration is locked, so no route can be added any more."""
+        return self._frozen
 
     @property
     def is_shutting_down(self) -> bool:

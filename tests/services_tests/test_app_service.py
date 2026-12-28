@@ -960,7 +960,8 @@ def test_openapi_regeneration_and_mounted_schema_independence(app_service, owner
     child = FastAPI()
     child.include_router(router=make_router(path="/independent", name="independent"))
     app_service.mount(path="/child", app=child, extension_label=owner.label)
-    assert "/ui/hello" not in app.openapi()["paths"]
+    # A schema read while extensions still register does not hide a later route.
+    assert "/ui/hello" in app.openapi()["paths"]
     app_service.freeze()
     routes_after_freeze = list(app.routes)
     app_service.freeze()
