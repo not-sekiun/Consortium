@@ -21,10 +21,10 @@ upload them as assets and reference them by `resource_id`.
 
 Rate limits are enforced per client IP address:
 
-| Endpoint              | Limit         | When exceeded |
-|-----------------------|---------------|---------------|
-| `POST /api/login`     | 5 per minute  | Empty `401` (masked like any other failed login). |
-| `POST /api/ws/ticket` | 20 per minute | `429` (`TOO_MANY_REQUESTS_ERROR`) with a generic message that omits the limit string. |
+| Endpoint               | Limit         | When exceeded                                                                         |
+|------------------------|---------------|---------------------------------------------------------------------------------------|
+| `POST /api/login`      | 5 per minute  | Empty `401` (masked like any other failed login).                                     |
+| `POST /api/ws/tickets` | 20 per minute | `429` (`TOO_MANY_REQUESTS_ERROR`) with a generic message that omits the limit string. |
 
 Set [`server.rate_limiting`](../../server-usage/server-configuration.md#server-section) to
 `false`, or start the server with `--no-rate-limiting`, to turn both off, for example to run

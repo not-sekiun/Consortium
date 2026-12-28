@@ -46,7 +46,7 @@ class TaskErrorRecord:
 class Task:
     """An immutable snapshot of a task, as it was when the server returned it.
 
-    Get the task again from `tasks_service` to see its current state. The snapshot holds
+    Get the task again from `tasks` to see its current state. The snapshot holds
     a summary of the event log (`current_progress` and `total_count`), not its entries.
     """
 

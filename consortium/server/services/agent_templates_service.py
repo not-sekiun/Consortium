@@ -45,14 +45,14 @@ class AgentTemplatesService(AgentTemplatesServiceProtocol):
     def __repr__(self) -> str:
         return "AgentTemplatesService()"
 
-    def _get_agent_templates(self) -> list[BaseAgentTemplate | RemoteAgentTemplate]:
+    def _get_all(self) -> list[BaseAgentTemplate | RemoteAgentTemplate]:
         return [
             *self._extension_registry.get_extensions(self._agent_template_kind),
             *self._remote_agent_templates.values(),
         ]
 
     @log_and_propagate_error_on_service_method
-    def add_remote_agent_template(self, agent_template: RemoteAgentTemplate) -> None:
+    def add_remote(self, agent_template: RemoteAgentTemplate) -> None:
         """Adds an agent template that a remote provider has registered.
 
         Args:
@@ -76,7 +76,7 @@ class AgentTemplatesService(AgentTemplatesServiceProtocol):
         self._logger.debug("Added remote agent template: {!r}", agent_template)
 
     @log_and_propagate_error_on_service_method
-    def remove_remote_agent_template_by_agent_template_id(
+    def remove_remote(
         self,
         agent_template_id: str | uuid.UUID,
     ) -> None:
@@ -95,7 +95,7 @@ class AgentTemplatesService(AgentTemplatesServiceProtocol):
         self._logger.debug("Removed remote agent template: {!r}", agent_template)
 
     @log_and_propagate_error_on_service_method
-    def get_agent_template_by_agent_template_id(
+    def get(
         self,
         agent_template_id: str | uuid.UUID,
     ) -> BaseAgentTemplate | RemoteAgentTemplate:
@@ -112,10 +112,8 @@ class AgentTemplatesService(AgentTemplatesServiceProtocol):
         return agent_template
 
     @log_and_propagate_error_on_service_method
-    def get_agent_template_by_label(
-        self, label: str
-    ) -> BaseAgentTemplate | RemoteAgentTemplate:
-        for agent_template in self._get_agent_templates():
+    def get_by_label(self, label: str) -> BaseAgentTemplate | RemoteAgentTemplate:
+        for agent_template in self._get_all():
             if agent_template.label == label:
                 self._logger.debug(
                     "Retrieved agent template by label '{}': {!r}",
@@ -128,12 +126,12 @@ class AgentTemplatesService(AgentTemplatesServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    def get_agent_templates_by_compatible_listener_type(
+    def get_all_by_compatible_listener_type(
         self, listener_type: str
     ) -> list[BaseAgentTemplate | RemoteAgentTemplate]:
         agent_templates = [
             agent_template
-            for agent_template in self._get_agent_templates()
+            for agent_template in self._get_all()
             if listener_type in agent_template.compatible_listener_types
         ]
         self._logger.debug(
@@ -145,10 +143,10 @@ class AgentTemplatesService(AgentTemplatesServiceProtocol):
         return agent_templates
 
     @log_and_propagate_error_on_service_method
-    def get_all_agent_templates(
+    def get_all(
         self,
     ) -> list[BaseAgentTemplate | RemoteAgentTemplate]:
-        all_agent_templates = self._get_agent_templates()
+        all_agent_templates = self._get_all()
         self._logger.debug(
             "Retrieved all agent templates ({} agent template(s) retrieved)",
             len(all_agent_templates),

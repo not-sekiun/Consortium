@@ -73,15 +73,13 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return "UserAccountsService()"
 
     @log_and_propagate_error_on_service_method
-    async def get_user_account_by_user_account_id(
+    async def get(
         self,
         user_account_id: str | uuid.UUID,
     ) -> UserAccount:
         try:
-            user_account = (
-                await self._user_accounts_database.get_user_account_by_user_account_id(
-                    user_account_id=user_account_id,
-                )
+            user_account = await self._user_accounts_database.find(
+                user_account_id=user_account_id,
             )
         except BaseDatabaseError as exc:
             raise UserAccountsDatabaseError(
@@ -97,12 +95,10 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def get_user_account_by_username(self, username: str) -> UserAccount:
+    async def get_by_username(self, username: str) -> UserAccount:
         try:
-            user_account = (
-                await self._user_accounts_database.get_user_account_by_username(
-                    username=username,
-                )
+            user_account = await self._user_accounts_database.find_by_username(
+                username=username,
             )
         except BaseDatabaseError as exc:
             raise UserAccountsDatabaseError(
@@ -115,11 +111,9 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def get_all_user_accounts(self) -> list[UserAccount]:
+    async def get_all(self) -> list[UserAccount]:
         try:
-            all_user_accounts = (
-                await self._user_accounts_database.get_all_user_accounts()
-            )
+            all_user_accounts = await self._user_accounts_database.get_all()
         except BaseDatabaseError as exc:
             raise UserAccountsDatabaseError(
                 operation="retrieve all user accounts",
@@ -132,7 +126,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return all_user_accounts
 
     @log_and_propagate_error_on_service_method
-    async def create_user_account(
+    async def create(
         self,
         username: str,
         password: str,
@@ -151,7 +145,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         password_hash = await hash_password(password)
         async with self._account_lock:
             try:
-                user_account = await self._user_accounts_database.create_user_account(
+                user_account = await self._user_accounts_database.create(
                     username=username,
                     password_hash=password_hash,
                     role_id=role_id,
@@ -174,7 +168,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def update_user_account_by_user_account_id(
+    async def update(
         self,
         user_account_id: str | uuid.UUID,
         username: str | None = None,
@@ -183,9 +177,9 @@ class UserAccountsService(UserAccountsServiceProtocol):
         current_password: str | None = None,
     ) -> UserAccount:
         async with self._account_lock:
-            # Calling the `get_user_account_by_user_account_id()` method will implicitly
+            # Calling the `get()` method will implicitly
             # check to see if the user account ID is valid.
-            user_account = await self.get_user_account_by_user_account_id(
+            user_account = await self.get(
                 user_account_id=user_account_id,
             )
 
@@ -210,8 +204,10 @@ class UserAccountsService(UserAccountsServiceProtocol):
                     )
                 if username != user_account.username:
                     try:
-                        existing_user_account = await self._user_accounts_database.get_user_account_by_username(
-                            username=username,
+                        existing_user_account = (
+                            await self._user_accounts_database.find_by_username(
+                                username=username,
+                            )
                         )
                     except BaseDatabaseError as exc:
                         raise UserAccountsDatabaseError(
@@ -255,7 +251,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
             updated_user_account = user_account
             if username_changed or password_changed or role_changed:
                 try:
-                    updated_user_account = await self._user_accounts_database.update_user_account_by_user_account_id(
+                    updated_user_account = await self._user_accounts_database.update(
                         user_account_id=user_account.user_account_id,
                         username=username if username_changed else None,
                         password_hash=new_password_hash,
@@ -285,7 +281,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
                     raise UserAccountIDNotFoundError(
                         user_account_id=normalize_uuid(value=user_account_id),
                     )
-                for active_user in self._users_service.get_users_by_user_account_id(
+                for active_user in self._users_service.get_all_by_user_account_id(
                     user_account_id=updated_user_account.user_account_id,
                 ):
                     active_user.user_account = updated_user_account
@@ -313,16 +309,16 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return updated_user_account
 
     @log_and_propagate_error_on_service_method
-    async def delete_user_account_by_user_account_id(
+    async def delete(
         self,
         user_account_id: str | uuid.UUID,
     ) -> None:
         async with self._account_lock:
-            user_account = await self.get_user_account_by_user_account_id(
+            user_account = await self.get(
                 user_account_id=user_account_id,
             )
             try:
-                deleted = await self._user_accounts_database.delete_user_account_by_user_account_id(
+                deleted = await self._user_accounts_database.delete(
                     user_account_id=user_account.user_account_id,
                 )
             except BaseDatabaseError as exc:
@@ -334,14 +330,14 @@ class UserAccountsService(UserAccountsServiceProtocol):
                 raise UserAccountIDNotFoundError(
                     user_account_id=normalize_uuid(value=user_account_id),
                 )
-            self._users_service.delete_users_by_user_account_id(
+            self._users_service.delete_all_by_user_account_id(
                 user_account_id=user_account.user_account_id,
             )
         self._logger.info("Deleted user account: {}", user_account)
         self._logger.debug("- {!r}", user_account)
 
     @log_and_propagate_error_on_service_method
-    async def authenticate_user_account_credentials(
+    async def authenticate(
         self,
         username: str,
         password: str,
@@ -358,7 +354,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
             # UTF-8 cannot encode with an error of its own.
             if not re.fullmatch(USERNAME_PATTERN, username):
                 raise UserAccountUsernameNotFoundError(username=username)
-            user_account = await self.get_user_account_by_username(username=username)
+            user_account = await self.get_by_username(username=username)
         except UserAccountUsernameNotFoundError:
             # Spend the same time as a real verify so unknown usernames are not
             # distinguishable by response time.
@@ -372,7 +368,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
             # A password change or deletion that ran during the verification wins over
             # this login.
             try:
-                user_account = await self.get_user_account_by_user_account_id(
+                user_account = await self.get(
                     user_account_id=user_account.user_account_id,
                 )
             except UserAccountIDNotFoundError:
@@ -388,13 +384,13 @@ class UserAccountsService(UserAccountsServiceProtocol):
 
         return user_account
 
+    # Upgrades a stored hash made with outdated parameters. Call under the lock.
     async def _rehash_password(
         self, user_account: UserAccount, password: str
     ) -> UserAccount:
-        """Upgrades a stored hash made with outdated parameters. Call under the lock."""
         new_password_hash = await hash_password(password)
         try:
-            updated_user_account = await self._user_accounts_database.update_user_account_by_user_account_id(
+            updated_user_account = await self._user_accounts_database.update(
                 user_account_id=user_account.user_account_id,
                 password_hash=new_password_hash,
             )
@@ -405,16 +401,10 @@ class UserAccountsService(UserAccountsServiceProtocol):
             ) from exc
         if updated_user_account is None:
             raise UserAccountAuthenticationError()
-        for active_user in self._users_service.get_users_by_user_account_id(
+        for active_user in self._users_service.get_all_by_user_account_id(
             user_account_id=updated_user_account.user_account_id,
         ):
             active_user.user_account = updated_user_account
         # Never log password values or hashes.
         self._logger.info("Upgraded the password hash for {}", updated_user_account)
         return updated_user_account
-
-    async def password_matches(self, user_account: UserAccount, password: str) -> bool:
-        # No account can have a longer password, so it is refused without hashing.
-        if len(password) > MAX_PASSWORD_LENGTH:
-            return False
-        return await verify_password(user_account.password_hash, password)

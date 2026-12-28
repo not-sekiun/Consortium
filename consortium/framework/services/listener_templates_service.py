@@ -13,7 +13,7 @@ class ListenerTemplatesServiceProtocol(Protocol):
     """Gives access to the listener templates of extensions and remote providers."""
 
     @abstractmethod
-    def get_listener_template_by_listener_template_id(
+    def get(
         self,
         listener_template_id: str | uuid.UUID,
     ) -> ListenerTemplateProtocol:
@@ -31,7 +31,7 @@ class ListenerTemplatesServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_listener_template_by_label(
+    def get_by_label(
         self,
         label: str,
     ) -> ListenerTemplateProtocol:
@@ -49,7 +49,7 @@ class ListenerTemplatesServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_listener_templates(
+    def get_all(
         self,
     ) -> Sequence[ListenerTemplateProtocol]:
         """Returns all currently available listener templates, those of remote providers

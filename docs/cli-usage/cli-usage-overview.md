@@ -14,15 +14,15 @@ Running `consortium` with no command prints the command list with examples.
 
 ## Commands
 
-| Command     | Purpose                                                                                         | Guide                                             |
-|-------------|-------------------------------------------------------------------------------------------------|---------------------------------------------------|
-| `server`    | Start the Consortium server.                                                                    | [Server Usage](../server-usage/server-usage-overview.md)   |
-| `client`    | Start the interactive client.                                                                   | [Client Usage](../client-usage/client-usage-overview.md)   |
-| `harness`   | Start the interactive agentic harness UI, or run a single prompt with `--prompt`.               | [Harness Usage](../harness-usage/harness-usage-overview.md) |
-| `extension` | Scaffold extensions. Install, enable, disable, inspect and uninstall extensions or bundles.     | [Managing Extensions](managing-extensions.md)              |
-| `repo`      | Inspect, export and delete entries in the `assets`, `artifacts` and `payloads` repositories.    | [Managing Repositories](managing-repositories.md)          |
-| `account`   | Create, update, inspect and delete server user accounts stored in the database.                 | [Managing Accounts](managing-accounts.md)                  |
-| `role`      | Create, update, inspect and delete server roles stored in the database.                         | [Managing Roles](managing-roles.md)                        |
+| Command     | Purpose                                                                                                                 | Guide                                                       |
+|-------------|-------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------|
+| `server`    | Start the Consortium server.                                                                                            | [Server Usage](../server-usage/server-usage-overview.md)    |
+| `client`    | Start the interactive client.                                                                                           | [Client Usage](../client-usage/client-usage-overview.md)    |
+| `harness`   | Start the interactive agentic harness UI, or run a single prompt with `--prompt`.                                       | [Harness Usage](../harness-usage/harness-usage-overview.md) |
+| `extension` | Scaffold extensions. Install, enable, disable, inspect and uninstall extensions or bundles. Clear the data they stored. | [Managing Extensions](managing-extensions.md)               |
+| `repo`      | Inspect, export and delete entries in the `assets`, `artifacts` and `payloads` repositories.                            | [Managing Repositories](managing-repositories.md)           |
+| `account`   | Create, update, inspect and delete server user accounts stored in the database.                                         | [Managing Accounts](managing-accounts.md)                   |
+| `role`      | Create, update, inspect and delete server roles stored in the database.                                                 | [Managing Roles](managing-roles.md)                         |
 
 `server`, `client`, and `harness` have their own flags and configuration files (see their
 guides above). The rest of this page covers the management commands: `extension`, `repo`,
@@ -103,6 +103,9 @@ not go through a running server:
   a running server are not revoked. See [Managing Accounts](managing-accounts.md).
 - `role` changes are saved to the database immediately, but a running server keeps the role
   permissions it loaded at startup until it restarts. See [Managing Roles](managing-roles.md).
+- `extension` changes take effect when the server restarts. Until then it keeps its extensions
+  loaded, so they can store data again after it is cleared. See
+  [Clearing stored data](managing-extensions.md#clearing-stored-data).
 
 See [Session revocation](../server-usage/user-accounts.md#session-revocation) to compare
 the effect of each change through the CLI, interactive client and REST API.

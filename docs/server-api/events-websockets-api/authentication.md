@@ -9,7 +9,7 @@ requests and `wss://` for the WebSocket connection.
 ## Connection sequence
 
 1. `POST /api/login` with your credentials to receive a JSON Web Token (JWT).
-2. `POST /api/ws/ticket` with that token in the `Authorization` header to receive a
+2. `POST /api/ws/tickets` with that token in the `Authorization` header to receive a
    short-lived, single-use **ticket**.
 3. Open the WebSocket with the ticket in the query string:
    `ws://localhost:9999/api/ws/events?ticket=TICKET`.
@@ -84,12 +84,12 @@ eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI5MGNkMmE1YS1jMGYyLTQ5OGUtYjljZC1
 ## Obtaining a WebSocket ticket
 
 A ticket is exchanged for over ordinary HTTP, where the JSON Web Token travels in the
-`Authorization` header as usual. Send a `POST` request to `/api/ws/ticket`. The endpoint
+`Authorization` header as usual. Send a `POST` request to `/api/ws/tickets`. The endpoint
 takes **no request body and no user identifier**: a ticket is always minted for the
 calling token's own session, so there is no shape of request that asks for somebody
 else's.
 
-```json title="Response from /api/ws/ticket"
+```json title="Response from /api/ws/tickets"
 {
   "ticket": "TICKET",
   "time_to_live_seconds": 30
@@ -162,7 +162,7 @@ if __name__ == "__main__":
     asyncio.run(main())
 ```
 
-1. Replace `YOUR_TICKET` with a ticket obtained from `/api/ws/ticket`. Tickets expire
+1. Replace `YOUR_TICKET` with a ticket obtained from `/api/ws/tickets`. Tickets expire
    within seconds, so in practice you obtain one in the same script that connects
    rather than pasting one in. See [putting it all together](#putting-it-all-together)
    below.
@@ -225,7 +225,7 @@ import websockets
 USERNAME = "admin"
 PASSWORD = "admin"
 AUTHORIZATION_URL = "http://localhost:9999/api/login"
-TICKET_URL = "http://localhost:9999/api/ws/ticket"
+TICKET_URL = "http://localhost:9999/api/ws/tickets"
 EVENTS_API_URL = "ws://localhost:9999/api/ws/events"
 
 

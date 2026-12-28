@@ -237,7 +237,7 @@ async def test_a_watch_ends_when_the_connection_is_lost(client_sessions, fake_se
         signal = await asyncio.wait_for(run, 5)
 
     assert isinstance(signal, ExitClientSessionSignal)
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
 
 
 @pytest.mark.parametrize(("answer", "deletions"), [("yes", 1), ("n", 0), ("\x04", 0)])

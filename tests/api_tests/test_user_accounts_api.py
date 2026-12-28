@@ -35,10 +35,8 @@ async def account(admin_client, role_ids):
 # A second, independent session for an existing account, as another login would make.
 @contextlib.asynccontextmanager
 async def _second_session(app, services, username: str):
-    account = await services.user_accounts_service.get_user_account_by_username(
-        username=username
-    )
-    token = services.users_service.create_user(user_account=account).json_web_token
+    account = await services.user_accounts.get_by_username(username=username)
+    token = services.users.create(user_account=account).json_web_token
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
@@ -387,11 +385,11 @@ async def test_own_username_change_keeps_the_session_and_updates_the_user_view(
 @pytest.mark.parametrize(
     ("method", "path", "database_method", "kwargs", "expected_status"),
     [
-        ("GET", "/api/user-accounts", "get_all_user_accounts", {}, 500),
+        ("GET", "/api/user-accounts", "get_all", {}, 500),
         (
             "POST",
             "/api/login",
-            "get_user_account_by_username",
+            "find_by_username",
             {"data": {"username": "admin", "password": "admin"}},
             401,
         ),
@@ -408,7 +406,7 @@ async def test_database_failures_are_hidden_by_api(
     expected_status,
 ):
     monkeypatch.setattr(
-        services.user_accounts_service._user_accounts_database,
+        services.user_accounts._user_accounts_database,
         database_method,
         AsyncMock(side_effect=BaseDatabaseError(message="Internal database fault.")),
     )

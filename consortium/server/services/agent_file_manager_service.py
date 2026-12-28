@@ -36,10 +36,10 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
         # artifact written through this facade is attributed to the owning agent by
         # threading its agent ID into the artifacts service, which resolves it into a
         # stored agent reference.
-        # Not an isolation boundary: writes are attributed to the owning agent but reads
-        # are unscoped, so any agent can read every asset and artifact. Authorization is
-        # flat role-based across peer operators with no per-resource ownership checks;
-        # ownership metadata is recorded for attribution only.
+        # Not an isolation boundary: new artifacts are attributed to the owning agent but
+        # any agent can read every asset, and read, update and delete every artifact.
+        # Authorization is flat role-based across peer operators with no per-resource
+        # ownership checks; ownership metadata is recorded for attribution only.
         self._agent = agent
         self._assets_service = assets_service
         self._artifacts_service = artifacts_service
@@ -55,39 +55,39 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     def get_all_assets(self) -> list[Asset]:
-        return self._assets_service.get_all_assets()
+        return self._assets_service.get_all()
 
     @log_and_propagate_error_on_service_method
-    def get_asset_by_asset_id(
+    def get_asset(
         self,
         asset_id: str | uuid.UUID,
     ) -> Asset:
-        return self._assets_service.get_asset_by_resource_id(
+        return self._assets_service.get(
             resource_id=asset_id,
         )
 
     @log_and_propagate_error_on_service_method
     def get_all_artifacts(self) -> list[Artifact]:
-        return self._artifacts_service.get_all_artifacts()
+        return self._artifacts_service.get_all()
 
     @log_and_propagate_error_on_service_method
-    def get_artifact_by_artifact_id(
+    def get_artifact(
         self,
         artifact_id: str | uuid.UUID,
     ) -> Artifact:
-        return self._artifacts_service.get_artifact_by_resource_id(
+        return self._artifacts_service.get(
             resource_id=artifact_id,
         )
 
     @log_and_propagate_error_on_service_method
-    def read_asset_by_asset_id(
+    def read_asset(
         self,
         asset_id: str | uuid.UUID,
         binary: bool = False,
         encoding: str = "utf-8",
         chunk_size: int | None = None,
     ) -> str | bytes | Generator[str | bytes]:
-        asset = self.get_asset_by_asset_id(asset_id=asset_id)
+        asset = self.get_asset(asset_id=asset_id)
         # Directory assets have no single readable content stream; reading one as a file
         # is a caller error, so surface it explicitly rather than letting the missing
         # `read` attribute raise an opaque AttributeError.
@@ -102,13 +102,32 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
+    def read_artifact(
+        self,
+        artifact_id: str | uuid.UUID,
+        binary: bool = False,
+        encoding: str = "utf-8",
+        chunk_size: int | None = None,
+    ) -> str | bytes | Generator[str | bytes]:
+        artifact = self.get_artifact(artifact_id=artifact_id)
+        if artifact.is_directory:
+            raise IsADirectoryError(
+                f"Artifact '{artifact_id}' is a directory and cannot be read as a file"
+            )
+        return artifact.read(
+            binary=binary,
+            encoding=encoding,
+            chunk_size=chunk_size,
+        )
+
+    @log_and_propagate_error_on_service_method
     async def create_artifact_file(
         self,
         content: str | bytes | TextIO | BinaryIO,
         name: str | None = None,
         description: str = "",
     ) -> Artifact:
-        return await self._artifacts_service.create_artifact_file(
+        return await self._artifacts_service.create_file(
             content=content,
             name=name,
             description=description,
@@ -123,7 +142,7 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
         description: str = "",
         copy: bool = False,
     ) -> Artifact:
-        return await self._artifacts_service.add_artifact_file(
+        return await self._artifacts_service.add_file(
             path=path,
             name=name,
             description=description,
@@ -140,7 +159,7 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
         name: str | None = None,
         description: str = "",
     ) -> Artifact:
-        return await self._artifacts_service.create_artifact_directory(
+        return await self._artifacts_service.create_directory(
             content=content,
             archive_file_format=archive_file_format,
             name=name,
@@ -156,10 +175,27 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
         description: str = "",
         copy: bool = False,
     ) -> Artifact:
-        return await self._artifacts_service.add_artifact_directory(
+        return await self._artifacts_service.add_directory(
             path=path,
             name=name,
             description=description,
             copy=copy,
             agent_id=self._agent.agent_id,
         )
+
+    @log_and_propagate_error_on_service_method
+    async def update_artifact(
+        self,
+        artifact_id: str | uuid.UUID,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> Artifact:
+        return await self._artifacts_service.update(
+            resource_id=artifact_id,
+            name=name,
+            description=description,
+        )
+
+    @log_and_propagate_error_on_service_method
+    async def delete_artifact(self, artifact_id: str | uuid.UUID) -> None:
+        await self._artifacts_service.delete(resource_id=artifact_id)

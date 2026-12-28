@@ -16,6 +16,9 @@ from consortium.framework.service_exceptions.repository_service_exceptions impor
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.payload_objects import Payload
+from consortium.server.services.agent_templates_payloads_service import (
+    AgentTemplatesPayloadsService,
+)
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.repository_service import RepositoryService
@@ -87,15 +90,13 @@ async def test_payload_create_get_and_delete_lifecycle_emits_events(
     events_service: RecordingEventsService,
     agent_templates_service: MagicMock,
 ):
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        _make_agent_template()
-    )
-    agent_templates_service.get_agent_template_by_label.side_effect = (
-        AgentTemplateLabelNotFoundError(label="test.label")
+    agent_templates_service.get.return_value = _make_agent_template()
+    agent_templates_service.get_by_label.side_effect = AgentTemplateLabelNotFoundError(
+        label="test.label"
     )
 
-    reserved_id = service.reserve_resource_id()
-    payload = await service.create_payload_file(
+    reserved_id = service.reserve_id()
+    payload = await service.create_file(
         agent_template_id="ignored-by-mock",
         build_parameters={"foo": "bar"},
         content="payload-bytes",
@@ -113,19 +114,16 @@ async def test_payload_create_get_and_delete_lifecycle_emits_events(
     assert payload.data["build_parameters"] == {"defaulted": True, "foo": "bar"}
     assert payload.data["payload_data"] == {"baz": 1}
     assert len(events_service.events_of_type(EventType.PAYLOAD_CREATED)) == 1
-    assert (
-        service.get_payload_by_resource_id(resource_id=str(reserved_id)).resource_id
-        == reserved_id
-    )
+    assert service.get(resource_id=str(reserved_id)).resource_id == reserved_id
 
     # Deleting an unknown ID raises without touching existing payloads.
     with pytest.raises(ResourceNotFoundError):
-        await service.delete_payload_by_resource_id(resource_id=str(uuid.uuid4()))
-    assert len(service.get_all_payloads()) == 1
+        await service.delete(resource_id=str(uuid.uuid4()))
+    assert len(service.get_all()) == 1
 
-    await service.delete_payload_by_resource_id(resource_id=str(reserved_id))
+    await service.delete(resource_id=str(reserved_id))
     await flush_background_tasks()
-    assert service.get_all_payloads() == []
+    assert service.get_all() == []
     assert len(events_service.events_of_type(EventType.PAYLOAD_DELETED)) == 1
 
 
@@ -136,24 +134,20 @@ async def test_payload_resolves_live_agent_template_or_none_when_missing(
     template_exists: bool,
 ):
     sentinel_template = _make_agent_template(label="test.label")
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        sentinel_template
-    )
+    agent_templates_service.get.return_value = sentinel_template
     if template_exists:
-        agent_templates_service.get_agent_template_by_label.return_value = (
-            sentinel_template
-        )
+        agent_templates_service.get_by_label.return_value = sentinel_template
     else:
-        agent_templates_service.get_agent_template_by_label.side_effect = (
+        agent_templates_service.get_by_label.side_effect = (
             AgentTemplateLabelNotFoundError(label="test.label")
         )
 
-    await service.create_payload_file(
+    await service.create_file(
         agent_template_id="ignored-by-mock",
         build_parameters={},
         content="payload-bytes",
     )
-    payload = service.get_all_payloads()[0]
+    payload = service.get_all()[0]
     assert payload.resolved_agent_template is (
         sentinel_template if template_exists else None
     )
@@ -168,17 +162,15 @@ async def test_update_payload_with_agent_template_id_defaults_omitted_params_to_
     service: PayloadsService,
     agent_templates_service: MagicMock,
 ):
-    agent_templates_service.get_agent_template_by_agent_template_id.return_value = (
-        _make_agent_template()
-    )
-    created = await service.create_payload_file(
+    agent_templates_service.get.return_value = _make_agent_template()
+    created = await service.create_file(
         agent_template_id="ignored-by-mock",
         build_parameters={"foo": "bar"},
         content="payload-bytes",
         payload_data={"baz": 1},
     )
 
-    updated = await service.update_payload_by_resource_id(
+    updated = await service.update(
         resource_id=str(created.resource_id),
         agent_template_id="ignored-by-mock",
     )
@@ -189,3 +181,30 @@ async def test_update_payload_with_agent_template_id_defaults_omitted_params_to_
         "label": "test.label",
         "name": "Test Template",
     }
+
+
+# An agent generator may rename a payload of another agent template. It must not take it
+# over: the payload still says which template and parameters it was built from.
+async def test_a_template_updates_the_payload_of_another_without_changing_its_data(
+    service: PayloadsService, agent_templates_service: MagicMock
+):
+    agent_templates_service.get.return_value = _make_agent_template(label="first")
+    first = AgentTemplatesPayloadsService(
+        agent_template_id=uuid.uuid4(), payloads_service=service
+    )
+    payload = await first.create_file(
+        build_parameters={"key": "value"},
+        content=b"payload",
+        name="old",
+        description="kept",
+    )
+
+    agent_templates_service.get.return_value = _make_agent_template(label="second")
+    second = AgentTemplatesPayloadsService(
+        agent_template_id=uuid.uuid4(), payloads_service=service
+    )
+    updated = await second.update(payload_id=payload.resource_id, name="new")
+
+    assert (updated.name, updated.description) == ("new", "kept")
+    assert updated.data == payload.data
+    assert second.get(payload_id=payload.resource_id).name == "new"

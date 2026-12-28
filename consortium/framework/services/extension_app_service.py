@@ -21,7 +21,7 @@ class ExtensionHttpAuthProtocol(Protocol):
         """FastAPI dependency that resolves the authenticated Consortium user.
 
         Validates the `Authorization: Bearer <token>` header against the server's JWT
-        configuration and looks up the active session in `users_service`.
+        configuration and looks up the active session in `users`.
 
         Args:
             request: The incoming FastAPI request.
@@ -80,7 +80,7 @@ class ExtensionHttpAuthProtocol(Protocol):
 class ExtensionAppServiceProtocol(Protocol):
     """An extension's facade for registering HTTP endpoints on the Consortium server.
 
-    Available to every extension as `self.services.extension_app_service`. Call
+    Available to every extension as `self.services.extension_app`. Call
     `include_router()` or `mount()` while the extension loads at server startup: in the
     `on_setup()` of a plugin or event hook, or the `__init__()` of a listener template,
     agent template or agent handler. Once the startup extensions finish loading, the
@@ -122,7 +122,7 @@ class ExtensionAppServiceProtocol(Protocol):
         """Sends a request to the server's API from inside the server.
 
         This is an ASGI application, so it can be given to an ASGI client, such as
-        `httpx2.ASGITransport(app=self.services.extension_app_service.call_api)`. The
+        `httpx2.ASGITransport(app=self.services.extension_app.call_api)`. The
         request is handled like one from the network: it needs an `Authorization`
         header, and the remote host lists apply to the `client` in `scope`. It can reach
         the endpoints of extensions too.

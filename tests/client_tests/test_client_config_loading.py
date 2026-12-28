@@ -16,14 +16,17 @@ from rich.panel import Panel
 import consortium.client.client_config as client_config_module
 import consortium.client.start_client as start_client_module
 from consortium.cli.main import run
+from consortium.cli.output import EXIT_OK, EXIT_USAGE
+from consortium.client.client import Client
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
+from consortium.client.models.client_models import ClientConfig, ServerConfig
 from consortium.client.ui import (
     console as client_console,
     messages,
 )
 from tests.client_tests.conftest import (
-    CONNECTION_DETAILS,
+    SERVER_DETAILS,
     build_client,
     typed_input,
     write_client_config,
@@ -43,8 +46,8 @@ def startup(tmp_path, monkeypatch):
     monkeypatch.setattr(start_client_module, "Client", client_factory)
     monkeypatch.setattr(start_client_module, "logger", logger)
 
-    def start(*options: str) -> None:
-        run(argv=["client", "-c", str(config_path), *options])
+    def start(*options: str) -> int:
+        return run(argv=["client", "-c", str(config_path), *options])
 
     return SimpleNamespace(
         config_path=config_path,
@@ -54,22 +57,28 @@ def startup(tmp_path, monkeypatch):
     )
 
 
+# The name and details of the server that the client is started with.
+def _startup_server(startup) -> tuple[str, ServerConfig]:
+    return startup.client_factory.call_args.kwargs["startup_server"]
+
+
 @pytest.mark.parametrize(
     ("contents", "error"),
     [
-        ("connection: {", "is not valid YAML (line 1)"),
-        ("connection: {username: 2026-13-01}", "is not valid YAML"),
+        ("servers: {", "is not valid YAML (line 1)"),
+        ("servers: {lab: {username: 2026-13-01}}", "is not valid YAML"),
         ("", "(model)"),
         ("[]", "(model)"),
         ("text", "(model)"),
-        ("logging: {}", "connection: Field required"),
-        ("connection:", "connection: "),
+        ("servers:", "servers: "),
+        ("servers: {lab: {}}", "servers.lab.username: Field required"),
+        ("servers: {two words: {}}", "servers.two words"),
     ],
 )
 def test_startup_reports_invalid_config(startup, contents, error, capsys):
     startup.config_path.write_text(contents, encoding="utf-8")
 
-    startup.start()
+    assert startup.start() == EXIT_USAGE
 
     startup.client_factory.assert_not_called()
     startup.logger.remove.assert_not_called()
@@ -82,9 +91,9 @@ def test_startup_reports_invalid_config(startup, contents, error, capsys):
 @pytest.mark.parametrize(
     ("sections", "error"),
     [
-        ({"connection": CONNECTION_DETAILS | {"remote_port": "9999"}}, "remote_port"),
-        ({"connection": CONNECTION_DETAILS | {"extra": 1}}, "connection.extra"),
-        ({"connection": CONNECTION_DETAILS | {"password": ["secret"]}}, "password"),
+        ({"servers": {"a": SERVER_DETAILS | {"remote_port": "9999"}}}, "remote_port"),
+        ({"servers": {"a": SERVER_DETAILS | {"extra": 1}}}, "servers.a.extra"),
+        ({"servers": {"a": SERVER_DETAILS | {"password": ["secret"]}}}, "password"),
         ({"logging": {"level": "loud"}}, "logging.level"),
         ({"logging": {"levle": "INFO"}}, "logging.levle"),
         ({"aliases": {"local": {"x": 1}}}, "aliases.local.x"),
@@ -103,14 +112,16 @@ def test_startup_reports_invalid_settings(startup, sections, error, capsys):
     startup.client_factory.assert_not_called()
     output = capsys.readouterr().out
     assert "expected client configuration format" in output
-    assert f"  - {error}" in output.replace("connection.remote", "remote").replace(
-        "connection.password", "password"
+    assert f"  - {error}" in output.replace("servers.a.remote", "remote").replace(
+        "servers.a.password", "password"
     )
     assert "secret" not in output
 
 
 def test_a_yaml_error_does_not_reveal_the_password(startup, capsys):
-    startup.config_path.write_text("connection: {password: *secret}", encoding="utf-8")
+    startup.config_path.write_text(
+        "servers: {lab: {password: *secret}}", encoding="utf-8"
+    )
 
     startup.start()
 
@@ -128,7 +139,7 @@ def test_startup_preserves_logging_defaults_and_debug_override(startup, debug):
     startup.start(*(["--debug"] if debug else []))
 
     config = startup.client_factory.call_args.kwargs["config"]
-    assert config.connection.remote_port == 9999
+    assert config.servers["lab"].remote_port == 9999
     startup.client_factory.return_value.run.assert_awaited_once()
     logger = startup.logger
     file_logging = logger.add.call_args_list[1].kwargs
@@ -228,7 +239,7 @@ def test_tracebacks_show_variables_only_when_enabled(startup, setting, options, 
 
 
 def test_startup_enables_api_logging(startup):
-    startup.start()
+    assert startup.start() == EXIT_OK
 
     startup.logger.enable.assert_called_once_with("consortium.api")
 
@@ -324,6 +335,12 @@ def test_client_release_is_loaded_lazily_and_cached(tmp_path, monkeypatch):
     assert first.codename == "TestRelease"
 
 
+def test_an_empty_config_path_does_not_stand_for_the_default_file(startup):
+    assert run(argv=["client", "-c", ""]) == EXIT_USAGE
+
+    startup.client_factory.assert_not_called()
+
+
 def test_startup_reports_invalid_release_file(startup, tmp_path, monkeypatch, capsys):
     missing_release = tmp_path / "missing_release.json"
     monkeypatch.setattr(client_config_module, "RELEASE_JSON_FILE", missing_release)
@@ -353,40 +370,123 @@ def test_startup_applies_command_line_overrides(startup):
         "ca.pem",
     )
 
-    config = startup.client_factory.call_args.kwargs["config"].connection
-    assert (config.username, config.remote_host, config.remote_port) == (
+    name, server = _startup_server(startup)
+    # No longer the server that the name in the file stands for.
+    assert name == ""
+    assert (server.username, server.remote_host, server.remote_port) == (
         "alice",
         "10.0.0.5",
         1234,
     )
-    assert (config.use_tls, config.tls_ca_file) == (True, str(Path("ca.pem").resolve()))
-    assert config.password.get_secret_value() == "alice-secret"
+    assert (server.use_tls, server.tls_ca_file) == (True, str(Path("ca.pem").resolve()))
+    assert server.password.get_secret_value() == "alice-secret"
+    # The options are for the login at startup only.
+    config = startup.client_factory.call_args.kwargs["config"]
+    assert config.servers["lab"].username == SERVER_DETAILS["username"]
+
+
+@pytest.mark.parametrize(
+    ("options", "name", "login"),
+    [
+        ((), "first", ("user", "secret", False)),
+        (("--server", "second"), "second", ("other", "other-secret", True)),
+        (
+            ("--server", "second", "--host", "10.0.0.5"),
+            "",
+            ("other", "other-secret", True),
+        ),
+    ],
+)
+def test_startup_picks_the_first_server_or_the_one_named(startup, options, name, login):
+    write_client_config(
+        startup.config_path,
+        servers={
+            "first": SERVER_DETAILS,
+            "second": SERVER_DETAILS
+            | {"username": "other", "password": "other-secret", "use_tls": True},
+        },
+    )
+
+    startup.start(*options)
+
+    picked_name, server = _startup_server(startup)
+    assert picked_name == name
+    password = server.password.get_secret_value()
+    assert (server.username, password, server.use_tls) == login
+
+
+@pytest.mark.parametrize(
+    ("servers", "options", "error"),
+    [
+        ({"lab": SERVER_DETAILS}, ("--server", "prod"), "'prod'"),
+        ({"lab": SERVER_DETAILS}, ("--username", "a", "--server", "prod"), "'prod'"),
+        # Without a server in the file, the options have to be a whole one.
+        ({}, ("--username", "alice"), "remote_host: Field required"),
+    ],
+)
+def test_startup_reports_a_server_it_cannot_pick(
+    startup, servers, options, error, capsys
+):
+    write_client_config(startup.config_path, servers=servers)
+
+    assert startup.start(*options) == EXIT_USAGE
+
+    startup.client_factory.assert_not_called()
+    output = capsys.readouterr().out
+    assert "Failed to start client" in output
+    assert error in output
+
+
+def test_options_can_give_a_server_that_the_file_does_not_have(startup):
+    write_client_config(startup.config_path, servers={})
+
+    startup.start(
+        *("--username", "alice", "--password", "alice-secret"),
+        *("--host", "10.0.0.5", "--port", "1234"),
+    )
+
+    _, server = _startup_server(startup)
+    assert (server.username, server.remote_host) == ("alice", "10.0.0.5")
+
+
+@pytest.mark.anyio
+async def test_the_client_starts_disconnected_without_servers(
+    alias_file, client_sessions, fake_server
+):
+    client = Client(config=ClientConfig(), config_path=alias_file, startup_server=None)
+
+    with typed_input("exit"):
+        await asyncio.wait_for(client.run(), 10)
+
+    assert fake_server.logins == []
 
 
 def test_options_can_turn_tls_settings_off(startup):
     write_client_config(
         startup.config_path,
-        connection=CONNECTION_DETAILS | {"use_tls": True, "tls_ca_file": "ca.pem"},
+        servers={"lab": SERVER_DETAILS | {"use_tls": True, "tls_ca_file": "ca.pem"}},
     )
 
     startup.start("--no-tls", "--tls-ca-file", "none")
 
-    connection = startup.client_factory.call_args.kwargs["config"].connection
-    assert (connection.use_tls, connection.tls_ca_file) == (False, None)
+    _, server = _startup_server(startup)
+    assert (server.use_tls, server.tls_ca_file) == (False, None)
 
 
 def test_a_relative_ca_file_in_the_config_is_found_from_the_project_root(startup):
     write_client_config(
         startup.config_path,
-        connection=CONNECTION_DETAILS
-        | {"use_tls": True, "tls_ca_file": "data/client/ca.pem"},
+        servers={
+            "lab": SERVER_DETAILS
+            | {"use_tls": True, "tls_ca_file": "data/client/ca.pem"}
+        },
     )
 
     startup.start()
 
-    connection = startup.client_factory.call_args.kwargs["config"].connection
-    assert connection.use_tls
-    assert connection.tls_ca_file == str(
+    _, server = _startup_server(startup)
+    assert server.use_tls
+    assert server.tls_ca_file == str(
         client_config_module.CONSORTIUM_ROOT / "data" / "client" / "ca.pem"
     )
 
@@ -399,7 +499,7 @@ def test_client_command_reads_a_bare_password_from_stdin(monkeypatch):
     run(argv=["client", "--username", "alice", "--password"])
 
     arguments = vars(started.call_args.kwargs["arguments"])
-    assert arguments["connection.password"] == "piped-secret"
+    assert arguments["password"] == "piped-secret"
 
 
 @pytest.mark.parametrize(
@@ -462,7 +562,7 @@ from consortium.cli.main import run
 from consortium.client import start_client
 
 class Client:
-    def __init__(self, config, config_path): pass
+    def __init__(self, config, config_path, startup_server): pass
     async def run(self):
         logger.error("Callback failed: {{}}", {f"x\n{forged}\x1b[2J\x9b2J\u202e"!r})
 
@@ -496,7 +596,7 @@ from consortium.client.ui.banner import display_banner
 from consortium.client.ui.formatters import format_list_as_multi_line_bulleted_string
 
 class Client:
-    def __init__(self, config, config_path): pass
+    def __init__(self, config, config_path, startup_server): pass
     async def run(self):
         for index in range(2):
             random.choice = lambda banners: banners[index]

@@ -360,7 +360,7 @@ class HarnessConfig(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", hide_input_in_errors=True)
 
     llm: LLMConfig
-    # The first is connected to at startup.
+    # The first is connected to at startup, unless --server names another.
     servers: dict[ServerName, ServerConfig] = Field(default_factory=dict)
     workspace: WorkspaceConfig | None = None
     permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)

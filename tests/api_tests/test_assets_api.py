@@ -148,7 +148,7 @@ async def test_download_asset_whose_file_is_missing_from_disk_reports_it_as_unsy
         files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
     )
     asset_id = upload_response.json()["resource_id"]
-    services.assets_service.get_asset_by_resource_id(resource_id=asset_id).path.unlink()
+    services.assets.get(resource_id=asset_id).path.unlink()
 
     validate_response(
         test_response=await admin_client.get(f"/api/assets/{asset_id}/download"),

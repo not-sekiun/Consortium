@@ -375,7 +375,7 @@
     }
     disconnectWebSocket();
     try {
-      const ticketData = await apiJson(`${CORE_API}/ws/ticket`, { method: "POST" });
+      const ticketData = await apiJson(`${CORE_API}/ws/tickets`, { method: "POST" });
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
       const wsUrl = `${proto}//${location.host}${CORE_API}/ws/events?ticket=${encodeURIComponent(ticketData.ticket)}`;
       const ws = new WebSocket(wsUrl);

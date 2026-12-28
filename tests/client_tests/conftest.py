@@ -33,7 +33,7 @@ from consortium.api.models.channel_models import ChannelCreditMessageModel
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.client.client import Client
-from consortium.client.models.client_models import ClientConfig, ConnectionConfig
+from consortium.client.models.client_models import ClientConfig, ServerConfig
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -228,7 +228,7 @@ def alias_file(config_file, tmp_path, monkeypatch):
     return path
 
 
-CONNECTION_DETAILS = {
+SERVER_DETAILS = {
     "username": "user",
     "password": "secret",
     "remote_host": "localhost",
@@ -238,21 +238,22 @@ CONNECTION_DETAILS = {
 
 def write_client_config(path: Path, **sections) -> None:
     path.write_text(
-        yaml.safe_dump({"connection": CONNECTION_DETAILS} | sections), encoding="utf-8"
+        yaml.safe_dump({"servers": {"lab": SERVER_DETAILS}} | sections),
+        encoding="utf-8",
     )
 
 
 def build_client(username: str, password: str) -> Client:
+    server = ServerConfig(
+        username=username,
+        password=password,
+        remote_host="localhost",
+        remote_port=9999,
+    )
     return Client(
-        config=ClientConfig(
-            connection=ConnectionConfig(
-                username=username,
-                password=password,
-                remote_host="localhost",
-                remote_port=9999,
-            )
-        ),
+        config=ClientConfig(servers={"lab": server}),
         config_path=client_config.CLIENT_CONFIG_YAML_FILE,
+        startup_server=("lab", server),
     )
 
 
@@ -552,7 +553,7 @@ class FakeServer:
             token = f"token-{len(self._tokens)}"
             self._tokens[token] = user
             return 200, {"token_type": "bearer", "access_token": token}
-        if path == "/ws/ticket":
+        if path == "/ws/tickets":
             ticket = f"ticket-{len(self._tickets)}"
             self._tickets[ticket] = user
             return 200, {"ticket": ticket, "time_to_live_seconds": 30}
@@ -626,19 +627,18 @@ async def client_sessions(fake_server):
     # The client's real sessions service: everything that reads it (commands,
     # interpreters, the Client) sees the sessions a test creates through it.
     service = client_singletons.client_sessions_service
-    assert service.get_all_client_sessions() == []
+    assert service.get_all() == []
     try:
         yield service
     finally:
-        for session in service.get_all_client_sessions():
+        service.servers = {}
+        for session in service.get_all():
             with contextlib.suppress(Exception):
-                await service.remove_client_session_by_client_session_id(
-                    client_session_id=session.client_session_id
-                )
+                await service.delete(client_session_id=session.client_session_id)
 
 
 async def connect_session(service, username: str = "operator"):
-    return await service.create_client_session(
+    return await service.create(
         username=username,
         password=SecretStr(f"{username}-password"),
         remote_host="localhost",

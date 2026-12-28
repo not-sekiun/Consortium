@@ -18,8 +18,8 @@ A remote provider supports two independent capabilities. A single provider proce
 register agent templates, listener templates, or both:
 
 - **Remote agent generators** register agent templates (`RegisterAgentTemplate`), build agent
-  payloads when an operator starts a generator (`StartGenerator`), and upload the resulting
-  artifacts to the server through `GeneratorBridge`.
+  payloads when an operator starts a generator (`StartAgentGenerator`), and upload them
+  to the server through `AgentGeneratorBridge`.
 - **Remote listeners** register listener templates (`RegisterListenerTemplate`), accept
   incoming agent connections using any transport protocol when an operator starts a listener
   (`StartListener`), and relay agent registration, task messages, and task outputs through
@@ -47,7 +47,7 @@ flowchart TB
     Agent["Agent"]
 
     Operator -->|"HTTP / HTTPS"| REST
-    GeneratorProvider <-->|"gRPC: ProviderControl, GeneratorBridge"| GRPC
+    GeneratorProvider <-->|"gRPC: ProviderControl, AgentGeneratorBridge"| GRPC
     ListenerProvider <-->|"gRPC: ProviderControl, ListenerBridge"| GRPC
     ListenerProvider <-->|"Custom transport protocol"| Agent
 ```
@@ -60,16 +60,16 @@ process can implement both over a single gRPC channel.
 The contract is defined in `proto/consortium/provider/v1/provider.proto` under the
 package `consortium.provider.v1` and exposes three services:
 
-| Service and method                  | RPC type                | Role      | Purpose |
-|-------------------------------------|-------------------------|-----------|---------|
-| `ProviderControl.Connect`           | Bidirectional streaming | Both      | Persistent control session for handshake, heartbeats, template registration, and lifecycle commands. |
-| `GeneratorBridge.UploadPayload`     | Client-streaming        | Generator | Uploads the payload produced by a running build. |
-| `ListenerBridge.RegisterAgent`      | Unary                   | Listener  | Registers an agent that connected to a running listener. |
-| `ListenerBridge.GetNextTaskMessage` | Server-streaming        | Listener  | Fetches the next queued task message and optional binary payload for an agent. |
-| `ListenerBridge.SubmitTaskOutput`   | Client-streaming        | Listener  | Submits task output and optional binary payload from an agent. |
+| Service and method                   | RPC type                | Role      | Purpose                                                                                              |
+|--------------------------------------|-------------------------|-----------|------------------------------------------------------------------------------------------------------|
+| `ProviderControl.Connect`            | Bidirectional streaming | Both      | Persistent control session for handshake, heartbeats, template registration, and lifecycle commands. |
+| `AgentGeneratorBridge.UploadPayload` | Client-streaming        | Generator | Uploads the payload produced by a running build.                                                     |
+| `ListenerBridge.RegisterAgent`       | Unary                   | Listener  | Registers an agent that connected to a running listener.                                             |
+| `ListenerBridge.GetNextTaskMessage`  | Server-streaming        | Listener  | Fetches the next queued task message and optional binary payload for an agent.                       |
+| `ListenerBridge.SubmitTaskMessage`   | Client-streaming        | Listener  | Submits task output and optional binary payload from an agent.                                       |
 
 `ProviderControl.Connect` remains open for the lifetime of the provider session. Calls to
-`GeneratorBridge` and `ListenerBridge` are short-lived and are accepted only while the
+`AgentGeneratorBridge` and `ListenerBridge` are short-lived and are accepted only while the
 referenced build or listener run is active.
 
 ## Session lifecycle
@@ -87,9 +87,9 @@ sequenceDiagram
         P->>S: Heartbeat
     end
     O->>S: Start generator or listener
-    S-->>P: StartGenerator or StartListener
-    P->>S: StartGeneratorAck or StartListenerAck
-    Note over S,P: GeneratorBridge or ListenerBridge RPCs run during execution
+    S-->>P: StartAgentGenerator or StartListener
+    P->>S: StartAgentGeneratorAck or StartListenerAck
+    Note over S,P: AgentGeneratorBridge or ListenerBridge RPCs run during execution
     P->>S: Close stream
     Note over S: Unregisters templates and marks active runs ERRORED
 ```

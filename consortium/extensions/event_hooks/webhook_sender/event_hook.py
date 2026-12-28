@@ -20,7 +20,7 @@ class EventHook(BaseEventHook):
     version = "0.1.0"
     compatible_framework_version = ">=0.1.0a1"
     authors = {"Sekiun (github.com/not-sekiun)"}
-    event_types = {"STOP_SERVER", "START_SERVER", "AGENT_REGISTERED"}
+    event_types = {"SERVER_STOPPING", "SERVER_STARTED", "AGENT_REGISTERED"}
 
     async def on_setup(self) -> None:
         # The hook stays subscribed to its default event types even when configuration

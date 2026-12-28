@@ -146,7 +146,7 @@ def entry_point(monkeypatch):
     """
 
     def install(command: str) -> Mock:
-        handler = Mock()
+        handler = Mock(return_value=output.EXIT_OK)
         package = importlib.import_module(f"consortium.{command}")
         module = SimpleNamespace(main=handler, sync_extension_dependencies=Mock())
         monkeypatch.setattr(package, f"start_{command}", module, raising=False)
@@ -360,15 +360,15 @@ def test_context_opens_the_database_strictly_and_stops_it_on_close(
         async with CLIContext(server_config_path=config) as context:
             with pytest.raises(PersistentDatabaseUnavailableError):
                 await context.open_database()
-            assert not context.get_server_services().database_service.is_started
+            assert not context.get_server_services().database.is_started
 
         write_server_config(config, server_data_directory / "consortium.db")
         async with CLIContext(server_config_path=config) as context:
             services = await context.open_database()
-            assert services.database_service.is_started
-            roles = await services.authorization_service.get_all_roles()
+            assert services.database.is_started
+            roles = await services.authorization.get_all_roles()
             assert {role.name for role in roles} == {"ADMIN", "OPERATOR", "SPECTATOR"}
-        assert not services.database_service.is_started
+        assert not services.database.is_started
 
     asyncio.run(exercise())
 

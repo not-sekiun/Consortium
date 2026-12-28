@@ -14,15 +14,15 @@ FastMCP's Streamable HTTP transport.
 ## Behavior
 
 During `on_setup`, the plugin mounts an authenticated ASGI application at `/mcp` via
-`extension_app_service.mount()`. Once all extensions have loaded and the server's OpenAPI
+`extension_app.mount()`. Once all extensions have loaded and the server's OpenAPI
 schema is finalized, its lifespan builds a `FastMCP` server from
-`extension_app_service.get_openapi_schema()` and dispatches tool invocations in-process
-through `extension_app_service.call_api()`.
+`extension_app.get_openapi_schema()` and dispatches tool invocations in-process
+through `extension_app.call_api()`.
 
 ### Toolset curation and annotations
 
 - **Excluded routes:** Authentication and binary transfer routes are excluded from the MCP
-  toolset: `POST /api/login`, `POST /api/logout`, `POST /api/ws/ticket`,
+  toolset: `POST /api/login`, `POST /api/logout`, `POST /api/ws/tickets`,
   `POST /api/assets`, and `GET /api/{assets,artifacts,payloads}/{resource_id}/download`.
   Administrative logout endpoints remain available.
 - **Tool names:** Each tool is named after its route's `operationId`, such as

@@ -48,7 +48,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
     ) -> pb2.RegisterAgentResponse:
         run = await self._get_run(run_id=request.run_id, context=context)
         try:
-            agent = run.listener.services.connected_agents_service.register_agent(
+            agent = run.listener.services.connected_agents.register(
                 registration_message=RegistrationMessageModel.from_json(
                     message_json=request.message_json
                 )
@@ -74,7 +74,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
             )
         run = await self._get_run(run_id=request.run_id, context=context)
         getting = asyncio.create_task(
-            run.listener.services.connected_agents_service.get_next_task_message_sequential(
+            run.listener.services.connected_agents.get_next_task_message_sequential(
                 agent_id=request.agent_id, timeout=request.timeout_seconds
             )
         )
@@ -116,16 +116,16 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
                 for offset in range(0, len(data), _CHUNK_SIZE):
                     yield pb2.TaskMessagePart(chunk=data[offset : offset + _CHUNK_SIZE])
 
-    async def SubmitTaskOutput(
+    async def SubmitTaskMessage(
         self, request_iterator, context: grpc.aio.ServicerContext
-    ) -> pb2.SubmitTaskOutputResponse:
+    ) -> pb2.SubmitTaskMessageResponse:
         request = await read_message(
             context=context, timeout_seconds=self._read_timeout_seconds
         )
         if request is grpc.aio.EOF or request.WhichOneof("part") != "header":
             await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
-                "The first message has to be a SubmitTaskOutputHeader.",
+                "The first message has to be a SubmitTaskMessageHeader.",
             )
         header = request.header
         await self._get_run(run_id=header.run_id, context=context)
@@ -181,12 +181,14 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
         # The listener may have ended meanwhile.
         run = await self._get_run(run_id=header.run_id, context=context)
         try:
-            delivered = await run.listener.services.connected_agents_service.dispatch_task_output_message(
-                agent_id=header.agent_id,
-                task_output_message=TaskOutputMessageModel.from_json(
-                    message_json=header.message_json,
-                    payload=payload,
-                ),
+            delivered = (
+                await run.listener.services.connected_agents.submit_task_message(
+                    agent_id=header.agent_id,
+                    task_output_message=TaskOutputMessageModel.from_json(
+                        message_json=header.message_json,
+                        payload=payload,
+                    ),
+                )
             )
         except ValueError as exc:
             await context.abort(
@@ -195,7 +197,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
             )
         except AgentNotFoundError as exc:
             await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
-        return pb2.SubmitTaskOutputResponse(delivered=delivered)
+        return pb2.SubmitTaskMessageResponse(delivered=delivered)
 
     async def _get_run(
         self, run_id: str, context: grpc.aio.ServicerContext

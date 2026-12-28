@@ -52,7 +52,7 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
             source_code = python_minifier.minify(source_code)
 
         if parameters["format"] == "script":
-            await self.services.agent_templates_payloads_service.create_payload_file(
+            await self.services.agent_templates_payloads.create_file(
                 build_parameters=parameters,
                 content=source_code,
                 name=f"{parameters['filename']}.py",
@@ -96,13 +96,13 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
                     )
                 exe_path = exe_candidates[0]
 
-                await self.services.agent_templates_payloads_service.add_payload_file(
+                await self.services.agent_templates_payloads.add_file(
                     build_parameters=parameters,
                     path=exe_path,
                     name=exe_path.name,
                 )
         elif parameters["format"] == "oneliner":
-            await self.services.agent_templates_payloads_service.create_payload_file(
+            await self.services.agent_templates_payloads.create_file(
                 build_parameters=parameters,
                 content='python -c "import base64; exec(base64.b64decode('
                 + repr(base64.b64encode(source_code.encode()).decode())

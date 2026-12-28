@@ -20,9 +20,9 @@ service ProviderControl {
   rpc Connect(stream ProviderEvent) returns (stream ServerCommand);
 }
 
-service GeneratorBridge {
+service AgentGeneratorBridge {
   // Uploads the payload of a generator run. The first message is the header, and every later
-  // one a chunk. Wait for the response before sending GeneratorFinished, which ends the run.
+  // one a chunk. Wait for the response before sending AgentGeneratorFinished, which ends the run.
   // A run has one payload, but an upload that failed can be tried again. Fails with
   // PERMISSION_DENIED if the generator is not running (any more).
   rpc UploadPayload(stream UploadPayloadRequest) returns (UploadPayloadResponse);
@@ -46,7 +46,7 @@ service ListenerBridge {
   rpc GetNextTaskMessage(GetNextTaskMessageRequest) returns (stream TaskMessagePart);
   // The first message is the header, and every later one a chunk of the payload. Counts as a
   // check-in of the agent.
-  rpc SubmitTaskOutput(stream SubmitTaskOutputRequest) returns (SubmitTaskOutputResponse);
+  rpc SubmitTaskMessage(stream SubmitTaskMessageRequest) returns (SubmitTaskMessageResponse);
 }
 
 // ---- The control stream ----
@@ -60,14 +60,14 @@ message ProviderEvent {
     UnregisterAgentTemplate unregister_agent_template = 4;
     RegisterListenerTemplate register_listener_template = 5;
     UnregisterListenerTemplate unregister_listener_template = 6;
-    StartGeneratorAck start_generator_ack = 7;
-    StopGeneratorAck stop_generator_ack = 8;
+    StartAgentGeneratorAck start_agent_generator_ack = 7;
+    StopAgentGeneratorAck stop_agent_generator_ack = 8;
     StartListenerAck start_listener_ack = 9;
     StopListenerAck stop_listener_ack = 10;
     BuildStepUpdate build_step_update = 11;
-    GeneratorLogEntry generator_log_entry = 12;
-    GeneratorProgress generator_progress = 13;
-    GeneratorFinished generator_finished = 14;
+    AgentGeneratorLogEntry agent_generator_log_entry = 12;
+    AgentGeneratorProgress agent_generator_progress = 13;
+    AgentGeneratorFinished agent_generator_finished = 14;
     ListenerLogEntry listener_log_entry = 15;
     ListenerFinished listener_finished = 16;
   }
@@ -79,9 +79,9 @@ message ServerCommand {
     Welcome welcome = 1;
     RegisterAgentTemplateAck register_agent_template_ack = 2;
     RegisterListenerTemplateAck register_listener_template_ack = 3;
-    StartGenerator start_generator = 4;
-    StopGenerator stop_generator = 5;
-    CancelGenerator cancel_generator = 6;
+    StartAgentGenerator start_agent_generator = 4;
+    StopAgentGenerator stop_agent_generator = 5;
+    CancelAgentGenerator cancel_agent_generator = 6;
     StartListener start_listener = 7;
     StopListener stop_listener = 8;
     CancelListener cancel_listener = 9;
@@ -175,9 +175,9 @@ message UnregisterListenerTemplate {
 
 // ---- Commands and acks ----
 
-// Answer with StartGeneratorAck. Every start of a generator has a new run_id, which only its
+// Answer with StartAgentGeneratorAck. Every start of a generator has a new run_id, which only its
 // provider is told. Keep it secret: whoever has it can upload the payload.
-message StartGenerator {
+message StartAgentGenerator {
   string run_id = 1;
   string template_label = 2;
   // The ID that the payload of this run will have.
@@ -186,22 +186,22 @@ message StartGenerator {
   map<string, OptionValue> parameters = 4;
 }
 
-// Answers StartGenerator. Refuse for any reason the server cannot check, such as parameters
+// Answers StartAgentGenerator. Refuse for any reason the server cannot check, such as parameters
 // that do not go together or being busy with another run.
-message StartGeneratorAck {
+message StartAgentGeneratorAck {
   string run_id = 1;
   bool accepted = 2;
   // Shown to the operator when the start is refused.
   string error_message = 3;
 }
 
-// Asks the provider to end a generator run. Answer with StopGeneratorAck.
-message StopGenerator {
+// Asks the provider to end a generator run. Answer with StopAgentGeneratorAck.
+message StopAgentGenerator {
   string run_id = 1;
 }
 
-// Answers StopGenerator. A generator whose stop is refused goes on.
-message StopGeneratorAck {
+// Answers StopAgentGenerator. A generator whose stop is refused goes on.
+message StopAgentGeneratorAck {
   string run_id = 1;
   bool accepted = 2;
   // Shown to the operator when the stop is refused.
@@ -210,7 +210,7 @@ message StopGeneratorAck {
 
 // Ends a generator run at once. The server ignores anything it still gets about the run, and
 // a provider ignores a run that it does not know.
-message CancelGenerator {
+message CancelAgentGenerator {
   string run_id = 1;
 }
 
@@ -270,20 +270,20 @@ enum BuildStepState {
   BUILD_STEP_STATE_ERRORED = 3;
 }
 
-message GeneratorLogEntry {
+message AgentGeneratorLogEntry {
   string run_id = 1;
   LogEntryType type = 2;
   string message = 3;
 }
 
-message GeneratorProgress {
+message AgentGeneratorProgress {
   string run_id = 1;
   // From 0 to 100.
   double percent_complete = 2;
   string message = 3;
 }
 
-message GeneratorFinished {
+message AgentGeneratorFinished {
   string run_id = 1;
   bool success = 2;
   // Shown to the operator when the generator failed.
@@ -471,15 +471,15 @@ message TaskMessageHeader {
   AgentPayload payload = 2;
 }
 
-message SubmitTaskOutputRequest {
+message SubmitTaskMessageRequest {
   oneof part {
-    SubmitTaskOutputHeader header = 1;
+    SubmitTaskMessageHeader header = 1;
     // The server refuses a message of more than 4 MiB, so keep chunks smaller.
     bytes chunk = 2;
   }
 }
 
-message SubmitTaskOutputHeader {
+message SubmitTaskMessageHeader {
   string run_id = 1;
   string agent_id = 2;
   // A TaskOutputMessageModel.
@@ -494,7 +494,7 @@ message AgentPayload {
   optional string content_type = 2;
 }
 
-message SubmitTaskOutputResponse {
+message SubmitTaskMessageResponse {
   // False if the output was dropped because the agent has no such task running: it has
   // finished, was cancelled or never existed. The agent itself is fine.
   bool delivered = 1;

@@ -31,7 +31,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
           payload download 123e4567-e89b-12d3-a456-426614174000
           payload rename 123e4567-e89b-12d3-a456-426614174000 "New name"
           payload describe 123e4567-e89b-12d3-a456-426614174000 "New description"
-          payload remove 123e4567-e89b-12d3-a456-426614174000
+          payload delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
           Every sub-command carries its own help, for example:
@@ -49,7 +49,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
         "download": Autocomplete.PAYLOAD_ID,
         "rename": Autocomplete.PAYLOAD_ID,
         "describe": Autocomplete.PAYLOAD_ID,
-        "remove": Autocomplete.PAYLOAD_ID,
+        "delete": Autocomplete.PAYLOAD_ID,
     }
 
     async def _get_all_resources(self, rest_api: RestAPI) -> list[PayloadModel]:
