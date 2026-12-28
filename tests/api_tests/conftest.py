@@ -159,7 +159,7 @@ async def load_mock_agent_profiles(app, services: ServerServices):
 
 @pytest.fixture
 async def mock_agent_template_ids(admin_client, load_mock_agent_profiles):
-    templates_response = await admin_client.get("/api/agent-templates/all")
+    templates_response = await admin_client.get("/api/agent-templates")
     return [
         t["agent_template_id"]
         for t in templates_response.json()
@@ -170,7 +170,7 @@ async def mock_agent_template_ids(admin_client, load_mock_agent_profiles):
 @pytest.fixture
 async def delete_listeners_after_test(admin_client):
     yield
-    response = await admin_client.get("/api/listeners/all")
+    response = await admin_client.get("/api/listeners")
     for listener in response.json():
         listener_id = listener["listener_id"]
         # stop the listener first; ignore 409 (not running) and other non-fatal errors
@@ -188,7 +188,7 @@ async def mock_agent(
     load_mock_agent_profiles,
 ):
     # Find the mock_1 listener template and create a listener from its default options.
-    templates_response = await admin_client.get("/api/listener-templates/all")
+    templates_response = await admin_client.get("/api/listener-templates")
     template = next(
         t
         for t in templates_response.json()
@@ -198,8 +198,9 @@ async def mock_agent(
     detail_response = await admin_client.get(f"/api/listener-templates/{template_id}")
     options = detail_response.json()["options"]
     create_response = await admin_client.post(
-        f"/api/listener-templates/{template_id}",
+        "/api/listeners",
         json={
+            "listener_template_id": template_id,
             "options": {name: opt["default_value"] for name, opt in options.items()},
         },
     )
@@ -229,7 +230,7 @@ async def mock_agent(
 @pytest.fixture
 async def delete_agent_generators_after_test(admin_client):
     yield
-    response = await admin_client.get("/api/agent-generators/all")
+    response = await admin_client.get("/api/agent-generators")
     for ag in response.json():
         await admin_client.delete(f"/api/agent-generators/{ag['agent_generator_id']}")
 

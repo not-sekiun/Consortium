@@ -3,15 +3,20 @@ from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.listener_models import ListenerModel
-from consortium.api.models.request_body_models import UpdateListenerRequestBodyModel
+from consortium.api.models.request_body_models import (
+    CreateListenerRequestBodyModel,
+    UpdateListenerRequestBodyModel,
+)
 from consortium.framework.framework_exceptions import (
     listener_templates_framework_exceptions,
     listeners_framework_exceptions,
 )
 from consortium.framework.service_exceptions import (
+    listener_templates_service_exceptions as templates_svc_excs,
     listeners_service_exceptions as consortium_exceptions,
 )
 from consortium.server.exceptions.api_exceptions import (
+    listener_templates_api_exceptions as templates_api_excs,
     listeners_api_exceptions as api_excs,
 )
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
@@ -19,13 +24,10 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
     InternalServerError,
     MethodNotAllowedError,
 )
-from consortium.server.exceptions.api_exceptions.listener_templates_api_exceptions import (
-    ListenerTemplateValidatingFunctionError,
-    MissingRequiredListenerTemplateOptionError,
-)
 from consortium.server.models.union_response_models import (
     ListenerStartConflictErrorResponse,
     ListenerStopConflictErrorResponse,
+    ListenerTemplateOptionsValidationErrorResponse,
     ListenerUpdateValidationErrorResponse,
     RequestValidationErrorResponse,
 )
@@ -56,10 +58,17 @@ _listener_already_running_error = (
         ),
     )
 )
+_listener_template_not_found_error = (
+    templates_api_excs.ListenerTemplateNotFoundError.from_consortium_exception(
+        consortium_exception=templates_svc_excs.ListenerTemplateIDNotFoundError(
+            extension_id="<listener_template_id>"
+        )
+    )
+)
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_LISTENERS)],
     responses={
         200: {"model": list[ListenerModel]},
@@ -77,6 +86,57 @@ async def get_all_listeners(
         ListenerModel(**listener.to_json(include_event_log_entries=False))
         for listener in services.listeners_service.get_all_listeners()
     ]
+
+
+@router.post(
+    "",
+    dependencies=[requires(UserPermissions.CREATE_LISTENER)],
+    status_code=201,
+    responses={
+        201: {"model": ListenerModel},
+        404: {"model": _listener_template_not_found_error.to_pydantic_model()},
+        422: {"model": ListenerTemplateOptionsValidationErrorResponse},
+    },
+    summary="Create Listener",
+    description="Create a listener from the specified template and supplied options.",
+)
+async def create_listener_through_listener_template_by_listener_template_id(
+    create_listener_request_body: CreateListenerRequestBodyModel,
+    services: Services,
+) -> ListenerModel:
+    try:
+        listener = services.listeners_service.create_listener_from_listener_template_by_listener_template_id(
+            listener_template_id=create_listener_request_body.listener_template_id,
+            parameters=create_listener_request_body.options,
+            name=create_listener_request_body.name,
+            description=create_listener_request_body.description,
+        )
+    except templates_svc_excs.ListenerTemplateNotFoundError as exc:
+        raise templates_api_excs.ListenerTemplateNotFoundError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except (
+        listener_templates_framework_exceptions.ListenerTemplateOptionNotFoundError
+    ) as exc:
+        raise templates_api_excs.ListenerTemplateOptionNotFoundError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except listener_templates_framework_exceptions.ListenerTemplateOptionValueValidationError as exc:
+        raise templates_api_excs.ListenerTemplateOptionValueValidationError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except listener_templates_framework_exceptions.MissingRequiredListenerTemplateOptionError as exc:
+        raise templates_api_excs.MissingRequiredListenerTemplateOptionError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+    except (
+        listener_templates_framework_exceptions.ListenerTemplateValidatingFunctionError
+    ) as exc:
+        raise templates_api_excs.ListenerTemplateValidatingFunctionError.from_consortium_exception(
+            consortium_exception=exc,
+        ) from None
+
+    return ListenerModel(**listener.to_json())
 
 
 @router.get(
@@ -291,13 +351,13 @@ async def update_listener_by_listener_id(
             consortium_exception=exc,
         ) from None
     except listener_templates_framework_exceptions.MissingRequiredListenerTemplateOptionError as exc:
-        raise MissingRequiredListenerTemplateOptionError.from_consortium_exception(
+        raise templates_api_excs.MissingRequiredListenerTemplateOptionError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
     except (
         listener_templates_framework_exceptions.ListenerTemplateValidatingFunctionError
     ) as exc:
-        raise ListenerTemplateValidatingFunctionError.from_consortium_exception(
+        raise templates_api_excs.ListenerTemplateValidatingFunctionError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
 

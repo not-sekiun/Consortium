@@ -54,7 +54,7 @@ _task_not_cancellable_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_AGENT_TASKS)],
     responses={
         200: {"model": list[TaskModel]},

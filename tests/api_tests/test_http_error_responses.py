@@ -4,7 +4,7 @@ from enum import StrEnum
 import httpx2
 import pytest
 
-from tests.api_tests.utils import build_create_request_body, validate_response
+from tests.api_tests.utils import validate_response
 
 pytestmark = pytest.mark.anyio
 
@@ -104,8 +104,8 @@ async def test_method_not_allowed_error_response(app, admin_client):
                 continue
             response = await method_to_fn[test_method](endpoint)
             # 404s occur when a test path coincidentally matches a parameterized
-            # route (e.g. DELETE /api/user-accounts/all vs DELETE
-            # /api/user-accounts/{id}). 422s appear when a body is required.
+            # route (e.g. DELETE /api/users/me vs DELETE
+            # /api/users/{id}). 422s appear when a body is required.
             # Both are false positives — skip them.
             if response.status_code in (404, 422):
                 continue
@@ -125,15 +125,15 @@ async def test_method_not_allowed_error_response(app, admin_client):
         ("GET", "/api/assets/not-a-uuid", None),
         ("PATCH", "/api/assets/not-a-uuid", {"name": "new-name"}),
         ("DELETE", "/api/assets/not-a-uuid", None),
-        ("GET", "/api/assets/download/not-a-uuid", None),
+        ("GET", "/api/assets/not-a-uuid/download", None),
         ("GET", "/api/artifacts/not-a-uuid", None),
         ("PATCH", "/api/artifacts/not-a-uuid", {"name": "new-name"}),
         ("DELETE", "/api/artifacts/not-a-uuid", None),
-        ("GET", "/api/artifacts/download/not-a-uuid", None),
+        ("GET", "/api/artifacts/not-a-uuid/download", None),
         ("GET", "/api/payloads/not-a-uuid", None),
         ("PATCH", "/api/payloads/not-a-uuid", {"name": "new-name"}),
         ("DELETE", "/api/payloads/not-a-uuid", None),
-        ("GET", "/api/payloads/download/not-a-uuid", None),
+        ("GET", "/api/payloads/not-a-uuid/download", None),
         ("GET", "/api/agents/not-a-uuid", None),
         ("PATCH", "/api/agents/not-a-uuid", {"name": "new-name"}),
         ("POST", "/api/agents/not-a-uuid/tasks", {"command": "shell", "arguments": {}}),
@@ -149,11 +149,7 @@ async def test_method_not_allowed_error_response(app, admin_client):
         ("POST", "/api/listeners/not-a-uuid/start", None),
         ("POST", "/api/listeners/not-a-uuid/stop", None),
         ("POST", "/api/listeners/not-a-uuid/cancel", None),
-        (
-            "POST",
-            "/api/listener-templates/not-a-uuid",
-            build_create_request_body(options={}),
-        ),
+        ("GET", "/api/listener-templates/not-a-uuid", None),
         ("PATCH", "/api/user-accounts/not-a-uuid", {"username": "newname"}),
         ("DELETE", "/api/user-accounts/not-a-uuid", None),
     ],
@@ -247,12 +243,6 @@ _MISSING_UUID = "00000000-0000-4000-8000-000000000099"
             "LISTENER_NOT_FOUND_ERROR",
         ),
         (
-            "POST",
-            f"/api/listener-templates/{_MISSING_UUID}",
-            build_create_request_body(options={}),
-            "LISTENER_TEMPLATE_NOT_FOUND_ERROR",
-        ),
-        (
             "PATCH",
             f"/api/user-accounts/{_MISSING_UUID}",
             {"username": "newname"},
@@ -313,8 +303,8 @@ class _Body:
     [
         ("POST", "/api/agents/unknown/tasks"),
         ("PATCH", "/api/user-accounts/me"),
-        # The path of the upload, but the endpoint that updates an asset.
-        ("PATCH", "/api/assets/upload"),
+        # The path of the upload, but the endpoint that lists assets.
+        ("GET", "/api/assets"),
     ],
 )
 async def test_an_oversized_body_is_refused_unread(
@@ -376,11 +366,11 @@ async def test_a_body_at_the_limit_is_read(admin_client):
 async def test_an_asset_larger_than_the_body_limit_can_be_uploaded(admin_client):
     content = b"a" * (_BODY_LIMIT + 1)
     response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "false"},
         files={"file": ("large.bin", content)},
     )
-    assert response.status_code == 200
+    assert response.status_code == 201
     asset = response.json()
     assert asset["size"] == len(content)
     await admin_client.delete(f"/api/assets/{asset['resource_id']}")
@@ -404,14 +394,14 @@ _HALF_OF_A_PAIR = "\ud800"
         ),
         (
             "POST",
-            f"/api/agent-templates/{_ID}",
-            {"options": {"name": _HALF_OF_A_PAIR}},
+            "/api/agent-generators",
+            {"agent_template_id": _ID, "options": {"name": _HALF_OF_A_PAIR}},
         ),
         ("PATCH", f"/api/agent-generators/{_ID}", {"description": _HALF_OF_A_PAIR}),
         (
             "POST",
-            f"/api/listener-templates/{_ID}",
-            {"options": {}, "name": _HALF_OF_A_PAIR},
+            "/api/listeners",
+            {"listener_template_id": _ID, "options": {}, "name": _HALF_OF_A_PAIR},
         ),
         ("PATCH", f"/api/listeners/{_ID}", {"parameters": {"a": _HALF_OF_A_PAIR}}),
         ("PATCH", f"/api/assets/{_ID}", {"name": _HALF_OF_A_PAIR}),

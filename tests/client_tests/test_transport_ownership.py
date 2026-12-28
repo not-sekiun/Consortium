@@ -135,7 +135,7 @@ async def test_rest_api_async_context_manager_connects_and_disconnects(fake_serv
     async with _rest_api() as api:
         assert api.logged_in
         await api.get_all_assets()
-        assert fake_server.calls("GET", "/assets/all", user="operator") == 1
+        assert fake_server.calls("GET", "/assets", user="operator") == 1
 
     assert not api.logged_in
     assert api.json_web_token is None
@@ -229,9 +229,9 @@ async def test_rest_api_async_context_manager_can_be_reentered(fake_server):
 @pytest.mark.parametrize(
     ("kind", "path"),
     [
-        ("asset", "/assets/download/resource"),
-        ("artifact", "/artifacts/download/resource"),
-        ("payload", "/payloads/download/resource"),
+        ("asset", "/assets/resource/download"),
+        ("artifact", "/artifacts/resource/download"),
+        ("payload", "/payloads/resource/download"),
     ],
 )
 async def test_closing_a_download_stream_releases_its_response(fake_server, kind, path):
@@ -258,7 +258,7 @@ async def test_a_failed_file_write_releases_the_stream_and_keeps_the_destination
         yield b"first"
         yield b"second"
 
-    fake_server.respond("GET", "/assets/download/resource", 200, chunks)
+    fake_server.respond("GET", "/assets/resource/download", 200, chunks)
     api = _rest_api()
     await api.connect()
     output = tmp_path / "resource"
@@ -306,7 +306,7 @@ async def test_a_cancelled_file_download_releases_the_stream_and_removes_the_par
         waiting.set()
         await asyncio.Event().wait()
 
-    fake_server.respond("GET", "/assets/download/resource", 200, chunks)
+    fake_server.respond("GET", "/assets/resource/download", 200, chunks)
     api = _rest_api()
     await api.connect()
     output = tmp_path / "resource"
@@ -385,12 +385,12 @@ async def test_completions_are_served_while_connected_and_stop_on_disconnect(
 ):
     asset_id = "6f1e2d3c-4b5a-4968-8776-5a4b3c2d1e01"
     fake_server.respond(
-        "GET", "/assets/all", body=[wire_payload(AssetModel, resource_id=asset_id)]
+        "GET", "/assets", body=[wire_payload(AssetModel, resource_id=asset_id)]
     )
     session = await connect_session(client_sessions)
 
     assert await session.completion_store.get(Autocomplete.ASSET_ID) == [asset_id]
-    assert fake_server.calls("GET", "/assets/all") == 1
+    assert fake_server.calls("GET", "/assets") == 1
 
     await client_sessions.remove_client_session_by_client_session_id(
         session.client_session_id
@@ -403,9 +403,9 @@ async def test_completions_are_served_while_connected_and_stop_on_disconnect(
     assert not any(action["action"] == "unsubscribe" for action in socket.actions)
     assert fake_server.calls("POST", "/logout", user="operator") == 1
     # A stopped store answers from nothing and fetches nothing.
-    fake_server.respond("GET", "/agents/all", body=[{"agent_id": "agent-1"}])
+    fake_server.respond("GET", "/agents", body=[{"agent_id": "agent-1"}])
     assert await session.completion_store.get(Autocomplete.AGENT_ID) == []
-    assert fake_server.calls("GET", "/agents/all") == 0
+    assert fake_server.calls("GET", "/agents") == 0
 
 
 async def test_removing_a_session_whose_logout_fails_still_removes_and_closes_it(

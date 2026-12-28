@@ -178,7 +178,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
     await server_2._server_startup_procedure()
     try:
         async with _login_admin(app=app_2) as client:
-            list_response = await client.get("/api/tasks/all")
+            list_response = await client.get("/api/tasks")
             assert list_response.status_code == 200
             listed = [TaskModel.model_validate(item) for item in list_response.json()]
             by_id = {item.task_id: item for item in listed}

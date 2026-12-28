@@ -51,7 +51,7 @@ _agent_not_found_error = api_excs.AgentNotFoundError.from_consortium_exception(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_AGENTS)],
     responses={
         200: {"model": list[AgentModel]},

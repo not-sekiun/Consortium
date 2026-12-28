@@ -267,9 +267,7 @@ class _FullConsortiumServer(FakeConsortiumServer):
         app.router.add_get("/api/server/config", self._server_config)
 
         # Listeners
-        app.router.add_post(
-            "/api/listener-templates/{listener_template_id}", self._create_listener
-        )
+        app.router.add_post("/api/listeners", self._create_listener)
         app.router.add_patch("/api/listeners/{listener_id}", self._update_listener)
         app.router.add_delete("/api/listeners/{listener_id}", self._delete_listener)
         app.router.add_post("/api/listeners/{listener_id}/start", self._start_listener)
@@ -279,9 +277,7 @@ class _FullConsortiumServer(FakeConsortiumServer):
         )
 
         # Agent generators
-        app.router.add_post(
-            "/api/agent-templates/{agent_template_id}", self._create_generator
-        )
+        app.router.add_post("/api/agent-generators", self._create_generator)
         app.router.add_patch(
             "/api/agent-generators/{agent_generator_id}", self._update_generator
         )
@@ -306,18 +302,18 @@ class _FullConsortiumServer(FakeConsortiumServer):
         app.router.add_delete("/api/tasks/{task_id}", self._delete_task)
 
         # Repository: payloads, artifacts, assets
-        app.router.add_get("/api/payloads/download/{resource_id}", self._dl_payload)
+        app.router.add_get("/api/payloads/{resource_id}/download", self._dl_payload)
         app.router.add_get("/api/payloads/{resource_id}", self._get_payload)
         app.router.add_patch("/api/payloads/{resource_id}", self._update_payload)
         app.router.add_delete("/api/payloads/{resource_id}", self._delete_payload)
 
-        app.router.add_get("/api/artifacts/download/{resource_id}", self._dl_artifact)
+        app.router.add_get("/api/artifacts/{resource_id}/download", self._dl_artifact)
         app.router.add_get("/api/artifacts/{resource_id}", self._get_artifact)
         app.router.add_patch("/api/artifacts/{resource_id}", self._update_artifact)
         app.router.add_delete("/api/artifacts/{resource_id}", self._delete_artifact)
 
-        app.router.add_post("/api/assets/upload", self._upload_asset)
-        app.router.add_get("/api/assets/download/{resource_id}", self._dl_asset)
+        app.router.add_post("/api/assets", self._upload_asset)
+        app.router.add_get("/api/assets/{resource_id}/download", self._dl_asset)
         app.router.add_get("/api/assets/{resource_id}", self._get_asset)
         app.router.add_patch("/api/assets/{resource_id}", self._update_asset)
         app.router.add_delete("/api/assets/{resource_id}", self._delete_asset)
@@ -629,8 +625,9 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             assert created_l["parameters"] == {"local_port": 8443}
             assert fake.calls[-1] == (
                 "POST",
-                f"/api/listener-templates/{_LISTENER_TEMPLATE_ID}",
+                "/api/listeners",
                 {
+                    "listener_template_id": _LISTENER_TEMPLATE_ID,
                     "options": {"local_port": 8443},
                     "name": "https-edge",
                     "description": "Edge",
@@ -695,8 +692,9 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             assert created_g["name"] == "gen-2"
             assert fake.calls[-1] == (
                 "POST",
-                f"/api/agent-templates/{_AGENT_TEMPLATE_ID}",
+                "/api/agent-generators",
                 {
+                    "agent_template_id": _AGENT_TEMPLATE_ID,
                     "options": {"callback_host": "10.0.0.2"},
                     "name": "gen-2",
                     "description": "",
@@ -1298,7 +1296,7 @@ async def test_engine_wires_workspace_into_consortium_tools_and_enforces_review(
     "bad_id",
     [
         "../user-accounts/00000000-0000-0000-0000-000000000000",
-        "../../user-accounts/all",
+        "../../user-accounts",
         "../tasks/123",
         "../logout/user-account/victim#",
         "foo?bar=1",
@@ -1565,7 +1563,7 @@ async def test_mid_stream_drop_and_size_limit_preserve_existing_file(
     class _CleanDroppingServer(FakeConsortiumServer):
         def build_app(self) -> web.Application:
             app = super().build_app()
-            app.router.add_get("/api/payloads/download/{resource_id}", self._dl)
+            app.router.add_get("/api/payloads/{resource_id}/download", self._dl)
             return app
 
         async def _dl(self, request: web.Request) -> web.StreamResponse:
@@ -1640,7 +1638,7 @@ async def test_download_detects_link_swap_mid_transfer(tmp_path: Path) -> None:
     class _SlowDownloadServer(FakeConsortiumServer):
         def build_app(self) -> web.Application:
             app = super().build_app()
-            app.router.add_get("/api/payloads/download/{resource_id}", self._dl)
+            app.router.add_get("/api/payloads/{resource_id}/download", self._dl)
             return app
 
         async def _dl(self, request: web.Request) -> web.StreamResponse:
@@ -1688,7 +1686,7 @@ async def test_download_detects_link_swap_mid_transfer(tmp_path: Path) -> None:
     class _DelayedFirstChunkServer(FakeConsortiumServer):
         def build_app(self) -> web.Application:
             app = super().build_app()
-            app.router.add_get("/api/payloads/download/{resource_id}", self._dl)
+            app.router.add_get("/api/payloads/{resource_id}/download", self._dl)
             return app
 
         async def _dl(self, request: web.Request) -> web.StreamResponse:

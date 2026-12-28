@@ -46,7 +46,7 @@ _resource_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_ARTIFACTS)],
     responses={
         200: {"model": list[ArtifactModel]},
@@ -155,7 +155,7 @@ async def update_artifact_by_resource_id(
 
 
 @router.get(
-    "/download/{resource_id}",
+    "/{resource_id}/download",
     dependencies=[requires(UserPermissions.DOWNLOAD_ARTIFACTS)],
     response_class=FileResponse,
     responses={

@@ -408,7 +408,6 @@ AgentGeneratorUpdateValidationErrorResponse = _create_union_response_model(
 AgentTemplateOptionsValidationErrorResponse = _create_union_response_model(
     "AgentTemplateOptionsValidationErrorResponse",
     (
-        _invalid_uuid_error,
         _agent_template_option_value_error,
         _agent_template_option_not_found_error,
         _missing_required_agent_template_option_error,
@@ -421,7 +420,6 @@ AgentTemplateOptionsValidationErrorResponse = _create_union_response_model(
 ListenerTemplateOptionsValidationErrorResponse = _create_union_response_model(
     "ListenerTemplateOptionsValidationErrorResponse",
     (
-        _invalid_uuid_error,
         _listener_template_option_value_validation_error,
         _listener_template_option_not_found_error,
         _missing_required_listener_template_option_error,
