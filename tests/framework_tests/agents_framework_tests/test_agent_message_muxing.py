@@ -66,7 +66,7 @@ def _read(
     harness: AgentHarness, agent: Agent, mode: str, task=None, timeout: float | None = 0
 ):
     if mode == "by_id":
-        return harness.outboxes(agent).get_next_task_message_by_task_id(
+        return harness.outboxes(agent).get_next_task_message(
             task_id=task.task_id, timeout=timeout
         )
     if mode == "sequential":
@@ -76,9 +76,7 @@ def _read(
 
 def _drain(harness: AgentHarness, agent: Agent, mode: str, task):
     if mode == "by_id":
-        return harness.outboxes(agent).drain_task_messages_by_task_id(
-            task_id=task.task_id
-        )
+        return harness.outboxes(agent).drain_task_messages(task_id=task.task_id)
     if mode == "sequential":
         return harness.outboxes(agent).drain_task_messages_sequential()
     return harness.outboxes(agent).drain_task_messages_any()
@@ -448,7 +446,7 @@ async def test_agent_removal_keeps_records_and_drops_waiting_messages(
     unfinished_task, _ = await harness.submit(agent)
     outboxes = harness.outboxes(agent)
     reader = asyncio.create_task(
-        outboxes.get_next_task_message_by_task_id(task_id=unfinished_task.task_id)
+        outboxes.get_next_task_message(task_id=unfinished_task.task_id)
     )
     await asyncio.sleep(0)
 

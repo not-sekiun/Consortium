@@ -166,7 +166,7 @@ class AgentHarness:
         await capability.outbox.put(
             TaskLaunchMessageModel(task_id=task.task_id, command=task.command)
         )
-        await self.outboxes(agent).get_next_task_message_by_task_id(
+        await self.outboxes(agent).get_next_task_message(
             task_id=task.task_id, timeout=0
         )
         refreshed = await self.tasks_service.get(task_id=task.task_id)

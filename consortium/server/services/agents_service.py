@@ -313,7 +313,7 @@ class AgentsService(AgentsServiceProtocol):
         agent = self.get(agent_id=agent_id)
         return await self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
-        ).get_next_task_message_by_task_id(task_id=task_id, timeout=timeout)
+        ).get_next_task_message(task_id=task_id, timeout=timeout)
 
     @log_and_propagate_error_on_service_method
     async def get_next_task_message_sequential(
@@ -351,7 +351,7 @@ class AgentsService(AgentsServiceProtocol):
         agent = self.get(agent_id=agent_id)
         async for task_message in self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
-        ).drain_task_messages_by_task_id(task_id=task_id):
+        ).drain_task_messages(task_id=task_id):
             yield task_message
 
     async def drain_task_messages_sequential(
