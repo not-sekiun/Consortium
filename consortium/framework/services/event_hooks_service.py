@@ -60,9 +60,9 @@ class EventHooksServiceProtocol(Protocol):
         Raises:
             ExceptionGroup: If one or more registered handlers raise exceptions. Event
                 hooks that raise `EventHookTriggerError` from `on_triggered()` are
-                represented in the group as the consortium-level `EventHookTriggerError`,
-                and a handler that ends with `asyncio.CancelledError` as an
-                `EventHandlerCancelledError`.
+                represented in the group as the `EventHookTriggerError` of
+                `event_hooks_service_exceptions`, and a handler that ends with
+                `asyncio.CancelledError` as an `EventHandlerCancelledError`.
             asyncio.CancelledError: If the caller awaiting this method is itself
                 cancelled.
         """

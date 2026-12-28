@@ -15,15 +15,11 @@ if TYPE_CHECKING:
 
 
 class ConnectedAgentsServiceProtocol(Protocol):
-    """A thin service wrapper around AgentsService that provides listener-scoped agent
-    operations. This service ensures that all agent operations are validated against
-    the listener that owns this service instance, and automatically handles agent
-    check-ins where appropriate.
+    """Manages the agents connected to a listener, their tasks and their messages.
 
-    This service is intended to be used by listeners to interact with agents that are
-    connected to them. It provides a higher-level abstraction over the AgentsService
-    that simplifies common listener operations like retrieving tasks and submitting
-    results.
+    It only gives access to agents that are connected to the listener it belongs to.
+    Getting the next task message of an agent and submitting a result also check the
+    agent in. Draining task messages does not.
     """
 
     @abstractmethod
@@ -47,7 +43,8 @@ class ConnectedAgentsServiceProtocol(Protocol):
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
     ) -> AgentProtocol:
-        """Register a new agent with this listener.
+        """Register a new agent with this listener and emit an `AGENT_REGISTERED`
+        event.
 
         Give the agent's reported details either as a whole `registration_message` or as
         individual fields. Nothing the agent reports is verified by the server, so treat
@@ -55,12 +52,14 @@ class ConnectedAgentsServiceProtocol(Protocol):
 
         Args:
             registration_message: The registration details reported by the agent. When
-                given, it supplies every reported field and the individual field
-                arguments below are ignored.
+                given, it supplies every reported field and the individual arguments
+                below are ignored, except `name` and `description`.
             payload_id: The payload ID of the payload that the agent is using to connect
                 to the listener.
-            agent_type: The name of the agent type to register the agent as.
-            name: The human-readable name of the agent.
+            agent_type: The name of the agent type to register the agent as. When
+                `None`, the type recorded on the payload is used.
+            name: The human-readable name of the agent. When `None`, a random name is
+                generated.
             description: A description of the agent.
             endpoint: A human-readable representation of the network endpoint that
                 uniquely identifies the agent.
@@ -81,9 +80,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
                 the reported payload ID or agent type.
             AgentCreationParameterTypeError: Raised if a parameter has an invalid type,
                 or holds text that UTF-8 cannot encode.
-            ListenerNotFoundError: Raised if the listener that owns this service no
-                longer exists. The agent construction path looks the listener up by ID
-                and rejects registration against a listener that has been deleted.
+            ListenerNotFoundError: Raised if this listener has been deleted.
 
         Returns:
             The registered agent object.
@@ -91,8 +88,11 @@ class ConnectedAgentsServiceProtocol(Protocol):
 
     @abstractmethod
     async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
-        """Deregister an agent connected to this listener. This removes the agent from
-        the system entirely.
+        """Deregister an agent connected to this listener and emit an
+        `AGENT_DEREGISTERED` event.
+
+        The agent's unfinished tasks are stopped and end as `ERRORED` shortly after this
+        returns. Their records are kept.
 
         Args:
             agent_id: The agent ID of the agent to deregister.
@@ -105,7 +105,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
     @abstractmethod
     def check_in_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
         """Check in an agent connected to this listener. This updates the agent's last
-        check-in time and marks it as active.
+        check-in time, marks it as active and emits an `AGENT_CHECKED_IN` event.
 
         Args:
             agent_id: The agent ID of the agent to check in.
@@ -133,14 +133,17 @@ class ConnectedAgentsServiceProtocol(Protocol):
 
         Returns:
             The next task message produced by the task's capability, `None` if the timeout
-            elapsed before a message was produced (poll again), or END_OF_STREAM if the
-            capability has finished and its outbox is fully drained (move on).
+            elapsed before a message was produced (poll again), or
+            `consortium.framework.channels.END_OF_STREAM` if the capability has finished
+            and all its messages have been read, or the agent was removed (move on).
 
         Raises:
             AgentNotFoundError: Raised if the agent does not exist or is not connected
                 to this listener.
             AgentTaskNotFoundError: Raised if the task with the specified task ID is not
                 found on the agent.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
 
         Note:
             Reading a task message counts as the agent making contact, so this performs an
@@ -172,6 +175,8 @@ class ConnectedAgentsServiceProtocol(Protocol):
         Raises:
             AgentNotFoundError: Raised if the agent does not exist, is not connected to
                 this listener, or is removed while waiting.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
 
         Note:
             Reading a task message counts as the agent making contact, so this performs an
@@ -187,8 +192,8 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """Get the next task message from any running capability of an agent connected to
         this listener.
 
-        Returns the first message produced by any running capability, interleaving
-        (muxing) messages across capabilities in the order they become available.
+        Does not wait for one capability to finish before reading from the next. When
+        several have messages waiting, those of the earliest started one come first.
 
         Args:
             agent_id: The agent ID of the agent to read the task message from.
@@ -203,6 +208,8 @@ class ConnectedAgentsServiceProtocol(Protocol):
         Raises:
             AgentNotFoundError: Raised if the agent does not exist, is not connected to
                 this listener, or is removed while waiting.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
 
         Note:
             Reading a task message counts as the agent making contact, so this performs an
@@ -219,7 +226,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         listener until it completes.
 
         Yields each message produced by the task's capability in order, terminating when
-        the capability finishes.
+        the capability finishes or the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
@@ -233,6 +240,8 @@ class ConnectedAgentsServiceProtocol(Protocol):
                 to this listener.
             AgentTaskNotFoundError: Raised if the task with the specified task ID is not
                 found on the agent.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -256,6 +265,8 @@ class ConnectedAgentsServiceProtocol(Protocol):
         Raises:
             AgentNotFoundError: Raised if the agent does not exist or is not connected
                 to this listener.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -266,20 +277,22 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """Drain task messages from any running capability of an agent connected to this
         listener.
 
-        Yields messages from any running capability, interleaving (muxing) them in the
-        order they become available. Waits for new capabilities to start as needed, and
-        ends when the agent is removed.
+        Does not wait for one capability to finish before reading from the next. When
+        several have messages waiting, those of the earliest started one come first.
+        Waits for new capabilities to start as needed, and ends when the agent is
+        removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
 
         Yields:
-            Each task message, in the order it becomes available across all running
-            capabilities.
+            Each task message, from whichever running capability has one waiting.
 
         Raises:
             AgentNotFoundError: Raised if the agent does not exist or is not connected
                 to this listener.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -294,8 +307,10 @@ class ConnectedAgentsServiceProtocol(Protocol):
         payload: Payload | bytes | bytearray | None = None,
     ) -> bool:
         """Submit a result from an agent connected to this listener. This method
-        performs an automatic check-in and routes the result into the task's inbox if
-        the task is running.
+        performs an automatic check-in and delivers the result to the task if it is
+        running.
+
+        Waits while the task has too many output messages that were not handled yet.
 
         Give the agent's reported result either as a whole `task_output_message` or as
         individual fields.
@@ -317,7 +332,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         Returns:
             `True` if the output message was delivered to a running task, or `False` if
             it was logged and dropped because the task is not running (for example
-            completed, cancelled, or unknown).
+            not yet collected by the agent, completed, cancelled, or unknown).
 
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
@@ -332,7 +347,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """Get all agents connected to this listener.
 
         Returns:
-            A list of all agents connected to this listener.
+            All agents connected to this listener. Empty if there are none.
         """
 
     @abstractmethod

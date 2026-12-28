@@ -7,18 +7,13 @@ Exception hierarchy:
         - [`PluginUnloadingError`][consortium.framework.service_exceptions.plugins_service_exceptions.PluginUnloadingError]
             - [`PluginStopTimeoutError`][consortium.framework.service_exceptions.plugins_service_exceptions.PluginStopTimeoutError]
             - [`PluginTeardownError`][consortium.framework.service_exceptions.plugins_service_exceptions.PluginTeardownError]
+        - [`PluginSetupError`][consortium.framework.service_exceptions.plugins_service_exceptions.PluginSetupError]
 
-`PluginSetupError` is also a `PluginsServiceError` and an
-`ExtensionLoadingError`:
-a plugin that fails its setup has failed to load. It is not in the tree above because it
-hangs under both bases.
+`PluginSetupError` is also an `ExtensionLoadingError` of
+`extensions_service_exceptions`.
 
 The errors of loading a plugin (an invalid manifest, a missing dependency, a duplicate
-label, ...) are the generic errors of `extensions_service_exceptions`: one extension
-loader serves every kind of extension. Only the not-found error and the errors of
-operating on a plugin (setup, stop, teardown) are plugin specific. The unloading errors
-are raised directly by the plugin kind with a bespoke message, so they define their own
-constructor.
+label, ...) are the generic errors of `extensions_service_exceptions`.
 """
 
 from pydantic import JsonValue

@@ -689,7 +689,7 @@ class ExtensionDiscoveryFileSystemError(ExtensionsServiceError):
 
     Covers the whole-directory scan performed while discovering extensions (for
     example, scanning a framework extensions directory to find every plugin,
-    agent profile, agent handler, event hook, or listener profile living under it),
+    agent template, agent handler, event hook, or listener template living under it),
     not the loading of an individual extension that has already been found. A scan
     failure aborts discovery entirely, so it is never one of the per-extension
     errors collected while a directory is being loaded.

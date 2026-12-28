@@ -19,7 +19,9 @@ class AgentTemplateProtocol(Protocol):
 
     @property
     def agent_template_id(self) -> uuid.UUID:
-        """The unique ID of the template, which changes when the server restarts."""
+        """The unique ID of the template, which changes each time it is loaded or its
+        remote provider reconnects.
+        """
 
     @property
     def label(self) -> str:
@@ -79,6 +81,8 @@ class AgentTemplateProtocol(Protocol):
 
         Raises:
             AgentTemplateOptionError: If the template rejects `parameters`.
+            AgentGeneratorCreationParameterTypeError: If `name` or `description` is not
+                a string.
         """
 
     def to_json(self) -> dict[str, JsonValue]:

@@ -14,8 +14,8 @@ if TYPE_CHECKING:
 class AgentFileManagerServiceProtocol(Protocol):
     """Reads assets and stores artifacts for the agent that a capability runs for.
 
-    Every artifact it stores is attributed to that agent. Reads are not limited to it: any
-    agent can read every asset and artifact.
+    Every artifact it stores is attributed to that agent and emits an `ARTIFACT_CREATED`
+    event. Reads are not limited to it: any agent can read every asset and artifact.
     """
 
     @abstractmethod
@@ -23,7 +23,7 @@ class AgentFileManagerServiceProtocol(Protocol):
         """Returns all asset resources available to the agent.
 
         Returns:
-            A list of all asset resources. Empty if none have been uploaded.
+            All asset resources. Empty if none have been uploaded.
         """
 
     @abstractmethod
@@ -48,7 +48,7 @@ class AgentFileManagerServiceProtocol(Protocol):
         """Returns all artifact resources produced by agents.
 
         Returns:
-            A list of all artifact resources. Empty if none have been created.
+            All artifact resources. Empty if none have been created.
         """
 
     @abstractmethod
@@ -78,10 +78,10 @@ class AgentFileManagerServiceProtocol(Protocol):
     ) -> str | bytes | Generator[str | bytes]:
         """Reads the content of a file asset by its ID.
 
-        Retrieves the asset and reads its content from disk. The full read spectrum of
-        the underlying repository file is exposed: content can be read as text or as raw
-        bytes, and either eagerly (the whole content at once) or lazily as a generator of
-        chunks for streaming large assets without loading them fully into memory.
+        Retrieves the asset and reads its content from disk. Content can be read as text
+        or as raw bytes, and either eagerly (the whole content at once) or lazily as a
+        generator of chunks for streaming large assets without loading them fully into
+        memory.
 
         Args:
             asset_id: The ID of the asset to read.
@@ -103,22 +103,20 @@ class AgentFileManagerServiceProtocol(Protocol):
             IsADirectoryError: If the asset is a directory, which has no readable file
                 content.
             RepositoryFileDoesNotExistError: If the asset is a file but no longer exists
-                on disk. Always raised immediately, before any content is read, even
-                when `chunk_size` is set: existence is checked before the generator is
-                built.
+                on disk. Raised immediately, even when `chunk_size` is set, unless the
+                file is removed before the returned generator is first iterated.
             RepositoryResourceFileSystemError: If reading the file from disk fails for a
                 reason other than it being missing (for example a permissions error).
                 Raised immediately when `chunk_size` is `None`. When `chunk_size` is
                 set, the file is not opened until the returned generator is first
-                iterated, so this is raised on that first iteration instead, not when
-                this method is called.
+                iterated, so this is raised while iterating instead, not when this
+                method is called.
             LookupError: If `encoding` names an encoding Python does not recognize.
                 Never raised when `binary` is `True`, since `encoding` is then ignored.
-                Same call-time-versus-first-iteration timing as
-                `RepositoryResourceFileSystemError` above.
+                Same timing as `RepositoryResourceFileSystemError` above.
             UnicodeDecodeError: If the file's content cannot be decoded using
                 `encoding`. Never raised when `binary` is `True`. Same timing as
-                `LookupError` above.
+                `RepositoryResourceFileSystemError` above.
         """
 
     @abstractmethod
@@ -151,8 +149,6 @@ class AgentFileManagerServiceProtocol(Protocol):
             RepositoryDatabaseError: If the artifact metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream whose underlying data
                 cannot be decoded while it is being read to write the artifact file.
-                Left unwrapped: it describes the content supplied rather than a
-                failure of the artifacts repository itself.
         """
 
     @abstractmethod

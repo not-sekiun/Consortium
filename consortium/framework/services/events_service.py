@@ -45,7 +45,7 @@ class EventsServiceProtocol(Protocol):
 
         Args:
             event_type: The event type to unsubscribe the handler from.
-            event_handler: The async callable to remove.
+            event_handler: The handler to remove.
 
         Raises:
             EventHandlerNotRegisteredError: If the handler is not currently registered
@@ -157,14 +157,14 @@ class EventsServiceProtocol(Protocol):
         `asyncio.CancelledError` is reported as an `EventHandlerCancelledError` (the
         `CancelledError` is its `__cause__`), not as a `CancelledError`, which an
         `ExceptionGroup` cannot hold and which would read as the sender's own
-        cancellation. Event hooks that raise
-        `EventHookTriggerError` (the framework-level signal from
-        `consortium.framework.signal_exceptions.event_hooks_signal_exceptions`) from
-        `on_triggered()` have that error remapped to the consortium-level
-        `EventHookTriggerError`, preserving the original `message` and `detail`.
+        cancellation. Event hooks that raise the `EventHookTriggerError` of
+        `consortium.framework.signal_exceptions.event_hooks_signal_exceptions` from
+        `on_triggered()` have it replaced with the `EventHookTriggerError` of
+        `consortium.framework.service_exceptions.event_hooks_service_exceptions`, which
+        carries the original message and `detail`.
 
-        Because handlers run concurrently, and because separate triggers are dispatched
-        as independent tasks, a handler may be entered again before an earlier call has
+        Because handlers run concurrently, and events can be triggered while others are
+        still being handled, a handler may be entered again before an earlier call has
         returned. Handlers that mutate shared state across an `await` must guard it, and
         no ordering is guaranteed between handlers or between triggers.
 
@@ -176,10 +176,10 @@ class EventsServiceProtocol(Protocol):
 
         Raises:
             ExceptionGroup: If one or more handlers fail. May contain the
-                consortium-level `EventHookTriggerError` (remapped from the
-                framework-level signal raised by a handler's `on_triggered()`),
-                `EventHandlerCancelledError` for a handler that was cancelled, and any
-                other exception a handler raised.
+                `EventHookTriggerError` of `event_hooks_service_exceptions` for an event
+                hook that raised the signal of that name, `EventHandlerCancelledError`
+                for a handler that was cancelled, and any other exception a handler
+                raised.
             asyncio.CancelledError: If the caller awaiting this method is itself
                 cancelled, in which case the pending handlers are cancelled too.
         """

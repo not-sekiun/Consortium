@@ -38,7 +38,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """Returns all agent generators currently held by the service.
 
         Returns:
-            A list of all agent generators. Empty if none exist.
+            All agent generators. Empty if none exist.
         """
 
     @abstractmethod
@@ -159,6 +159,9 @@ class AgentGeneratorsServiceProtocol(Protocol):
                 valid parameter for the creating agent template.
             InvalidAgentGeneratorParameterValueError: If a value in `parameters` fails
                 validation against the creating agent template.
+            MissingRequiredAgentTemplateOptionError: If a required option is in neither
+                `parameters` nor the existing parameters, because a remote provider
+                added it to its agent template.
             AgentTemplateValidatingFunctionError: If the creating agent template's
                 validating function rejects the resolved parameter set.
             AgentGeneratorCreationParameterTypeError: If the resolved parameter set
@@ -229,7 +232,8 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """Cancels an agent generator by its ID, forcibly aborting it.
 
         Unlike stopping, cancellation does not wait for the agent generator to finish
-        its current operation cleanly. Emits an `AGENT_GENERATOR_CANCELLED` event.
+        its current operation cleanly. It also ends a run that goes on after it was
+        stopped. Emits an `AGENT_GENERATOR_CANCELLED` event.
 
         Args:
             agent_generator_id: The ID of the agent generator to
@@ -240,7 +244,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
             AgentGeneratorNotRunningError: If the agent generator is not currently
-                running.
+                running and no run of it goes on after it was stopped.
             AgentGeneratorStopError: If the agent generator does not end within 30
                 seconds of being cancelled.
             AgentGeneratorFatalError: If an unhandled exception escapes the agent

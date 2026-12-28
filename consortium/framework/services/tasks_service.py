@@ -28,8 +28,8 @@ class TasksServiceProtocol(Protocol):
                 filtered by state.
 
         Returns:
-            The matching immutable task snapshots. Empty if none match, or if
-            `agent_id` is not a valid UUID.
+            The matching immutable task snapshots, oldest first. Empty if none match, or
+            if `agent_id` is not a valid UUID.
 
         Raises:
             TasksDatabaseError: If querying the tasks database fails.
@@ -58,7 +58,24 @@ class TasksServiceProtocol(Protocol):
         offset: int | None = None,
         include_entries: bool = True,
     ) -> tuple[Task, EventLogPage]:
-        """Returns a task snapshot together with a page of its event log entries."""
+        """Returns a task snapshot together with a page of its event log entries.
+
+        Args:
+            task_id: The ID of the task.
+            limit: The most entries to return.
+            offset: The position of the first entry to return, counted from the oldest.
+                A negative one counts back from the newest. When `None`, the newest
+                entries are returned.
+            include_entries: When `False`, the page has no entries, only the progress
+                and the total count.
+
+        Returns:
+            The task snapshot and the page, whose entries are ordered oldest first.
+
+        Raises:
+            TaskNotFoundError: If no task with the given ID exists.
+            TasksDatabaseError: If querying the tasks database fails.
+        """
 
     @abstractmethod
     async def get_event_log_page(
@@ -68,7 +85,24 @@ class TasksServiceProtocol(Protocol):
         offset: int | None = None,
         include_entries: bool = True,
     ) -> EventLogPage:
-        """Returns a page of event log entries for a task."""
+        """Returns a page of event log entries for a task.
+
+        Args:
+            task_id: The ID of the task.
+            limit: The most entries to return.
+            offset: The position of the first entry to return, counted from the oldest.
+                A negative one counts back from the newest. When `None`, the newest
+                entries are returned.
+            include_entries: When `False`, the page has no entries, only the progress
+                and the total count.
+
+        Returns:
+            The page, whose entries are ordered oldest first.
+
+        Raises:
+            TaskNotFoundError: If no task with the given ID exists.
+            TasksDatabaseError: If querying the tasks database fails.
+        """
 
     @abstractmethod
     async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:

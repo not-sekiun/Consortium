@@ -108,10 +108,8 @@ class SinkFileSystemError(LoggingServiceError):
 
     This covers every way the filesystem can refuse to open the sink file: the
     containing directory does not exist, the process lacks the required permissions,
-    the configured path points at a directory, the disk is full. They share one type
-    because no caller can act differently on any of them: whatever the cause, the sink
-    could not be opened, and the specific cause is carried in `message` and `detail`
-    for whoever has to fix it.
+    the configured path points at a directory, the disk is full. The specific cause is
+    in `message` and `detail`.
     """
 
     code = "SINK_FILE_SYSTEM_ERROR"
@@ -128,14 +126,10 @@ class SinkFileSystemError(LoggingServiceError):
 
 
 class StaleSinkHandlerError(LoggingServiceError):
-    """Raised when loguru's `logger.remove` rejects a handler ID that this service
-    still has registered for a sink.
+    """Raised when removing or modifying a registered sink that loguru no longer has.
 
-    This indicates something removed the handler behind this service's back: either
-    `logger.remove()` was called directly on loguru, bypassing this service, or a
-    second `LoggingService` was constructed, since `LoggingService.__init__` itself
-    calls `logger.remove()`, which invalidates every handler ID held by any earlier
-    instance.
+    This happens when something called `logger.remove()` directly on loguru, instead of
+    using the logging service.
     """
 
     code = "STALE_SINK_HANDLER_ERROR"

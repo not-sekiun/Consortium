@@ -108,8 +108,8 @@ class UsersServiceProtocol(Protocol):
             role: The role assigned to an accountless session. A role that does not
                 exist grants no permissions.
             user_account: Optional backing user account for an account-backed session.
-            display_name: Optional display name for the session. Defaults to
-                `username` when `None`.
+            display_name: Optional display name for the session. When `None`, it is
+                `username`, or the username of `user_account`.
 
         Returns:
             The newly created user session.
@@ -139,6 +139,8 @@ class UsersServiceProtocol(Protocol):
         user_account_id: str | uuid.UUID,
     ) -> Sequence[UserProtocol]:
         """Revokes all active sessions belonging to a user account.
+
+        Emits a `USER_LOGGED_OUT` event for each session.
 
         Args:
             user_account_id: The ID of the user account whose sessions to revoke.

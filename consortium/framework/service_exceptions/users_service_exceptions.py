@@ -79,7 +79,7 @@ class UserAccessTokenNotFoundError(UserNotFoundError):
 
 
 class UserManagementError(UsersServiceError):
-    """Raised when creating or updating a user session fails validation."""
+    """Base exception for a rejected attempt to create a user session."""
 
     code = "USER_MANAGEMENT_ERROR"
 
