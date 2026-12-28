@@ -823,7 +823,7 @@ class ExtensionsService:
                 str(exc),
             )
 
-    async def shutdown_all(
+    async def shutdown(
         self,
         before_teardown: Callable[[], Awaitable[None]] | None = None,
     ) -> None:

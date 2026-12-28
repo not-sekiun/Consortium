@@ -233,7 +233,7 @@ class Server:
         # emit while they tear down. Most events are emitted in the background, so
         # before each extension is torn down the events already emitted are waited for.
         abandoned_event_tasks: set[asyncio.Task] = set()
-        await self._services.extensions.shutdown_all(
+        await self._services.extensions.shutdown(
             before_teardown=lambda: self._wait_for_pending_events(
                 abandoned_event_tasks
             ),

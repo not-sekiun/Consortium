@@ -293,7 +293,7 @@ async def test_shutdown_cancels_a_plugin_that_does_not_stop(
     plugin = await _running(registry, _Plugin(autostart=True, **failures))
 
     async with asyncio.timeout(2):
-        await registry.service.shutdown_all()
+        await registry.service.shutdown()
 
     assert plugin.status.state == expected_state
     # Its run is over before it is torn down.
