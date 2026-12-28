@@ -33,9 +33,9 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
 from consortium.framework.signal_exceptions import (
     _runnable_signal_exceptions as sig_excs,
 )
-from consortium.server.remote.remote_generator_run import (
+from consortium.server.remote.remote_agent_generator_run import (
     RemoteAgentGeneratorBuildStep,
-    RemoteGeneratorRun,
+    RemoteAgentGeneratorRun,
 )
 
 if TYPE_CHECKING:
@@ -71,7 +71,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
         self.agent_generator_build_steps = self._create_build_steps()
         self.logger = logger.bind(
             logger_name=f"Agent Generator {self}",
-            logger_type=LoggerType.GENERATOR_LOGGER,
+            logger_type=LoggerType.AGENT_GENERATOR_LOGGER,
         )
         self._event_log = EventLog(subject_id=self.agent_generator_id)
         self.event_logger = EventLogger(
@@ -79,7 +79,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
             system_logger=self.logger,
         )
         # Set by each start, before anything reads it.
-        self._run: RemoteGeneratorRun
+        self._run: RemoteAgentGeneratorRun
         super().__init__()
 
     def __str__(self) -> str:
@@ -129,7 +129,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
 
         self.agent_generator_build_steps = self._create_build_steps()
         await self.event_logger.clear_progress()
-        self._run = run = RemoteGeneratorRun(
+        self._run = run = RemoteAgentGeneratorRun(
             agent_template=agent_template,
             parameters=self.parameters,
             payload_id=agent_template.reserve_payload_id(),
@@ -137,7 +137,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
             event_logger=self.event_logger,
         )
         remote_provider = agent_template.remote_provider
-        remote_provider.start_generator_run(run=run)
+        remote_provider.start_agent_generator_run(run=run)
         is_accepted = False
         try:
             async with asyncio.timeout(_START_ANSWER_TIMEOUT_SECONDS):
@@ -155,7 +155,7 @@ class RemoteAgentGenerator(RunnableLifeCycle):
         finally:
             # on_running(), which closes the run otherwise, will not run.
             if not is_accepted:
-                remote_provider.close_generator_run(run=run)
+                remote_provider.close_agent_generator_run(run=run)
 
     async def on_running(self) -> None:
         run = self._run
@@ -171,7 +171,9 @@ class RemoteAgentGenerator(RunnableLifeCycle):
             for build_step in run.build_steps:
                 if build_step.status.state is State.RUNNING:
                     build_step.update(state=state, error_message=error_message)
-            self.creating_agent_template.remote_provider.close_generator_run(run=run)
+            self.creating_agent_template.remote_provider.close_agent_generator_run(
+                run=run
+            )
         if state is State.ERRORED:
             raise sig_excs.RunnableRuntimeError(message=error_message)
 
@@ -183,8 +185,10 @@ class RemoteAgentGenerator(RunnableLifeCycle):
 
     # The service that stops a generator limits how long this may take.
     async def on_stopped(self) -> None:
-        refusal = await self.creating_agent_template.remote_provider.stop_generator_run(
-            run=self._run
+        refusal = (
+            await self.creating_agent_template.remote_provider.stop_agent_generator_run(
+                run=self._run
+            )
         )
         if refusal is not None:
             raise sig_excs.RunnableStopError(message=refusal)

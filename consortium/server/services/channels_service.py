@@ -47,7 +47,7 @@ class ChannelsService(ChannelsServiceProtocol):
         channel = OpenChannel(spec=spec, data=data)
         self._channels[str(channel.channel_id)] = channel
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.CHANNEL_OPENED,
                 message=f"Opened channel: {channel}",
                 data=channel.to_json(),
@@ -62,7 +62,7 @@ class ChannelsService(ChannelsServiceProtocol):
         channel._mark_disposed()
         run_async_background_task(coroutine=channel._discard_buffers())
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.CHANNEL_DISPOSED,
                 message=f"Disposed channel: {channel}",
                 data=channel.to_json(),
@@ -97,14 +97,14 @@ class ChannelsService(ChannelsServiceProtocol):
             self.dispose(channel_id=channel.channel_id)
 
     @log_and_propagate_error_on_service_method
-    def list_channels(self) -> list[OpenChannel]:
+    def get_all(self) -> list[OpenChannel]:
         return list(self._channels.values())
 
     @log_and_propagate_error_on_service_method
-    def get_channel(self, channel_id: str | uuid.UUID) -> OpenChannel:
+    def get(self, channel_id: str | uuid.UUID) -> OpenChannel:
         return self._channels[self._require_registered(channel_id=channel_id)]
 
-    def find_channel(self, channel_id: str | uuid.UUID) -> OpenChannel | None:
+    def find(self, channel_id: str | uuid.UUID) -> OpenChannel | None:
         normalized_channel_id = canonicalize_uuid(value=channel_id)
         if normalized_channel_id is None:
             return None

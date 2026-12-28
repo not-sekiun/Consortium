@@ -58,7 +58,7 @@ async def _open_services(context: CLIContext) -> ServerServices:
 async def list_roles(context: CLIContext) -> list[Role]:
     services = await _open_services(context=context)
     with _translate_service_errors():
-        return await services.authorization_service.get_all_roles()
+        return await services.authorization.get_all_roles()
 
 
 NO_ROLES_MESSAGE = "No roles exist. Create one with `consortium role create`."
@@ -125,7 +125,7 @@ async def create_role(
         )
     services = await _open_services(context=context)
     with _translate_service_errors():
-        role = await services.authorization_service.create_role(
+        role = await services.authorization.create_role(
             name=name, description=description, permissions=parsed_permissions
         )
     return _entry(role=role)
@@ -175,7 +175,7 @@ async def update_role(
         )
     services = await _open_services(context=context)
     with _translate_service_errors():
-        updated = await services.authorization_service.update_role_by_role_id(
+        updated = await services.authorization.update_role(
             role_id=role.role_id,
             name=changes["name"],
             description=changes["description"],
@@ -194,7 +194,7 @@ async def _deletable_role(context: CLIContext, selector: str) -> Role:
     role = resolve_role(roles=await list_roles(context=context), selector=selector)
     services = await _open_services(context=context)
     with _translate_service_errors():
-        accounts = await services.user_accounts_service.get_all_user_accounts()
+        accounts = await services.user_accounts.get_all()
     holders = sorted(
         account.username for account in accounts if account.role.role_id == role.role_id
     )
@@ -213,7 +213,5 @@ async def delete_role(
     if not dry_run:
         services = await _open_services(context=context)
         with _translate_service_errors():
-            await services.authorization_service.delete_role_by_role_id(
-                role_id=role.role_id
-            )
+            await services.authorization.delete_role(role_id=role.role_id)
     return _entry(role=role)

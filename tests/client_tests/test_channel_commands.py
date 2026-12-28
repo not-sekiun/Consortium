@@ -220,7 +220,7 @@ async def test_channel_attach_prints_output_until_the_server_ends_it(
         await _wait_until(predicate=lambda: _ALL_CLOSED in _shown(terminal=terminal))
 
     assert expected in _shown(terminal=terminal)
-    assert client_sessions.get_all_client_sessions() == [session]
+    assert client_sessions.get_all() == [session]
 
 
 # The prompt is drawn over an unfinished line, so text waits for the rest of it.
@@ -533,7 +533,7 @@ async def test_ctrl_c_detaches_while_a_line_waits_for_the_server_to_take_it(
 
     assert socket.received == []
     assert socket.close_code == 1001
-    assert client_sessions.get_all_client_sessions() == [session]
+    assert client_sessions.get_all() == [session]
 
 
 @pytest.mark.parametrize("failure", ["refused", "closed"])
@@ -553,7 +553,7 @@ async def test_a_channel_that_cannot_be_attached_to_is_reported_and_keeps_the_se
             )
 
     assert ("4409" if failure == "closed" else "rejected") in _shown(terminal=terminal)
-    assert client_sessions.get_all_client_sessions() == [session]
+    assert client_sessions.get_all() == [session]
 
 
 async def test_task_attach_prefixes_each_channel_and_sends_input_to_the_input_channel(
@@ -701,7 +701,7 @@ async def test_task_attach_shows_what_was_sent_before_a_later_channel_failed(
 
     assert "[stdout] early\n" in _shown(terminal=terminal)
     assert _socket_of(fake_server=fake_server, label="stdout").close_code == 1001
-    assert client_sessions.get_all_client_sessions() == [session]
+    assert client_sessions.get_all() == [session]
 
 
 async def test_task_attach_goes_on_with_the_channels_that_are_still_open(

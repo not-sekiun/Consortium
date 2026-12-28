@@ -284,7 +284,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         use_tls: bool,
         tls_ca_file: str | None,
     ) -> ClientSession:
-        return await client_sessions_service.create_client_session(
+        return await client_sessions_service.create(
             username=username,
             password=password,
             remote_host=remote_host,
@@ -425,10 +425,8 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         context: TContext,
     ) -> InterpreterSignal:
         try:
-            client_session = (
-                client_sessions_service.get_client_session_by_client_session_id(
-                    parsed_args.client_session_id,
-                )
+            client_session = client_sessions_service.get(
+                parsed_args.client_session_id,
             )
         except ClientSessionNotFoundError as exc:
             print_error(str(exc))

@@ -553,7 +553,7 @@ class FakeServer:
             token = f"token-{len(self._tokens)}"
             self._tokens[token] = user
             return 200, {"token_type": "bearer", "access_token": token}
-        if path == "/ws/ticket":
+        if path == "/ws/tickets":
             ticket = f"ticket-{len(self._tickets)}"
             self._tickets[ticket] = user
             return 200, {"ticket": ticket, "time_to_live_seconds": 30}
@@ -627,20 +627,18 @@ async def client_sessions(fake_server):
     # The client's real sessions service: everything that reads it (commands,
     # interpreters, the Client) sees the sessions a test creates through it.
     service = client_singletons.client_sessions_service
-    assert service.get_all_client_sessions() == []
+    assert service.get_all() == []
     try:
         yield service
     finally:
         service.servers = {}
-        for session in service.get_all_client_sessions():
+        for session in service.get_all():
             with contextlib.suppress(Exception):
-                await service.remove_client_session_by_client_session_id(
-                    client_session_id=session.client_session_id
-                )
+                await service.delete(client_session_id=session.client_session_id)
 
 
 async def connect_session(service, username: str = "operator"):
-    return await service.create_client_session(
+    return await service.create(
         username=username,
         password=SecretStr(f"{username}-password"),
         remote_host="localhost",

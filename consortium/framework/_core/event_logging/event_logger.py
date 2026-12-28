@@ -400,7 +400,7 @@ class EventLogger:
         """The UUID of the subject this log is attached to.
 
         Returns:
-            The UUID of the subject (task, listener, generator, plugin, or event hook)
-            this log belongs to.
+            The UUID of the subject (task, listener, agent generator, plugin, or event
+            hook) this log belongs to.
         """
         return self._store.subject_id

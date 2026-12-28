@@ -13,13 +13,13 @@ from consortium.harness.permissions.capability import CapabilityResolver
 from consortium.harness.permissions.policy import Classification, Risk
 from consortium.harness.permissions.tagging import risk
 from consortium.harness.servers import Servers
+from consortium.harness.tools._agent_generator_tools import build_agent_generator_tools
 from consortium.harness.tools._agent_tools import build_agent_tools
 from consortium.harness.tools._consortium_helpers import (
     ServerArgument,
     error_json,
     run_api,
 )
-from consortium.harness.tools._generator_tools import build_generator_tools
 from consortium.harness.tools._listener_tools import build_listener_tools
 from consortium.harness.tools._repository_tools import build_repository_tools
 from consortium.harness.tools.file_tools import Workspace
@@ -122,6 +122,6 @@ def build_consortium_tools(
         get_server_config,
         *build_agent_tools(servers=servers, capability_resolver=capability_resolver),
         *build_listener_tools(servers=servers),
-        *build_generator_tools(servers=servers),
+        *build_agent_generator_tools(servers=servers),
         *build_repository_tools(servers=servers, workspace=workspace),
     ]

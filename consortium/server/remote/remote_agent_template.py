@@ -86,7 +86,7 @@ class RemoteAgentTemplate:
     # after a reconnect, or none.
     def get_current(self) -> RemoteAgentTemplate | None:
         try:
-            agent_template = self._agent_templates_service.get_agent_template_by_label(
+            agent_template = self._agent_templates_service.get_by_label(
                 label=self.label
             )
         except AgentTemplateLabelNotFoundError:
@@ -97,7 +97,7 @@ class RemoteAgentTemplate:
         )
 
     def reserve_payload_id(self) -> uuid.UUID:
-        return self._payloads_service.reserve_resource_id()
+        return self._payloads_service.reserve_id()
 
     def resolve_parameters(self, parameters: dict[str, Any] | None) -> dict[str, Any]:
         return resolve_agent_generator_parameters(

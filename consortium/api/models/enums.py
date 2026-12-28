@@ -2,7 +2,7 @@ from enum import StrEnum, unique
 
 
 class State(StrEnum):
-    """Lifecycle state of a listener, generator or individual build step."""
+    """Lifecycle state of a listener, agent generator or individual build step."""
 
     INITIALIZED = "INITIALIZED"
     STARTED = "STARTED"
@@ -148,12 +148,11 @@ class EventType(StrEnum):
     """Event identifiers shared by WebSocket subscriptions and framework event hooks.
 
     Attributes:
-        START_SERVER: The server has started and is accepting connections.
-        STOP_SERVER: The server is stopping.
+        SERVER_STARTED: The server has started and is accepting connections.
+        SERVER_STOPPING: The server is stopping.
         LISTENER_CREATED: A listener instance is created.
-        LISTENER_ADDED: A listener is added to the server.
         LISTENER_UPDATED: A listener's configuration is updated.
-        LISTENER_REMOVED: A listener is removed from the server.
+        LISTENER_DELETED: A listener is deleted.
         LISTENER_STARTED: A listener starts.
         LISTENER_STOPPED: A listener stops.
         LISTENER_CANCELLED: A listener is cancelled.
@@ -161,9 +160,8 @@ class EventType(StrEnum):
         LISTENER_RUNTIME_ERRORED: A listener runtime error occurs.
         LISTENER_FATAL: A listener crashes.
         AGENT_GENERATOR_CREATED: An agent generator instance is created.
-        AGENT_GENERATOR_ADDED: An agent generator is added to the server.
         AGENT_GENERATOR_UPDATED: An agent generator's configuration is updated.
-        AGENT_GENERATOR_REMOVED: An agent generator is removed from the server.
+        AGENT_GENERATOR_DELETED: An agent generator is deleted.
         AGENT_GENERATOR_STARTED: An agent generator starts.
         AGENT_GENERATOR_STOPPED: An agent generator stops.
         AGENT_GENERATOR_CANCELLED: An agent generator is cancelled.
@@ -176,7 +174,7 @@ class EventType(StrEnum):
         AGENT_DEREGISTERED: An agent deregisters from the server.
         AGENT_DELETED: An agent is deleted.
         AGENT_TASKED: A task is assigned to an agent.
-        AGENT_TASK_COMPLETED: An agent completes a task.
+        TASK_COMPLETED: An agent completes a task.
         TASK_DELETED: A retained task record is deleted.
         CHANNEL_OPENED: A channel is opened.
         CHANNEL_DISPOSED: A channel is disposed.
@@ -193,13 +191,12 @@ class EventType(StrEnum):
         ARTIFACT_DELETED: An artifact is deleted.
     """
 
-    START_SERVER = "START_SERVER"
-    STOP_SERVER = "STOP_SERVER"
+    SERVER_STARTED = "SERVER_STARTED"
+    SERVER_STOPPING = "SERVER_STOPPING"
 
     LISTENER_CREATED = "LISTENER_CREATED"
-    LISTENER_ADDED = "LISTENER_ADDED"
     LISTENER_UPDATED = "LISTENER_UPDATED"
-    LISTENER_REMOVED = "LISTENER_REMOVED"
+    LISTENER_DELETED = "LISTENER_DELETED"
     LISTENER_STARTED = "LISTENER_STARTED"
     LISTENER_STOPPED = "LISTENER_STOPPED"
     LISTENER_CANCELLED = "LISTENER_CANCELLED"
@@ -208,9 +205,8 @@ class EventType(StrEnum):
     LISTENER_FATAL = "LISTENER_FATAL"
 
     AGENT_GENERATOR_CREATED = "AGENT_GENERATOR_CREATED"
-    AGENT_GENERATOR_ADDED = "AGENT_GENERATOR_ADDED"
     AGENT_GENERATOR_UPDATED = "AGENT_GENERATOR_UPDATED"
-    AGENT_GENERATOR_REMOVED = "AGENT_GENERATOR_REMOVED"
+    AGENT_GENERATOR_DELETED = "AGENT_GENERATOR_DELETED"
     AGENT_GENERATOR_STARTED = "AGENT_GENERATOR_STARTED"
     AGENT_GENERATOR_STOPPED = "AGENT_GENERATOR_STOPPED"
     AGENT_GENERATOR_CANCELLED = "AGENT_GENERATOR_CANCELLED"
@@ -224,7 +220,7 @@ class EventType(StrEnum):
     AGENT_DEREGISTERED = "AGENT_DEREGISTERED"
     AGENT_DELETED = "AGENT_DELETED"
     AGENT_TASKED = "AGENT_TASKED"
-    AGENT_TASK_COMPLETED = "AGENT_TASK_COMPLETED"
+    TASK_COMPLETED = "TASK_COMPLETED"
     TASK_DELETED = "TASK_DELETED"
 
     CHANNEL_OPENED = "CHANNEL_OPENED"

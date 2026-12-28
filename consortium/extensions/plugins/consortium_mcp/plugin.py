@@ -54,7 +54,7 @@ class _DeferredMCPApp:
             route_maps=[
                 RouteMap(
                     methods=["POST"],
-                    pattern=r"^/api/(?:login|logout|ws/ticket)$",
+                    pattern=r"^/api/(?:login|logout|ws/tickets)$",
                     mcp_type=MCPType.EXCLUDE,
                 ),
                 RouteMap(
@@ -91,8 +91,8 @@ class Plugin(BasePlugin):
     autostart = True
 
     async def on_setup(self) -> None:
-        app = _DeferredMCPApp(app_service=self.services.extension_app_service)
-        self.services.extension_app_service.mount(
+        app = _DeferredMCPApp(app_service=self.services.extension_app)
+        self.services.extension_app.mount(
             path="/mcp", app=app, auth="required", lifespan=app.lifespan
         )
 

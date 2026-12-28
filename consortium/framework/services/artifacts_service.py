@@ -18,7 +18,7 @@ class ArtifactsServiceProtocol(Protocol):
     repository_directory_path: pathlib.Path
 
     @abstractmethod
-    def reserve_resource_id(self) -> uuid.UUID:
+    def reserve_id(self) -> uuid.UUID:
         """Reserves and returns a new resource ID without creating any artifact.
 
         The returned ID can later be passed as `resource_id` to one of the artifact
@@ -31,7 +31,7 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_artifact_file(
+    async def create_file(
         self,
         content: str | bytes | TextIO | BinaryIO,
         name: str | None = None,
@@ -76,7 +76,7 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def add_artifact_file(
+    async def add_file(
         self,
         path: pathlib.Path | str,
         name: str | None = None,
@@ -87,7 +87,7 @@ class ArtifactsServiceProtocol(Protocol):
     ) -> ArtifactProtocol:
         """Registers an existing file on disk as an artifact.
 
-        Unlike `create_artifact_file`, no new content is written: the file at `path` is
+        Unlike `create_file`, no new content is written: the file at `path` is
         moved (or copied when `copy=True`) into the artifacts repository, registered as a
         resource, and an `ARTIFACT_CREATED` event is emitted. When an `agent_id` is
         supplied the producing agent is resolved and recorded for attribution.
@@ -124,7 +124,7 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_artifact_directory(
+    async def create_directory(
         self,
         content: bytes | BinaryIO | str | pathlib.Path | None = None,
         archive_file_format: Literal["zip", "tar", "gztar", "bztar", "xztar"]
@@ -180,7 +180,7 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def add_artifact_directory(
+    async def add_directory(
         self,
         path: pathlib.Path | str,
         name: str | None = None,
@@ -191,7 +191,7 @@ class ArtifactsServiceProtocol(Protocol):
     ) -> ArtifactProtocol:
         """Registers an existing directory on disk as an artifact.
 
-        Unlike `create_artifact_directory`, no new directory is created: the directory at
+        Unlike `create_directory`, no new directory is created: the directory at
         `path` is moved (or copied when `copy=True`) into the artifacts repository,
         registered as a resource, and an `ARTIFACT_CREATED` event is emitted. When an
         `agent_id` is supplied the producing agent is resolved and recorded for
@@ -230,7 +230,7 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def update_artifact_by_resource_id(
+    async def update(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
@@ -258,9 +258,7 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def delete_artifact_by_resource_id(
-        self, resource_id: str | uuid.UUID
-    ) -> None:
+    async def delete(self, resource_id: str | uuid.UUID) -> None:
         """Deletes an artifact from disk and the repository.
 
         The artifact's metadata is snapshotted before removal so it can be carried on the
@@ -282,7 +280,7 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_artifacts(self) -> Sequence[ArtifactProtocol]:
+    def get_all(self) -> Sequence[ArtifactProtocol]:
         """Returns every artifact currently tracked by the artifacts service.
 
         Returns:
@@ -290,7 +288,7 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_artifact_by_resource_id(
+    def get(
         self,
         resource_id: str | uuid.UUID,
     ) -> ArtifactProtocol:

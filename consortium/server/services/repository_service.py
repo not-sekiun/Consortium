@@ -128,7 +128,7 @@ class RepositoryService:
             f"repository_name={self.repository_name!r})"
         )
 
-    async def load_repository_metadata(self) -> None:
+    async def load_metadata(self) -> None:
         """Loads repository resource metadata from the SQL database.
 
         Replaces the current in-memory index with the validated records. Records whose
@@ -148,9 +148,7 @@ class RepositoryService:
         async with self._lock:
             records = await _convert_database_errors(
                 operation=f"read the {self.repository_name} repository metadata",
-                coro=self._repository_database.get_all_resources(
-                    repository=self.repository_name
-                ),
+                coro=self._repository_database.get_all(repository=self.repository_name),
             )
 
             # Attribute data-model failures to their resource, even if its bytes are gone.
@@ -190,7 +188,7 @@ class RepositoryService:
 
             self._resources = hydrated
 
-    def reserve_resource_id(self) -> uuid.UUID:
+    def reserve_id(self) -> uuid.UUID:
         """Generates and reserves a resource ID to be claimed during resource creation.
 
         The reserved ID must be passed as `resource_id` to `create_file` or
@@ -204,7 +202,7 @@ class RepositoryService:
         self._reserved_resource_ids.add(str(resource_id))
         return resource_id
 
-    async def _create_resource[Resource: RepositoryFile | RepositoryDirectory](
+    async def _create[Resource: RepositoryFile | RepositoryDirectory](
         self,
         factory: Callable[[pathlib.Path], Resource],
         resource_id: str | uuid.UUID | None,
@@ -249,7 +247,7 @@ class RepositoryService:
             persisted, cancelled = await _await_uninterruptible(
                 _convert_database_errors(
                     operation=f"persist the {self.repository_name} resource metadata",
-                    coro=self._repository_database.create_resource(
+                    coro=self._repository_database.create(
                         repository=self.repository_name,
                         record=resource.to_record(),
                     ),
@@ -268,7 +266,7 @@ class RepositoryService:
                 # so memory, SQL, and disk remain consistent.
                 try:
                     await _await_uninterruptible(
-                        self._repository_database.delete_resource_by_resource_id(
+                        self._repository_database.delete(
                             repository=self.repository_name,
                             resource_id=unique_resource_id,
                         )
@@ -398,7 +396,7 @@ class RepositoryService:
                 supplied rather than a failure of the repository itself.
             TypeError: If `data` is not JSON serializable.
         """
-        return await self._create_resource(
+        return await self._create(
             factory=lambda destination: RepositoryFile.create(
                 path=destination,
                 content=content,
@@ -459,7 +457,7 @@ class RepositoryService:
             TypeError: If `data` is not JSON serializable.
         """
         path = pathlib.Path(path)
-        return await self._create_resource(
+        return await self._create(
             factory=lambda destination: RepositoryFile.from_existing_path(
                 source_path=path,
                 path=destination,
@@ -525,7 +523,7 @@ class RepositoryService:
             RepositoryDatabaseError: If the resource metadata cannot be persisted to SQL.
             TypeError: If `data` is not JSON serializable.
         """
-        return await self._create_resource(
+        return await self._create(
             factory=lambda destination: RepositoryDirectory.create(
                 path=destination,
                 content=content,
@@ -590,7 +588,7 @@ class RepositoryService:
             TypeError: If `data` is not JSON serializable.
         """
         path = pathlib.Path(path)
-        return await self._create_resource(
+        return await self._create(
             factory=lambda destination: RepositoryDirectory.from_existing_path(
                 source_path=path,
                 path=destination,
@@ -603,7 +601,7 @@ class RepositoryService:
             move_source=path if not copy else None,
         )
 
-    async def update_resource_by_resource_id(
+    async def update(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
@@ -635,12 +633,12 @@ class RepositoryService:
         """
         async with self._lock:
             resource_id_str = normalize_uuid(resource_id)
-            resource = self.get_resource_by_resource_id(resource_id_str)
+            resource = self.get(resource_id_str)
 
             updated, cancelled = await _await_uninterruptible(
                 _convert_database_errors(
                     operation=f"update the {self.repository_name} resource metadata",
-                    coro=self._repository_database.update_resource_by_resource_id(
+                    coro=self._repository_database.update(
                         repository=self.repository_name,
                         resource_id=uuid.UUID(resource_id_str),
                         name=name,
@@ -662,7 +660,7 @@ class RepositoryService:
                 raise cancelled
             return resource
 
-    async def delete_resource_by_resource_id(
+    async def delete(
         self,
         resource_id: str | uuid.UUID,
     ) -> None:
@@ -689,7 +687,7 @@ class RepositoryService:
         """
         async with self._lock:
             resource_id_str = normalize_uuid(resource_id)
-            resource = self.get_resource_by_resource_id(resource_id_str)
+            resource = self.get(resource_id_str)
 
             # Missing bytes already satisfy deletion; remove their stale record too.
             cancelled: asyncio.CancelledError | None = None
@@ -715,7 +713,7 @@ class RepositoryService:
                 _, db_cancelled = await _await_uninterruptible(
                     _convert_database_errors(
                         operation=f"delete the {self.repository_name} resource metadata",
-                        coro=self._repository_database.delete_resource_by_resource_id(
+                        coro=self._repository_database.delete(
                             repository=self.repository_name,
                             resource_id=uuid.UUID(resource_id_str),
                         ),
@@ -735,7 +733,7 @@ class RepositoryService:
             if cancelled is not None:
                 raise cancelled
 
-    def get_all_resources(
+    def get_all(
         self,
     ) -> list[RepositoryFile | RepositoryDirectory]:
         """Returns all resources currently tracked by the repository service.
@@ -746,7 +744,7 @@ class RepositoryService:
         """
         return list(self._resources.values())
 
-    def get_resource_by_resource_id(
+    def get(
         self,
         resource_id: str | uuid.UUID,
     ) -> RepositoryFile | RepositoryDirectory:

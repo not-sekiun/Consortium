@@ -23,7 +23,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
     """
 
     @abstractmethod
-    def register_agent(
+    def register(
         self,
         registration_message: RegistrationMessageModel | None = None,
         payload_id: str | uuid.UUID | None = None,
@@ -87,7 +87,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    async def deregister(self, agent_id: str | uuid.UUID) -> None:
         """Deregister an agent connected to this listener and emit an
         `AGENT_DEREGISTERED` event.
 
@@ -103,7 +103,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def check_in_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    def check_in(self, agent_id: str | uuid.UUID) -> None:
         """Check in an agent connected to this listener. This updates the agent's last
         check-in time, marks it as active and emits an `AGENT_CHECKED_IN` event.
 
@@ -116,7 +116,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def get_next_task_message_by_task_id(
+    async def get_next_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
@@ -217,7 +217,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def drain_task_messages_by_task_id(
+    def drain_task_messages(
         self,
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
@@ -296,7 +296,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def dispatch_task_output_message(
+    async def submit_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_output_message: TaskOutputMessageModel | None = None,
@@ -343,7 +343,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_agents(self) -> Sequence[AgentProtocol]:
+    def get_all(self) -> Sequence[AgentProtocol]:
         """Get all agents connected to this listener.
 
         Returns:
@@ -351,7 +351,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> AgentProtocol:
+    def get(self, agent_id: str | uuid.UUID) -> AgentProtocol:
         """Get an agent by its agent ID, validating it is connected to this listener.
 
         Args:

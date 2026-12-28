@@ -8,7 +8,7 @@ if TYPE_CHECKING:
 class ExtensionDatabaseServiceProtocol(Protocol):
     """An extension's view of the server's extension store.
 
-    Available to every extension as `self.services.extension_database_service`. Data
+    Available to every extension as `self.services.extension_database`. Data
     is JSON and is organised into named collections of key/value entries. Collection
     methods are scoped to the extension's label. All objects created from the same
     extension share that namespace. Entries survive extension unloads and, with a
@@ -50,7 +50,7 @@ class ExtensionDatabaseServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def list_collections(self) -> list[str]:
+    async def get_all_collections(self) -> list[str]:
         """Returns the names of this extension's non-empty collections."""
 
     @abstractmethod

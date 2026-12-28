@@ -54,7 +54,7 @@ class AssetsService(AssetsServiceProtocol):
     def __repr__(self) -> str:
         return f"AssetsService(repository_service={self._repository_service!r})"
 
-    async def _build_asset_resource_data(
+    async def _build_resource_data(
         self,
         user_account_id: str | uuid.UUID | None,
     ) -> dict[str, JsonValue]:
@@ -65,10 +65,8 @@ class AssetsService(AssetsServiceProtocol):
         if user_account_id is None:
             return {"user_account": None}
 
-        user_account = (
-            await self._user_accounts_service.get_user_account_by_user_account_id(
-                user_account_id=user_account_id,
-            )
+        user_account = await self._user_accounts_service.get(
+            user_account_id=user_account_id,
         )
         user_account_reference = PersistentUserAccountReferenceModel(
             user_account_id=str(user_account.user_account_id),
@@ -79,7 +77,7 @@ class AssetsService(AssetsServiceProtocol):
             "user_account": user_account_reference.model_dump(mode="json"),
         }
 
-    async def _create_asset(
+    async def _create(
         self,
         operation: Callable[..., Awaitable[RepositoryFile | RepositoryDirectory]],
         message: str,
@@ -87,10 +85,10 @@ class AssetsService(AssetsServiceProtocol):
         event_message: str | None = None,
         **kwargs: Any,
     ) -> Asset:
-        data = await self._build_asset_resource_data(user_account_id=user_account_id)
+        data = await self._build_resource_data(user_account_id=user_account_id)
         resource = await operation(data=data, **kwargs)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ASSET_CREATED,
                 message=f"{event_message or message}: {resource.resource_id}",
                 data=resource.to_json(),
@@ -102,7 +100,7 @@ class AssetsService(AssetsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def load_repository_metadata(self) -> None:
+    async def load_metadata(self) -> None:
         """Reloads the assets from the database, replacing those held in memory.
 
         The server calls this when it starts. Assets whose files or directories are
@@ -116,17 +114,17 @@ class AssetsService(AssetsServiceProtocol):
                 inspected.
             RepositoryDatabaseError: If the database cannot be read.
         """
-        await self._repository_service.load_repository_metadata()
+        await self._repository_service.load_metadata()
         self._logger.debug("Loaded assets repository metadata")
 
     @log_and_propagate_error_on_service_method
-    def reserve_resource_id(self) -> uuid.UUID:
-        resource_id = self._repository_service.reserve_resource_id()
+    def reserve_id(self) -> uuid.UUID:
+        resource_id = self._repository_service.reserve_id()
         self._logger.debug("Reserved resource ID '{}'", str(resource_id))
         return resource_id
 
     @log_and_propagate_error_on_service_method
-    async def create_asset_file(
+    async def create_file(
         self,
         content: str | bytes | TextIO | BinaryIO,
         name: str | None = None,
@@ -134,7 +132,7 @@ class AssetsService(AssetsServiceProtocol):
         resource_id: str | uuid.UUID | None = None,
         user_account_id: str | uuid.UUID | None = None,
     ) -> Asset:
-        return await self._create_asset(
+        return await self._create(
             operation=self._repository_service.create_file,
             message="Created asset file",
             event_message="Created asset",
@@ -146,7 +144,7 @@ class AssetsService(AssetsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def add_asset_file(
+    async def add_file(
         self,
         path: pathlib.Path | str,
         name: str | None = None,
@@ -155,7 +153,7 @@ class AssetsService(AssetsServiceProtocol):
         copy: bool = False,
         user_account_id: str | uuid.UUID | None = None,
     ) -> Asset:
-        return await self._create_asset(
+        return await self._create(
             operation=self._repository_service.add_file,
             message="Added asset file",
             event_message="Added asset",
@@ -168,7 +166,7 @@ class AssetsService(AssetsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def create_asset_directory(
+    async def create_directory(
         self,
         content: bytes | BinaryIO | str | pathlib.Path | None = None,
         archive_file_format: Literal["zip", "tar", "gztar", "bztar", "xztar"]
@@ -178,7 +176,7 @@ class AssetsService(AssetsServiceProtocol):
         resource_id: str | uuid.UUID | None = None,
         user_account_id: str | uuid.UUID | None = None,
     ) -> Asset:
-        return await self._create_asset(
+        return await self._create(
             operation=self._repository_service.create_directory,
             message="Created asset directory",
             user_account_id=user_account_id,
@@ -190,7 +188,7 @@ class AssetsService(AssetsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def add_asset_directory(
+    async def add_directory(
         self,
         path: pathlib.Path | str,
         name: str | None = None,
@@ -199,7 +197,7 @@ class AssetsService(AssetsServiceProtocol):
         copy: bool = False,
         user_account_id: str | uuid.UUID | None = None,
     ) -> Asset:
-        return await self._create_asset(
+        return await self._create(
             operation=self._repository_service.add_directory,
             message="Added asset directory",
             user_account_id=user_account_id,
@@ -211,19 +209,19 @@ class AssetsService(AssetsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def update_asset_by_resource_id(
+    async def update(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
     ) -> Asset:
-        asset = await self._repository_service.update_resource_by_resource_id(
+        asset = await self._repository_service.update(
             resource_id=resource_id,
             name=name,
             description=description,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ASSET_UPDATED,
                 message=f"Updated asset: {asset.resource_id}",
                 data=asset.to_json(),
@@ -233,17 +231,15 @@ class AssetsService(AssetsServiceProtocol):
         return Asset(resource=asset, user_accounts_service=self._user_accounts_service)
 
     @log_and_propagate_error_on_service_method
-    async def delete_asset_by_resource_id(self, resource_id: str | uuid.UUID) -> None:
+    async def delete(self, resource_id: str | uuid.UUID) -> None:
         # Snapshot JSON before deletion since to_json() reads from disk
-        asset = self._repository_service.get_resource_by_resource_id(
-            resource_id=resource_id
-        )
+        asset = self._repository_service.get(resource_id=resource_id)
         asset_json = asset.to_json()
-        await self._repository_service.delete_resource_by_resource_id(
+        await self._repository_service.delete(
             resource_id=resource_id,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ASSET_DELETED,
                 message=f"Deleted asset: {resource_id}",
                 data=asset_json,
@@ -252,8 +248,8 @@ class AssetsService(AssetsServiceProtocol):
         self._logger.debug("Deleted asset: {}", str(resource_id))
 
     @log_and_propagate_error_on_service_method
-    def get_all_assets(self) -> list[Asset]:
-        assets = self._repository_service.get_all_resources()
+    def get_all(self) -> list[Asset]:
+        assets = self._repository_service.get_all()
         self._logger.debug(
             "Retrieved all assets ({} asset(s) retrieved)",
             len(assets),
@@ -264,12 +260,10 @@ class AssetsService(AssetsServiceProtocol):
         ]
 
     @log_and_propagate_error_on_service_method
-    def get_asset_by_resource_id(
+    def get(
         self,
         resource_id: str | uuid.UUID,
     ) -> Asset:
-        asset = self._repository_service.get_resource_by_resource_id(
-            resource_id=resource_id
-        )
+        asset = self._repository_service.get(resource_id=resource_id)
         self._logger.debug("Retrieved asset: {!r}", asset)
         return Asset(resource=asset, user_accounts_service=self._user_accounts_service)

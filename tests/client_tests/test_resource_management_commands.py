@@ -205,7 +205,7 @@ async def test_sub_commands_complete_and_info_ids_come_from_the_server(
         "download",
         "rename",
         "describe",
-        "remove",
+        "delete",
         *extra_sub_commands,
     }
     assert await completions_for(interpreter, f"{kind} info ") == {resource_id}
@@ -246,7 +246,7 @@ async def test_list_info_and_edits_reach_the_server(
         *info_lines,
         f"{kind} rename 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 renamed",
         f"{kind} describe 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 described",
-        f"{kind} remove 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10",
+        f"{kind} delete 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10",
     )
 
     output = _output(capsys)

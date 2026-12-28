@@ -70,12 +70,12 @@ def _revoke_other_account_sessions(
     user_account_id,
     excluded_user_id,
 ) -> None:
-    for active_user in users_service.get_users_by_user_account_id(
+    for active_user in users_service.get_all_by_user_account_id(
         user_account_id=user_account_id,
     ):
         if active_user.user_id == excluded_user_id:
             continue
-        users_service.delete_user_by_user_id(
+        users_service.delete(
             user_id=active_user.user_id,
         )
 
@@ -93,7 +93,7 @@ async def get_all_user_accounts(
     services: Services,
 ) -> list[UserAccountModel]:
     try:
-        user_accounts = await services.user_accounts_service.get_all_user_accounts()
+        user_accounts = await services.user_accounts.get_all()
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
     return [
@@ -120,16 +120,14 @@ async def get_own_user_account(
 ) -> UserAccountModel:
     # The current session is a user session that is not backed by a user account. User
     # sessions can be created independently of any user account or be linked to an
-    # existing server user account (`users_service.create_user`). This is intentional
+    # existing server user account (`users.create`). This is intentional
     # as it allows plugins to implement custom login flows.
     if user.user_account_id is None:
         raise api_excs.UserAccountNotFoundError(user_account_id="")
     user_account_id = str(user.user_account_id)
     try:
-        user_account = (
-            await services.user_accounts_service.get_user_account_by_user_account_id(
-                user_account_id=user_account_id,
-            )
+        user_account = await services.user_accounts.get(
+            user_account_id=user_account_id,
         )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
@@ -160,10 +158,8 @@ async def get_user_account(
     services: Services,
 ) -> UserAccountModel:
     try:
-        user_account = (
-            await services.user_accounts_service.get_user_account_by_user_account_id(
-                user_account_id=str(user_account_id),
-            )
+        user_account = await services.user_accounts.get(
+            user_account_id=str(user_account_id),
         )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
@@ -197,7 +193,7 @@ async def create_user_account(
     role_id = create_user_account_request_body.role_id
 
     try:
-        new_user_account = await services.user_accounts_service.create_user_account(
+        new_user_account = await services.user_accounts.create(
             username=username,
             password=password,
             role_id=role_id,
@@ -254,17 +250,15 @@ async def update_own_user_account(
     user_account_id = str(user.user_account_id)
     password_update = request_data.password
     try:
-        updated_user_account = (
-            await services.user_accounts_service.update_user_account_by_user_account_id(
-                user_account_id=user_account_id,
-                username=request_data.username,
-                password=password_update.new_password
-                if password_update is not None
-                else None,
-                current_password=password_update.old_password
-                if password_update is not None
-                else None,
-            )
+        updated_user_account = await services.user_accounts.update(
+            user_account_id=user_account_id,
+            username=request_data.username,
+            password=password_update.new_password
+            if password_update is not None
+            else None,
+            current_password=password_update.old_password
+            if password_update is not None
+            else None,
         )
     except svc_excs.UserAccountAuthenticationError:
         raise api_excs.UserAccountAuthenticationError() from None
@@ -298,7 +292,7 @@ async def update_own_user_account(
         and password_update.new_password != password_update.old_password
     ):
         _revoke_other_account_sessions(
-            users_service=services.users_service,
+            users_service=services.users,
             user_account_id=updated_user_account.user_account_id,
             excluded_user_id=user.user_id,
         )
@@ -326,10 +320,8 @@ async def update_user_account(
     services: Services,
 ) -> UserAccountModel:
     try:
-        existing_user_account = (
-            await services.user_accounts_service.get_user_account_by_user_account_id(
-                user_account_id=str(user_account_id),
-            )
+        existing_user_account = await services.user_accounts.get(
+            user_account_id=str(user_account_id),
         )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
@@ -344,13 +336,11 @@ async def update_user_account(
     )
 
     try:
-        updated_user_account = (
-            await services.user_accounts_service.update_user_account_by_user_account_id(
-                user_account_id=str(user_account_id),
-                username=request_data.username,
-                password=request_data.password,
-                role_id=request_data.role_id,
-            )
+        updated_user_account = await services.user_accounts.update(
+            user_account_id=str(user_account_id),
+            username=request_data.username,
+            password=request_data.password,
+            role_id=request_data.role_id,
         )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
@@ -386,12 +376,12 @@ async def update_user_account(
     )
 
     if role_changed:
-        services.users_service.delete_users_by_user_account_id(
+        services.users.delete_all_by_user_account_id(
             user_account_id=updated_user_account.user_account_id,
         )
     elif password_changed:
         _revoke_other_account_sessions(
-            users_service=services.users_service,
+            users_service=services.users,
             user_account_id=updated_user_account.user_account_id,
             excluded_user_id=user.user_id,
         )
@@ -418,7 +408,7 @@ async def delete_user_account(
     services: Services,
 ) -> None:
     try:
-        await services.user_accounts_service.delete_user_account_by_user_account_id(
+        await services.user_accounts.delete(
             user_account_id=str(user_account_id),
         )
     except svc_excs.UserAccountsDatabaseError:
@@ -446,9 +436,7 @@ async def logout_user_account(
     services: Services,
 ) -> None:
     try:
-        await services.user_accounts_service.get_user_account_by_user_account_id(
-            user_account_id=str(user_account_id)
-        )
+        await services.user_accounts.get(user_account_id=str(user_account_id))
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
     except svc_excs.UserAccountIDNotFoundError:
@@ -456,6 +444,6 @@ async def logout_user_account(
             user_account_id=str(user_account_id)
         ) from None
 
-    services.users_service.delete_users_by_user_account_id(
+    services.users.delete_all_by_user_account_id(
         user_account_id=user_account_id,
     )
