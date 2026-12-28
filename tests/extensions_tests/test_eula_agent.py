@@ -104,8 +104,8 @@ class _ScriptedConnection:
 async def eula_harness(tmp_path: pathlib.Path):
     async with running_harness(tmp_path=tmp_path) as harness:
         harness.agent_handler._services = make_extension_services(
-            assets_service=MagicMock(),
-            artifacts_service=AsyncMock(),
+            assets=MagicMock(),
+            artifacts=AsyncMock(),
         )
         yield harness
 
@@ -428,9 +428,11 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
     async def _capture_artifact(path, name, **kwargs):
         saved_bytes.append((name, pathlib.Path(path).read_bytes()))
 
-    eula_harness.agent_handler.services.artifacts_service.add_artifact_file.side_effect = _capture_artifact
+    eula_harness.agent_handler.services.artifacts.add_file.side_effect = (
+        _capture_artifact
+    )
 
-    task = await eula_harness.agents_service.task_agent_by_agent_id(
+    task = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="download",
         arguments={"source": "sample.bin", "chunk_size": 4 * 1024 * 1024},
@@ -443,7 +445,7 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
     total_chunks = ack_window * 2 + 1
     content = bytes(range(total_chunks))
 
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task.task_id,
@@ -454,7 +456,7 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
 
     acks_received = 0
     for idx, byte in enumerate(content, start=1):
-        await eula_harness.agents_service.dispatch_task_output_message(
+        await eula_harness.agents_service.submit_task_message(
             agent_id=agent.agent_id,
             task_output_message=TaskOutputMessageModel(
                 task_id=task.task_id,
@@ -469,13 +471,13 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
             assert ack.data == {"type": "ack"}
             acks_received += 1
 
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task.task_id, success=True, data={"type": "end_of_file"}
         ),
     )
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task.task_id, success=True, data={"type": "end_of_transfer"}
@@ -494,7 +496,7 @@ async def test_download_ack_window_scales_with_chunk_size(eula_harness):
 
     windows = {}
     for chunk_size in (8 * 1024 * 1024, 1024 * 1024, 1024):
-        task = await eula_harness.agents_service.task_agent_by_agent_id(
+        task = await eula_harness.agents_service.task(
             agent_id=agent.agent_id,
             command="download",
             arguments={"source": "sample.bin", "chunk_size": chunk_size},
@@ -502,7 +504,7 @@ async def test_download_ack_window_scales_with_chunk_size(eula_harness):
         launch = await _next_outbox_message(eula_harness, agent)
         assert isinstance(launch, TaskLaunchMessageModel)
         windows[chunk_size] = launch.arguments["ack_window"]
-        await eula_harness.agents_service.dispatch_task_output_message(
+        await eula_harness.agents_service.submit_task_message(
             agent_id=agent.agent_id,
             task_output_message=TaskOutputMessageModel(
                 task_id=task.task_id, success=False, message="done"
@@ -525,14 +527,14 @@ async def test_download_capability_sends_abort_and_fails_on_bad_chunk(
 ):
     eula_harness.offer(DownloadCapability)
     agent = eula_harness.register_agent()
-    task = await eula_harness.agents_service.task_agent_by_agent_id(
+    task = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="download",
         arguments={"source": "bad.bin"},
     )
     await _next_outbox_message(eula_harness, agent)
 
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task.task_id,
@@ -540,7 +542,7 @@ async def test_download_capability_sends_abort_and_fails_on_bad_chunk(
             data={"type": "file", "path": "bad.bin", "size": 10},
         ),
     )
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task.task_id,
@@ -570,16 +572,16 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
         path=asset_file,
         size=asset_file.stat().st_size,
     )
-    eula_harness.agent_handler.services.assets_service.get_asset_by_resource_id.return_value = asset
+    eula_harness.agent_handler.services.assets.get.return_value = asset
 
     # Agent fails on final confirmation -> task must end FAILED, not SUCCEEDED.
-    task = await eula_harness.agents_service.task_agent_by_agent_id(
+    task = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="upload",
         arguments={"source_asset": "asset-1", "destination": "/tmp/asset.bin"},
     )
     await _next_outbox_message(eula_harness, agent)
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(task_id=task.task_id, success=True),
     )
@@ -593,7 +595,7 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
             break
     assert upload_types.count("file") == 1
 
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task.task_id,
@@ -611,14 +613,14 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
         path=tmp_path / "does-not-exist.bin",
         size=10,
     )
-    eula_harness.agent_handler.services.assets_service.get_asset_by_resource_id.return_value = missing_asset
-    task2 = await eula_harness.agents_service.task_agent_by_agent_id(
+    eula_harness.agent_handler.services.assets.get.return_value = missing_asset
+    task2 = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="upload",
         arguments={"source_asset": "asset-2", "destination": "/tmp/missing.bin"},
     )
     await _next_outbox_message(eula_harness, agent)
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(task_id=task2.task_id, success=True),
     )
@@ -644,10 +646,10 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
         path=asset_file,
         size=asset_file.stat().st_size,
     )
-    eula_harness.agent_handler.services.assets_service.get_asset_by_resource_id.return_value = asset
+    eula_harness.agent_handler.services.assets.get.return_value = asset
 
     # Happy path: chunk 3 is withheld until the agent acknowledges chunks 1-2.
-    task = await eula_harness.agents_service.task_agent_by_agent_id(
+    task = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="upload",
         arguments={
@@ -659,7 +661,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
     launch = await _next_outbox_message(eula_harness, agent)
     assert isinstance(launch, TaskLaunchMessageModel)
     assert launch.arguments["ack_window"] == 2
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(task_id=task.task_id, success=True),
     )
@@ -678,7 +680,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
     )
     assert paused is None
 
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task.task_id, success=True, data={"type": "ack"}
@@ -692,7 +694,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
         "end_of_file",
         "end_of_transfer",
     ]
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(task_id=task.task_id, success=True),
     )
@@ -701,7 +703,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
     )
 
     # Error at window boundary halts transfer without sending chunk 3.
-    task_err = await eula_harness.agents_service.task_agent_by_agent_id(
+    task_err = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="upload",
         arguments={
@@ -711,7 +713,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
         },
     )
     await _next_outbox_message(eula_harness, agent)
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task_err.task_id, success=True
@@ -719,7 +721,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
     )
     for _ in range(3):  # file header + 2 chunks
         await _next_outbox_message(eula_harness, agent)
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task_err.task_id, success=False, message="No space left on device"
@@ -739,11 +741,11 @@ async def test_ping_capability_handles_failed_and_malformed_pongs(eula_harness):
     agent = eula_harness.register_agent()
 
     # Failure on ready handshake finishes FAILED cleanly.
-    task_fail = await eula_harness.agents_service.task_agent_by_agent_id(
+    task_fail = await eula_harness.agents_service.task(
         agent_id=agent.agent_id, command="ping", arguments={"iterations": 1}
     )
     await _next_outbox_message(eula_harness, agent)
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task_fail.task_id, success=False, message="not ready"
@@ -754,13 +756,13 @@ async def test_ping_capability_handles_failed_and_malformed_pongs(eula_harness):
     )
 
     # Malformed pong missing 'sequence' is discarded without crashing; valid pong wins.
-    task_ok = await eula_harness.agents_service.task_agent_by_agent_id(
+    task_ok = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="ping",
         arguments={"iterations": 1, "timeout": 2.0},
     )
     await _next_outbox_message(eula_harness, agent)
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task_ok.task_id, success=True
@@ -768,13 +770,13 @@ async def test_ping_capability_handles_failed_and_malformed_pongs(eula_harness):
     )
     ping_msg = await _next_outbox_message(eula_harness, agent)
     assert ping_msg.data == {"sequence": 0}
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task_ok.task_id, success=True, data={}
         ),
     )
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task_ok.task_id, success=True, data={"sequence": 0}
@@ -785,20 +787,20 @@ async def test_ping_capability_handles_failed_and_malformed_pongs(eula_harness):
     )
 
     # Agent reporting failure mid-ping finishes FAILED cleanly (no KeyError).
-    task_mid_fail = await eula_harness.agents_service.task_agent_by_agent_id(
+    task_mid_fail = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="ping",
         arguments={"iterations": 1, "timeout": 2.0},
     )
     await _next_outbox_message(eula_harness, agent)
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task_mid_fail.task_id, success=True
         ),
     )
     await _next_outbox_message(eula_harness, agent)
-    await eula_harness.agents_service.dispatch_task_output_message(
+    await eula_harness.agents_service.submit_task_message(
         agent_id=agent.agent_id,
         task_output_message=TaskOutputMessageModel(
             task_id=task_mid_fail.task_id,

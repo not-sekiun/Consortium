@@ -29,7 +29,7 @@ pytestmark = pytest.mark.anyio
 
 @pytest.fixture
 async def open_channel(app):
-    channels_service = app.state.services.channels_service
+    channels_service = app.state.services.channels
 
     def _open(direction: ChannelDirection, capacity: int = 1024) -> OpenChannel:
         return channels_service.open(
@@ -39,7 +39,7 @@ async def open_channel(app):
 
     yield _open
 
-    for channel in channels_service.list_channels():
+    for channel in channels_service.get_all():
         channels_service.dispose(channel_id=channel.channel_id)
 
 

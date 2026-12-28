@@ -18,7 +18,7 @@ from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_SECRET_KEY,
 )
 
-TICKET_PATH = "/api/ws/ticket"
+TICKET_PATH = "/api/ws/tickets"
 
 # A validly shaped access token (a JWT `sub` claim) belonging to no logged-in user, for
 # exercising the REST authentication path with a credential that resolves to nobody.
@@ -229,7 +229,7 @@ def user_id_of(client, services) -> str:
     # The ID of a logged-in client's session: the value tickets are bound to. Resolved
     # from the same access token the client authenticates its REST calls with, so a test
     # can mint a ticket for a client without going through the ticket endpoint.
-    user = services.users_service.get_user_by_access_token(
+    user = services.users.get_by_access_token(
         access_token_of(client),
     )
     return str(user.user_id)

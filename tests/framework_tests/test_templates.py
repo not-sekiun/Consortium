@@ -142,16 +142,16 @@ def test_shared_listener_class_binds_per_instance():
 async def test_each_created_generator_stores_payloads_under_its_own_template():
     payloads_service = AsyncMock()
     for template in (
-        _bound(_AgentTemplateA(), payloads_service=payloads_service),
-        _bound(_AgentTemplateB(), payloads_service=payloads_service),
+        _bound(_AgentTemplateA(), payloads=payloads_service),
+        _bound(_AgentTemplateB(), payloads=payloads_service),
     ):
         generator = template.create_agent_generator()
 
-        await generator.services.agent_templates_payloads_service.create_payload_file(
+        await generator.services.agent_templates_payloads.create_file(
             build_parameters={}, content=b"payload"
         )
 
-        stored_under = payloads_service.create_payload_file.await_args.kwargs[
+        stored_under = payloads_service.create_file.await_args.kwargs[
             "agent_template_id"
         ]
         assert stored_under == template.agent_template_id
@@ -173,16 +173,14 @@ class _StoringAgentTemplate(_AgentTemplateB):
 @pytest.mark.anyio
 async def test_a_build_step_stores_payloads_under_its_generators_template():
     payloads_service = AsyncMock()
-    template = _bound(_StoringAgentTemplate(), payloads_service=payloads_service)
+    template = _bound(_StoringAgentTemplate(), payloads=payloads_service)
     (build_step,) = template.create_agent_generator().agent_generator_build_steps
 
-    await build_step.services.agent_templates_payloads_service.create_payload_file(
+    await build_step.services.agent_templates_payloads.create_file(
         build_parameters={}, content=b"payload"
     )
 
-    stored_under = payloads_service.create_payload_file.await_args.kwargs[
-        "agent_template_id"
-    ]
+    stored_under = payloads_service.create_file.await_args.kwargs["agent_template_id"]
     assert stored_under == template.agent_template_id
 
 
@@ -190,7 +188,7 @@ def test_each_created_listener_sees_only_its_own_connected_agents():
     agents = []
     template = _bound(
         _ListenerTemplateA(),
-        agents_service=SimpleNamespace(get_all_agents=lambda: agents),
+        agents=SimpleNamespace(get_all=lambda: agents),
     )
     first = template.create_listener()
     second = template.create_listener()

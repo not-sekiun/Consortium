@@ -74,9 +74,7 @@ class _AssetsService:
         self._assets[str(resource_id)] = asset
         return asset
 
-    def get_asset_by_resource_id(
-        self, resource_id: str | uuid.UUID
-    ) -> RepositoryFile | RepositoryDirectory:
+    def get(self, resource_id: str | uuid.UUID) -> RepositoryFile | RepositoryDirectory:
         key = str(resource_id)
         if key not in self._assets:
             raise ResourceNotFoundError(resource_id=key, repository_name="assets")
@@ -90,7 +88,7 @@ class _Upload:
         self.assets = _AssetsService(repo_dir=tmp_path / "repo")
         self.harness = harness
         self.harness.agent_handler._services = make_extension_services(
-            assets_service=self.assets
+            assets=self.assets
         )
         self.harness.offer(UploadCapability)
         self.agent = self.harness.register_agent()
@@ -98,17 +96,17 @@ class _Upload:
     async def run(self, **arguments):
         agent_id = self.agent.agent_id
         agents_service = self.harness.agents_service
-        task = await agents_service.task_agent_by_agent_id(
+        task = await agents_service.task(
             agent_id=agent_id, command="upload", arguments=arguments
         )
-        launch = await agents_service.get_next_task_message_by_task_id(
+        launch = await agents_service.get_next_task_message(
             agent_id=agent_id, task_id=task.task_id, timeout=5
         )
         loop = asyncio.get_running_loop()
 
         def _get_input(expected_task_id):
             async def _pull():
-                msg = await agents_service.get_next_task_message_by_task_id(
+                msg = await agents_service.get_next_task_message(
                     agent_id=agent_id, task_id=task.task_id, timeout=5
                 )
                 assert msg is not None and msg is not END_OF_STREAM
@@ -121,7 +119,7 @@ class _Upload:
 
         def _post_output(task_id, success, message="", data=None, payload=None):
             async def _push():
-                await agents_service.dispatch_task_output_message(
+                await agents_service.submit_task_message(
                     agent_id=agent_id,
                     task_output_message=TaskOutputMessageModel(
                         task_id=task.task_id,

@@ -126,7 +126,7 @@ class Plugin(BasePlugin):
 
 async def _start(service, plugin) -> None:
     # `start` returns once the plugin is started; its main loop begins on a task.
-    await service.start_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
+    await service.start(plugin_id=plugin.plugin_id)
     async with asyncio.timeout(1):
         while plugin.status.state != State.RUNNING:
             await asyncio.sleep(0.001)
@@ -134,26 +134,26 @@ async def _start(service, plugin) -> None:
 
 async def test_a_loaded_plugin_can_be_found_and_unloaded(plugins):
     service = plugins.service
-    plugin = await plugins.extensions.load_extension_from_directory(
+    plugin = await plugins.extensions.load_from_directory(
         directory=_MOCK_PLUGINS / "mock_plugin_valid", kind=plugins.kind
     )
     plugin_id = plugin.plugin_id
 
-    assert service.get_all_plugins() == [plugin]
-    assert service.get_plugin_by_plugin_id(plugin_id=plugin_id) is plugin
-    assert service.get_plugin_by_label(label=_VALID_LABEL) is plugin
+    assert service.get_all() == [plugin]
+    assert service.get(plugin_id=plugin_id) is plugin
+    assert service.get_by_label(label=_VALID_LABEL) is plugin
 
-    await plugins.extensions.unload_extension(label=_VALID_LABEL)
+    await plugins.extensions.unload(label=_VALID_LABEL)
 
-    assert service.get_all_plugins() == []
+    assert service.get_all() == []
     with pytest.raises(PluginNotFoundError):
-        service.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        service.get(plugin_id=plugin_id)
     with pytest.raises(PluginNotFoundError):
-        service.get_plugin_by_label(label=_VALID_LABEL)
+        service.get_by_label(label=_VALID_LABEL)
 
 
 async def test_a_background_restart_that_fails_is_not_reported_by_asyncio(plugins):
-    plugin = await plugins.extensions.load_extension_from_directory(
+    plugin = await plugins.extensions.load_from_directory(
         directory=_MOCK_PLUGINS / "mock_plugin_valid", kind=plugins.kind
     )
     # Tests can share an event loop, and asyncio reports the unfinished tasks of an earlier
@@ -165,11 +165,11 @@ async def test_a_background_restart_that_fails_is_not_reported_by_asyncio(plugin
     )
 
     # It is not running, so it cannot be stopped.
-    await plugins.service.restart_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
+    await plugins.service.restart(plugin_id=plugin.plugin_id)
     await asyncio.sleep(0.01)
     # The plugin refers to the last task that started or stopped it, and asyncio reports a
     # task only once nothing does.
-    await plugins.extensions.unload_extension(label=_VALID_LABEL)
+    await plugins.extensions.unload(label=_VALID_LABEL)
     del plugin
     gc.collect()
 
@@ -178,7 +178,7 @@ async def test_a_background_restart_that_fails_is_not_reported_by_asyncio(plugin
 
 async def test_a_label_no_plugin_has_is_not_found(plugins):
     with pytest.raises(PluginNotFoundError):
-        plugins.service.get_plugin_by_label(label=_VALID_LABEL)
+        plugins.service.get_by_label(label=_VALID_LABEL)
 
 
 class _Hook(BaseEventHook):
@@ -215,12 +215,12 @@ async def test_the_label_of_an_extension_of_another_kind_is_not_found(release_se
         plugin_kind=plugin_kind,
         extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
-    plugin = await extensions.load_extension(loaded=Plugin(), kind=plugin_kind)
-    hook = await extensions.load_extension(loaded=_Hook(), kind=hook_kind)
+    plugin = await extensions.load(loaded=Plugin(), kind=plugin_kind)
+    hook = await extensions.load(loaded=_Hook(), kind=hook_kind)
 
-    assert service.get_plugin_by_label(label=plugin.label) is plugin
+    assert service.get_by_label(label=plugin.label) is plugin
     with pytest.raises(PluginNotFoundError):
-        service.get_plugin_by_label(label=hook.label)
+        service.get_by_label(label=hook.label)
 
 
 @pytest.mark.parametrize(
@@ -234,15 +234,15 @@ async def test_a_running_plugin_can_be_stopped_or_cancelled(
     directory = _write_plugin(
         plugins_directory / "long_running", "tests.long_running", _RUNS_UNTIL_STOPPED
     )
-    plugin = await tmp_plugins.extensions.load_extension_from_directory(
+    plugin = await tmp_plugins.extensions.load_from_directory(
         directory=directory, kind=tmp_plugins.kind
     )
     await _start(service, plugin)
 
-    await getattr(service, f"{action}_plugin_by_plugin_id")(plugin_id=plugin.plugin_id)
+    await getattr(service, action)(plugin_id=plugin.plugin_id)
 
     assert plugin.status.state == final_state
-    await tmp_plugins.extensions.unload_extension(label=plugin.label)
+    await tmp_plugins.extensions.unload(label=plugin.label)
 
 
 @pytest.mark.parametrize(
@@ -250,7 +250,7 @@ async def test_a_running_plugin_can_be_stopped_or_cancelled(
 )
 async def test_load_plugin_validates_before_setup(plugins, conflict):
     existing = Plugin()
-    await plugins.extensions.load_extension(loaded=existing, kind=plugins.kind)
+    await plugins.extensions.load(loaded=existing, kind=plugins.kind)
     plugin = Plugin()
     plugin.on_setup = AsyncMock()
     if conflict == "label":
@@ -265,10 +265,10 @@ async def test_load_plugin_validates_before_setup(plugins, conflict):
             expected_error = IncompatibleExtensionDependencyVersionError
 
     with pytest.raises(expected_error):
-        await plugins.extensions.load_extension(loaded=plugin, kind=plugins.kind)
+        await plugins.extensions.load(loaded=plugin, kind=plugins.kind)
 
     plugin.on_setup.assert_not_awaited()
-    assert plugins.service.get_all_plugins() == [existing]
+    assert plugins.service.get_all() == [existing]
 
 
 # The plugin reads a value from a helper module next to it, and the helper (a different
@@ -293,21 +293,17 @@ async def test_loading_a_plugin_again_imports_all_of_its_modules_again(
     _write_plugin(directory, "tests.with_helper", _READS_HELPER)
     (directory / "helper.py").write_text('VALUE = "first"\n', encoding="utf-8")
     extensions, kind = tmp_plugins.extensions, tmp_plugins.kind
-    first = await extensions.load_extension_from_directory(
-        directory=directory, kind=kind
-    )
+    first = await extensions.load_from_directory(directory=directory, kind=kind)
     assert first.helper_value == "first"
 
     (directory / "helper.py").write_text(
         'VALUE = "the second version"\n', encoding="utf-8"
     )
     if path == "reload":
-        second = await extensions.reload_extension(label=first.label)
+        second = await extensions.reload(label=first.label)
     else:
-        await extensions.unload_extension(label=first.label)
-        second = await extensions.load_extension_from_directory(
-            directory=directory, kind=kind
-        )
+        await extensions.unload(label=first.label)
+        second = await extensions.load_from_directory(directory=directory, kind=kind)
 
     assert second.helper_value == "the second version"
     assert first.helper_value == "first"
@@ -332,14 +328,10 @@ async def test_a_module_imported_from_the_plugin_directory_under_another_name_is
     helper_file.write_text('VALUE = "first"\n', encoding="utf-8")
     extensions, kind = tmp_plugins.extensions, tmp_plugins.kind
     try:
-        first = await extensions.load_extension_from_directory(
-            directory=directory, kind=kind
-        )
-        await extensions.unload_extension(label=first.label)
+        first = await extensions.load_from_directory(directory=directory, kind=kind)
+        await extensions.unload(label=first.label)
         helper_file.write_text('VALUE = "the second version"\n', encoding="utf-8")
-        second = await extensions.load_extension_from_directory(
-            directory=directory, kind=kind
-        )
+        second = await extensions.load_from_directory(directory=directory, kind=kind)
 
         assert first.helper_value == "first"
         assert second.helper_value == "the second version"
@@ -360,18 +352,16 @@ async def test_a_module_the_plugin_no_longer_imports_is_not_left_loaded(
     _write_plugin(directory, "tests.with_helper", _READS_HELPER)
     (directory / "helper.py").write_text('VALUE = "first"\n', encoding="utf-8")
     extensions, kind = tmp_plugins.extensions, tmp_plugins.kind
-    plugin = await extensions.load_extension_from_directory(
-        directory=directory, kind=kind
-    )
+    plugin = await extensions.load_from_directory(directory=directory, kind=kind)
     helper = f"{plugins_directory.name}.with_helper.helper"
     assert _plugin_modules(directory) >= {helper}
 
-    await extensions.unload_extension(label=plugin.label)
+    await extensions.unload(label=plugin.label)
     (directory / "helper.py").unlink()
     (directory / "plugin.py").unlink()
     _write_plugin(plugins_directory / "rewritten", "tests.with_helper")
     shutil.copy(plugins_directory / "rewritten" / "plugin.py", directory / "plugin.py")
-    await extensions.load_extension_from_directory(directory=directory, kind=kind)
+    await extensions.load_from_directory(directory=directory, kind=kind)
 
     assert helper not in _plugin_modules(directory)
 
@@ -380,7 +370,7 @@ async def test_unloading_a_plugin_that_does_not_stop_in_time_fails_unless_forced
     tmp_plugins, plugins_directory
 ):
     service = tmp_plugins.service
-    stuck = await tmp_plugins.extensions.load_extension_from_directory(
+    stuck = await tmp_plugins.extensions.load_from_directory(
         directory=_write_plugin(
             plugins_directory / "stuck", "tests.stuck", _NEVER_STOPS
         ),
@@ -389,5 +379,5 @@ async def test_unloading_a_plugin_that_does_not_stop_in_time_fails_unless_forced
     await _start(service, stuck)
 
     with pytest.raises(PluginStopTimeoutError):
-        await tmp_plugins.extensions.unload_extension(label=stuck.label, timeout=0.05)
-    assert service.get_all_plugins() == [stuck]
+        await tmp_plugins.extensions.unload(label=stuck.label, timeout=0.05)
+    assert service.get_all() == [stuck]

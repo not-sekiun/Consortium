@@ -243,9 +243,7 @@ async def test_update_reports_the_detail_of_an_options_validating_function(
         raise OptionValueValidationError("Taken.", detail={"allowed": ["free"]})
 
     listener_id = listener["listener_id"]
-    template = services.listeners_service.get_listener_by_listener_id(
-        listener_id
-    ).creating_listener_template
+    template = services.listeners.get(listener_id).creating_listener_template
     monkeypatch.setattr(template.options["name"], "validating_function", _reject)
 
     response = validate_response(
@@ -265,9 +263,7 @@ async def test_update_reports_why_the_template_rejects_the_parameters(
         raise OptionValueValidationError("these do not go together")
 
     listener_id = listener["listener_id"]
-    template = services.listeners_service.get_listener_by_listener_id(
-        listener_id
-    ).creating_listener_template
+    template = services.listeners.get(listener_id).creating_listener_template
     monkeypatch.setattr(template, "validating_function", _reject)
 
     validate_response(
@@ -283,13 +279,13 @@ async def test_update_reports_why_the_template_rejects_the_parameters(
 async def test_update_handles_remote_listener_after_template_options_change(
     admin_client, services
 ):
-    providers = services.remote_providers_service
+    providers = services.remote_providers
     remote_provider = RemoteProvider(
         provider_name="listener-box",
         protocol_version="1.0",
         remote_address="ipv4:127.0.0.1:53125",
     )
-    providers.add_remote_provider(remote_provider=remote_provider)
+    providers.add(remote_provider=remote_provider)
     listener_id = None
     try:
         v1 = providers.add_remote_listener_template(
@@ -342,9 +338,7 @@ async def test_update_handles_remote_listener_after_template_options_change(
                 ],
             ),
         )
-        listener_obj = services.listeners_service.get_listener_by_listener_id(
-            listener_id
-        )
+        listener_obj = services.listeners.get(listener_id)
         listener_obj.creating_listener_template = v2
 
         validate_response(
@@ -368,5 +362,5 @@ async def test_update_handles_remote_listener_after_template_options_change(
     finally:
         if listener_id is not None:
             await admin_client.delete(f"/api/listeners/{listener_id}")
-        if remote_provider in providers.get_all_remote_providers():
-            providers.remove_remote_provider(remote_provider=remote_provider)
+        if remote_provider in providers.get_all():
+            providers.remove(remote_provider=remote_provider)

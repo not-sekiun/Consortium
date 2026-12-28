@@ -101,7 +101,7 @@ class ExtensionStoreService:
         _validate_identifier("namespace", extension_label)
         return ExtensionDatabaseService(
             namespace=extension_label,
-            store=self,
+            extension_store_service=self,
             database_service=self._database_service,
         )
 
@@ -127,9 +127,9 @@ class ExtensionStoreService:
         return await self._run_store_operation(self._store.delete_namespace(namespace))
 
     @log_and_propagate_error_on_service_method
-    async def list_namespaces(self) -> list[str]:
+    async def get_all_namespaces(self) -> list[str]:
         """Returns the names of every non-empty namespace."""
-        return await self._run_store_operation(self._store.list_namespaces())
+        return await self._run_store_operation(self._store.get_all_namespaces())
 
     # --- Namespace-taking primitives used by the scoped handles ---
 
@@ -179,10 +179,12 @@ class ExtensionStoreService:
         )
 
     @log_and_propagate_error_on_service_method
-    async def list_collections(self, namespace: str) -> list[str]:
+    async def get_all_collections(self, namespace: str) -> list[str]:
         """Returns the names of the namespace's non-empty collections."""
         _validate_identifier("namespace", namespace)
-        return await self._run_store_operation(self._store.list_collections(namespace))
+        return await self._run_store_operation(
+            self._store.get_all_collections(namespace)
+        )
 
     @log_and_propagate_error_on_service_method
     async def clear_collection(self, namespace: str, collection: str) -> int:

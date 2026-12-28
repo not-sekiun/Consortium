@@ -30,14 +30,14 @@ class ClientSessionsService:
     def __repr__(self) -> str:
         return "ClientSessionsService()"
 
-    def get_all_client_sessions(self) -> list[ClientSession]:
+    def get_all(self) -> list[ClientSession]:
         all_client_sessions = list(self._client_sessions.values())
         self._logger.debug(
             f"Retrieved all client sessions ({len(all_client_sessions)} retrieved).",
         )
         return all_client_sessions
 
-    def get_client_session_by_client_session_id(
+    def get(
         self,
         client_session_id: str | uuid.UUID,
     ) -> ClientSession:
@@ -57,7 +57,7 @@ class ClientSessionsService:
 
     # Create a new client session, attempt to connect to the server, and add it to
     # the internal dictionary of client sessions.
-    async def create_client_session(
+    async def create(
         self,
         username: str,
         password: SecretStr,
@@ -94,12 +94,12 @@ class ClientSessionsService:
 
         return client_session
 
-    # Disconnect and remove a client session by its ID.
-    async def remove_client_session_by_client_session_id(
+    # Disconnect and delete a client session by its ID.
+    async def delete(
         self,
         client_session_id: str | uuid.UUID,
     ) -> None:
-        client_session = self.get_client_session_by_client_session_id(
+        client_session = self.get(
             client_session_id=client_session_id,
         )
 

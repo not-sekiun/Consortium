@@ -25,7 +25,7 @@ from consortium.harness.config import ServerConfig
 from consortium.harness.exceptions import ServerNotConnectedError, ServerRequestError
 
 _TASK_WAIT_EVENTS: tuple[EventType, ...] = (
-    EventType.AGENT_TASK_COMPLETED,
+    EventType.TASK_COMPLETED,
     EventType.TASK_DELETED,
     EventType.AGENT_DELETED,
     EventType.AGENT_DEREGISTERED,

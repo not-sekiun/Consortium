@@ -176,7 +176,7 @@ class _EventsWebsocketHandler:
             )
 
     def _get_subscribed_events(self) -> list[EventType]:
-        return self._events_service.get_event_types_from_registered_event_handler(
+        return self._events_service.get_event_types_of_handler(
             event_handler=self._enqueue_event,
         )
 
@@ -205,7 +205,7 @@ class _EventsWebsocketHandler:
         subscribed_events = set(self._get_subscribed_events())
         for event in action_message.events:
             if event not in subscribed_events:
-                self._events_service.register_event_handler_to_event_type(
+                self._events_service.register_handler(
                     event_type=event,
                     event_handler=self._enqueue_event,
                 )
@@ -227,7 +227,7 @@ class _EventsWebsocketHandler:
         subscribed_events = set(self._get_subscribed_events())
         for event in action_message.events:
             if event in subscribed_events:
-                self._events_service.deregister_event_handler_from_event_type(
+                self._events_service.deregister_handler(
                     event_type=event,
                     event_handler=self._enqueue_event,
                 )
@@ -271,7 +271,7 @@ class _EventsWebsocketHandler:
 
     def _deregister_all_subscriptions(self) -> None:
         for event_type in self._get_subscribed_events():
-            self._events_service.deregister_event_handler_from_event_type(
+            self._events_service.deregister_handler(
                 event_type=event_type,
                 event_handler=self._enqueue_event,
             )

@@ -50,21 +50,21 @@ VALUE_TYPE_FLOAT: ValueType
 VALUE_TYPE_BOOLEAN: ValueType
 
 class ProviderEvent(_message.Message):
-    __slots__ = ("hello", "heartbeat", "register_agent_template", "unregister_agent_template", "register_listener_template", "unregister_listener_template", "start_generator_ack", "stop_generator_ack", "start_listener_ack", "stop_listener_ack", "build_step_update", "generator_log_entry", "generator_progress", "generator_finished", "listener_log_entry", "listener_finished")
+    __slots__ = ("hello", "heartbeat", "register_agent_template", "unregister_agent_template", "register_listener_template", "unregister_listener_template", "start_agent_generator_ack", "stop_agent_generator_ack", "start_listener_ack", "stop_listener_ack", "build_step_update", "agent_generator_log_entry", "agent_generator_progress", "agent_generator_finished", "listener_log_entry", "listener_finished")
     HELLO_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_FIELD_NUMBER: _ClassVar[int]
     REGISTER_AGENT_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
     UNREGISTER_AGENT_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
     REGISTER_LISTENER_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
     UNREGISTER_LISTENER_TEMPLATE_FIELD_NUMBER: _ClassVar[int]
-    START_GENERATOR_ACK_FIELD_NUMBER: _ClassVar[int]
-    STOP_GENERATOR_ACK_FIELD_NUMBER: _ClassVar[int]
+    START_AGENT_GENERATOR_ACK_FIELD_NUMBER: _ClassVar[int]
+    STOP_AGENT_GENERATOR_ACK_FIELD_NUMBER: _ClassVar[int]
     START_LISTENER_ACK_FIELD_NUMBER: _ClassVar[int]
     STOP_LISTENER_ACK_FIELD_NUMBER: _ClassVar[int]
     BUILD_STEP_UPDATE_FIELD_NUMBER: _ClassVar[int]
-    GENERATOR_LOG_ENTRY_FIELD_NUMBER: _ClassVar[int]
-    GENERATOR_PROGRESS_FIELD_NUMBER: _ClassVar[int]
-    GENERATOR_FINISHED_FIELD_NUMBER: _ClassVar[int]
+    AGENT_GENERATOR_LOG_ENTRY_FIELD_NUMBER: _ClassVar[int]
+    AGENT_GENERATOR_PROGRESS_FIELD_NUMBER: _ClassVar[int]
+    AGENT_GENERATOR_FINISHED_FIELD_NUMBER: _ClassVar[int]
     LISTENER_LOG_ENTRY_FIELD_NUMBER: _ClassVar[int]
     LISTENER_FINISHED_FIELD_NUMBER: _ClassVar[int]
     hello: ProviderHello
@@ -73,39 +73,39 @@ class ProviderEvent(_message.Message):
     unregister_agent_template: UnregisterAgentTemplate
     register_listener_template: RegisterListenerTemplate
     unregister_listener_template: UnregisterListenerTemplate
-    start_generator_ack: StartGeneratorAck
-    stop_generator_ack: StopGeneratorAck
+    start_agent_generator_ack: StartAgentGeneratorAck
+    stop_agent_generator_ack: StopAgentGeneratorAck
     start_listener_ack: StartListenerAck
     stop_listener_ack: StopListenerAck
     build_step_update: BuildStepUpdate
-    generator_log_entry: GeneratorLogEntry
-    generator_progress: GeneratorProgress
-    generator_finished: GeneratorFinished
+    agent_generator_log_entry: AgentGeneratorLogEntry
+    agent_generator_progress: AgentGeneratorProgress
+    agent_generator_finished: AgentGeneratorFinished
     listener_log_entry: ListenerLogEntry
     listener_finished: ListenerFinished
-    def __init__(self, hello: _Optional[_Union[ProviderHello, _Mapping]] = ..., heartbeat: _Optional[_Union[Heartbeat, _Mapping]] = ..., register_agent_template: _Optional[_Union[RegisterAgentTemplate, _Mapping]] = ..., unregister_agent_template: _Optional[_Union[UnregisterAgentTemplate, _Mapping]] = ..., register_listener_template: _Optional[_Union[RegisterListenerTemplate, _Mapping]] = ..., unregister_listener_template: _Optional[_Union[UnregisterListenerTemplate, _Mapping]] = ..., start_generator_ack: _Optional[_Union[StartGeneratorAck, _Mapping]] = ..., stop_generator_ack: _Optional[_Union[StopGeneratorAck, _Mapping]] = ..., start_listener_ack: _Optional[_Union[StartListenerAck, _Mapping]] = ..., stop_listener_ack: _Optional[_Union[StopListenerAck, _Mapping]] = ..., build_step_update: _Optional[_Union[BuildStepUpdate, _Mapping]] = ..., generator_log_entry: _Optional[_Union[GeneratorLogEntry, _Mapping]] = ..., generator_progress: _Optional[_Union[GeneratorProgress, _Mapping]] = ..., generator_finished: _Optional[_Union[GeneratorFinished, _Mapping]] = ..., listener_log_entry: _Optional[_Union[ListenerLogEntry, _Mapping]] = ..., listener_finished: _Optional[_Union[ListenerFinished, _Mapping]] = ...) -> None: ...
+    def __init__(self, hello: _Optional[_Union[ProviderHello, _Mapping]] = ..., heartbeat: _Optional[_Union[Heartbeat, _Mapping]] = ..., register_agent_template: _Optional[_Union[RegisterAgentTemplate, _Mapping]] = ..., unregister_agent_template: _Optional[_Union[UnregisterAgentTemplate, _Mapping]] = ..., register_listener_template: _Optional[_Union[RegisterListenerTemplate, _Mapping]] = ..., unregister_listener_template: _Optional[_Union[UnregisterListenerTemplate, _Mapping]] = ..., start_agent_generator_ack: _Optional[_Union[StartAgentGeneratorAck, _Mapping]] = ..., stop_agent_generator_ack: _Optional[_Union[StopAgentGeneratorAck, _Mapping]] = ..., start_listener_ack: _Optional[_Union[StartListenerAck, _Mapping]] = ..., stop_listener_ack: _Optional[_Union[StopListenerAck, _Mapping]] = ..., build_step_update: _Optional[_Union[BuildStepUpdate, _Mapping]] = ..., agent_generator_log_entry: _Optional[_Union[AgentGeneratorLogEntry, _Mapping]] = ..., agent_generator_progress: _Optional[_Union[AgentGeneratorProgress, _Mapping]] = ..., agent_generator_finished: _Optional[_Union[AgentGeneratorFinished, _Mapping]] = ..., listener_log_entry: _Optional[_Union[ListenerLogEntry, _Mapping]] = ..., listener_finished: _Optional[_Union[ListenerFinished, _Mapping]] = ...) -> None: ...
 
 class ServerCommand(_message.Message):
-    __slots__ = ("welcome", "register_agent_template_ack", "register_listener_template_ack", "start_generator", "stop_generator", "cancel_generator", "start_listener", "stop_listener", "cancel_listener")
+    __slots__ = ("welcome", "register_agent_template_ack", "register_listener_template_ack", "start_agent_generator", "stop_agent_generator", "cancel_agent_generator", "start_listener", "stop_listener", "cancel_listener")
     WELCOME_FIELD_NUMBER: _ClassVar[int]
     REGISTER_AGENT_TEMPLATE_ACK_FIELD_NUMBER: _ClassVar[int]
     REGISTER_LISTENER_TEMPLATE_ACK_FIELD_NUMBER: _ClassVar[int]
-    START_GENERATOR_FIELD_NUMBER: _ClassVar[int]
-    STOP_GENERATOR_FIELD_NUMBER: _ClassVar[int]
-    CANCEL_GENERATOR_FIELD_NUMBER: _ClassVar[int]
+    START_AGENT_GENERATOR_FIELD_NUMBER: _ClassVar[int]
+    STOP_AGENT_GENERATOR_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_AGENT_GENERATOR_FIELD_NUMBER: _ClassVar[int]
     START_LISTENER_FIELD_NUMBER: _ClassVar[int]
     STOP_LISTENER_FIELD_NUMBER: _ClassVar[int]
     CANCEL_LISTENER_FIELD_NUMBER: _ClassVar[int]
     welcome: Welcome
     register_agent_template_ack: RegisterAgentTemplateAck
     register_listener_template_ack: RegisterListenerTemplateAck
-    start_generator: StartGenerator
-    stop_generator: StopGenerator
-    cancel_generator: CancelGenerator
+    start_agent_generator: StartAgentGenerator
+    stop_agent_generator: StopAgentGenerator
+    cancel_agent_generator: CancelAgentGenerator
     start_listener: StartListener
     stop_listener: StopListener
     cancel_listener: CancelListener
-    def __init__(self, welcome: _Optional[_Union[Welcome, _Mapping]] = ..., register_agent_template_ack: _Optional[_Union[RegisterAgentTemplateAck, _Mapping]] = ..., register_listener_template_ack: _Optional[_Union[RegisterListenerTemplateAck, _Mapping]] = ..., start_generator: _Optional[_Union[StartGenerator, _Mapping]] = ..., stop_generator: _Optional[_Union[StopGenerator, _Mapping]] = ..., cancel_generator: _Optional[_Union[CancelGenerator, _Mapping]] = ..., start_listener: _Optional[_Union[StartListener, _Mapping]] = ..., stop_listener: _Optional[_Union[StopListener, _Mapping]] = ..., cancel_listener: _Optional[_Union[CancelListener, _Mapping]] = ...) -> None: ...
+    def __init__(self, welcome: _Optional[_Union[Welcome, _Mapping]] = ..., register_agent_template_ack: _Optional[_Union[RegisterAgentTemplateAck, _Mapping]] = ..., register_listener_template_ack: _Optional[_Union[RegisterListenerTemplateAck, _Mapping]] = ..., start_agent_generator: _Optional[_Union[StartAgentGenerator, _Mapping]] = ..., stop_agent_generator: _Optional[_Union[StopAgentGenerator, _Mapping]] = ..., cancel_agent_generator: _Optional[_Union[CancelAgentGenerator, _Mapping]] = ..., start_listener: _Optional[_Union[StartListener, _Mapping]] = ..., stop_listener: _Optional[_Union[StopListener, _Mapping]] = ..., cancel_listener: _Optional[_Union[CancelListener, _Mapping]] = ...) -> None: ...
 
 class ProviderHello(_message.Message):
     __slots__ = ("provider_name", "protocol_version")
@@ -209,7 +209,7 @@ class UnregisterListenerTemplate(_message.Message):
     label: str
     def __init__(self, label: _Optional[str] = ...) -> None: ...
 
-class StartGenerator(_message.Message):
+class StartAgentGenerator(_message.Message):
     __slots__ = ("run_id", "template_label", "payload_id", "parameters")
     class ParametersEntry(_message.Message):
         __slots__ = ("key", "value")
@@ -228,7 +228,7 @@ class StartGenerator(_message.Message):
     parameters: _containers.MessageMap[str, OptionValue]
     def __init__(self, run_id: _Optional[str] = ..., template_label: _Optional[str] = ..., payload_id: _Optional[str] = ..., parameters: _Optional[_Mapping[str, OptionValue]] = ...) -> None: ...
 
-class StartGeneratorAck(_message.Message):
+class StartAgentGeneratorAck(_message.Message):
     __slots__ = ("run_id", "accepted", "error_message")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ACCEPTED_FIELD_NUMBER: _ClassVar[int]
@@ -238,13 +238,13 @@ class StartGeneratorAck(_message.Message):
     error_message: str
     def __init__(self, run_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
 
-class StopGenerator(_message.Message):
+class StopAgentGenerator(_message.Message):
     __slots__ = ("run_id",)
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     run_id: str
     def __init__(self, run_id: _Optional[str] = ...) -> None: ...
 
-class StopGeneratorAck(_message.Message):
+class StopAgentGeneratorAck(_message.Message):
     __slots__ = ("run_id", "accepted", "error_message")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     ACCEPTED_FIELD_NUMBER: _ClassVar[int]
@@ -254,7 +254,7 @@ class StopGeneratorAck(_message.Message):
     error_message: str
     def __init__(self, run_id: _Optional[str] = ..., accepted: _Optional[bool] = ..., error_message: _Optional[str] = ...) -> None: ...
 
-class CancelGenerator(_message.Message):
+class CancelAgentGenerator(_message.Message):
     __slots__ = ("run_id",)
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     run_id: str
@@ -323,7 +323,7 @@ class BuildStepUpdate(_message.Message):
     error_message: str
     def __init__(self, run_id: _Optional[str] = ..., step_name: _Optional[str] = ..., state: _Optional[_Union[BuildStepState, str]] = ..., error_message: _Optional[str] = ...) -> None: ...
 
-class GeneratorLogEntry(_message.Message):
+class AgentGeneratorLogEntry(_message.Message):
     __slots__ = ("run_id", "type", "message")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     TYPE_FIELD_NUMBER: _ClassVar[int]
@@ -333,7 +333,7 @@ class GeneratorLogEntry(_message.Message):
     message: str
     def __init__(self, run_id: _Optional[str] = ..., type: _Optional[_Union[LogEntryType, str]] = ..., message: _Optional[str] = ...) -> None: ...
 
-class GeneratorProgress(_message.Message):
+class AgentGeneratorProgress(_message.Message):
     __slots__ = ("run_id", "percent_complete", "message")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     PERCENT_COMPLETE_FIELD_NUMBER: _ClassVar[int]
@@ -343,7 +343,7 @@ class GeneratorProgress(_message.Message):
     message: str
     def __init__(self, run_id: _Optional[str] = ..., percent_complete: _Optional[float] = ..., message: _Optional[str] = ...) -> None: ...
 
-class GeneratorFinished(_message.Message):
+class AgentGeneratorFinished(_message.Message):
     __slots__ = ("run_id", "success", "error_message")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     SUCCESS_FIELD_NUMBER: _ClassVar[int]
@@ -581,15 +581,15 @@ class TaskMessageHeader(_message.Message):
     payload: AgentPayload
     def __init__(self, message_json: _Optional[bytes] = ..., payload: _Optional[_Union[AgentPayload, _Mapping]] = ...) -> None: ...
 
-class SubmitTaskOutputRequest(_message.Message):
+class SubmitTaskMessageRequest(_message.Message):
     __slots__ = ("header", "chunk")
     HEADER_FIELD_NUMBER: _ClassVar[int]
     CHUNK_FIELD_NUMBER: _ClassVar[int]
-    header: SubmitTaskOutputHeader
+    header: SubmitTaskMessageHeader
     chunk: bytes
-    def __init__(self, header: _Optional[_Union[SubmitTaskOutputHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ...) -> None: ...
+    def __init__(self, header: _Optional[_Union[SubmitTaskMessageHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ...) -> None: ...
 
-class SubmitTaskOutputHeader(_message.Message):
+class SubmitTaskMessageHeader(_message.Message):
     __slots__ = ("run_id", "agent_id", "message_json", "payload")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     AGENT_ID_FIELD_NUMBER: _ClassVar[int]
@@ -609,7 +609,7 @@ class AgentPayload(_message.Message):
     content_type: str
     def __init__(self, filename: _Optional[str] = ..., content_type: _Optional[str] = ...) -> None: ...
 
-class SubmitTaskOutputResponse(_message.Message):
+class SubmitTaskMessageResponse(_message.Message):
     __slots__ = ("delivered",)
     DELIVERED_FIELD_NUMBER: _ClassVar[int]
     delivered: bool

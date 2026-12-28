@@ -45,7 +45,7 @@ DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE = "Task interrupted by server restart."
 
 @dataclass(frozen=True, slots=True)
 class TaskCompletionResult:
-    """Authoritative outcome of an atomic `complete_task` transition."""
+    """Authoritative outcome of an atomic `complete` transition."""
 
     task: Task
     previous_state: TaskState
@@ -185,7 +185,7 @@ class TasksDatabase(BaseDatabase):
     `READ COMMITTED` serializes concurrent mutations under the task row lock.
     """
 
-    async def create_task(
+    async def create(
         self,
         agent_id: uuid.UUID,
         command: str,
@@ -214,7 +214,7 @@ class TasksDatabase(BaseDatabase):
             await session.flush()
             return row.to_domain_model()
 
-    async def get_task_by_task_id(
+    async def find(
         self,
         task_id: uuid.UUID,
         agent_id: uuid.UUID | None = None,
@@ -230,7 +230,7 @@ class TasksDatabase(BaseDatabase):
             row = (await session.scalars(statement)).one_or_none()
             return row.to_domain_model() if row is not None else None
 
-    async def get_task_with_event_log_page(
+    async def find_with_event_log_page(
         self,
         task_id: uuid.UUID,
         limit: int = 10,
@@ -258,7 +258,7 @@ class TasksDatabase(BaseDatabase):
                 return None
             return task_snapshot, page
 
-    async def get_all_tasks(
+    async def get_all(
         self,
         agent_id: uuid.UUID | None = None,
         status: TaskState | None = None,
@@ -295,7 +295,7 @@ class TasksDatabase(BaseDatabase):
             ).one_or_none()
             return row.to_domain_model() if row is not None else None
 
-    async def complete_task(
+    async def complete(
         self,
         task_id: uuid.UUID,
         state: TaskState,
@@ -306,9 +306,7 @@ class TasksDatabase(BaseDatabase):
         clear_started: bool = False,
     ) -> TaskCompletionResult | None:
         if state not in _TERMINAL_TASK_STATES:
-            raise ValueError(
-                f"complete_task requires a terminal TaskState, got {state!r}."
-            )
+            raise ValueError(f"complete requires a terminal TaskState, got {state!r}.")
         if state in (TaskState.FAILED, TaskState.ERRORED) and error is None:
             raise ValueError(
                 f"Transitioning a task to '{state}' requires an error record."
@@ -402,7 +400,7 @@ class TasksDatabase(BaseDatabase):
                 entry=entry,
             )
 
-    async def recover_interrupted_tasks(self) -> list[Task]:
+    async def recover_interrupted(self) -> list[Task]:
         completed_at = utc_now()
         async with self._session(action="recover interrupted tasks") as session:
             updated_rows = list(
@@ -559,7 +557,7 @@ class TasksDatabase(BaseDatabase):
                 include_entries=include_entries,
             )
 
-    async def delete_task_by_task_id(self, task_id: uuid.UUID) -> TaskDeletionResult:
+    async def delete(self, task_id: uuid.UUID) -> TaskDeletionResult:
         async with self._session(action="delete the task") as session:
             # Under PostgreSQL READ COMMITTED the conditional claim and the diagnostic
             # read take separate statement snapshots, so a task can finish between them.

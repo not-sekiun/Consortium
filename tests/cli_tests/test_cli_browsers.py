@@ -35,7 +35,7 @@ def ui(monkeypatch):
 
 
 @pytest.fixture
-def extension_environment(tmp_path, monkeypatch):
+def extension_environment(tmp_path, server_data_directory, monkeypatch):
     directory = tmp_path / "extensions"
     monkeypatch.setattr(
         CLIContext,
@@ -101,7 +101,7 @@ def seeded_repository(repository_environment):
     async def _seed():
         async with repository_environment.context_factory() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
+            service = services.assets_repository
             root = service.repository_directory_path
             root.mkdir(parents=True, exist_ok=True)
             resource = await service.create_file(
@@ -130,10 +130,8 @@ def _repository_records(context_factory, repository: str = "assets"):
     async def _read():
         async with context_factory() as context:
             services = await context.open_database()
-            service = getattr(services, f"{repository}_repository_service")
-            return await service._repository_database.get_all_resources(
-                service.repository_name
-            )
+            service = getattr(services, f"{repository}_repository")
+            return await service._repository_database.get_all(service.repository_name)
 
     return asyncio.run(_read())
 
@@ -243,7 +241,7 @@ def test_extension_details_real_operations(
         "enable": "set_extensions_enabled",
         "disable": "set_extensions_enabled",
         "load": "load_extension_metadata",
-        "uninstall": "uninstall_targets",
+        "uninstall": "uninstall",
     }[action]
     operation = Mock(wraps=getattr(extensions, operation_name))
     monkeypatch.setattr(extensions, operation_name, operation)
@@ -570,8 +568,8 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
     async def _create_external():
         async with seeded.context_factory() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
-            await service.load_repository_metadata()
+            service = services.assets_repository
+            await service.load_metadata()
             await service.create_file(content=b"new", name="external.txt")
 
     def browse(message, items, state):
@@ -600,9 +598,9 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
     monkeypatch.setattr(widgets, "run_list_browser", browse)
     with patch.object(
         RepositoryService,
-        "load_repository_metadata",
+        "load_metadata",
         autospec=True,
-        side_effect=RepositoryService.load_repository_metadata,
+        side_effect=RepositoryService.load_metadata,
     ) as load:
         assert (
             repo_browser.run_repo_browser(
@@ -643,7 +641,7 @@ def test_repository_corruption_isolated_in_overview(
     (root / "payloads").mkdir()
     (root / "payloads" / "loose.txt").write_text("hello", encoding="utf-8")
 
-    real_load = RepositoryService.load_repository_metadata
+    real_load = RepositoryService.load_metadata
 
     async def fail_assets(self):
         if self.repository_name == "assets":
@@ -653,7 +651,7 @@ def test_repository_corruption_isolated_in_overview(
             )
         await real_load(self)
 
-    monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_assets)
+    monkeypatch.setattr(RepositoryService, "load_metadata", fail_assets)
     browser, menu = _menus(
         monkeypatch=monkeypatch,
         events=[("back", None)],
@@ -705,9 +703,9 @@ def test_repository_details_real_operations(
     )
     with patch.object(
         RepositoryService,
-        "load_repository_metadata",
+        "load_metadata",
         autospec=True,
-        side_effect=RepositoryService.load_repository_metadata,
+        side_effect=RepositoryService.load_metadata,
     ) as load:
         assert (
             repo_browser.run_repo_browser(
@@ -983,7 +981,7 @@ def test_repository_direct_browse_handles_new_corruption(
         )
 
     def browse(message, items, state):
-        monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_load)
+        monkeypatch.setattr(RepositoryService, "load_metadata", fail_load)
         return "refresh", None
 
     browser = Mock(side_effect=browse)

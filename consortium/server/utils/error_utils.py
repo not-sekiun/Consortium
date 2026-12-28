@@ -66,7 +66,7 @@ def format_validation_error(exc: ValidationError) -> str:
 
 
 def is_domain_error(exc: BaseException) -> bool:
-    # `EventsService.trigger_event` collects handler failures into an `ExceptionGroup`,
+    # `EventsService.trigger` collects handler failures into an `ExceptionGroup`,
     # so the group itself is never a domain error even when every exception inside it is
     # one. Classifying by the contents keeps a group of expected event hook failures from
     # being reported as an overlooked exception. Groups can nest, so this recurses, and an

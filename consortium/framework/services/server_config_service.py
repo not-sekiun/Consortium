@@ -10,5 +10,5 @@ class ServerConfigServiceProtocol(Protocol):
 
     @property
     @abstractmethod
-    def server_config(self) -> ServerConfigProtocol:
+    def current(self) -> ServerConfigProtocol:
         """Returns a read-only view of the active server configuration."""

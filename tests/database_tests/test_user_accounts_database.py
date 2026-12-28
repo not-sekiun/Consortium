@@ -57,7 +57,7 @@ def database(engine: AsyncEngine) -> UserAccountsDatabase:
 async def stored_account(
     database: UserAccountsDatabase, roles: dict[str, RoleReference]
 ) -> UserAccount:
-    return await database.create_user_account(
+    return await database.create(
         username="operator",
         password_hash="private-password",
         role_id=roles["OPERATOR"].role_id,
@@ -72,7 +72,7 @@ async def test_create_user_account_persists_account_with_its_role(
     as_string: bool,
 ):
     role_id = roles["OPERATOR"].role_id
-    created = await database.create_user_account(
+    created = await database.create(
         username="operator",
         password_hash="private-password",
         role_id=str(role_id) if as_string else role_id,
@@ -80,12 +80,7 @@ async def test_create_user_account_persists_account_with_its_role(
 
     assert (created.username, created.password_hash) == ("operator", "private-password")
     assert created.role == roles["OPERATOR"]
-    assert (
-        await database.get_user_account_by_user_account_id(
-            user_account_id=created.user_account_id
-        )
-        == created
-    )
+    assert await database.find(user_account_id=created.user_account_id) == created
 
 
 @pytest.mark.anyio
@@ -95,7 +90,7 @@ async def test_create_user_account_rejects_duplicate_username(
     roles: dict[str, RoleReference],
 ):
     with pytest.raises(DatabaseIntegrityError) as error:
-        await database.create_user_account(
+        await database.create(
             username=stored_account.username,
             password_hash="another-password",
             role_id=roles["SPECTATOR"].role_id,
@@ -108,7 +103,7 @@ async def test_create_user_account_rejects_duplicate_username(
     )
     assert "another-password" not in str(error.value)
     assert error.value.detail is None
-    assert await database.get_all_user_accounts() == [stored_account]
+    assert await database.get_all() == [stored_account]
 
 
 @pytest.mark.anyio
@@ -119,16 +114,16 @@ async def test_create_user_account_rejects_unknown_role(
     role_id: str | uuid.UUID,
 ):
     with pytest.raises(DatabaseReferenceNotFoundError):
-        await database.create_user_account(
+        await database.create(
             username="operator", password_hash="private-password", role_id=role_id
         )
 
-    assert await database.get_all_user_accounts() == []
+    assert await database.get_all() == []
 
 
 @pytest.mark.anyio
 async def test_get_all_user_accounts_returns_empty_list(database: UserAccountsDatabase):
-    assert await database.get_all_user_accounts() == []
+    assert await database.get_all() == []
 
 
 @pytest.mark.anyio
@@ -137,11 +132,11 @@ async def test_get_all_user_accounts_returns_all_accounts(
     stored_account: UserAccount,
     roles: dict[str, RoleReference],
 ):
-    second = await database.create_user_account(
+    second = await database.create(
         username="admin", password_hash="admin-secret", role_id=roles["ADMIN"].role_id
     )
 
-    accounts = await database.get_all_user_accounts()
+    accounts = await database.get_all()
 
     assert {account.user_account_id: account for account in accounts} == {
         stored_account.user_account_id: stored_account,
@@ -155,7 +150,7 @@ async def test_get_user_account_by_id(
     database: UserAccountsDatabase, stored_account: UserAccount, as_string: bool
 ):
     account_id = stored_account.user_account_id
-    result = await database.get_user_account_by_user_account_id(
+    result = await database.find(
         user_account_id=str(account_id) if as_string else account_id
     )
 
@@ -169,12 +164,7 @@ async def test_get_user_account_by_id(
 async def test_get_user_account_by_id_returns_none_when_missing_or_invalid(
     database: UserAccountsDatabase, user_account_id: str | uuid.UUID
 ):
-    assert (
-        await database.get_user_account_by_user_account_id(
-            user_account_id=user_account_id
-        )
-        is None
-    )
+    assert await database.find(user_account_id=user_account_id) is None
 
 
 @pytest.mark.anyio
@@ -182,10 +172,10 @@ async def test_get_user_account_by_username(
     database: UserAccountsDatabase, stored_account: UserAccount
 ):
     assert (
-        await database.get_user_account_by_username(username=stored_account.username)
+        await database.find_by_username(username=stored_account.username)
         == stored_account
     )
-    assert await database.get_user_account_by_username(username="missing") is None
+    assert await database.find_by_username(username="missing") is None
 
 
 @pytest.mark.anyio
@@ -210,7 +200,7 @@ async def test_update_user_account_updates_only_provided_fields(
 ):
     account_id = stored_account.user_account_id
     role = roles[updates["role"]] if "role" in updates else None
-    updated = await database.update_user_account_by_user_account_id(
+    updated = await database.update(
         user_account_id=str(account_id) if as_string else account_id,
         username=updates.get("username"),
         password_hash=updates.get("password_hash"),
@@ -223,10 +213,7 @@ async def test_update_user_account_updates_only_provided_fields(
         role=role or stored_account.role,
     )
     assert updated == expected
-    assert (
-        await database.get_user_account_by_user_account_id(user_account_id=account_id)
-        == expected
-    )
+    assert await database.find(user_account_id=account_id) == expected
 
 
 @pytest.mark.anyio
@@ -237,9 +224,7 @@ async def test_update_user_account_returns_none_when_missing_or_invalid(
     database: UserAccountsDatabase, user_account_id: str | uuid.UUID
 ):
     assert (
-        await database.update_user_account_by_user_account_id(
-            user_account_id=user_account_id, username="renamed"
-        )
+        await database.update(user_account_id=user_account_id, username="renamed")
         is None
     )
 
@@ -252,13 +237,13 @@ async def test_update_user_account_rejects_unknown_role_and_changes_nothing(
     role_id: str | uuid.UUID,
 ):
     with pytest.raises(DatabaseReferenceNotFoundError):
-        await database.update_user_account_by_user_account_id(
+        await database.update(
             user_account_id=stored_account.user_account_id,
             username="renamed",
             role_id=role_id,
         )
 
-    assert await database.get_all_user_accounts() == [stored_account]
+    assert await database.get_all() == [stored_account]
 
 
 @pytest.mark.anyio
@@ -267,12 +252,12 @@ async def test_update_user_account_duplicate_username_rolls_back_all_changes(
     stored_account: UserAccount,
     roles: dict[str, RoleReference],
 ):
-    second = await database.create_user_account(
+    second = await database.create(
         username="admin", password_hash="admin-secret", role_id=roles["ADMIN"].role_id
     )
 
     with pytest.raises(DatabaseIntegrityError) as error:
-        await database.update_user_account_by_user_account_id(
+        await database.update(
             user_account_id=stored_account.user_account_id,
             username=second.username,
             password_hash="changed-password",
@@ -286,14 +271,10 @@ async def test_update_user_account_duplicate_username_rolls_back_all_changes(
     assert "changed-password" not in str(error.value)
     assert error.value.detail is None
     assert (
-        await database.get_user_account_by_user_account_id(
-            user_account_id=stored_account.user_account_id
-        )
+        await database.find(user_account_id=stored_account.user_account_id)
         == stored_account
     )
-    assert (
-        await database.get_user_account_by_username(username=second.username) == second
-    )
+    assert await database.find_by_username(username=second.username) == second
 
 
 @pytest.mark.anyio
@@ -304,15 +285,12 @@ async def test_delete_user_account_removes_account(
     account_id = stored_account.user_account_id
 
     assert (
-        await database.delete_user_account_by_user_account_id(
+        await database.delete(
             user_account_id=str(account_id) if as_string else account_id
         )
         is True
     )
-    assert (
-        await database.get_user_account_by_user_account_id(user_account_id=account_id)
-        is None
-    )
+    assert await database.find(user_account_id=account_id) is None
 
 
 @pytest.mark.anyio
@@ -322,24 +300,19 @@ async def test_delete_user_account_removes_account(
 async def test_delete_user_account_returns_false_when_missing_or_invalid(
     database: UserAccountsDatabase, user_account_id: str | uuid.UUID
 ):
-    assert (
-        await database.delete_user_account_by_user_account_id(
-            user_account_id=user_account_id
-        )
-        is False
-    )
+    assert await database.delete(user_account_id=user_account_id) is False
 
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     "method_name",
     [
-        "create_user_account",
-        "get_all_user_accounts",
-        "get_user_account_by_user_account_id",
-        "get_user_account_by_username",
-        "update_user_account_by_user_account_id",
-        "delete_user_account_by_user_account_id",
+        "create",
+        "get_all",
+        "find",
+        "find_by_username",
+        "update",
+        "delete",
     ],
 )
 async def test_database_operations_wrap_sqlalchemy_errors(method_name: str):
@@ -349,19 +322,19 @@ async def test_database_operations_wrap_sqlalchemy_errors(method_name: str):
     )
     user_account_id = uuid.uuid4()
     arguments = {
-        "create_user_account": {
+        "create": {
             "username": "operator",
             "password_hash": "private-password",
             "role_id": uuid.uuid4(),
         },
-        "get_all_user_accounts": {},
-        "get_user_account_by_user_account_id": {"user_account_id": user_account_id},
-        "get_user_account_by_username": {"username": "operator"},
-        "update_user_account_by_user_account_id": {
+        "get_all": {},
+        "find": {"user_account_id": user_account_id},
+        "find_by_username": {"username": "operator"},
+        "update": {
             "user_account_id": user_account_id,
             "password_hash": "changed-password",
         },
-        "delete_user_account_by_user_account_id": {"user_account_id": user_account_id},
+        "delete": {"user_account_id": user_account_id},
     }
     try:
         with pytest.raises(BaseDatabaseError) as error:
@@ -406,20 +379,18 @@ async def test_write_commit_failure_rolls_back(
 
         with pytest.raises(expected_error) as error:
             if operation == "create":
-                await database.create_user_account(
+                await database.create(
                     username="new",
                     password_hash="new-secret",
                     role_id=roles["ADMIN"].role_id,
                 )
             elif operation == "update":
-                await database.update_user_account_by_user_account_id(
+                await database.update(
                     user_account_id=stored_account.user_account_id,
                     password_hash="new-secret",
                 )
             else:
-                await database.delete_user_account_by_user_account_id(
-                    user_account_id=stored_account.user_account_id
-                )
+                await database.delete(user_account_id=stored_account.user_account_id)
 
     assert error.value.__cause__ is failure
     assert type(error.value) is expected_error
@@ -430,7 +401,7 @@ async def test_write_commit_failure_rolls_back(
         )
     else:
         assert error.value.message == f"Failed to {operation} the user account."
-    assert await database.get_all_user_accounts() == [stored_account]
+    assert await database.get_all() == [stored_account]
 
 
 @pytest.mark.anyio
@@ -446,10 +417,10 @@ async def test_update_returns_none_when_row_deleted_before_flush(
             AsyncMock(side_effect=StaleDataError("Row disappeared before update.")),
         )
 
-        result = await database.update_user_account_by_user_account_id(
+        result = await database.update(
             user_account_id=stored_account.user_account_id,
             username="renamed",
         )
 
     assert result is None
-    assert await database.get_all_user_accounts() == [stored_account]
+    assert await database.get_all() == [stored_account]

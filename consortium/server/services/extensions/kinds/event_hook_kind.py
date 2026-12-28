@@ -70,7 +70,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
         # Registering first means a failed `on_setup` can leave the declared handlers
         # behind, so both except blocks below roll the registration back explicitly.
         for event_type in type(loaded).event_types:
-            self._events_service.register_event_handler_to_event_type(
+            self._events_service.register_handler(
                 event_type=event_type,
                 event_handler=loaded._handle_event,
             )
@@ -123,14 +123,14 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
         # loaded and receiving events as it was.
         # Filled in as the subscriptions are removed, so a cancelled wait still leaves
         # what to restore. Starts with what is subscribed now.
-        removed = self._events_service.get_event_types_from_registered_event_handler(
+        removed = self._events_service.get_event_types_of_handler(
             event_handler=loaded._handle_event,
         )
         try:
             (
                 _,
                 drained,
-            ) = await self._events_service.deregister_event_handler_from_all_event_types_and_wait(
+            ) = await self._events_service.deregister_handler_from_all_and_wait(
                 event_handler=loaded._handle_event,
                 timeout=timeout,
                 deregistered=removed,
@@ -209,7 +209,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
             (
                 _,
                 drained,
-            ) = await self._events_service.deregister_event_handler_from_all_event_types_and_wait(
+            ) = await self._events_service.deregister_handler_from_all_and_wait(
                 event_handler=loaded._handle_event,
                 timeout=timeout,
             )
@@ -276,7 +276,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
     # of a cancelled setup) and after `on_teardown`, where awaiting is not possible or
     # not needed.
     def _deregister_all_event_types(self, loaded: BaseEventHook) -> None:
-        self._events_service.deregister_event_handler_from_all_event_types(
+        self._events_service.deregister_handler_from_all(
             event_handler=loaded._handle_event,
         )
 
@@ -285,7 +285,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
     ) -> None:
         for event_type in event_types:
             try:
-                self._events_service.register_event_handler_to_event_type(
+                self._events_service.register_handler(
                     event_type=event_type,
                     event_handler=loaded._handle_event,
                 )

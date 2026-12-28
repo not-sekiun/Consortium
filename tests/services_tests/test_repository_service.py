@@ -68,20 +68,20 @@ def service(
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata - empty store
+# load_metadata - empty store
 # ---------------------------------------------------------------------------
 
 
 async def test_load_repository_metadata_empty_database_leaves_resources_empty(
     service: RepositoryService, repo_dir: pathlib.Path
 ):
-    await service.load_repository_metadata()
-    assert service.get_all_resources() == []
+    await service.load_metadata()
+    assert service.get_all() == []
     assert not (repo_dir / ".repository.json").exists()
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata - loads valid files and directories from SQL
+# load_metadata - loads valid files and directories from SQL
 # ---------------------------------------------------------------------------
 
 
@@ -98,8 +98,8 @@ async def test_load_repository_metadata_loads_file_resource(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await svc2.load_repository_metadata()
-    resources = svc2.get_all_resources()
+    await svc2.load_metadata()
+    resources = svc2.get_all()
     assert len(resources) == 1
     assert str(resources[0].resource_id) == resource_id
 
@@ -117,8 +117,8 @@ async def test_load_repository_metadata_loads_directory_resource(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await svc2.load_repository_metadata()
-    resources = svc2.get_all_resources()
+    await svc2.load_metadata()
+    resources = svc2.get_all()
     assert len(resources) == 1
     assert str(resources[0].resource_id) == resource_id
 
@@ -168,13 +168,10 @@ async def test_created_resources_are_stored_under_their_id_and_recorded(
     assert resource.name == "archive.tar.gz"
     assert resource.path == repo_dir / str(resource.resource_id)
     assert resource.path.is_dir() is (kind == "directory")
-    assert service.get_all_resources() == [resource]
-    assert (
-        service.get_resource_by_resource_id(resource_id=str(resource.resource_id))
-        is resource
-    )
+    assert service.get_all() == [resource]
+    assert service.get(resource_id=str(resource.resource_id)) is resource
     assert not (repo_dir / ".repository.json").exists()
-    persisted = await repository_database.get_all_resources(service.repository_name)
+    persisted = await repository_database.get_all(service.repository_name)
     assert [str(record.resource_id) for record in persisted] == [
         str(resource.resource_id)
     ]
@@ -216,7 +213,7 @@ async def test_a_resource_id_must_be_reserved_before_use(
             resource_id=resource_id,
         )
 
-    reserved = service.reserve_resource_id()
+    reserved = service.reserve_id()
     assert isinstance(reserved, uuid.UUID)
     assert str((await _make(reserved)).resource_id) == str(reserved)
     with pytest.raises(ResourceIDReservationNotFoundError):
@@ -242,7 +239,7 @@ async def test_a_large_file_does_not_hold_up_changes_to_other_resources(
     service: RepositoryService,
 ):
     other = await service.create_file(content=b"other")
-    reserved = service.reserve_resource_id()
+    reserved = service.reserve_id()
     content = _SlowContent()
     creation = asyncio.create_task(
         service.create_file(content=content, resource_id=reserved)
@@ -251,20 +248,18 @@ async def test_a_large_file_does_not_hold_up_changes_to_other_resources(
         assert await asyncio.to_thread(content.reading.wait, 5)
 
         async with asyncio.timeout(5):
-            await service.update_resource_by_resource_id(
-                resource_id=other.resource_id, name="renamed"
-            )
-            await service.delete_resource_by_resource_id(resource_id=other.resource_id)
+            await service.update(resource_id=other.resource_id, name="renamed")
+            await service.delete(resource_id=other.resource_id)
             created = await service.create_file(content=b"third")
             # Its ID is taken, and it is not listed until it is complete.
             with pytest.raises(ResourceIDReservationNotFoundError):
                 await service.create_file(content=b"again", resource_id=reserved)
-        assert service.get_all_resources() == [created]
+        assert service.get_all() == [created]
     finally:
         content.release.set()
 
     slow = await creation
-    assert service.get_all_resources() == [created, slow]
+    assert service.get_all() == [created, slow]
 
 
 class _FailingContent(io.RawIOBase):
@@ -290,7 +285,7 @@ async def test_a_reserved_id_can_be_used_again_as_soon_as_a_create_fails(
                 await asyncio.sleep(0)
 
     for _ in range(200):
-        reserved = service.reserve_resource_id()
+        reserved = service.reserve_id()
         failing = asyncio.create_task(
             service.create_file(content=_FailingContent(), resource_id=reserved)
         )
@@ -328,21 +323,19 @@ async def test_deleted_resources_are_gone(
         else:
             shutil.rmtree(resource.path)
 
-    await service.delete_resource_by_resource_id(resource_id=str(resource.resource_id))
+    await service.delete(resource_id=str(resource.resource_id))
 
-    assert service.get_all_resources() == []
+    assert service.get_all() == []
     assert not resource.path.exists()
-    assert await repository_database.get_all_resources(service.repository_name) == []
+    assert await repository_database.get_all(service.repository_name) == []
     with pytest.raises(ResourceNotFoundError):
-        service.get_resource_by_resource_id(resource_id=str(resource.resource_id))
+        service.get(resource_id=str(resource.resource_id))
     with pytest.raises(ResourceNotFoundError):
-        await service.delete_resource_by_resource_id(
-            resource_id=str(resource.resource_id)
-        )
+        await service.delete(resource_id=str(resource.resource_id))
 
 
 # ---------------------------------------------------------------------------
-# update_resource_by_resource_id
+# update
 # ---------------------------------------------------------------------------
 
 
@@ -352,9 +345,7 @@ async def test_update_resource_name_is_recorded_verbatim_and_renames_nothing_on_
     f = await service.create_file(content="data", name="report.txt")
     stored_path = f.path
 
-    updated = await service.update_resource_by_resource_id(
-        resource_id=f.resource_id, name="notes.md"
-    )
+    updated = await service.update(resource_id=f.resource_id, name="notes.md")
 
     # A rename is metadata only. The name is taken exactly as given, including an
     # extension that says nothing about the file's actual content, and the file itself
@@ -374,7 +365,7 @@ async def test_saved_metadata_records_the_whole_name(
 ):
     f = await service.create_file(content="data", name="report.tar.gz")
 
-    record = await repository_database.get_resource_by_resource_id(
+    record = await repository_database.find(
         repository=service.repository_name,
         resource_id=f.resource_id,
     )
@@ -395,9 +386,9 @@ async def test_saved_metadata_reloads_after_a_round_trip(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await reloaded.load_repository_metadata()
+    await reloaded.load_metadata()
 
-    resource = reloaded.get_resource_by_resource_id(resource_id=f.resource_id)
+    resource = reloaded.get(resource_id=f.resource_id)
     assert resource.name == "report.tar.gz"
     assert resource.path.name == str(f.resource_id)
 
@@ -411,14 +402,14 @@ async def test_load_repository_metadata_falls_back_to_the_resource_id_for_an_unn
     # resource ID the object already fell back to is kept rather than overwritten.
     resource_id = uuid.uuid4()
     (repo_dir / str(resource_id)).write_text("content")
-    await repository_database.create_resource(
+    await repository_database.create(
         repository=service.repository_name,
         record=_resource_record(resource_id, name=""),
     )
 
-    await service.load_repository_metadata()
+    await service.load_metadata()
 
-    assert service.get_all_resources()[0].name == str(resource_id)
+    assert service.get_all()[0].name == str(resource_id)
 
 
 async def test_metadata_round_trips_non_ascii_names(
@@ -433,9 +424,9 @@ async def test_metadata_round_trips_non_ascii_names(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await reloaded.load_repository_metadata()
+    await reloaded.load_metadata()
 
-    assert reloaded.get_all_resources()[0].name == _NON_ASCII_NAME
+    assert reloaded.get_all()[0].name == _NON_ASCII_NAME
 
 
 async def test_load_repository_metadata_database_error_is_a_service_error(
@@ -448,15 +439,15 @@ async def test_load_repository_metadata_database_error_is_a_service_error(
     async def fail_read(*args, **kwargs):
         raise database_error
 
-    monkeypatch.setattr(repository_database, "get_all_resources", fail_read)
+    monkeypatch.setattr(repository_database, "get_all", fail_read)
 
     with pytest.raises(RepositoryDatabaseError, match="database unavailable") as raised:
-        await service.load_repository_metadata()
+        await service.load_metadata()
     assert raised.value.__cause__ is database_error
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata - missing files, and ServerServices exposure
+# load_metadata - missing files, and ServerServices exposure
 # ---------------------------------------------------------------------------
 
 
@@ -468,24 +459,22 @@ async def test_load_repository_metadata_retains_missing_records(
     present = await service.create_file(content="ok", name="present.txt")
     missing = await service.create_file(content="gone", name="missing.txt")
     missing.path.unlink()
-    before = await repository_database.get_all_resources(service.repository_name)
+    before = await repository_database.get_all(service.repository_name)
 
     inspector = RepositoryService(
         repository_directory_path=repo_dir,
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await inspector.load_repository_metadata()
+    await inspector.load_metadata()
 
-    resources_by_id = {str(r.resource_id): r for r in inspector.get_all_resources()}
+    resources_by_id = {str(r.resource_id): r for r in inspector.get_all()}
     assert set(resources_by_id) == {str(present.resource_id), str(missing.resource_id)}
     assert resources_by_id[str(present.resource_id)].exists_on_disk is True
     assert resources_by_id[str(missing.resource_id)].exists_on_disk is False
     assert resources_by_id[str(missing.resource_id)].size is None
     assert resources_by_id[str(missing.resource_id)].datetime_modified is None
-    assert (
-        await repository_database.get_all_resources(service.repository_name) == before
-    )
+    assert await repository_database.get_all(service.repository_name) == before
 
 
 async def test_delete_preserves_unrelated_missing_record(
@@ -504,10 +493,10 @@ async def test_delete_preserves_unrelated_missing_record(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await inspector.load_repository_metadata()
-    await inspector.delete_resource_by_resource_id(resource_id=target.resource_id)
+    await inspector.load_metadata()
+    await inspector.delete(resource_id=target.resource_id)
 
-    persisted = await repository_database.get_all_resources(service.repository_name)
+    persisted = await repository_database.get_all(service.repository_name)
     assert [str(record.resource_id) for record in persisted] == [
         str(unrelated_missing.resource_id)
     ]
@@ -522,13 +511,8 @@ def test_build_server_services_exposes_repository_services(tmp_path: pathlib.Pat
     )
 
     for kind in ("payloads", "assets", "artifacts"):
-        repository_service = getattr(services, f"{kind}_repository_service")
+        repository_service = getattr(services, f"{kind}_repository")
         assert isinstance(repository_service, RepositoryService)
         assert repository_service.repository_name == kind
-        assert (
-            getattr(services, f"{kind}_service")._repository_service
-            is repository_service
-        )
-        assert (
-            f"{kind}_repository_service" not in ExtensionServices.__dataclass_fields__
-        )
+        assert getattr(services, kind)._repository_service is repository_service
+        assert f"{kind}_repository" not in ExtensionServices.__dataclass_fields__

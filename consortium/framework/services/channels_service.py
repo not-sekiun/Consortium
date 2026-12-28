@@ -24,7 +24,7 @@ class ChannelsServiceProtocol(Protocol):
         A `RELIABLE` channel that nobody drains blocks its sender once `capacity` bytes
         are buffered. The opener disposes the channel when it no longer needs it. One it
         has closed is disposed without it when a peer detaches after reading everything,
-        so look the channel up with `find_channel` before disposing it.
+        so look the channel up with `find` before disposing it.
 
         Args:
             spec: The spec to open.
@@ -78,7 +78,7 @@ class ChannelsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def list_channels(self) -> list[OpenChannel]:
+    def get_all(self) -> list[OpenChannel]:
         """Returns every open channel.
 
         Returns:
@@ -86,7 +86,7 @@ class ChannelsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_channel(self, channel_id: str | uuid.UUID) -> OpenChannel:
+    def get(self, channel_id: str | uuid.UUID) -> OpenChannel:
         """Returns an open channel by its ID.
 
         Args:
@@ -100,7 +100,7 @@ class ChannelsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def find_channel(self, channel_id: str | uuid.UUID) -> OpenChannel | None:
+    def find(self, channel_id: str | uuid.UUID) -> OpenChannel | None:
         """Find an open channel by its ID.
 
         Args:

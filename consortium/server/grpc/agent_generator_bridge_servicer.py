@@ -15,19 +15,19 @@ from consortium.framework.service_exceptions.repository_service_exceptions impor
     ResourceIDReservationNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
-    RemoteGeneratorRunNotFoundError,
+    RemoteAgentGeneratorRunNotFoundError,
 )
 from consortium.server.grpc.generated import (
     provider_pb2 as pb2,
     provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.grpc.reading import read_message
-from consortium.server.remote.remote_generator_run import RemoteGeneratorRun
+from consortium.server.remote.remote_agent_generator_run import RemoteAgentGeneratorRun
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 from consortium.server.utils.error_utils import is_domain_error
 
 
-class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
+class AgentGeneratorBridgeServicer(pb2_grpc.AgentGeneratorBridgeServicer):
     def __init__(
         self,
         remote_providers_service: RemoteProvidersService,
@@ -127,10 +127,10 @@ class GeneratorBridgeServicer(pb2_grpc.GeneratorBridgeServicer):
 
     async def _get_run(
         self, run_id: str, context: grpc.aio.ServicerContext
-    ) -> RemoteGeneratorRun:
+    ) -> RemoteAgentGeneratorRun:
         try:
-            return self._remote_providers_service.get_remote_generator_run(
+            return self._remote_providers_service.get_remote_agent_generator_run(
                 run_id=run_id
             )
-        except RemoteGeneratorRunNotFoundError as exc:
+        except RemoteAgentGeneratorRunNotFoundError as exc:
             await context.abort(grpc.StatusCode.PERMISSION_DENIED, exc.message)

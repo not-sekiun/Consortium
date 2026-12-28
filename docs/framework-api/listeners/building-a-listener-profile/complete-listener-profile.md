@@ -140,7 +140,7 @@ class Listener(BaseListener):
 
     async def _handle_registration(self, message, writer, remote_addr):
         try:
-            agent = self.services.connected_agents_service.register_agent(
+            agent = self.services.connected_agents.register(
                 payload_id=message.get("payload_id"),
                 agent_type=message.get("agent_type"),
                 endpoint=remote_addr,
@@ -159,9 +159,11 @@ class Listener(BaseListener):
 
     async def _handle_check_in(self, message, writer):
         try:
-            task_message = await self.services.connected_agents_service.get_next_task_message_sequential(
-                agent_id=message.get("agent_id", ""),
-                timeout=30.0,
+            task_message = (
+                await self.services.connected_agents.get_next_task_message_sequential(
+                    agent_id=message.get("agent_id", ""),
+                    timeout=30.0,
+                )
             )
         except AgentNotFoundError:
             writer.write(b'{"error": "unauthorized"}\n')
@@ -173,7 +175,7 @@ class Listener(BaseListener):
 
     async def _handle_result(self, message, writer):
         try:
-            delivered = await self.services.connected_agents_service.dispatch_task_output_message(
+            delivered = await self.services.connected_agents.submit_task_message(
                 agent_id=message.get("agent_id", ""),
                 task_id=message["task_id"],
                 success=message["success"],

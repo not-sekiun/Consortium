@@ -29,10 +29,10 @@ from consortium.server.objects.remote_provider_objects import (
     RemoteProvider,
     RunCommand,
 )
+from consortium.server.remote.remote_agent_generator_run import RemoteAgentGeneratorRun
 from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplateRegistration,
 )
-from consortium.server.remote.remote_generator_run import RemoteGeneratorRun
 from consortium.server.remote.remote_listener_run import RemoteListenerRun
 from consortium.server.remote.remote_listener_template import (
     RemoteListenerTemplateRegistration,
@@ -101,9 +101,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
             async with write_lock:
                 await context.write(command)
 
-        self._remote_providers_service.add_remote_provider(
-            remote_provider=remote_provider
-        )
+        self._remote_providers_service.add(remote_provider=remote_provider)
         sender = None
         try:
             await write(
@@ -182,16 +180,14 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                             )
                     case kind:
                         message = getattr(event, kind)
-                        run = remote_provider.generator_runs.get(message.run_id)
+                        run = remote_provider.agent_generator_runs.get(message.run_id)
                         # The provider may not know yet that a run is over.
                         if run is not None:
-                            await self._apply_generator_event(
+                            await self._apply_agent_generator_event(
                                 run=run, kind=kind, message=message
                             )
         finally:
-            self._remote_providers_service.remove_remote_provider(
-                remote_provider=remote_provider
-            )
+            self._remote_providers_service.remove(remote_provider=remote_provider)
             if sender is not None:
                 sender.cancel()
                 # Not awaited, which would raise its cancellation here.
@@ -254,13 +250,13 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
             )
         return pb2.RegisterListenerTemplateAck(label=message.label, accepted=True)
 
-    async def _apply_generator_event(
-        self, run: RemoteGeneratorRun, kind: str, message
+    async def _apply_agent_generator_event(
+        self, run: RemoteAgentGeneratorRun, kind: str, message
     ) -> None:
         match kind:
-            case "start_generator_ack":
+            case "start_agent_generator_ack":
                 run.answer_start(refusal=self._refusal(message=message))
-            case "stop_generator_ack":
+            case "stop_agent_generator_ack":
                 run.answer_stop(refusal=self._refusal(message=message))
             case "build_step_update":
                 # A state from a newer minor version of the protocol is ignored.
@@ -270,18 +266,18 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                         state=_STEP_STATES[message.state],
                         error_message=message.error_message,
                     )
-            case "generator_log_entry":
+            case "agent_generator_log_entry":
                 await run.event_logger.log_event(
                     event_type=_LOG_ENTRY_TYPES.get(
                         message.type, EventLogEntryType.INFO
                     ),
                     message=message.message,
                 )
-            case "generator_progress":
+            case "agent_generator_progress":
                 await run.update_progress(
                     message=message.message, percent_complete=message.percent_complete
                 )
-            case "generator_finished":
+            case "agent_generator_finished":
                 if message.success:
                     run.finish(state=State.COMPLETED)
                 else:
@@ -319,8 +315,8 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
     @staticmethod
     def _refusal(
         message: (
-            pb2.StartGeneratorAck
-            | pb2.StopGeneratorAck
+            pb2.StartAgentGeneratorAck
+            | pb2.StopAgentGeneratorAck
             | pb2.StartListenerAck
             | pb2.StopListenerAck
         ),
@@ -338,8 +334,8 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                 continue
             try:
                 message = (
-                    self._generator_command_to_message(command=command, run=run)
-                    if isinstance(run, RemoteGeneratorRun)
+                    self._agent_generator_command_to_message(command=command, run=run)
+                    if isinstance(run, RemoteAgentGeneratorRun)
                     else self._listener_command_to_message(command=command, run=run)
                 )
             # Only a start has parameters. An OverflowError is an integer that is too
@@ -352,14 +348,14 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                 continue
             await write(message)
 
-    def _generator_command_to_message(
-        self, command: RunCommand, run: RemoteGeneratorRun
+    def _agent_generator_command_to_message(
+        self, command: RunCommand, run: RemoteAgentGeneratorRun
     ) -> pb2.ServerCommand:
         run_id = str(run.run_id)
         match command:
             case RunCommand.START:
                 return pb2.ServerCommand(
-                    start_generator=pb2.StartGenerator(
+                    start_agent_generator=pb2.StartAgentGenerator(
                         run_id=run_id,
                         template_label=run.agent_template.label,
                         payload_id=str(run.payload_id),
@@ -371,11 +367,11 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                 )
             case RunCommand.STOP:
                 return pb2.ServerCommand(
-                    stop_generator=pb2.StopGenerator(run_id=run_id)
+                    stop_agent_generator=pb2.StopAgentGenerator(run_id=run_id)
                 )
             case RunCommand.CANCEL:
                 return pb2.ServerCommand(
-                    cancel_generator=pb2.CancelGenerator(run_id=run_id)
+                    cancel_agent_generator=pb2.CancelAgentGenerator(run_id=run_id)
                 )
 
     def _listener_command_to_message(

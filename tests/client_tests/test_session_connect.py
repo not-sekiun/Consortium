@@ -61,7 +61,7 @@ async def _run_session(*arguments: str):
 
 
 def _only_session(client_sessions):
-    (session,) = client_sessions.get_all_client_sessions()
+    (session,) = client_sessions.get_all()
     return session
 
 
@@ -227,7 +227,7 @@ async def test_explicit_invalid_config_is_reported_even_with_complete_manual_det
     )
 
     assert isinstance(signal, ContinueSignal)
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert fake_server.logins == []
     assert config_path.name in capsys.readouterr().out
 
@@ -264,7 +264,7 @@ async def test_empty_details_do_not_connect(
 
     await _run_connect("-c", str(config_path), *arguments)
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert fake_server.logins == []
     assert missing_field in capsys.readouterr().out
 
@@ -295,7 +295,7 @@ async def test_invalid_connection_config_does_not_connect_or_leak_the_password(
 
     await _run_connect("-c", str(config_path))
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert fake_server.logins == []
     output = capsys.readouterr().out
     assert config_path.name in output
@@ -309,7 +309,7 @@ async def test_rejected_login_reports_the_failure_and_keeps_no_session(
 
     assert isinstance(await _run_connect(), ContinueSignal)
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert "file-user" in capsys.readouterr().out
     # The half-opened HTTP session is closed rather than leaked.
     assert all(http_session.closed for http_session in fake_server.http_sessions)

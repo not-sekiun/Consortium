@@ -88,13 +88,13 @@ async def test_updating_a_generator_leaves_the_caller_parameters_alone():
 
     service = AgentGeneratorsService(
         agent_templates_service=MagicMock(),
-        events_service=MagicMock(trigger_event=AsyncMock()),
+        events_service=MagicMock(trigger=AsyncMock()),
         extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     service._agent_generators[str(generator.agent_generator_id)] = generator
 
     caller_parameters = {"host": "10.0.0.1"}
-    service.update_agent_generator_by_agent_generator_id(
+    service.update(
         agent_generator_id=generator.agent_generator_id,
         parameters=caller_parameters,
     )
@@ -113,13 +113,13 @@ async def test_updating_a_listener_leaves_the_caller_parameters_alone():
 
     service = ListenersService(
         listener_templates_service=MagicMock(),
-        events_service=MagicMock(trigger_event=AsyncMock()),
+        events_service=MagicMock(trigger=AsyncMock()),
         extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     service._listeners[str(listener.listener_id)] = listener
 
     caller_parameters = {"host": "10.0.0.1"}
-    service.update_listener_by_listener_id(
+    service.update(
         listener_id=listener.listener_id,
         parameters=caller_parameters,
     )
@@ -138,7 +138,7 @@ def _agent_template() -> _AgentTemplate:
 def _listener_template() -> _ListenerTemplate:
     template = _ListenerTemplate()
     template._services = make_extension_services(
-        agents_service=MagicMock(get_all_agents=MagicMock(return_value=[]))
+        agents=MagicMock(get_all=MagicMock(return_value=[]))
     )
     return template
 
