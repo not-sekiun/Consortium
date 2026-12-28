@@ -48,17 +48,28 @@ IMPLEMENTATIONS = {
 } | {(ExtensionHttpAuth, ExtensionHttpAuthProtocol)}
 
 
-# What a caller depends on: how it can pass each argument, and whether it must.
-def _call_shape(method) -> tuple:
-    return (
-        inspect.iscoroutinefunction(method),
-        [
-            (name, parameter.kind, parameter.default is inspect.Parameter.empty)
-            for name, parameter in inspect.signature(
-                method, annotation_format=Format.FORWARDREF
-            ).parameters.items()
-        ],
-    )
+def _parameters(method) -> list[inspect.Parameter]:
+    signature = inspect.signature(method, annotation_format=Format.FORWARDREF)
+    return list(signature.parameters.values())
+
+
+# Compares what a caller depends on: how it can pass each argument, and what happens when
+# it does not. A protocol shows a default that only the server can name as `...`.
+def _assert_called_the_same_way(implemented, declared) -> None:
+    name = declared.__qualname__
+    assert inspect.iscoroutinefunction(implemented) == inspect.iscoroutinefunction(
+        declared
+    ), name
+    implemented_parameters = _parameters(method=implemented)
+    declared_parameters = _parameters(method=declared)
+    assert [(p.name, p.kind) for p in implemented_parameters] == [
+        (p.name, p.kind) for p in declared_parameters
+    ], name
+    for ours, theirs in zip(implemented_parameters, declared_parameters, strict=True):
+        if theirs.default is ...:
+            assert ours.default is not inspect.Parameter.empty, f"{name}: {ours.name}"
+        else:
+            assert ours.default == theirs.default, f"{name}: {ours.name}"
 
 
 @pytest.mark.parametrize(("container", "protocol"), CONTAINERS)
@@ -66,6 +77,11 @@ def test_extensions_get_the_services_that_the_framework_declares(container, prot
     assert {field.name for field in fields(container)} == set(
         _service_protocols(container_protocol=protocol)
     )
+    for name, declared in inspect.getmembers(protocol, inspect.isfunction):
+        if name.startswith("_for_"):
+            _assert_called_the_same_way(
+                implemented=getattr(container, name), declared=declared
+            )
 
 
 @pytest.mark.parametrize(
@@ -82,4 +98,4 @@ def test_a_service_is_called_the_way_its_protocol_declares(service, protocol):
         if isinstance(declared, property):
             assert not inspect.isfunction(implemented), name
         else:
-            assert _call_shape(method=implemented) == _call_shape(method=declared), name
+            _assert_called_the_same_way(implemented=implemented, declared=declared)
