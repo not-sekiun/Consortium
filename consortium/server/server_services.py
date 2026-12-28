@@ -3,6 +3,7 @@ import pathlib
 from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any
 
+from consortium.server.database.credentials_database import CredentialsDatabase
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.tasks_database import TasksDatabase
@@ -34,6 +35,7 @@ from consortium.server.services.channels_websocket_service import (
     ChannelsWebsocketService,
 )
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
+from consortium.server.services.credentials_service import CredentialsService
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
@@ -106,6 +108,7 @@ class ExtensionServices:
     payloads: PayloadsService
     assets: AssetsService
     artifacts: ArtifactsService
+    credentials: CredentialsService
     user_accounts: UserAccountsService
     users: UsersService
     plugins: PluginsService
@@ -195,6 +198,7 @@ class ServerServices:
     agents: AgentsService
     assets: AssetsService
     artifacts: ArtifactsService
+    credentials: CredentialsService
     payloads_repository: RepositoryService
     assets_repository: RepositoryService
     artifacts_repository: RepositoryService
@@ -231,6 +235,7 @@ class ServerServices:
             payloads=self.payloads,
             assets=self.assets,
             artifacts=self.artifacts,
+            credentials=self.credentials,
             user_accounts=self.user_accounts,
             users=self.users,
             plugins=self.plugins,
@@ -462,6 +467,14 @@ def build_server_services(
         repository_service=artifacts_repository_service,
         agents_service=agents_service,
     )
+    credentials_database = CredentialsDatabase(
+        session_factory=database_service.session_factory
+    )
+    credentials_service = CredentialsService(
+        events_service=events_service,
+        credentials_database=credentials_database,
+        agents_service=agents_service,
+    )
     plugins_service = PluginsService(
         extension_registry=extension_registry,
         plugin_kind=plugin_kind,
@@ -496,6 +509,7 @@ def build_server_services(
         agents=agents_service,
         assets=assets_service,
         artifacts=artifacts_service,
+        credentials=credentials_service,
         payloads_repository=payloads_repository_service,
         assets_repository=assets_repository_service,
         artifacts_repository=artifacts_repository_service,
