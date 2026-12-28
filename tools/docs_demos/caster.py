@@ -3,7 +3,7 @@
 caster - record scripted terminal sessions to asciinema .cast files.
 
 Usage:
-    python asciinema_caster.py demo.tape
+    python caster.py demo.tape
 
 Requires: tmux, asciinema. No Python dependencies.
 
