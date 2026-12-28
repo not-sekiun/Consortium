@@ -23,7 +23,7 @@ through `extension_app_service.call_api()`.
 
 - **Excluded routes:** Authentication and binary transfer routes are excluded from the MCP
   toolset: `POST /api/login`, `POST /api/logout`, `POST /api/ws/ticket`,
-  `POST /api/assets/upload`, and `GET /api/{assets,artifacts,payloads}/download/{resource_id}`.
+  `POST /api/assets`, and `GET /api/{assets,artifacts,payloads}/{resource_id}/download`.
   Administrative logout endpoints remain available.
 - **Tool names:** Generated tool names use `snake_case` and stay within 56 characters.
   Longer `operationId` values (`create_listener_through_listener_template_by_listener_template_id`

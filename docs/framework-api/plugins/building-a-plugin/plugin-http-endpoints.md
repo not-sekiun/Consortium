@@ -243,7 +243,7 @@ async def list_listeners(self, authorization: str) -> list[dict]:
         transport=transport, base_url="http://consortium"
     ) as client:
         response = await client.get(
-            "/api/listeners/all", headers={"Authorization": authorization}
+            "/api/listeners", headers={"Authorization": authorization}
         )
         response.raise_for_status()
         return response.json()

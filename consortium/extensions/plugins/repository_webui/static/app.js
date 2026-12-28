@@ -1614,7 +1614,7 @@
         }
         url = contentUrlForItem(item, true);
       } else {
-        url = `${CORE_API}/${item._repo}/download/${item.resource_id}`;
+        url = `${CORE_API}/${item._repo}/${item.resource_id}/download`;
         if (item.is_directory && !filename.toLowerCase().endsWith(".zip")) {
           filename = `${filename}.zip`;
         }
@@ -1990,7 +1990,7 @@
           if (item.name) form.append("name", item.name);
           if (item.description) form.append("description", item.description);
           form.append("is_directory", item.extractAsDirectory ? "true" : "false");
-          await xhrUpload(`${CORE_API}/assets/upload`, form, onProgress);
+          await xhrUpload(`${CORE_API}/assets`, form, onProgress);
         }
         onProgress(100);
         pctEl.textContent = "Done";

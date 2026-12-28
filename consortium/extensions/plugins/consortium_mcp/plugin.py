@@ -59,12 +59,12 @@ class _DeferredMCPApp:
                 ),
                 RouteMap(
                     methods=["POST"],
-                    pattern=r"^/api/assets/upload$",
+                    pattern=r"^/api/assets$",
                     mcp_type=MCPType.EXCLUDE,
                 ),
                 RouteMap(
                     methods=["GET"],
-                    pattern=r"^/api/(?:assets|artifacts|payloads)/download/\{resource_id\}$",
+                    pattern=r"^/api/(?:assets|artifacts|payloads)/\{resource_id\}/download$",
                     mcp_type=MCPType.EXCLUDE,
                 ),
             ],

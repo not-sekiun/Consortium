@@ -116,7 +116,7 @@ registered templates through the client or REST API:
 | Interface | List all connected providers    | Inspect one provider and its templates    |
 |-----------|---------------------------------|-------------------------------------------|
 | Client    | `remote_provider list`          | `remote_provider info <provider_id>`      |
-| REST API  | `GET /api/remote-providers/all` | `GET /api/remote-providers/{provider_id}` |
+| REST API  | `GET /api/remote-providers` | `GET /api/remote-providers/{provider_id}` |
 
 ## Guide structure
 

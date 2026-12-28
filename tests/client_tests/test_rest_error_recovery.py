@@ -66,7 +66,7 @@ async def test_a_failed_command_returns_to_the_prompt(
     client_sessions, fake_server, failure
 ):
     session = await connect_session(client_sessions)
-    _break_route(fake_server, "GET", "/assets/all", failure)
+    _break_route(fake_server, "GET", "/assets", failure)
 
     # Reaching `exit` proves the interpreter went back to the prompt after the error.
     with typed_input("asset list", "exit"):
@@ -82,7 +82,7 @@ async def test_a_lost_or_revoked_session_is_removed_and_left(
     client_sessions, fake_server, failure
 ):
     session = await connect_session(client_sessions)
-    _break_route(fake_server, "GET", "/assets/all", failure)
+    _break_route(fake_server, "GET", "/assets", failure)
 
     with typed_input("asset list"):
         signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
@@ -98,7 +98,7 @@ async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
 ):
     session = await connect_session(client_sessions)
     # Entering the agents interpreter lists the agents.
-    _break_route(fake_server, "GET", "/agents/all", failure)
+    _break_route(fake_server, "GET", "/agents", failure)
     interpreter = AgentsInterpreter(client_session=session, repl_state=ReplState())
 
     # Nothing is typed: a prompt would block until the timeout.
@@ -113,23 +113,23 @@ async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
 @pytest.mark.parametrize(
     ("interpreter_type", "refused", "missing", "other_list"),
     [
-        (AgentsInterpreter, "/agents/all", "agents", None),
-        (ListenersInterpreter, "/listeners/all", "listeners", "Listener Templates"),
+        (AgentsInterpreter, "/agents", "agents", None),
+        (ListenersInterpreter, "/listeners", "listeners", "Listener Templates"),
         (
             ListenersInterpreter,
-            "/listener-templates/all",
+            "/listener-templates",
             "listener templates",
             "Listeners",
         ),
         (
             GeneratorsInterpreter,
-            "/agent-generators/all",
+            "/agent-generators",
             "agent generators",
             "Agent Templates",
         ),
         (
             GeneratorsInterpreter,
-            "/agent-templates/all",
+            "/agent-templates",
             "agent templates",
             "Agent Generators",
         ),
@@ -278,7 +278,7 @@ async def test_a_file_that_cannot_be_written_ends_only_the_command(
     async def content():
         yield b"data"
 
-    fake_server.respond("GET", f"/assets/download/{asset['resource_id']}", 200, content)
+    fake_server.respond("GET", f"/assets/{asset['resource_id']}/download", 200, content)
     command = f"asset download {asset['resource_id']} -o missing/a.bin"
     with typed_input(command, "exit"):
         signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)

@@ -90,7 +90,7 @@ def make_authorized_session(
 def main() -> None:
     session = make_authorized_session(USERNAME, PASSWORD, BASE_URL)
 
-    agents = session.get(f"{BASE_URL}/api/agents/all").json()  # (2)!
+    agents = session.get(f"{BASE_URL}/api/agents").json()  # (2)!
     print(agents)
 
 

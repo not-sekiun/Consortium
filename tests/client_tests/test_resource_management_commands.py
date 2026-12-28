@@ -171,7 +171,7 @@ def _serve_download(fake_server, kind: str, resource: dict, content: bytes) -> N
     )
     fake_server.respond(
         "GET",
-        f"{_KINDS[kind]}/download/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10",
+        f"{_KINDS[kind]}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10/download",
         200,
         chunks,
     )
@@ -179,7 +179,7 @@ def _serve_download(fake_server, kind: str, resource: dict, content: bytes) -> N
 
 def _downloads(fake_server, kind: str) -> int:
     return fake_server.calls(
-        "GET", f"{_KINDS[kind]}/download/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10"
+        "GET", f"{_KINDS[kind]}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10/download"
     )
 
 
@@ -193,7 +193,7 @@ async def test_sub_commands_complete_and_info_ids_come_from_the_server(
     resource_id = "8e7d6c5b-4a39-4281-9706-f5e4d3c2b103"
     fake_server.respond(
         "GET",
-        f"{_KINDS[kind]}/all",
+        f"{_KINDS[kind]}",
         body=[wire_payload(_MODELS[kind], resource_id=resource_id)],
     )
     interpreter = _interpreter(session)
@@ -231,7 +231,7 @@ async def test_list_info_and_edits_reach_the_server(
     route = _KINDS[kind]
     resource = _resource(name=f"my-{kind}", data=_DATA[kind][0 if owner_present else 1])
     served = wire_payload(_MODELS[kind], **resource)
-    fake_server.respond("GET", f"{route}/all", body=[served])
+    fake_server.respond("GET", f"{route}", body=[served])
     for method in ("GET", "PATCH"):
         fake_server.respond(
             method, f"{route}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10", body=served
@@ -309,7 +309,7 @@ async def test_a_file_download_respects_existing_paths_and_overwrite(
 async def test_asset_upload_sends_files_and_directories(session, fake_server, tmp_path):
     fake_server.respond(
         "POST",
-        "/assets/upload",
+        "/assets",
         201,
         wire_payload(AssetModel, name="uploaded"),
     )
@@ -325,7 +325,7 @@ async def test_asset_upload_sends_files_and_directories(session, fake_server, tm
     )
 
     # A missing path is refused locally; the others are sent with their kind.
-    sent = fake_server.bodies("POST", "/assets/upload")
+    sent = fake_server.bodies("POST", "/assets")
     assert [body["data"]["is_directory"] for body in sent] == ["false", "true"]
 
 

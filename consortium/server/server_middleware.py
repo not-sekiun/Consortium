@@ -94,7 +94,7 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
 # chunked one declares no size.
 async def check_request_body_size(request: Request, call_next) -> Response:
     # Uploads can be any size: they are written to disk as they are read.
-    if request.method == "POST" and request.url.path == "/api/assets/upload":
+    if request.method == "POST" and request.url.path == "/api/assets":
         return await call_next(request)
     is_login = request.url.path == "/api/login"
     if "transfer-encoding" not in request.headers and int(

@@ -454,7 +454,7 @@ class RestAPI:
             Every listener template the server has loaded.
         """
         return await self._request_model(
-            "GET", "/listener-templates/all", _LISTENER_TEMPLATE_LIST
+            "GET", "/listener-templates", _LISTENER_TEMPLATE_LIST
         )
 
     async def get_listener_template_by_listener_template_id(
@@ -519,9 +519,10 @@ class RestAPI:
         # named `name` or `description` without colliding.
         return await self._request_model(
             "POST",
-            f"/listener-templates/{_path_segment(listener_template_id, 'listener_template_id')}",
+            "/listeners",
             ListenerModel,
             json={
+                "listener_template_id": listener_template_id,
                 "options": listener_template_option_values,
                 "name": name,
                 "description": description,
@@ -539,7 +540,7 @@ class RestAPI:
         Returns:
             Every listener registered on the server.
         """
-        return await self._request_model("GET", "/listeners/all", _LISTENER_LIST)
+        return await self._request_model("GET", "/listeners", _LISTENER_LIST)
 
     async def get_listener_by_listener_id(
         self,
@@ -714,7 +715,7 @@ class RestAPI:
             Every agent template the server has loaded.
         """
         return await self._request_model(
-            "GET", "/agent-templates/all", _AGENT_TEMPLATE_LIST
+            "GET", "/agent-templates", _AGENT_TEMPLATE_LIST
         )
 
     async def get_agent_template_by_agent_template_id(
@@ -779,9 +780,10 @@ class RestAPI:
         # named `name` or `description` without colliding.
         return await self._request_model(
             "POST",
-            f"/agent-templates/{_path_segment(agent_template_id, 'agent_template_id')}",
+            "/agent-generators",
             AgentGeneratorModel,
             json={
+                "agent_template_id": agent_template_id,
                 "options": agent_template_option_values,
                 "name": name,
                 "description": description,
@@ -801,7 +803,7 @@ class RestAPI:
             Every agent generator registered on the server.
         """
         return await self._request_model(
-            "GET", "/agent-generators/all", _AGENT_GENERATOR_LIST
+            "GET", "/agent-generators", _AGENT_GENERATOR_LIST
         )
 
     async def get_agent_generator_by_agent_generator_id(
@@ -979,7 +981,7 @@ class RestAPI:
             remote providers connect.
         """
         return await self._request_model(
-            "GET", "/remote-providers/all", _REMOTE_PROVIDER_LIST
+            "GET", "/remote-providers", _REMOTE_PROVIDER_LIST
         )
 
     async def get_remote_provider_by_provider_id(
@@ -1007,7 +1009,7 @@ class RestAPI:
         Returns:
             The registered agents.
         """
-        return await self._request_model("GET", "/agents/all", _AGENT_LIST)
+        return await self._request_model("GET", "/agents", _AGENT_LIST)
 
     async def get_agent_by_agent_id(self, agent_id: str) -> AgentModel:
         """Return the specified agent.
@@ -1131,10 +1133,8 @@ class RestAPI:
         if status is not None:
             params["status"] = status
         if params:
-            return await self._request_model(
-                "GET", "/tasks/all", _TASK_LIST, params=params
-            )
-        return await self._request_model("GET", "/tasks/all", _TASK_LIST)
+            return await self._request_model("GET", "/tasks", _TASK_LIST, params=params)
+        return await self._request_model("GET", "/tasks", _TASK_LIST)
 
     async def get_agent_task_by_task_id(
         self,
@@ -1218,7 +1218,7 @@ class RestAPI:
 
         Requires the `READ_ALL_USERS` permission.
         """
-        return await self._request_model("GET", "/users/all", _USER_LIST)
+        return await self._request_model("GET", "/users", _USER_LIST)
 
     async def update_own_user_display_name(self, display_name: str) -> UserModel:
         """Set the display name of the current session.
@@ -1268,9 +1268,7 @@ class RestAPI:
 
         Requires the `READ_ALL_USER_ACCOUNTS` permission.
         """
-        return await self._request_model(
-            "GET", "/user-accounts/all", _USER_ACCOUNT_LIST
-        )
+        return await self._request_model("GET", "/user-accounts", _USER_ACCOUNT_LIST)
 
     async def get_own_user_account(self) -> UserAccountModel:
         """Return the user account the current session was logged in with.
@@ -1463,7 +1461,7 @@ class RestAPI:
 
         Requires the `READ_ALL_ROLES` permission.
         """
-        return await self._request_model("GET", "/roles/all", _ROLE_LIST)
+        return await self._request_model("GET", "/roles", _ROLE_LIST)
 
     async def create_role(
         self,
@@ -1571,7 +1569,7 @@ class RestAPI:
             The assets' metadata, without content. Use
             `download_asset_by_resource_id` to fetch content.
         """
-        return await self._request_model("GET", "/assets/all", _ASSET_LIST)
+        return await self._request_model("GET", "/assets", _ASSET_LIST)
 
     async def get_asset_by_resource_id(
         self,
@@ -1655,7 +1653,7 @@ class RestAPI:
                 content no longer exists in the server's repository directory.
         """
         return self._stream_download_response(
-            path=f"/assets/download/{_path_segment(resource_id, 'resource_id')}",
+            path=f"/assets/{_path_segment(resource_id, 'resource_id')}/download",
             maximum_chunk_size=maximum_chunk_size,
         )
 
@@ -1722,7 +1720,7 @@ class RestAPI:
 
         return await self._request_model(
             "POST",
-            "/assets/upload",
+            "/assets",
             AssetModel,
             data=form_data,
             timeout=_RESOURCE_TRANSFER_TIMEOUT,
@@ -1737,7 +1735,7 @@ class RestAPI:
             The artifacts' metadata, without content. Use
             `download_artifact_by_resource_id` to fetch content.
         """
-        return await self._request_model("GET", "/artifacts/all", _ARTIFACT_LIST)
+        return await self._request_model("GET", "/artifacts", _ARTIFACT_LIST)
 
     async def get_artifact_by_resource_id(
         self,
@@ -1823,7 +1821,7 @@ class RestAPI:
                 content no longer exists in the server's repository directory.
         """
         return self._stream_download_response(
-            path=f"/artifacts/download/{_path_segment(resource_id, 'resource_id')}",
+            path=f"/artifacts/{_path_segment(resource_id, 'resource_id')}/download",
             maximum_chunk_size=maximum_chunk_size,
         )
 
@@ -1837,7 +1835,7 @@ class RestAPI:
             The payloads' metadata, without content. Use
             `download_payload_by_resource_id` to fetch content.
         """
-        return await self._request_model("GET", "/payloads/all", _PAYLOAD_LIST)
+        return await self._request_model("GET", "/payloads", _PAYLOAD_LIST)
 
     async def get_payload_by_resource_id(
         self,
@@ -1923,7 +1921,7 @@ class RestAPI:
                 content no longer exists in the server's repository directory.
         """
         return self._stream_download_response(
-            path=f"/payloads/download/{_path_segment(resource_id, 'resource_id')}",
+            path=f"/payloads/{_path_segment(resource_id, 'resource_id')}/download",
             maximum_chunk_size=maximum_chunk_size,
         )
 

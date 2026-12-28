@@ -52,7 +52,7 @@ _invalid_uuid_error = InvalidUUIDError(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_PAYLOADS)],
     responses={
         200: {"model": list[PayloadModel]},
@@ -167,7 +167,7 @@ async def update_payload_by_resource_id(
 
 
 @router.get(
-    "/download/{resource_id}",
+    "/{resource_id}/download",
     dependencies=[requires(UserPermissions.DOWNLOAD_PAYLOADS)],
     response_class=FileResponse,
     responses={

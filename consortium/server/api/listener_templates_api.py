@@ -2,14 +2,7 @@ from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
-from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
-from consortium.api.models.request_body_models import (
-    CreateListenerRequestBodyModel,
-)
-from consortium.framework.framework_exceptions import (
-    listener_templates_framework_exceptions,
-)
 from consortium.framework.service_exceptions import (
     listener_templates_service_exceptions as svc_excs,
 )
@@ -22,7 +15,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
     MethodNotAllowedError,
 )
 from consortium.server.models.union_response_models import (
-    ListenerTemplateOptionsValidationErrorResponse,
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
@@ -51,7 +43,7 @@ _listener_template_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_LISTENER_TEMPLATES)],
     responses={200: {"model": list[ListenerTemplateModel]}},
     summary="Get All Listener Templates",
@@ -93,55 +85,3 @@ async def get_listener_template_by_listener_template_id(
         ) from None
 
     return ListenerTemplateModel(**listener_template.to_json())
-
-
-@router.post(
-    "/{listener_template_id}",
-    dependencies=[requires(UserPermissions.CREATE_LISTENER)],
-    status_code=201,
-    responses={
-        201: {"model": ListenerModel},
-        404: {"model": _listener_template_not_found_error.to_pydantic_model()},
-        422: {"model": ListenerTemplateOptionsValidationErrorResponse},
-    },
-    summary="Create Listener From Template",
-    description="Create a listener from the specified template and supplied options.",
-)
-async def create_listener_through_listener_template_by_listener_template_id(
-    listener_template_id: UUID4,
-    create_listener_request_body: CreateListenerRequestBodyModel,
-    services: Services,
-) -> ListenerModel:
-    try:
-        listener = services.listeners_service.create_listener_from_listener_template_by_listener_template_id(
-            listener_template_id=listener_template_id,
-            parameters=create_listener_request_body.options,
-            name=create_listener_request_body.name,
-            description=create_listener_request_body.description,
-        )
-    except svc_excs.ListenerTemplateNotFoundError as exc:
-        raise api_excs.ListenerTemplateNotFoundError.from_consortium_exception(
-            consortium_exception=exc,
-        ) from None
-    except (
-        listener_templates_framework_exceptions.ListenerTemplateOptionNotFoundError
-    ) as exc:
-        raise api_excs.ListenerTemplateOptionNotFoundError.from_consortium_exception(
-            consortium_exception=exc,
-        ) from None
-    except listener_templates_framework_exceptions.ListenerTemplateOptionValueValidationError as exc:
-        raise api_excs.ListenerTemplateOptionValueValidationError.from_consortium_exception(
-            consortium_exception=exc,
-        ) from None
-    except listener_templates_framework_exceptions.MissingRequiredListenerTemplateOptionError as exc:
-        raise api_excs.MissingRequiredListenerTemplateOptionError.from_consortium_exception(
-            consortium_exception=exc,
-        ) from None
-    except (
-        listener_templates_framework_exceptions.ListenerTemplateValidatingFunctionError
-    ) as exc:
-        raise api_excs.ListenerTemplateValidatingFunctionError.from_consortium_exception(
-            consortium_exception=exc,
-        ) from None
-
-    return ListenerModel(**listener.to_json())

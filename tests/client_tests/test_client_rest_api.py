@@ -29,8 +29,8 @@ _BASE_URL = "http://localhost:9999/api"
 # Each operation: the route it uses and how to run it on a logged-in client.
 _OPERATIONS = {
     "login": ("POST", "/login"),
-    "request": ("GET", "/assets/all"),
-    "download": ("GET", "/assets/download/asset"),
+    "request": ("GET", "/assets"),
+    "download": ("GET", "/assets/asset/download"),
 }
 
 
@@ -101,7 +101,7 @@ async def test_a_valid_login_authenticates_later_requests(api, fake_server):
     await api.get_all_assets()
 
     assert api.logged_in
-    assert fake_server.calls("GET", "/assets/all", user="operator") == 1
+    assert fake_server.calls("GET", "/assets", user="operator") == 1
 
 
 async def test_a_rejected_login_is_a_credentials_error(api, fake_server):
@@ -166,7 +166,7 @@ async def test_error_responses_without_the_error_envelope_keep_status_and_body(
 async def test_server_errors_keep_their_code_message_and_detail(
     api, fake_server, detail
 ):
-    fake_server.fail("GET", "/assets/all", 409, "CONFLICT", "Try later", detail)
+    fake_server.fail("GET", "/assets", 409, "CONFLICT", "Try later", detail)
 
     with pytest.raises(RestAPIOperationError) as raised:
         await _perform(api, "request")
@@ -233,7 +233,7 @@ async def test_undecodable_bodies_are_classified_by_status(
 
 
 async def test_a_redirect_is_a_protocol_error(api, fake_server):
-    fake_server.respond("GET", "/assets/all", 302, {})
+    fake_server.respond("GET", "/assets", 302, {})
 
     with pytest.raises(RestAPIProtocolError):
         await _perform(api, "request")
@@ -258,7 +258,7 @@ async def test_downloads_yield_the_resource_bytes(api, fake_server):
         yield b"first"
         yield b"second"
 
-    fake_server.respond("GET", "/assets/download/asset", 200, chunks)
+    fake_server.respond("GET", "/assets/asset/download", 200, chunks)
     await api.connect()
 
     assert [chunk async for chunk in api.download_asset_by_resource_id("asset")] == [
@@ -371,7 +371,7 @@ _RESPONSE_MODELS = {
             "/users/u1",
             {"display_name": "Bob"},
         ),
-        (lambda api: api.get_all_user_accounts(), "GET", "/user-accounts/all", None),
+        (lambda api: api.get_all_user_accounts(), "GET", "/user-accounts", None),
         (lambda api: api.get_own_user_account(), "GET", "/user-accounts/me", None),
         (
             lambda api: api.get_user_account_by_user_account_id("ua1"),
@@ -408,7 +408,7 @@ _RESPONSE_MODELS = {
             "/user-accounts/ua1",
             {"username": "alice3", "role_id": "admin-role-id"},
         ),
-        (lambda api: api.get_all_roles(), "GET", "/roles/all", None),
+        (lambda api: api.get_all_roles(), "GET", "/roles", None),
         (
             lambda api: api.get_role_by_role_id("admin-role-id"),
             "GET",
@@ -478,7 +478,7 @@ async def test_task_filters_are_sent_as_query_parameters(
 
     assert await api.get_all_agent_tasks(**filters) == []
 
-    (sent,) = fake_server.bodies("GET", "/tasks/all")
+    (sent,) = fake_server.bodies("GET", "/tasks")
     assert sent.get("params") == expected_params
 
 
@@ -493,7 +493,7 @@ async def test_changing_a_password_needs_both_old_and_new(api, fake_server):
 
 async def test_responses_are_returned_as_their_models(api, fake_server):
     asset = wire_payload(AssetModel, name="asset")
-    fake_server.respond("GET", "/assets/all", body=[asset])
+    fake_server.respond("GET", "/assets", body=[asset])
     await api.connect()
 
     assert await api.get_all_assets() == [AssetModel.model_validate(asset)]
@@ -503,7 +503,7 @@ async def test_responses_are_returned_as_their_models(api, fake_server):
 async def test_a_response_that_does_not_match_its_model_is_a_protocol_error(
     api, fake_server
 ):
-    fake_server.respond("GET", "/assets/all", body=[{"resource_id": "not-a-uuid"}])
+    fake_server.respond("GET", "/assets", body=[{"resource_id": "not-a-uuid"}])
     await api.connect()
 
     with pytest.raises(RestAPIProtocolError):

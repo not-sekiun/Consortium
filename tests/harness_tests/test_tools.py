@@ -301,25 +301,25 @@ class _ReadOnlyConsortiumServer(FakeConsortiumServer):
     def build_app(self) -> web.Application:
         app = super().build_app()
         app.router.add_get("/api/agents/{agent_id}", self._agent_by_id)
-        app.router.add_get("/api/tasks/all", self._tasks)
+        app.router.add_get("/api/tasks", self._tasks)
         app.router.add_get("/api/tasks/{task_id}", self._task_by_id)
         app.router.add_get("/api/listeners/{listener_id}", self._listener_by_id)
-        app.router.add_get("/api/listener-templates/all", self._listener_templates)
+        app.router.add_get("/api/listener-templates", self._listener_templates)
         app.router.add_get(
             "/api/listener-templates/{listener_template_id}",
             self._listener_template_by_id,
         )
-        app.router.add_get("/api/agent-templates/all", self._agent_templates)
+        app.router.add_get("/api/agent-templates", self._agent_templates)
         app.router.add_get(
             "/api/agent-templates/{agent_template_id}", self._agent_template_by_id
         )
-        app.router.add_get("/api/agent-generators/all", self._generators)
+        app.router.add_get("/api/agent-generators", self._generators)
         app.router.add_get(
             "/api/agent-generators/{agent_generator_id}", self._generator_by_id
         )
-        app.router.add_get("/api/payloads/all", self._payloads)
-        app.router.add_get("/api/artifacts/all", self._artifacts)
-        app.router.add_get("/api/assets/all", self._assets)
+        app.router.add_get("/api/payloads", self._payloads)
+        app.router.add_get("/api/artifacts", self._artifacts)
+        app.router.add_get("/api/assets", self._assets)
         return app
 
     async def _agents(self, request: web.Request) -> web.Response:

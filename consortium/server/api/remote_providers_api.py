@@ -47,7 +47,7 @@ _remote_provider_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_REMOTE_PROVIDERS)],
     responses={
         200: {"model": list[RemoteProviderSummaryModel]},

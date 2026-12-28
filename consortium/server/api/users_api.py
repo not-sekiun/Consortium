@@ -55,7 +55,7 @@ async def get_own_user(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_USERS)],
     responses={
         200: {"model": list[UserModel]},

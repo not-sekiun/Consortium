@@ -86,7 +86,7 @@ async def create_role(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_ROLES)],
     responses={200: {"model": list[RoleModel]}},
     summary="Get All Roles",

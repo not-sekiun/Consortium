@@ -81,7 +81,7 @@ def _revoke_other_account_sessions(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_USER_ACCOUNTS)],
     responses={
         200: {"model": list[UserAccountModel]},

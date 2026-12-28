@@ -64,7 +64,7 @@ _resource_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_ASSETS)],
     responses={
         200: {"model": list[AssetModel]},
@@ -173,7 +173,7 @@ async def update_asset_by_resource_id(
 
 
 @router.get(
-    "/download/{resource_id}",
+    "/{resource_id}/download",
     dependencies=[requires(UserPermissions.DOWNLOAD_ASSETS)],
     response_class=FileResponse,
     responses={
@@ -204,10 +204,11 @@ def download_asset_by_resource_id(
 
 
 @router.post(
-    "/upload",
+    "",
     dependencies=[requires(UserPermissions.UPLOAD_ASSETS)],
+    status_code=201,
     responses={
-        200: {"model": AssetModel},
+        201: {"model": AssetModel},
         400: {"model": BadRequestError().to_pydantic_model()},
         415: {"model": AssetUploadArchiveFormatErrorResponse},
     },

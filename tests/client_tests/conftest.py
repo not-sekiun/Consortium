@@ -538,14 +538,16 @@ class FakeServer:
         override = self._overrides.get(
             (method, path, user), self._overrides.get((method, path, None))
         )
-        status, body = override if override is not None else self._default(path, user)
+        status, body = (
+            override if override is not None else self._default(method, path, user)
+        )
         if isinstance(body, _Refused):
             raise body.error
         response = FakeResponse(status, body)
         self.responses.append(response)
         return response
 
-    def _default(self, path: str, user: str | None) -> tuple[int, object]:
+    def _default(self, method: str, path: str, user: str | None) -> tuple[int, object]:
         if path == "/login":
             token = f"token-{len(self._tokens)}"
             self._tokens[token] = user
@@ -564,7 +566,8 @@ class FakeServer:
             return 200, wire_payload(
                 UserModel, username=user or "", role={"name": "ADMIN"}
             )
-        if path.endswith("/all"):
+        # Every collection, such as `/agents`.
+        if method == "GET" and path.count("/") == 1:
             return 200, []
         return 204, None
 
