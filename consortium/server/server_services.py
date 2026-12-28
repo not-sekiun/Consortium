@@ -88,58 +88,58 @@ if TYPE_CHECKING:
 # which are the types that extensions see.
 @dataclass(frozen=True)
 class ExtensionServices:
-    server_config_service: ServerConfigService
-    logging_service: LoggingService
-    authorization_service: AuthorizationService
-    paths_service: PathsService
-    release_service: ReleaseService
-    events_service: EventsService
-    event_hooks_service: EventHooksService
-    agent_handlers_service: AgentHandlersService
-    agent_templates_service: AgentTemplatesService
-    agent_generators_service: AgentGeneratorsService
-    listener_templates_service: ListenerTemplatesService
-    listeners_service: ListenersService
-    tasks_service: TasksService
-    channels_service: ChannelsService
-    agents_service: AgentsService
-    payloads_service: PayloadsService
-    assets_service: AssetsService
-    artifacts_service: ArtifactsService
-    user_accounts_service: UserAccountsService
-    users_service: UsersService
-    plugins_service: PluginsService
+    server_config: ServerConfigService
+    logging: LoggingService
+    authorization: AuthorizationService
+    paths: PathsService
+    release: ReleaseService
+    events: EventsService
+    event_hooks: EventHooksService
+    agent_handlers: AgentHandlersService
+    agent_templates: AgentTemplatesService
+    agent_generators: AgentGeneratorsService
+    listener_templates: ListenerTemplatesService
+    listeners: ListenersService
+    tasks: TasksService
+    channels: ChannelsService
+    agents: AgentsService
+    payloads: PayloadsService
+    assets: AssetsService
+    artifacts: ArtifactsService
+    user_accounts: UserAccountsService
+    users: UsersService
+    plugins: PluginsService
     # These two are scoped to the extension these services were bound to, by its label,
     # and shared by every object created from the extension.
-    extension_app_service: ExtensionAppService
-    extension_database_service: ExtensionDatabaseService
+    extension_app: ExtensionAppService
+    extension_database: ExtensionDatabaseService
 
     def _for_agent_generator(
         self, agent_template: BaseAgentTemplate
     ) -> AgentGeneratorServices:
         return AgentGeneratorServices(
             **_extension_services_fields(services=self),
-            agent_templates_payloads_service=AgentTemplatesPayloadsService(
+            agent_templates_payloads=AgentTemplatesPayloadsService(
                 agent_template_id=agent_template.agent_template_id,
-                payloads_service=self.payloads_service,
+                payloads_service=self.payloads,
             ),
         )
 
     def _for_agent_capability(self, agent: AgentProtocol) -> AgentCapabilityServices:
         return AgentCapabilityServices(
             **_extension_services_fields(services=self),
-            agent_file_manager_service=AgentFileManagerService(
+            agent_file_manager=AgentFileManagerService(
                 agent=agent,
-                assets_service=self.assets_service,
-                artifacts_service=self.artifacts_service,
+                assets_service=self.assets,
+                artifacts_service=self.artifacts,
             ),
         )
 
     def _for_listener(self, listener: BaseListener) -> ListenerServices:
         return ListenerServices(
             **_extension_services_fields(services=self),
-            connected_agents_service=ConnectedAgentsService(
-                listener=listener, agents_service=self.agents_service
+            connected_agents=ConnectedAgentsService(
+                listener=listener, agents_service=self.agents
             ),
         )
 
@@ -153,56 +153,56 @@ def _extension_services_fields(services: ExtensionServices) -> dict[str, Any]:
 
 @dataclass(frozen=True)
 class AgentGeneratorServices(ExtensionServices):
-    agent_templates_payloads_service: AgentTemplatesPayloadsService
+    agent_templates_payloads: AgentTemplatesPayloadsService
 
 
 @dataclass(frozen=True)
 class AgentCapabilityServices(ExtensionServices):
-    agent_file_manager_service: AgentFileManagerService
+    agent_file_manager: AgentFileManagerService
 
 
 @dataclass(frozen=True)
 class ListenerServices(ExtensionServices):
-    connected_agents_service: ConnectedAgentsService
+    connected_agents: ConnectedAgentsService
 
 
 @dataclass(frozen=True)
 class ServerServices:
-    app_service: AppService
-    server_config_service: ServerConfigService
-    database_service: DatabaseService
-    extension_store_service: ExtensionStoreService
-    logging_service: LoggingService
-    paths_service: PathsService
-    authorization_service: AuthorizationService
-    release_service: ReleaseService
-    events_service: EventsService
-    users_service: UsersService
-    user_accounts_service: UserAccountsService
-    events_websocket_service: EventsWebsocketService
-    channels_websocket_service: ChannelsWebsocketService
-    websocket_tickets_service: WebsocketTicketsService
-    event_hooks_service: EventHooksService
-    agent_handlers_service: AgentHandlersService
-    agent_templates_service: AgentTemplatesService
-    agent_generators_service: AgentGeneratorsService
-    listener_templates_service: ListenerTemplatesService
-    listeners_service: ListenersService
-    tasks_service: TasksService
-    task_execution_service: TaskExecutionService
-    channels_service: ChannelsService
-    payloads_service: PayloadsService
-    agents_service: AgentsService
-    assets_service: AssetsService
-    artifacts_service: ArtifactsService
-    payloads_repository_service: RepositoryService
-    assets_repository_service: RepositoryService
-    artifacts_repository_service: RepositoryService
-    plugins_service: PluginsService
+    app: AppService
+    server_config: ServerConfigService
+    database: DatabaseService
+    extension_store: ExtensionStoreService
+    logging: LoggingService
+    paths: PathsService
+    authorization: AuthorizationService
+    release: ReleaseService
+    events: EventsService
+    users: UsersService
+    user_accounts: UserAccountsService
+    events_websocket: EventsWebsocketService
+    channels_websocket: ChannelsWebsocketService
+    websocket_tickets: WebsocketTicketsService
+    event_hooks: EventHooksService
+    agent_handlers: AgentHandlersService
+    agent_templates: AgentTemplatesService
+    agent_generators: AgentGeneratorsService
+    listener_templates: ListenerTemplatesService
+    listeners: ListenersService
+    tasks: TasksService
+    task_execution: TaskExecutionService
+    channels: ChannelsService
+    payloads: PayloadsService
+    agents: AgentsService
+    assets: AssetsService
+    artifacts: ArtifactsService
+    payloads_repository: RepositoryService
+    assets_repository: RepositoryService
+    artifacts_repository: RepositoryService
+    plugins: PluginsService
     # Only here, not in `ExtensionServices`: the gRPC server is what calls it.
-    remote_providers_service: RemoteProvidersService
+    remote_providers: RemoteProvidersService
     # Only here, not in `ExtensionServices`: an extension must not load or unload others.
-    extensions_service: ExtensionsService
+    extensions: ExtensionsService
     # The kinds `extensions_service` was built with, for its calls that take the kind of
     # what they load (`load_extension` of an already-instantiated extension).
     plugin_kind: PluginKind
@@ -213,34 +213,34 @@ class ServerServices:
 
     def to_extension_services(self, extension_label: str) -> ExtensionServices:
         return ExtensionServices(
-            server_config_service=self.server_config_service,
-            logging_service=self.logging_service,
-            authorization_service=self.authorization_service,
-            paths_service=self.paths_service,
-            release_service=self.release_service,
-            events_service=self.events_service,
-            event_hooks_service=self.event_hooks_service,
-            agent_handlers_service=self.agent_handlers_service,
-            agent_templates_service=self.agent_templates_service,
-            agent_generators_service=self.agent_generators_service,
-            listener_templates_service=self.listener_templates_service,
-            listeners_service=self.listeners_service,
-            tasks_service=self.tasks_service,
-            channels_service=self.channels_service,
-            agents_service=self.agents_service,
-            payloads_service=self.payloads_service,
-            assets_service=self.assets_service,
-            artifacts_service=self.artifacts_service,
-            user_accounts_service=self.user_accounts_service,
-            users_service=self.users_service,
-            plugins_service=self.plugins_service,
-            extension_app_service=ExtensionAppService(
+            server_config=self.server_config,
+            logging=self.logging,
+            authorization=self.authorization,
+            paths=self.paths,
+            release=self.release,
+            events=self.events,
+            event_hooks=self.event_hooks,
+            agent_handlers=self.agent_handlers,
+            agent_templates=self.agent_templates,
+            agent_generators=self.agent_generators,
+            listener_templates=self.listener_templates,
+            listeners=self.listeners,
+            tasks=self.tasks,
+            channels=self.channels,
+            agents=self.agents,
+            payloads=self.payloads,
+            assets=self.assets,
+            artifacts=self.artifacts,
+            user_accounts=self.user_accounts,
+            users=self.users,
+            plugins=self.plugins,
+            extension_app=ExtensionAppService(
                 extension_label=extension_label,
-                app_service=self.app_service,
-                users_service=self.users_service,
-                authorization_service=self.authorization_service,
+                app_service=self.app,
+                users_service=self.users,
+                authorization_service=self.authorization,
             ),
-            extension_database_service=self.extension_store_service.for_extension(
+            extension_database=self.extension_store.for_extension(
                 extension_label=extension_label
             ),
         )
@@ -471,39 +471,39 @@ def build_server_services(
     )
 
     server_services = ServerServices(
-        app_service=app_service,
-        server_config_service=server_config_service,
-        database_service=database_service,
-        extension_store_service=extension_store_service,
-        logging_service=logging_service,
-        paths_service=paths_service,
-        authorization_service=authorization_service,
-        release_service=release_service,
-        events_service=events_service,
-        users_service=users_service,
-        user_accounts_service=user_accounts_service,
-        events_websocket_service=events_websocket_service,
-        channels_websocket_service=channels_websocket_service,
-        websocket_tickets_service=websocket_tickets_service,
-        event_hooks_service=event_hooks_service,
-        agent_handlers_service=agent_handlers_service,
-        agent_templates_service=agent_templates_service,
-        agent_generators_service=agent_generators_service,
-        listener_templates_service=listener_templates_service,
-        listeners_service=listeners_service,
-        tasks_service=tasks_service,
-        task_execution_service=task_execution_service,
-        channels_service=channels_service,
-        payloads_service=payloads_service,
-        agents_service=agents_service,
-        assets_service=assets_service,
-        artifacts_service=artifacts_service,
-        payloads_repository_service=payloads_repository_service,
-        assets_repository_service=assets_repository_service,
-        artifacts_repository_service=artifacts_repository_service,
-        plugins_service=plugins_service,
-        remote_providers_service=remote_providers_service,
-        extensions_service=extensions_service,
+        app=app_service,
+        server_config=server_config_service,
+        database=database_service,
+        extension_store=extension_store_service,
+        logging=logging_service,
+        paths=paths_service,
+        authorization=authorization_service,
+        release=release_service,
+        events=events_service,
+        users=users_service,
+        user_accounts=user_accounts_service,
+        events_websocket=events_websocket_service,
+        channels_websocket=channels_websocket_service,
+        websocket_tickets=websocket_tickets_service,
+        event_hooks=event_hooks_service,
+        agent_handlers=agent_handlers_service,
+        agent_templates=agent_templates_service,
+        agent_generators=agent_generators_service,
+        listener_templates=listener_templates_service,
+        listeners=listeners_service,
+        tasks=tasks_service,
+        task_execution=task_execution_service,
+        channels=channels_service,
+        payloads=payloads_service,
+        agents=agents_service,
+        assets=assets_service,
+        artifacts=artifacts_service,
+        payloads_repository=payloads_repository_service,
+        assets_repository=assets_repository_service,
+        artifacts_repository=artifacts_repository_service,
+        plugins=plugins_service,
+        remote_providers=remote_providers_service,
+        extensions=extensions_service,
         plugin_kind=plugin_kind,
         event_hook_kind=event_hook_kind,
         agent_handler_kind=agent_handler_kind,

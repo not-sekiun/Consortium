@@ -94,7 +94,7 @@ def _load_extensions_with(monkeypatch, services, on_load):
         await on_load()
 
     monkeypatch.setattr(
-        services.extensions_service,
+        services.extensions,
         "load_framework_extensions",
         load_framework_extensions,
     )
@@ -106,22 +106,20 @@ def _defaults(template):
 
 async def _create_listener_and_generator(services):
     for folder in ("mock_listener_1", "mock_handler_1", "mock_agent_1"):
-        await services.extensions_service.load_extension_from_directory(
+        await services.extensions.load_extension_from_directory(
             directory=_MOCK_PROFILES / folder
         )
-    listener_template = (
-        services.listener_templates_service.get_listener_template_by_label(
-            "consortium.listeners.mock_1"
-        )
+    listener_template = services.listener_templates.get_listener_template_by_label(
+        "consortium.listeners.mock_1"
     )
-    listener = services.listeners_service.create_listener_from_listener_template_by_listener_template_id(
+    listener = services.listeners.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=listener_template.listener_template_id,
         parameters=_defaults(listener_template),
     )
-    agent_template = services.agent_templates_service.get_agent_template_by_label(
+    agent_template = services.agent_templates.get_agent_template_by_label(
         "consortium.agents.mock_1"
     )
-    generator = services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
+    generator = services.agent_generators.create_agent_generator_from_agent_template_by_agent_template_id(
         agent_template_id=agent_template.agent_template_id,
         parameters=_defaults(agent_template),
     )
@@ -129,10 +127,10 @@ async def _create_listener_and_generator(services):
 
 
 async def _start(services, listener, generator):
-    await services.listeners_service.start_listener_by_listener_id(
+    await services.listeners.start_listener_by_listener_id(
         listener_id=listener.listener_id, blocking=True
     )
-    await services.agent_generators_service.start_agent_generator_by_agent_generator_id(
+    await services.agent_generators.start_agent_generator_by_agent_generator_id(
         agent_generator_id=generator.agent_generator_id, blocking=True
     )
 
@@ -212,7 +210,7 @@ class _ObservingPlugin(BasePlugin):
         self._generator = generator
 
     async def on_teardown(self):
-        accounts = await self.services.user_accounts_service.get_all_user_accounts()
+        accounts = await self.services.user_accounts.get_all_user_accounts()
         self._steps.append(
             (
                 "teardown",
@@ -230,13 +228,13 @@ async def test_routes_are_frozen_before_the_server_start_event(server, monkeypat
 
     def add_route_on_start(event):
         try:
-            services.app_service.include_router(
+            services.app.include_router(
                 APIRouter(), extension_label=_ParkedPlugin.label, prefix="/late"
             )
         except AppConfigurationFrozenError as exc:
             errors.append(exc)
 
-    services.events_service.register_event_handler_to_event_type(
+    services.events.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=add_route_on_start
     )
 
@@ -260,7 +258,7 @@ async def test_a_start_event_handler_that_does_not_end_does_not_block_the_stop(
             with contextlib.suppress(asyncio.CancelledError):
                 await release.wait()
 
-    services.events_service.register_event_handler_to_event_type(
+    services.events.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=ignores_its_cancellation
     )
     try:
@@ -277,11 +275,11 @@ async def test_extensions_load_with_accounts_and_roles_ready_and_routes_still_op
     seen = {}
 
     async def on_load():
-        accounts = await services.user_accounts_service.get_all_user_accounts()
+        accounts = await services.user_accounts.get_all_user_accounts()
         seen["accounts"] = [account.username for account in accounts]
-        seen["roles"] = len(await services.authorization_service.get_all_roles())
+        seen["roles"] = len(await services.authorization.get_all_roles())
         # Raises once the routes are frozen.
-        services.app_service.include_router(
+        services.app.include_router(
             APIRouter(), extension_label=_ParkedPlugin.label, prefix="/early"
         )
 
@@ -301,7 +299,7 @@ async def test_startup_loads_no_extension_of_a_type_the_config_disables(
     loaded = []
 
     async def while_serving():
-        loaded.extend(services.extensions_service.get_extensions())
+        loaded.extend(services.extensions.get_extensions())
 
     await run_server(server, services, while_serving)
 
@@ -318,9 +316,7 @@ async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
 
     async def create_asset():
         created.append(
-            await first_services.assets_service.create_asset_file(
-                content=b"seed", name="seed"
-            )
+            await first_services.assets.create_asset_file(content=b"seed", name="seed")
         )
 
     await run_server(first_server, first_services, create_asset)
@@ -329,9 +325,7 @@ async def test_extensions_load_after_the_repositories(tmp_path, monkeypatch):
     seen = []
 
     async def on_load():
-        seen.extend(
-            asset.resource_id for asset in services.assets_service.get_all_assets()
-        )
+        seen.extend(asset.resource_id for asset in services.assets.get_all_assets())
 
     _load_extensions_with(monkeypatch, services, on_load)
 
@@ -356,10 +350,10 @@ def _client(port):
 def _mount_while_loading(monkeypatch, services, child, lifespan=None):
     async def on_load():
         hook = _SteppedEventHook([])
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=hook, kind=services.event_hook_kind
         )
-        services.app_service.mount(
+        services.app.mount(
             path="/plugin",
             app=child,
             extension_label=hook.label,
@@ -381,7 +375,7 @@ async def test_the_server_accepts_requests_when_it_announces_its_start(tmp_path,
         with socket.create_connection(("127.0.0.1", port), timeout=0.3):
             connected.append(True)
 
-    services.events_service.register_event_handler_to_event_type(
+    services.events.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=connect_on_start
     )
 
@@ -414,7 +408,7 @@ async def test_a_taken_port_is_reported_before_anything_loads(
 
     _load_extensions_with(monkeypatch, services, on_load)
     for event_type in (EventType.START_SERVER, EventType.STOP_SERVER):
-        services.events_service.register_event_handler_to_event_type(
+        services.events.register_event_handler_to_event_type(
             event_type=event_type,
             event_handler=lambda event: steps.append(event.event_type),
         )
@@ -425,7 +419,7 @@ async def test_a_taken_port_is_reported_before_anything_loads(
         await server.start_server()
 
     assert steps == []
-    assert not services.database_service.is_started
+    assert not services.database.is_started
 
 
 @pytest.mark.anyio
@@ -444,7 +438,7 @@ async def test_enabling_grpc_without_installing_it_is_reported_before_anything_l
 
     logger.remove(handler_id)
     assert "--extra grpc" in "".join(messages)
-    assert not services.database_service.is_started
+    assert not services.database.is_started
 
 
 @pytest.mark.anyio
@@ -456,7 +450,7 @@ async def test_an_unusable_certificate_fails_the_start(tmp_path):
         tmp_path, ssl=SSLConfigModel(keyfile=key, certfile=certificate)
     )
     started = []
-    services.events_service.register_event_handler_to_event_type(
+    services.events.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=started.append
     )
 
@@ -525,7 +519,7 @@ async def test_a_bad_start_event_handler_neither_stops_nor_holds_up_the_server(
             raise RuntimeError("handler boom")
         await asyncio.Event().wait()
 
-    services.events_service.register_event_handler_to_event_type(
+    services.events.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=bad_handler
     )
 
@@ -571,7 +565,7 @@ async def test_a_failure_loading_the_extensions_aborts_startup_and_shuts_down(
     # still shuts down.
     server, services = server
     started = []
-    services.events_service.register_event_handler_to_event_type(
+    services.events.register_event_handler_to_event_type(
         event_type=EventType.START_SERVER, event_handler=started.append
     )
 
@@ -584,7 +578,7 @@ async def test_a_failure_loading_the_extensions_aborts_startup_and_shuts_down(
         await run_server(server, services)
 
     assert started == []
-    assert not services.database_service.is_started
+    assert not services.database.is_started
 
 
 def test_only_the_server_can_load_and_unload_extensions(server):
@@ -592,7 +586,7 @@ def test_only_the_server_can_load_and_unload_extensions(server):
 
     assert not hasattr(
         services.to_extension_services(extension_label="acme.extension"),
-        "extensions_service",
+        "extensions",
     )
 
 
@@ -606,13 +600,13 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
     async def while_serving():
         listener, generator = await _create_listener_and_generator(services)
         await _start(services, listener, generator)
-        services.events_service.register_event_handler_to_event_type(
+        services.events.register_event_handler_to_event_type(
             event_type=EventType.STOP_SERVER,
             event_handler=lambda event: steps.append(
                 ("stop event", listener.status.state, generator.status.state)
             ),
         )
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=_ObservingPlugin(steps, listener, generator),
             kind=services.plugin_kind,
         )
@@ -624,7 +618,7 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
         # The plugin tears down after both stopped, and can still use the database.
         ("teardown", State.STOPPED, State.STOPPED, 1),
     ]
-    assert not services.database_service.is_started
+    assert not services.database.is_started
 
 
 # A capability can use any extension, so none of them runs on while they are torn down.
@@ -635,17 +629,17 @@ async def test_shutdown_ends_the_running_tasks_before_the_extensions(server):
 
     class _TaskObservingPlugin(_ParkedPlugin):
         async def on_teardown(self):
-            tasks_at_teardown.extend(await services.tasks_service.get_all_tasks())
+            tasks_at_teardown.extend(await services.tasks.get_all_tasks())
 
     async def while_serving():
         listener, _ = await _create_listener_and_generator(services)
-        agent = services.agents_service.register_agent(
+        agent = services.agents.register_agent(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
-        await services.agents_service.task_agent_by_agent_id(
+        await services.agents.task_agent_by_agent_id(
             agent_id=agent.agent_id, command="mock_blocking_cmd", arguments={}
         )
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=_TaskObservingPlugin(), kind=services.plugin_kind
         )
 
@@ -678,21 +672,21 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
             self._agent_id = agent_id
 
         async def on_teardown(self):
-            task = await services.agents_service.task_agent_by_agent_id(
+            task = await services.agents.task_agent_by_agent_id(
                 agent_id=self._agent_id, command="mock_blocking_cmd", arguments={}
             )
             late_task_ids.append(task.task_id)
 
     async def while_serving():
         listener, _ = await _create_listener_and_generator(services=services)
-        agent = services.agents_service.register_agent(
+        agent = services.agents.register_agent(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
-        services.events_service.register_event_handler_to_event_type(
+        services.events.register_event_handler_to_event_type(
             event_type=EventType.AGENT_TASK_COMPLETED,
             event_handler=_on_task_completed,
         )
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=_LateTaskingPlugin(agent_id=agent.agent_id),
             kind=services.plugin_kind,
         )
@@ -704,27 +698,25 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
         await asyncio.wait_for(completion_entered.wait(), timeout=10)
         # Shutdown must wait for the late task's completion announcement before stopping
         # the database.
-        assert services.database_service.is_started
+        assert services.database.is_started
     finally:
         release_completion.set()
     await asyncio.wait_for(shutdown_run, timeout=10)
 
     assert len(late_task_ids) == 1
     # No public property exposes active execution tasks; verify zero remain after stop.
-    assert not services.task_execution_service._execution_runs
-    assert not services.database_service.is_started
+    assert not services.task_execution._execution_runs
+    assert not services.database.is_started
 
     # Reopen the database directly to confirm the late task was saved as ERRORED before
     # database shutdown rather than left QUEUED.
     _, check_services = _build(tmp_path=tmp_path, database=database)
-    await check_services.database_service.start()
+    await check_services.database.start()
     try:
-        saved = await check_services.tasks_service.get_task_by_task_id(
-            task_id=late_task_ids[0]
-        )
+        saved = await check_services.tasks.get_task_by_task_id(task_id=late_task_ids[0])
         assert saved.state == TaskState.ERRORED
     finally:
-        await check_services.database_service.stop()
+        await check_services.database.stop()
 
 
 # `state` is the one they are left in: the stop itself did not happen, or only the run went on.
@@ -768,10 +760,10 @@ async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_do
                     never_returns if stuck_in == "stop hook" else refuses,
                 )
         await _start(services, listener, generator)
-        services.events_service.register_event_handler_to_event_type(
+        services.events.register_event_handler_to_event_type(
             event_type=EventType.STOP_SERVER, event_handler=never_returns
         )
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=_ObservingPlugin(steps, listener, generator),
             kind=services.plugin_kind,
         )
@@ -780,7 +772,7 @@ async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_do
         await run_server(server, services, while_serving)
 
     assert steps == ["run ended", "run ended", ("teardown", state, state, 1)]
-    assert not services.database_service.is_started
+    assert not services.database.is_started
 
 
 @pytest.mark.anyio
@@ -828,12 +820,12 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
                 runnable, hook, ignores_its_cancellation(type(runnable).__name__)
             )
         await _start(services, listener, generator)
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=plugin, kind=services.plugin_kind
         )
         await plugin.start()
         await plugin.wait_until_started()
-        services.events_service.register_event_handler_to_event_type(
+        services.events.register_event_handler_to_event_type(
             event_type=EventType.STOP_SERVER,
             event_handler=ignores_its_cancellation("event"),
         )
@@ -842,7 +834,7 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
     try:
         done, _ = await asyncio.wait({running}, timeout=10)
         assert done
-        assert not services.database_service.is_started
+        assert not services.database.is_started
         assert len(entered) == 4
         assert len(ended_runs) == 3
     finally:
@@ -856,7 +848,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     server, monkeypatch
 ):
     server, services = server
-    events_service = services.events_service
+    events_service = services.events
     steps = []
     plugin = _SteppedPlugin(
         steps,
@@ -869,10 +861,10 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     async def while_serving():
         listener, generator = await _create_listener_and_generator(services)
         await _start(services, listener, generator)
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=plugin, kind=services.plugin_kind
         )
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=event_hook, kind=services.event_hook_kind
         )
 
@@ -904,16 +896,16 @@ async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
         await hang.wait()
 
     async def while_serving():
-        services.events_service.register_event_handler_to_event_type(
+        services.events.register_event_handler_to_event_type(
             event_type=EventType.LISTENER_STOPPED, event_handler=hung_handler
         )
         run_async_background_task(
-            services.events_service.trigger_event(event_type=EventType.LISTENER_STOPPED)
+            services.events.trigger_event(event_type=EventType.LISTENER_STOPPED)
         )
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=_SteppedPlugin(steps), kind=services.plugin_kind
         )
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=_SteppedEventHook(steps), kind=services.event_hook_kind
         )
         # Only what the server warns about while it shuts down.
@@ -959,7 +951,7 @@ def _finish_starting_at_shutdown(services, runnables):
 
     for runnable in runnables:
         runnable.on_started = on_started
-    services.events_service.register_event_handler_to_event_type(
+    services.events.register_event_handler_to_event_type(
         event_type=EventType.STOP_SERVER, event_handler=on_stop
     )
     return states
@@ -972,7 +964,7 @@ async def test_shutdown_waits_for_a_starting_plugin_then_stops_it(server):
     states = _finish_starting_at_shutdown(services, [plugin])
 
     async def while_serving():
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=plugin, kind=services.plugin_kind
         )
         run_async_background_task(plugin.start())
@@ -996,12 +988,12 @@ async def test_shutdown_waits_for_a_starting_listener_and_generator_then_stops_t
         runnables.extend([listener, generator])
         states.append(_finish_starting_at_shutdown(services, runnables))
         run_async_background_task(
-            services.listeners_service.start_listener_by_listener_id(
+            services.listeners.start_listener_by_listener_id(
                 listener_id=listener.listener_id
             )
         )
         run_async_background_task(
-            services.agent_generators_service.start_agent_generator_by_agent_generator_id(
+            services.agent_generators.start_agent_generator_by_agent_generator_id(
                 agent_generator_id=generator.agent_generator_id
             )
         )
@@ -1029,7 +1021,7 @@ async def test_shutdown_cancels_a_start_that_hangs(tmp_path):
     starts = []
 
     async def while_serving():
-        await services.extensions_service.load_extension(
+        await services.extensions.load_extension(
             loaded=plugin, kind=services.plugin_kind
         )
         starts.append(asyncio.create_task(plugin.start()))
@@ -1055,18 +1047,16 @@ async def test_operators_wait_for_extensions_as_long_as_the_config_says(
     _, services = _build(tmp_path, extensions=_extensions(**{limit: 0.05}))
     listener, generator = await _create_listener_and_generator(services)
     plugin = _ParkedPlugin()
-    await services.extensions_service.load_extension(
-        loaded=plugin, kind=services.plugin_kind
-    )
+    await services.extensions.load_extension(loaded=plugin, kind=services.plugin_kind)
 
     async def never_returns(*args):
         await asyncio.Event().wait()
 
     listeners, generators = (
-        services.listeners_service,
-        services.agent_generators_service,
+        services.listeners,
+        services.agent_generators,
     )
-    plugins = services.plugins_service
+    plugins = services.plugins
     for runnable, runnable_id, start, operation in (
         (
             listener,
@@ -1099,10 +1089,10 @@ async def test_operators_wait_for_extensions_as_long_as_the_config_says(
 @pytest.mark.anyio
 async def test_sessions_last_as_long_as_the_config_says(tmp_path):
     _, services = _build(tmp_path, sessions=SessionsConfigModel(lifetime_hours=1.5))
-    user = services.users_service.create_user(
+    user = services.users.create_user(
         username="plugin", role=RoleReference(uuid.uuid4(), "OPERATOR", "")
     )
 
     token = user.json_web_token
     assert token.expires - token.issued_at == datetime.timedelta(minutes=90)
-    services.users_service.delete_user_by_user_id(user_id=user.user_id)
+    services.users.delete_user_by_user_id(user_id=user.user_id)

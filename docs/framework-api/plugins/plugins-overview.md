@@ -31,7 +31,7 @@ on every registered plugin.
 `autostart` defaults to `True`. With `autostart = False`, the plugin stays registered
 in `INITIALIZED` until started through
 [`PluginsService`](../../reference/services/plugins-service-reference.md). Other plugins
-can access it through `self.services.plugins_service`. Consortium does not currently
+can access it through `self.services.plugins`. Consortium does not currently
 expose a REST API endpoint for plugin lifecycle management.
 
 A plugin can subscribe to events in `on_setup()` and wait on `stop_event` in

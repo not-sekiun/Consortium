@@ -92,7 +92,7 @@ async def get_all_agent_generators(
     # page a specific generator's event log via limit/offset.
     return [
         AgentGeneratorModel(**agent_generator.to_json(include_event_log_entries=False))
-        for agent_generator in services.agent_generators_service.get_all_agent_generators()
+        for agent_generator in services.agent_generators.get_all_agent_generators()
     ]
 
 
@@ -113,7 +113,7 @@ async def create_agent_generator(
     services: Services,
 ) -> AgentGeneratorModel:
     try:
-        agent_generator = services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
+        agent_generator = services.agent_generators.create_agent_generator_from_agent_template_by_agent_template_id(
             agent_template_id=create_agent_generator_request_body.agent_template_id,
             parameters=create_agent_generator_request_body.options,
             name=create_agent_generator_request_body.name,
@@ -167,7 +167,7 @@ async def get_agent_generator(
 ) -> AgentGeneratorModel:
     try:
         return AgentGeneratorModel(
-            **services.agent_generators_service.get_agent_generator_by_agent_generator_id(
+            **services.agent_generators.get_agent_generator_by_agent_generator_id(
                 agent_generator_id,
             ).to_json(
                 limit=event_log_pagination.limit,
@@ -198,7 +198,7 @@ async def start_agent_generator(
     services: Services,
 ) -> None:
     try:
-        await services.agent_generators_service.start_agent_generator_by_agent_generator_id(
+        await services.agent_generators.start_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
     except agent_generators_framework_exceptions.AgentGeneratorStartError as exc:
@@ -240,7 +240,7 @@ async def stop_agent_generator(
     services: Services,
 ) -> None:
     try:
-        await services.agent_generators_service.stop_agent_generator_by_agent_generator_id(
+        await services.agent_generators.stop_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:
@@ -280,7 +280,7 @@ async def cancel_agent_generator(
     services: Services,
 ) -> None:
     try:
-        await services.agent_generators_service.cancel_agent_generator_by_agent_generator_id(
+        await services.agent_generators.cancel_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
     except agent_generators_framework_exceptions.AgentGeneratorStopError as exc:
@@ -324,11 +324,13 @@ async def update_agent_generator(
     parameters = update_agent_generator_request_body.parameters
 
     try:
-        agent_generator = services.agent_generators_service.update_agent_generator_by_agent_generator_id(
-            agent_generator_id=agent_generator_id,
-            name=name,
-            description=description,
-            parameters=parameters,
+        agent_generator = (
+            services.agent_generators.update_agent_generator_by_agent_generator_id(
+                agent_generator_id=agent_generator_id,
+                name=name,
+                description=description,
+                parameters=parameters,
+            )
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:
         raise api_excs.AgentGeneratorNotFoundError.from_consortium_exception(
@@ -376,7 +378,7 @@ async def delete_agent_generator(
     services: Services,
 ) -> None:
     try:
-        services.agent_generators_service.remove_agent_generator_by_agent_generator_id(
+        services.agent_generators.remove_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:

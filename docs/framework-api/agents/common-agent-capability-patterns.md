@@ -161,11 +161,9 @@ class DownloadFile(BaseAgentCapability):
                             else 0,
                         )
                     case "end_of_file":
-                        await (
-                            self.services.agent_file_manager_service.add_artifact_file(
-                                path=dest,
-                                name=file_name,
-                            )
+                        await self.services.agent_file_manager.add_artifact_file(
+                            path=dest,
+                            name=file_name,
                         )
                         await self.event_logger.artifact(
                             message=f"Downloaded '{file_name}'"
@@ -188,7 +186,7 @@ The shape to copy: consume the header before the loop, then `recv` at the top of
 !!! tip "Persisting artifacts versus logging artifact events"
     `await self.event_logger.artifact(...)` only records an `ARTIFACT` entry in the task's
     event log: it does not save a file into the artifacts repository. Call
-    `self.services.agent_file_manager_service.add_artifact_file(...)`,
+    `self.services.agent_file_manager.add_artifact_file(...)`,
     `create_artifact_file(...)`, or `add_artifact_directory(...)` to persist the
     downloaded content as an artifact attributed to the agent.
 

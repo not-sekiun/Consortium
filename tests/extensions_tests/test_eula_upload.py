@@ -90,7 +90,7 @@ class _Upload:
         self.assets = _AssetsService(repo_dir=tmp_path / "repo")
         self.harness = harness
         self.harness.agent_handler._services = make_extension_services(
-            assets_service=self.assets
+            assets=self.assets
         )
         self.harness.offer(UploadCapability)
         self.agent = self.harness.register_agent()

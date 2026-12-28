@@ -133,7 +133,7 @@ def _translate_service_errors() -> Generator[None]:
 async def _open_service(context: CLIContext) -> UserAccountsService:
     with _translate_service_errors():
         services = await context.open_database()
-    return services.user_accounts_service
+    return services.user_accounts
 
 
 async def require_role(context: CLIContext, role: str | None) -> Role:
@@ -211,7 +211,7 @@ async def show_account(
     if include_permissions:
         with _translate_service_errors():
             services = await context.open_database()
-            role = await services.authorization_service.get_role_by_role_id(
+            role = await services.authorization.get_role_by_role_id(
                 role_id=account.role.role_id
             )
         permissions = sorted(role.permissions)

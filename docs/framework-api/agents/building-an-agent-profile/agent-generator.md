@@ -36,14 +36,14 @@ class BuildScript(BaseAgentGeneratorBuildStep):
         )
 
         if parameters["format"] == "script":
-            await self.services.agent_templates_payloads_service.create_payload_file(
+            await self.services.agent_templates_payloads.create_payload_file(
                 build_parameters=parameters,
                 content=source,
                 name="agent.py",
             )
         elif parameters["format"] == "oneliner":
             encoded = base64.b64encode(source.encode()).decode()
-            await self.services.agent_templates_payloads_service.create_payload_file(
+            await self.services.agent_templates_payloads.create_payload_file(
                 build_parameters=parameters,
                 content=(
                     'python -c "import base64; exec(base64.b64decode('
@@ -77,9 +77,9 @@ The path is resolved from the source file when the step class is defined, so it 
 points to where the step class was defined, regardless of the working directory at
 runtime.
 
-### self.services.agent_templates_payloads_service
+### self.services.agent_templates_payloads
 
-Use `self.services.agent_templates_payloads_service` to store build artifacts for later retrieval
+Use `self.services.agent_templates_payloads` to store build artifacts for later retrieval
 via the REST API:
 
 | Method                                                       | Description                                                                 |

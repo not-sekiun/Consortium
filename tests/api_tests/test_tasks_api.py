@@ -303,7 +303,7 @@ async def test_task_and_agent_task_routes_return_sanitized_500_on_database_error
     services,
     monkeypatch,
 ):
-    tasks_db = services.tasks_service._tasks_database
+    tasks_db = services.tasks._tasks_database
 
     async def _fail(*_args, **_kwargs):
         raise BaseDatabaseError(message="sensitive SQL detail should never leak")

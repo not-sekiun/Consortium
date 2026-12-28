@@ -103,7 +103,7 @@ def get_websocket_user(websocket: WebSocket) -> User:
     # redeemed ID back into an authenticated user, and its failure is what rejects a
     # handshake presenting a ticket for a session that has since ended.
     try:
-        user = services.users_service.get_user_by_user_id(user_id=user_id)
+        user = services.users.get_user_by_user_id(user_id=user_id)
     except UserIDNotFoundError:
         websocket_logger.debug(
             "Failed to authorize the WebSocket connection request. The user ID the "
@@ -139,7 +139,7 @@ def _redeem_websocket_ticket(
     services: ServerServices,
 ) -> str:
     try:
-        user_id = services.websocket_tickets_service.redeem_ticket(ticket=ticket)
+        user_id = services.websocket_tickets.redeem_ticket(ticket=ticket)
     except InvalidWebsocketTicketError:
         # Unknown, expired and already-redeemed tickets are indistinguishable by design in
         # the tickets service, and they stay indistinguishable here: the reason reaches

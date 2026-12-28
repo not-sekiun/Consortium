@@ -48,7 +48,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
     ) -> pb2.RegisterAgentResponse:
         run = await self._get_run(run_id=request.run_id, context=context)
         try:
-            agent = run.listener.services.connected_agents_service.register_agent(
+            agent = run.listener.services.connected_agents.register_agent(
                 registration_message=RegistrationMessageModel.from_json(
                     message_json=request.message_json
                 )
@@ -74,7 +74,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
             )
         run = await self._get_run(run_id=request.run_id, context=context)
         getting = asyncio.create_task(
-            run.listener.services.connected_agents_service.get_next_task_message_sequential(
+            run.listener.services.connected_agents.get_next_task_message_sequential(
                 agent_id=request.agent_id, timeout=request.timeout_seconds
             )
         )
@@ -181,7 +181,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
         # The listener may have ended meanwhile.
         run = await self._get_run(run_id=header.run_id, context=context)
         try:
-            delivered = await run.listener.services.connected_agents_service.dispatch_task_output_message(
+            delivered = await run.listener.services.connected_agents.dispatch_task_output_message(
                 agent_id=header.agent_id,
                 task_output_message=TaskOutputMessageModel.from_json(
                     message_json=header.message_json,

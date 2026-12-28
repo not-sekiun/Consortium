@@ -53,7 +53,7 @@ class _Download:
         self.harness = harness
         self.artifacts = _Artifacts(directory=tmp_path)
         self.harness.agent_handler._services = make_extension_services(
-            artifacts_service=self.artifacts
+            artifacts=self.artifacts
         )
         self.harness.offer(DownloadCapability)
         self.agent = self.harness.register_agent()

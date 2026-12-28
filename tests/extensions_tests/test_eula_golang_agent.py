@@ -177,7 +177,7 @@ async def test_golang_agent_generator_wires_parameters_into_container_build(
     )
 
     template = AgentTemplate()
-    template._services = make_extension_services(payloads_service=_PayloadsService())
+    template._services = make_extension_services(payloads=_PayloadsService())
     generator = template.create_agent_generator(
         parameters={
             "remote_host": "192.0.2.10",
@@ -315,8 +315,8 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
         )
 
         harness.agent_handler._services = make_extension_services(
-            artifacts_service=artifacts_service,
-            assets_service=assets_service,
+            artifacts=artifacts_service,
+            assets=assets_service,
         )
 
         registered_event = asyncio.Event()
@@ -363,9 +363,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
                 "registration_url_paths": parameters["registration_url_paths"],
             }
         )
-        listener._services = SimpleNamespace(
-            connected_agents_service=_ConnectedAgentsBridge()
-        )
+        listener._services = SimpleNamespace(connected_agents=_ConnectedAgentsBridge())
         await listener.start()
 
         proc = await asyncio.create_subprocess_exec(

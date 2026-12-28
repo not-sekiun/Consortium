@@ -56,7 +56,7 @@ async def get_all_agent_templates(
 ) -> list[AgentTemplateModel]:
     return [
         AgentTemplateModel(**agent_template.to_json())
-        for agent_template in services.agent_templates_service.get_all_agent_templates()
+        for agent_template in services.agent_templates.get_all_agent_templates()
     ]
 
 
@@ -77,7 +77,7 @@ async def get_agent_template(
 ) -> AgentTemplateModel:
     try:
         agent_template = (
-            services.agent_templates_service.get_agent_template_by_agent_template_id(
+            services.agent_templates.get_agent_template_by_agent_template_id(
                 agent_template_id,
             )
         )

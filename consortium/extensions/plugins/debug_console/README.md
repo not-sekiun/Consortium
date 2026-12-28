@@ -22,15 +22,15 @@ Expressions execute directly on the server's asyncio event loop, so both synchro
 `await` expressions run without wrapping them in `asyncio.run`:
 
 ```text
-Consortium (Debug) > listeners_service.get_all_listeners()
-Consortium (Debug) > await agents_service.get_agent_by_agent_id(agent_id)
+Consortium (Debug) > listeners.get_all_listeners()
+Consortium (Debug) > await agents.get_agent_by_agent_id(agent_id)
 ```
 
 Key behaviors:
 
 - **Namespace:** The REPL globals dictionary is initialized from `vars(self.services)`,
-  exposing every service on `ExtensionServices` by attribute name (`listeners_service`,
-  `agents_service`, `logging_service`, and so on).
+  exposing every service on `ExtensionServices` by attribute name (`listeners`,
+  `agents`, `logging`, and so on).
 - **Tab completion:** Completes service names and their public attributes and methods,
   labeled `meth` or `attr` in the completion menu.
 - **Formatting and persistence:** Non-`None` expression results are pretty-printed with

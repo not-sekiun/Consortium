@@ -49,7 +49,7 @@ class AppService:
     """Manages the server's FastAPI application and extension HTTP registrations.
 
     Extensions interact with this service through the label-bound
-    `ExtensionAppService` facade (`self.services.extension_app_service`).
+    `ExtensionAppService` facade (`self.services.extension_app`).
     Registrations made via `include_router()` and `mount()` are validated, and can be
     added until `freeze()`. Each is served by its own application, which receives every
     request under its prefix that no longer registered prefix contains.

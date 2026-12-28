@@ -38,7 +38,7 @@ def account_env(server_data_directory):
     write_server_config(config, server_data_directory.parent / "consortium.db")
 
     async def seed(services):
-        await services.authorization_service.create_role(
+        await services.authorization.create_role(
             name="AUDITOR",
             description="Reads agents and listeners.",
             permissions=[
@@ -61,7 +61,7 @@ def _invoke_json(capsys, argv: list[str], expected: int = EXIT_OK) -> dict:
 
 def _authenticates(username: str, password: str) -> bool:
     async def authenticate(services):
-        await services.user_accounts_service.authenticate_user_account_credentials(
+        await services.user_accounts.authenticate_user_account_credentials(
             username=username, password=password
         )
 
@@ -245,7 +245,7 @@ def test_uuid_prefixes_must_be_long_enough_and_unambiguous(capsys):
     ]
 
     async def insert_twins(services):
-        async with services.database_service.session_factory.begin() as session:
+        async with services.database.session_factory.begin() as session:
             role_id = await session.scalar(
                 select(RoleDBModel.role_id).where(RoleDBModel.name == "SPECTATOR")
             )
@@ -427,7 +427,7 @@ def test_account_browser_manages_accounts_and_closes_the_database_between_prompt
     monkeypatch.setattr("consortium.cli.commands.account.CLIContext", RecordingContext)
 
     def no_database_open():
-        assert not any(s.database_service.is_started for s in opened)
+        assert not any(s.database.is_started for s in opened)
 
     def create_externally(script):
         argv = ["account", "create", "ext_user", "--role", "AUDITOR"]

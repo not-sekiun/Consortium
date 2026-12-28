@@ -65,7 +65,7 @@ class Listener(BaseListener):
 
             # Register the agent and create an agent record
             try:
-                agent = self.services.connected_agents_service.register_agent(
+                agent = self.services.connected_agents.register_agent(
                     registration_message=registration,
                 )
             except AgentTypeResolutionError:
@@ -96,7 +96,7 @@ class Listener(BaseListener):
 
             # Retrieval performs the agent check-in for us.
             try:
-                task_message = await self.services.connected_agents_service.get_next_task_message_sequential(
+                task_message = await self.services.connected_agents.get_next_task_message_sequential(
                     agent_id=agent_id,
                     timeout=0,  # Don't block, return immediately
                 )
@@ -200,11 +200,9 @@ class Listener(BaseListener):
             # cancelled tasks are logged and dropped by the service and still return 200
             # so a cancelled task never forces the agent to re-register.
             try:
-                await (
-                    self.services.connected_agents_service.dispatch_task_output_message(
-                        agent_id=agent_id,
-                        task_output_message=output,
-                    )
+                await self.services.connected_agents.dispatch_task_output_message(
+                    agent_id=agent_id,
+                    task_output_message=output,
                 )
             except AgentNotFoundError:
                 return reject(

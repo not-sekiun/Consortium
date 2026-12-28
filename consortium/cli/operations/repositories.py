@@ -108,9 +108,9 @@ async def _loaded_repository(
     try:
         services = await context.open_database()
         service = {
-            RepositoryName.ASSETS: services.assets_repository_service,
-            RepositoryName.ARTIFACTS: services.artifacts_repository_service,
-            RepositoryName.PAYLOADS: services.payloads_repository_service,
+            RepositoryName.ASSETS: services.assets_repository,
+            RepositoryName.ARTIFACTS: services.artifacts_repository,
+            RepositoryName.PAYLOADS: services.payloads_repository,
         }[RepositoryName(repository)]
         await service.load_repository_metadata()
         yield service

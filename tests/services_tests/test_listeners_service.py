@@ -152,7 +152,7 @@ def _make_template(template_cls: type[BaseListenerTemplate]) -> BaseListenerTemp
     template = template_cls()
     agents_service = MagicMock()
     agents_service.get_all_agents.return_value = []
-    template._services = make_extension_services(agents_service=agents_service)
+    template._services = make_extension_services(agents=agents_service)
     return template
 
 

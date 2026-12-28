@@ -152,17 +152,17 @@ async def provider(connect_provider):
 
 @pytest.fixture
 def templates(server_services):
-    return server_services.listener_templates_service
+    return server_services.listener_templates
 
 
 @pytest.fixture
 def listeners(server_services):
-    return server_services.listeners_service
+    return server_services.listeners
 
 
 @pytest.fixture
 def agents(server_services):
-    return server_services.agents_service
+    return server_services.agents
 
 
 @pytest.fixture
@@ -471,7 +471,7 @@ async def test_an_agent_registers_and_exchanges_a_task(
         payload=pb2.AgentPayload(filename="out.txt", content_type="text/plain"),
     )
     assert agent.datetime_last_checked_in > checked_in_before_submit
-    tasks_service = server_services.tasks_service
+    tasks_service = server_services.tasks
     async with asyncio.timeout(5):
         while task.state is not TaskState.SUCCEEDED:
             await asyncio.sleep(0.01)
@@ -543,7 +543,7 @@ async def test_task_output_that_is_not_valid_is_refused(
         ),
         grpc.StatusCode.RESOURCE_EXHAUSTED,
     )
-    task = await server_services.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    task = await server_services.tasks.get_task_by_task_id(task_id=task.task_id)
     assert task.state is TaskState.RUNNING
 
     assert (await submit(run_id, agent_id, output)).delivered
@@ -558,7 +558,7 @@ async def test_output_for_a_task_that_is_not_running_is_dropped_without_an_error
         agent_id=agent_id, command="ping", arguments={}
     )
     await provider.get_task(run_id, agent_id, 5)
-    await server_services.task_execution_service.cancel_task(task_id=task.task_id)
+    await server_services.task_execution.cancel_task(task_id=task.task_id)
 
     for task_id in (str(task.task_id), UNKNOWN_ID):
         response = await provider.submit(

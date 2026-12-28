@@ -101,7 +101,7 @@ def seeded_repository(repository_environment):
     async def _seed():
         async with repository_environment.context_factory() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
+            service = services.assets_repository
             root = service.repository_directory_path
             root.mkdir(parents=True, exist_ok=True)
             resource = await service.create_file(
@@ -130,7 +130,7 @@ def _repository_records(context_factory, repository: str = "assets"):
     async def _read():
         async with context_factory() as context:
             services = await context.open_database()
-            service = getattr(services, f"{repository}_repository_service")
+            service = getattr(services, f"{repository}_repository")
             return await service._repository_database.get_all_resources(
                 service.repository_name
             )
@@ -570,7 +570,7 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
     async def _create_external():
         async with seeded.context_factory() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
+            service = services.assets_repository
             await service.load_repository_metadata()
             await service.create_file(content=b"new", name="external.txt")
 

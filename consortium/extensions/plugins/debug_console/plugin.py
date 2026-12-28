@@ -180,10 +180,10 @@ class Plugin(BasePlugin):
         )
 
         # Patch any sinks going to stdout to make them play nice with the plugin's REPL
-        sinks = self.services.logging_service.get_all_sinks()
+        sinks = self.services.logging.get_all_sinks()
         for sink in sinks:
             if sink.is_server_default and sink.label == "stdout":
-                self.services.logging_service.modify_sink(
+                self.services.logging.modify_sink(
                     label=sink.label,
                     sink=StdoutProxy(raw=True),
                 )

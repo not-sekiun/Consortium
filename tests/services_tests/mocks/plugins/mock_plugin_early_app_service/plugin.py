@@ -5,7 +5,7 @@ from consortium.framework.service_exceptions.app_service_exceptions import (
 
 
 class Plugin(BasePlugin):
-    label = "consortium.tests.services.mock_plugin_early_app_service"
+    label = "consortium.tests.services.mock_plugin_early_app"
     name = "Mock Early App Service Plugin"
     description = "Plugin that uses its app service before the base constructor runs."
     version = "0.1.0"
@@ -15,7 +15,7 @@ class Plugin(BasePlugin):
     def __init__(self):
         # Before `super().__init__()`, so `plugin_id` does not exist yet.
         try:
-            self.services.extension_app_service.get_openapi_schema()
+            self.services.extension_app.get_openapi_schema()
         except AppNotPreparedError:
             self.app_not_prepared_seen_in_init = True
         super().__init__()

@@ -39,7 +39,7 @@ initialising.
 ## ConnectedAgentsService methods
 
 The three [protocol obligations](listener-protocol.md) are fulfilled through
-`self.services.connected_agents_service`. Its full method surface:
+`self.services.connected_agents`. Its full method surface:
 
 | Method                                                                          | Sync/Async | Description                                                              |
 |---------------------------------------------------------------------------------|------------|--------------------------------------------------------------------------|

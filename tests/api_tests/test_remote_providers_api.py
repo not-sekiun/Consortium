@@ -19,7 +19,7 @@ pytestmark = pytest.mark.anyio
 
 @pytest.fixture
 async def remote_provider(services, load_mock_agent_profiles):
-    providers = services.remote_providers_service
+    providers = services.remote_providers
     remote_provider = RemoteProvider(
         provider_name="build-box",
         protocol_version="1.0",
@@ -59,9 +59,7 @@ async def test_a_provider_is_listed_until_it_disconnects(
     assert listed.items() < provider.items()
     assert listed["provider_id"] == str(remote_provider.provider_id)
 
-    services.remote_providers_service.remove_remote_provider(
-        remote_provider=remote_provider
-    )
+    services.remote_providers.remove_remote_provider(remote_provider=remote_provider)
     assert await _get_remote_providers(client) == []
 
 
@@ -77,7 +75,7 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     assert provider["registered_agent_templates"] == []
     assert provider["registered_listener_templates"] == []
 
-    agent_template = services.remote_providers_service.add_remote_agent_template(
+    agent_template = services.remote_providers.add_remote_agent_template(
         remote_provider=remote_provider,
         registration=RemoteAgentTemplateRegistration(
             label="tests.agents.remote",
@@ -92,7 +90,7 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
             build_steps=[],
         ),
     )
-    listener_template = services.remote_providers_service.add_remote_listener_template(
+    listener_template = services.remote_providers.add_remote_listener_template(
         remote_provider=remote_provider,
         registration=RemoteListenerTemplateRegistration(
             label="tests.listeners.remote",
@@ -115,9 +113,7 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     assert updated["datetime_connected"] == provider["datetime_connected"]
     assert updated["datetime_last_seen"] > provider["datetime_last_seen"]
 
-    services.remote_providers_service.remove_remote_provider(
-        remote_provider=remote_provider
-    )
+    services.remote_providers.remove_remote_provider(remote_provider=remote_provider)
     validate_response(
         test_response=await client.get(
             f"/api/remote-providers/{remote_provider.provider_id}"
@@ -138,7 +134,7 @@ async def test_reading_remote_providers_needs_the_permission_of_the_route(
     services, remote_provider, spectator_client, role_ids, permission, is_list
 ):
     # Every default role has the permission, so it is taken away for the request.
-    authorization_service = services.authorization_service
+    authorization_service = services.authorization
     role_id = role_ids["SPECTATOR"]
     role = await authorization_service.get_role_by_role_id(role_id=role_id)
     await authorization_service.update_role_by_role_id(

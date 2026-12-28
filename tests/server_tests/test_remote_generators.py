@@ -154,7 +154,7 @@ def events():
 @pytest.fixture
 def generators(server_services, events):
     return AgentGeneratorsService(
-        agent_templates_service=server_services.agent_templates_service,
+        agent_templates_service=server_services.agent_templates,
         events_service=events,
         extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
@@ -162,7 +162,7 @@ def generators(server_services, events):
 
 @pytest.fixture
 def templates(server_services):
-    return server_services.agent_templates_service
+    return server_services.agent_templates
 
 
 def _create(generators, templates, **parameters):
@@ -564,7 +564,7 @@ async def test_a_cancelled_generator_is_cancelled_at_the_provider(
 
 @pytest.fixture
 def payloads(server_services):
-    return server_services.payloads_service
+    return server_services.payloads
 
 
 async def _assert_refused(upload, code: grpc.StatusCode) -> None:
@@ -790,7 +790,7 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
         log_color=False,
         server_data_directory=tmp_path,
     )
-    generators = services.agent_generators_service
+    generators = services.agent_generators
     accepting = None
 
     async def accept_stop(provider: _Provider, run_id: str) -> None:
@@ -801,7 +801,7 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
 
     async def while_serving() -> None:
         nonlocal accepting
-        await services.extensions_service.load_extension_from_directory(
+        await services.extensions.load_extension_from_directory(
             directory=pathlib.Path(__file__).parents[1]
             / "api_tests"
             / "mocks"
@@ -810,7 +810,7 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
         provider = _Provider(channel=await open_channel(port))
         await provider.say_hello()
         assert (await provider.register(agent_type="mock_alpha")).accepted
-        generator = _create(generators, services.agent_templates_service)
+        generator = _create(generators, services.agent_templates)
         run_id = await _start_and_get_run_id(generators, generator, provider)
         accepting = asyncio.create_task(accept_stop(provider, run_id))
 
@@ -824,4 +824,4 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
     await accepting
     (generator,) = generators.get_all_agent_generators()
     assert generator.status.state is State.STOPPED
-    assert services.agent_templates_service.get_all_agent_templates() == []
+    assert services.agent_templates.get_all_agent_templates() == []

@@ -1,6 +1,6 @@
 # Persisting Extension Data
 
-Every extension has a JSON key/value store at `self.services.extension_database_service`, an
+Every extension has a JSON key/value store at `self.services.extension_database`, an
 `ExtensionDatabaseService`. Its collection methods operate within the namespace
 defined by the extension's [label](framework-api-overview.md#label).
 
@@ -10,7 +10,7 @@ An in-memory database loses its entries when the server exits.
 
 The objects an extension creates share its namespace, so they all see the same data:
 
-| Extension      | Objects with `self.services.extension_database_service`                        |
+| Extension      | Objects with `self.services.extension_database`                        |
 |----------------|--------------------------------------------------------------------------------|
 | Listener       | The listener template and every listener created from it                       |
 | Agent          | The agent template, every agent generator and build step                      |
@@ -39,7 +39,7 @@ key/value entries:
 
 ```python
 async def on_started(self) -> None:
-    database = self.services.extension_database_service
+    database = self.services.extension_database
     count = await database.get("metrics", "runs", default=0)
     await database.put("metrics", "runs", count + 1)
 ```
@@ -51,7 +51,7 @@ raise `DatabaseNotStartedError` or `DatabaseOperationError`.
 
 ## The raw engine
 
-For advanced cases, `self.services.extension_database_service.engine` exposes the raw SQLAlchemy
+For advanced cases, `self.services.extension_database.engine` exposes the raw SQLAlchemy
 `AsyncEngine`. Using it bypasses namespacing and isolation completely. Prefer the
 collection methods above, and if you create custom tables, prefix their names with your
 extension's `label` and manage their migrations and cleanup yourself.

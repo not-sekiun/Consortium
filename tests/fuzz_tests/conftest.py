@@ -120,12 +120,12 @@ def fuzz_server(
         # `create_user` schedules a background task via `asyncio.create_task`, so it must run
         # inside a coroutine on the portal loop where a loop is running.
         user_account = (
-            await services.user_accounts_service.authenticate_user_account_credentials(
+            await services.user_accounts.authenticate_user_account_credentials(
                 username="admin",
                 password="admin",
             )
         )
-        user = services.users_service.create_user(
+        user = services.users.create_user(
             user_account=user_account,
         )
         return app, user.json_web_token.to_json()["access_token"]

@@ -243,7 +243,7 @@ async def test_update_reports_the_detail_of_an_options_validating_function(
         raise OptionValueValidationError("Taken.", detail={"allowed": ["free"]})
 
     listener_id = listener["listener_id"]
-    template = services.listeners_service.get_listener_by_listener_id(
+    template = services.listeners.get_listener_by_listener_id(
         listener_id
     ).creating_listener_template
     monkeypatch.setattr(template.options["name"], "validating_function", _reject)
@@ -265,7 +265,7 @@ async def test_update_reports_why_the_template_rejects_the_parameters(
         raise OptionValueValidationError("these do not go together")
 
     listener_id = listener["listener_id"]
-    template = services.listeners_service.get_listener_by_listener_id(
+    template = services.listeners.get_listener_by_listener_id(
         listener_id
     ).creating_listener_template
     monkeypatch.setattr(template, "validating_function", _reject)
@@ -283,7 +283,7 @@ async def test_update_reports_why_the_template_rejects_the_parameters(
 async def test_update_handles_remote_listener_after_template_options_change(
     admin_client, services
 ):
-    providers = services.remote_providers_service
+    providers = services.remote_providers
     remote_provider = RemoteProvider(
         provider_name="listener-box",
         protocol_version="1.0",
@@ -342,9 +342,7 @@ async def test_update_handles_remote_listener_after_template_options_change(
                 ],
             ),
         )
-        listener_obj = services.listeners_service.get_listener_by_listener_id(
-            listener_id
-        )
+        listener_obj = services.listeners.get_listener_by_listener_id(listener_id)
         listener_obj.creating_listener_template = v2
 
         validate_response(

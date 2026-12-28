@@ -34,7 +34,7 @@ async def _restore_listener(
     # Checked before anything is created, so a bad entry leaves no listener behind.
     if not isinstance(entry["previously_running"], bool):
         raise ValueError("previously_running must be true or false")
-    listeners_service = plugin.services.listeners_service
+    listeners_service = plugin.services.listeners
     listener = listeners_service.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=str(listener_template.listener_template_id),
         parameters=entry["parameters"],
@@ -63,7 +63,7 @@ async def _restore_listener(
 async def _restore_agent_generator(
     plugin: Plugin, agent_template: Any, entry: dict[str, Any]
 ) -> None:
-    agent_generator = plugin.services.agent_generators_service.create_agent_generator_from_agent_template_by_agent_template_id(
+    agent_generator = plugin.services.agent_generators.create_agent_generator_from_agent_template_by_agent_template_id(
         agent_template_id=str(agent_template.agent_template_id),
         parameters=entry["parameters"],
         name=entry["name"],
@@ -85,9 +85,9 @@ _KINDS = (
             {"previously_running", "name", "description", "parameters"}
         ),
         get_templates=lambda services: (
-            services.listener_templates_service.get_all_listener_templates()
+            services.listener_templates.get_all_listener_templates()
         ),
-        get_items=lambda services: services.listeners_service.get_all_listeners(),
+        get_items=lambda services: services.listeners.get_all_listeners(),
         template_label_of=lambda listener: listener.creating_listener_template.label,
         to_entry=lambda listener: {
             "previously_running": listener.status.state == State.RUNNING,
@@ -104,11 +104,9 @@ _KINDS = (
         profile_noun="agent profile",
         entry_keys=frozenset({"name", "description", "parameters"}),
         get_templates=lambda services: (
-            services.agent_templates_service.get_all_agent_templates()
+            services.agent_templates.get_all_agent_templates()
         ),
-        get_items=lambda services: (
-            services.agent_generators_service.get_all_agent_generators()
-        ),
+        get_items=lambda services: services.agent_generators.get_all_agent_generators(),
         template_label_of=lambda agent_generator: (
             agent_generator.creating_agent_template.label
         ),
@@ -150,7 +148,7 @@ class Plugin(BasePlugin):
         self._restore_finished = False
         # The sections that could not be restored, written back as they were on save.
         self._kept_sections: dict[str, dict[str, list]] = {}
-        events_service = self.services.events_service
+        events_service = self.services.events
         events_service.register_event_handler_to_event_type(
             event_type=EventType.START_SERVER, event_handler=self._restore
         )
@@ -161,7 +159,7 @@ class Plugin(BasePlugin):
         )
 
     async def on_teardown(self) -> None:
-        events_service = self.services.events_service
+        events_service = self.services.events
         events_service.deregister_event_handler_from_event_type(
             event_type=EventType.START_SERVER, event_handler=self._restore
         )

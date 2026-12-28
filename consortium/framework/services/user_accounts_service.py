@@ -117,7 +117,7 @@ class UserAccountsServiceProtocol(Protocol):
 
         Active sessions of the account get the new username and role at once, but are
         not revoked. To revoke them, call
-        `users_service.delete_users_by_user_account_id`.
+        `users.delete_users_by_user_account_id`.
 
         Args:
             user_account_id: The ID of the user account to update.

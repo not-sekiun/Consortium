@@ -31,7 +31,7 @@ async def open_channel(services: ServerServices):
     opened: list[OpenChannel] = []
 
     def _open(direction: ChannelDirection, capacity: int = 1024) -> OpenChannel:
-        channel = services.channels_service.open(
+        channel = services.channels.open(
             spec=ChannelSpec(name="test", direction=direction, capacity=capacity),
             data={"opened_by": "test"},
         )
@@ -41,8 +41,8 @@ async def open_channel(services: ServerServices):
     yield _open
 
     for channel in opened:
-        if services.channels_service.find_channel(channel_id=channel.channel_id):
-            services.channels_service.dispose(channel_id=channel.channel_id)
+        if services.channels.find_channel(channel_id=channel.channel_id):
+            services.channels.dispose(channel_id=channel.channel_id)
 
 
 @pytest.fixture
@@ -65,7 +65,7 @@ async def spectator_with_channels_permission(spectator_client, services):
     """Grants the spectator's role USE_CHANNELS_WEBSOCKET for the test's duration and
     yields the role ID, so a test can revoke it again mid-connection."""
     role_id = (await spectator_client.get("/api/users/me")).json()["role"]["role_id"]
-    authorization_service = services.authorization_service
+    authorization_service = services.authorization
     role = await authorization_service.get_role_by_role_id(role_id=role_id)
     await authorization_service.update_role_by_role_id(
         role_id=role_id,
@@ -84,7 +84,7 @@ async def _grant(ws, credit: int) -> None:
 
 
 async def _revoke_channels_permission(services: ServerServices, role_id) -> None:
-    authorization_service = services.authorization_service
+    authorization_service = services.authorization
     role = await authorization_service.get_role_by_role_id(role_id=role_id)
     await authorization_service.update_role_by_role_id(
         role_id=role_id,
@@ -371,7 +371,7 @@ async def test_disposing_an_attached_channel_closes_with_4410(
     channel = open_channel(direction=ChannelDirection.BIDIRECTIONAL)
     ws = await attach(channel.channel_id)
 
-    services.channels_service.dispose(channel_id=channel.channel_id)
+    services.channels.dispose(channel_id=channel.channel_id)
 
     assert await ws.wait_close_code() == 4410
 

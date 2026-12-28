@@ -106,7 +106,7 @@ class ExportAgent(BaseAgentGeneratorBuildStep):
 
     async def build(self, parameters: dict) -> None:
         try:
-            await self.services.agent_templates_payloads_service.add_payload_file(
+            await self.services.agent_templates_payloads.add_payload_file(
                 path=self.environment.agent_binary_path,
                 name=parameters["filename"]
                 + (".exe" if parameters["os"] == "windows" else ""),

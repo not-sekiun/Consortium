@@ -64,7 +64,7 @@ def seeded(environment):
     async def _seed() -> pathlib.Path:
         async with environment.make_context() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
+            service = services.assets_repository
             root = service.repository_directory_path
             root.mkdir(parents=True, exist_ok=True)
             for identifier, name in (
@@ -106,7 +106,7 @@ def metadata(environment, repository: str = "assets"):
     async def _read():
         async with environment.make_context() as context:
             services = await context.open_database()
-            service = getattr(services, f"{repository}_repository_service")
+            service = getattr(services, f"{repository}_repository")
             records = await service._repository_database.get_all_resources(
                 service.repository_name
             )
@@ -361,7 +361,7 @@ def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected)
     async def _rename():
         async with environment.make_context() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
+            service = services.assets_repository
             await service.load_repository_metadata()
             await service.update_resource_by_resource_id(resource_id=FILE_ID, name=name)
 
@@ -384,7 +384,7 @@ def test_a_name_cannot_control_the_terminal_or_forge_a_line(
     async def _rename():
         async with environment.make_context() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
+            service = services.assets_repository
             await service.load_repository_metadata()
             await service.update_resource_by_resource_id(
                 resource_id=FILE_ID, name=hostile, description=hostile
@@ -733,7 +733,7 @@ def test_service_builder_and_engine_disposal(
         invoke(capsys=capsys, arguments=arguments, expected=expected)
     assert load.call_count >= 1
     assert len(built_services) == 1
-    assert not built_services[0].database_service.is_started
+    assert not built_services[0].database.is_started
     assert environment.contexts[-1].get_server_services.called
     assert not environment.contexts[-1]._database_open
 
@@ -755,7 +755,7 @@ def test_untracked_link_validation(seeded, environment, tmp_path):
     async def _check():
         async with environment.make_context() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
+            service = services.assets_repository
             await service.load_repository_metadata()
             for name, _target in links:
                 with pytest.raises(CLIUsageError):
@@ -793,7 +793,7 @@ def test_untracked_junction_validation(seeded, environment, tmp_path, capsys):
     async def _check():
         async with environment.make_context() as context:
             services = await context.open_database()
-            service = services.assets_repository_service
+            service = services.assets_repository
             await service.load_repository_metadata()
             for path in (
                 "escape",
