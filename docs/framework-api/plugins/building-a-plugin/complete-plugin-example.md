@@ -105,8 +105,8 @@ The built-in plugins in `consortium/extensions/plugins/` cover the full range of
 patterns:
 
 - `persistence/plugin.py` - subscribes to `SERVER_STARTED` and `SERVER_STOPPING` in
-  `on_setup` to restore listeners and agent generators from a JSON file and save them
-  back, while `on_running` only waits on `stop_event`. The canonical example of a
+  `on_setup` to restore listeners and agent generators from the extension store and save
+  them back, while `on_running` only waits on `stop_event`. The canonical example of a
   plugin that reacts to server events instead of running a loop, and that bridges
   server restarts.
 

@@ -35,7 +35,7 @@ def ui(monkeypatch):
 
 
 @pytest.fixture
-def extension_environment(tmp_path, monkeypatch):
+def extension_environment(tmp_path, server_data_directory, monkeypatch):
     directory = tmp_path / "extensions"
     monkeypatch.setattr(
         CLIContext,
@@ -241,7 +241,7 @@ def test_extension_details_real_operations(
         "enable": "set_extensions_enabled",
         "disable": "set_extensions_enabled",
         "load": "load_extension_metadata",
-        "uninstall": "uninstall_targets",
+        "uninstall": "uninstall",
     }[action]
     operation = Mock(wraps=getattr(extensions, operation_name))
     monkeypatch.setattr(extensions, operation_name, operation)

@@ -1,4 +1,5 @@
 import ast
+import asyncio
 import io
 import json
 import pathlib
@@ -22,12 +23,14 @@ from consortium.cli.output import CLIOperationError
 from consortium.cli.ui import widgets
 from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.services.paths_service import PathsService
+from tests.cli_tests.conftest import write_server_config
 
+GET_SERVER_SERVICES = CLIContext.get_server_services
 PLUGIN_MANIFEST = {"entry_point": "entry:Extension", "enabled": True, "type": "plugin"}
 
 
 @pytest.fixture
-def extension_root(tmp_path, monkeypatch):
+def extension_root(tmp_path, server_data_directory, monkeypatch):
     """Points the extension commands at an empty extensions directory.
 
     The extensions directory is fixed under the project root, and `show --load` imports
@@ -47,8 +50,7 @@ def extension_root(tmp_path, monkeypatch):
             )
         ),
     )
-    # Extension commands work on files alone; building server services would load
-    # every extension and open a database.
+    # Without a configured database, extension commands work on files alone.
     monkeypatch.setattr(
         CLIContext,
         "get_server_services",
@@ -405,6 +407,180 @@ def test_uninstall_removes_readonly_files(extension_root, capsys):
     code, result = invoke(capsys=capsys, arguments=["uninstall", "ro_comp", "--yes"])
     assert code == 0 and result["ok"]
     assert not directory.exists()
+
+
+# --- Stored data ---
+
+
+@pytest.fixture
+def stored_data(extension_root, server_data_directory, monkeypatch):
+    """A database where `acme.one`, `acme.two` and the uninstalled `acme.gone` have data."""
+    monkeypatch.setattr(CLIContext, "get_server_services", GET_SERVER_SERVICES)
+    write_server_config(
+        server_data_directory / "server_config.yaml",
+        server_data_directory / "consortium.db",
+    )
+
+    async def store() -> None:
+        async with CLIContext() as context:
+            services = await context.open_database()
+            for label in ("acme.one", "acme.two", "acme.gone"):
+                database = services.extension_store.for_extension(extension_label=label)
+                await database.put(collection="settings", key="key", value=1)
+
+    asyncio.run(store())
+
+
+def labeled_project(directory, label):
+    # `project` makes the module raise, so reading the label must not import it.
+    project(directory=directory)
+    with (directory / "entry.py").open("a", encoding="utf-8") as module:
+        module.write(f"class Extension:\n    label = {label}\n")
+    return directory
+
+
+def stored_labels(capsys) -> list[str]:
+    code, result = invoke(capsys=capsys, arguments=["list-data"])
+    assert code == 0
+    return result["result"]
+
+
+@pytest.mark.usefixtures("stored_data")
+def test_uninstall_clears_only_the_data_of_what_it_removes(extension_root, capsys):
+    plugins = extension_root / "plugins"
+    labeled_project(directory=plugins / "one", label="'acme.one'")
+    labeled_project(directory=plugins / "two", label="'acme.two'")
+
+    code, planned = invoke(capsys=capsys, arguments=["uninstall", "one", "--dry-run"])
+    assert code == 0 and planned["result"]["cleared_data"] == ["acme.one"]
+    assert stored_labels(capsys=capsys) == ["acme.gone", "acme.one", "acme.two"]
+
+    code, result = invoke(capsys=capsys, arguments=["uninstall", "one", "--yes"])
+    assert code == 0 and result["result"] == planned["result"]
+    assert stored_labels(capsys=capsys) == ["acme.gone", "acme.two"]
+
+
+@pytest.mark.usefixtures("stored_data")
+@pytest.mark.parametrize(
+    ("label", "copy_label", "options", "unknown_labels"),
+    [
+        ("'acme.one'", "'acme.other'", ["--keep-data"], []),
+        # The data is the remaining copy's too.
+        ("'acme.one'", "'acme.one'", [], []),
+        # Only running the extension would tell its label.
+        ("'acme.' + 'one'", "'acme.other'", [], ["plugins/one"]),
+        ("'acme.one'\n    label = 'acme.new'", "'acme.other'", [], ["plugins/one"]),
+        # The remaining copy may have the same label.
+        ("'acme.one'", "'acme.' + 'one'", [], ["plugins/copy"]),
+    ],
+)
+def test_uninstall_keeps_data_it_should_not_clear(
+    extension_root, capsys, label, copy_label, options, unknown_labels
+):
+    one = labeled_project(directory=extension_root / "plugins" / "one", label=label)
+    labeled_project(directory=extension_root / "plugins" / "copy", label=copy_label)
+    code, result = invoke(
+        capsys=capsys, arguments=["uninstall", "one", "--yes", *options]
+    )
+    assert code == 0 and not one.exists()
+    assert result["result"]["cleared_data"] == []
+    assert result["result"]["unknown_labels"] == unknown_labels
+    assert "acme.one" in stored_labels(capsys=capsys)
+
+
+@pytest.mark.usefixtures("stored_data")
+def test_an_extension_that_cannot_be_removed_keeps_its_data(
+    extension_root, capsys, monkeypatch
+):
+    from consortium.cli.operations import extensions
+
+    labeled_project(directory=extension_root / "plugins" / "one", label="'acme.one'")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            extensions,
+            "rmtree_clearing_readonly",
+            Mock(side_effect=PermissionError("locked")),
+        )
+        code, _result = invoke(capsys=capsys, arguments=["uninstall", "one", "--yes"])
+    assert code == 1 and "acme.one" in stored_labels(capsys=capsys)
+
+
+@pytest.mark.usefixtures("stored_data")
+def test_confirmations_name_the_data_that_is_deleted(
+    extension_root, capsys, monkeypatch
+):
+    one = labeled_project(
+        directory=extension_root / "plugins" / "one", label="'acme.one'"
+    )
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    confirmation = Mock(return_value=False)
+    monkeypatch.setattr(widgets, "confirm", confirmation)
+    for arguments in (["uninstall", "one"], ["clear-data", "acme.one"]):
+        code, _result = invoke(capsys=capsys, arguments=arguments)
+        assert code == 130 and "acme.one" in confirmation.call_args.kwargs["message"]
+    assert one.exists() and "acme.one" in stored_labels(capsys=capsys)
+
+
+@pytest.mark.usefixtures("stored_data")
+def test_what_changes_during_the_confirmation_loses_no_other_data(
+    extension_root, server_data_directory, capsys, monkeypatch
+):
+    plugins = extension_root / "plugins"
+    labeled_project(directory=plugins / "one", label="'acme.one'")
+    labeled_project(directory=plugins / "two", label="'acme.two'")
+    config = server_data_directory / "server_config.yaml"
+
+    def confirm(**_kwargs):
+        labeled_project(directory=plugins / "copy", label="'acme.one'")
+        write_server_config(config, server_data_directory / "other.db")
+        return True
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(widgets, "confirm", confirm)
+    code, result = invoke(capsys=capsys, arguments=["uninstall", "one", "two"])
+    assert code == 0 and result["result"]["cleared_data"] == ["acme.two"]
+    assert not (server_data_directory / "other.db").exists()
+    write_server_config(config, server_data_directory / "consortium.db")
+    assert stored_labels(capsys=capsys) == ["acme.gone", "acme.one"]
+
+
+def test_an_unreachable_database_stops_the_uninstall_unless_data_is_kept(
+    extension_root, server_data_directory, capsys, monkeypatch
+):
+    monkeypatch.setattr(CLIContext, "get_server_services", GET_SERVER_SERVICES)
+    write_server_config(
+        server_data_directory / "server_config.yaml",
+        server_data_directory / "missing" / "consortium.db",
+    )
+    one = labeled_project(
+        directory=extension_root / "plugins" / "one", label="'acme.one'"
+    )
+    code, result = invoke(capsys=capsys, arguments=["uninstall", "one", "--yes"])
+    assert code == 1 and one.exists()
+    assert "--keep-data" in result["errors"][0]["message"]
+    code, _result = invoke(
+        capsys=capsys, arguments=["uninstall", "one", "--yes", "--keep-data"]
+    )
+    assert code == 0 and not one.exists()
+
+
+@pytest.mark.usefixtures("stored_data")
+def test_clear_data_deletes_the_named_labels_only(capsys):
+    everything = ["acme.gone", "acme.one", "acme.two"]
+    for arguments, expected in (
+        (["acme.gone"], 2),
+        (["acme.gone", "acme.unknown", "--yes"], 2),
+        (["acme.gone", "--dry-run"], 0),
+    ):
+        code, _result = invoke(capsys=capsys, arguments=["clear-data", *arguments])
+        assert code == expected and stored_labels(capsys=capsys) == everything
+    code, result = invoke(
+        capsys=capsys, arguments=["clear-data", "acme.gone", "acme.one", "--yes"]
+    )
+    assert code == 0 and identifiers(result) == ["acme.gone", "acme.one"]
+    assert stored_labels(capsys=capsys) == ["acme.two"]
 
 
 # --- Create ---
