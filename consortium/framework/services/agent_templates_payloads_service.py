@@ -11,8 +11,8 @@ if TYPE_CHECKING:
 class AgentTemplatesPayloadsServiceProtocol(Protocol):
     """Manages payloads for the agent template that created the generator.
 
-    Every payload it creates is attributed to that agent template. Reads and deletes are
-    not limited to it.
+    Every payload it creates is attributed to that agent template. Reads, updates and
+    deletes are not limited to it.
     """
 
     @abstractmethod
@@ -248,6 +248,34 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
                 repository.
             RepositoryDatabaseError: If the metadata cannot be persisted to SQL.
             TypeError: If `payload_data` is not JSON serializable.
+        """
+
+    @abstractmethod
+    async def update(
+        self,
+        payload_id: str | uuid.UUID,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> PayloadProtocol:
+        """Updates the name and description of a payload, whichever agent template it
+        was built from.
+
+        The agent template and build parameters recorded on the payload are not changed.
+        To replace them, use `payloads.update`. A `PAYLOAD_UPDATED` event is emitted.
+
+        Args:
+            payload_id: The ID of the payload to update.
+            name: A new human-readable name for the payload. When `None`, the existing
+                name is preserved.
+            description: A new description for the payload. When `None`, the existing
+                description is preserved.
+
+        Returns:
+            The updated payload.
+
+        Raises:
+            ResourceNotFoundError: If no payload with the given ID exists.
+            RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
         """
 
     @abstractmethod

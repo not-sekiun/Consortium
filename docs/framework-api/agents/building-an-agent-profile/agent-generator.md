@@ -91,7 +91,8 @@ These methods are coroutines: their disk I/O is offloaded to a worker thread so 
 not block the event loop, so they must be awaited from within the step's `async def
 build`. Both require `build_parameters` (the full parameters dict) to tag the payload
 with its provenance. Stored payloads are retrievable via the REST API after the build
-completes.
+completes. To rename or describe a stored payload, use
+`await update(payload_id, name=..., description=...)`.
 
 ### Passing state between steps
 

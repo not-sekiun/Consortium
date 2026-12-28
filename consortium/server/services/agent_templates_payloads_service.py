@@ -22,7 +22,8 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         payloads_service: PayloadsService,
     ) -> None:
         # Not an isolation boundary: the bound template is stamped onto payloads this
-        # facade creates, but reads and deletes resolve by ID across every template.
+        # facade creates, but reads, updates and deletes resolve by ID across every
+        # template.
         # Authorization is flat role-based across peer operators with no per-resource
         # ownership checks; ownership metadata is recorded for attribution only.
         self._payloads_service = payloads_service
@@ -136,6 +137,19 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
             name=name,
             description=description,
             copy=copy,
+        )
+
+    @log_and_propagate_error_on_service_method
+    async def update(
+        self,
+        payload_id: str | uuid.UUID,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> Payload:
+        return await self._payloads_service.update(
+            resource_id=payload_id,
+            name=name,
+            description=description,
         )
 
     @log_and_propagate_error_on_service_method
