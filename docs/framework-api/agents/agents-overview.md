@@ -34,7 +34,7 @@ class AgentTemplate(BaseAgentTemplate):
 ### How the pieces relate
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Profile["Agent profile"]
         Template["AgentTemplate"]
         Generator["AgentGenerator"]
