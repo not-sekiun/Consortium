@@ -69,7 +69,9 @@ run.
 
 ## `servers` section (optional)
 
-The shipped file defines a `local` server. Omitting `servers` leaves the harness
+The shipped file defines a `local` server. The interactive client has a list of
+[its own](../client-usage/client-usage-overview.md#launching-the-client) in the same format, so
+you can give the agent other servers, or another account, than you use yourself. Omitting `servers` leaves the harness
 with no configured servers. Start each name with an ASCII letter or digit. The
 remaining characters can be ASCII letters, digits, `_`, `.` or `-`. Each entry
 requires `remote_host`, `remote_port`, `username` and `password`.
@@ -93,7 +95,8 @@ fallback to HTTP.
     Without `use_tls`, the harness sends the username and password unencrypted, even to a
     server that only accepts HTTPS.
 
-If you configure servers, the harness opens a session for the first one at startup. It logs in
+If you configure servers, the harness opens a session for the first one at startup, or for
+the one named with [`--server`](harness-usage-overview.md#launching-the-harness). It logs in
 on the first request, which in the interactive UI is normally the banner's request
 for server details. Several sessions can be open at once.
 
