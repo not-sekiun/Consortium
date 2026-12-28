@@ -51,6 +51,7 @@ def test_sinks_receive_messages_at_their_level_until_removed():
         (info.label, info.sink, info.level, info.is_server_default)
         for info in service.get_all_sinks()
     ] == [("debug", debug, "DEBUG", False), ("warning", warning, "WARNING", True)]
+    assert service.get_sink("warning").sink is warning
 
     _log("INFO", "info message")
     _log("WARNING", "warning message")
@@ -70,6 +71,7 @@ def test_sinks_receive_messages_at_their_level_until_removed():
         ("add duplicate", SinkLabelAlreadyExistsError),
         ("add invalid level", SinkConfigurationError),
         ("remove unknown", SinkNotFoundError),
+        ("get unknown", SinkNotFoundError),
         ("modify unknown", SinkNotFoundError),
     ],
 )
@@ -84,6 +86,8 @@ def test_sink_operations_that_cannot_apply_are_errors(operation, error):
             service.add_sink(sink=io.StringIO(), level="NOT_A_LEVEL", label="other")
         elif operation == "remove unknown":
             service.remove_sink("nonexistent")
+        elif operation == "get unknown":
+            service.get_sink("nonexistent")
         else:
             service.update_sink("nonexistent", level="INFO")
 

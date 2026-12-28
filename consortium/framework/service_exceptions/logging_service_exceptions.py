@@ -48,6 +48,10 @@ class SinkNotFoundError(LoggingServiceError):
         )
 
     @classmethod
+    def _during_lookup(cls, label: str) -> SinkNotFoundError:
+        return cls(operation="get the sink", label=label)
+
+    @classmethod
     def _during_removal(cls, label: str) -> SinkNotFoundError:
         return cls(operation="remove the sink", label=label)
 
