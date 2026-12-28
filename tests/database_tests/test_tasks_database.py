@@ -85,7 +85,7 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
 
     nested_list: list[JsonValue] = [1, 2]
     caller_args: dict[str, JsonValue] = {"path": "/etc/hosts", "nested": nested_list}
-    task_a1 = await database.create_task(
+    task_a1 = await database.create(
         agent_id=agent_a,
         command="download",
         arguments=caller_args,
@@ -102,13 +102,13 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
     assert task_a1.datetime_started is None
     assert task_a1.datetime_completed is None
 
-    task_a2 = await database.create_task(
+    task_a2 = await database.create(
         agent_id=agent_a,
         command="ping",
         arguments={},
         channels={},
     )
-    task_b1 = await database.create_task(
+    task_b1 = await database.create(
         agent_id=agent_b,
         command="shell",
         arguments={"cmd": "id"},
@@ -126,27 +126,24 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
         ordered = sorted(tasks, key=lambda task: (task.datetime_created, task.task_id))
         return [task.task_id for task in ordered]
 
-    assert [t.task_id for t in await database.get_all_tasks()] == _in_order(
+    assert [t.task_id for t in await database.get_all()] == _in_order(
         task_a1, task_a2, task_b1
     )
-    assert [
-        t.task_id for t in await database.get_all_tasks(agent_id=agent_a)
-    ] == _in_order(task_a1, task_a2)
-    assert [
-        t.task_id for t in await database.get_all_tasks(status=TaskState.RUNNING)
-    ] == [task_a2.task_id]
+    assert [t.task_id for t in await database.get_all(agent_id=agent_a)] == _in_order(
+        task_a1, task_a2
+    )
+    assert [t.task_id for t in await database.get_all(status=TaskState.RUNNING)] == [
+        task_a2.task_id
+    ]
     assert [
         t.task_id
-        for t in await database.get_all_tasks(agent_id=agent_b, status=TaskState.QUEUED)
+        for t in await database.get_all(agent_id=agent_b, status=TaskState.QUEUED)
     ] == [task_b1.task_id]
 
     # Single-task lookups support optional owner and status filters.
-    assert await database.get_task_by_task_id(task_a2.task_id, agent_id=agent_b) is None
-    assert (
-        await database.get_task_by_task_id(task_a2.task_id, status=TaskState.QUEUED)
-        is None
-    )
-    fetched = await database.get_task_by_task_id(
+    assert await database.find(task_a2.task_id, agent_id=agent_b) is None
+    assert await database.find(task_a2.task_id, status=TaskState.QUEUED) is None
+    fetched = await database.find(
         task_a2.task_id, agent_id=agent_a, status=TaskState.RUNNING
     )
     assert fetched == running_a2
@@ -158,7 +155,7 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
         message="started",
         data={"step": 1},
     )
-    task_and_page = await database.get_task_with_event_log_page(task_a2.task_id)
+    task_and_page = await database.find_with_event_log_page(task_a2.task_id)
     assert task_and_page is not None
     detail_task, detail_page = task_and_page
     summary_model = TaskModel.model_validate(detail_task.to_json())
@@ -178,7 +175,7 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
         fresh_db = TasksDatabase(
             session_factory=create_session_factory(engine=fresh_engine)
         )
-        reloaded = await fresh_db.get_task_by_task_id(task_a1.task_id)
+        reloaded = await fresh_db.find(task_a1.task_id)
         assert reloaded == task_a1
         assert reloaded is not None
         assert reloaded.datetime_created.utcoffset() == timedelta(0)
@@ -190,7 +187,7 @@ async def test_duplicate_task_id_and_invalid_inputs_are_rejected(
     database: TasksDatabase,
 ):
     agent_id = uuid.uuid4()
-    task = await database.create_task(
+    task = await database.create(
         agent_id=agent_id,
         command="ping",
         arguments={},
@@ -198,7 +195,7 @@ async def test_duplicate_task_id_and_invalid_inputs_are_rejected(
     )
 
     with pytest.raises(DatabaseIntegrityError) as exc_info:
-        await database.create_task(
+        await database.create(
             agent_id=agent_id,
             command="ping",
             arguments={},
@@ -208,7 +205,7 @@ async def test_duplicate_task_id_and_invalid_inputs_are_rejected(
     assert isinstance(exc_info.value.__cause__, IntegrityError)
 
     with pytest.raises(TypeError):
-        await database.create_task(
+        await database.create(
             agent_id=agent_id,
             command="ping",
             arguments={"bad": object()},  # ty: ignore[invalid-argument-type]
@@ -216,7 +213,7 @@ async def test_duplicate_task_id_and_invalid_inputs_are_rejected(
         )
 
     with pytest.raises(ValueError):
-        await database.create_task(
+        await database.create(
             agent_id=agent_id,
             command="ping",
             arguments={"nan": float("nan")},
@@ -226,7 +223,7 @@ async def test_duplicate_task_id_and_invalid_inputs_are_rejected(
 
 async def test_mark_running_only_transitions_from_queued(database: TasksDatabase):
     agent_id = uuid.uuid4()
-    task = await database.create_task(
+    task = await database.create(
         agent_id=agent_id, command="ping", arguments={}, channels={}
     )
 
@@ -237,7 +234,7 @@ async def test_mark_running_only_transitions_from_queued(database: TasksDatabase
 
     # Second mark_running is a no-op and preserves original datetime_started.
     assert await database.mark_running(task.task_id) is None
-    reloaded = await database.get_task_by_task_id(task.task_id)
+    reloaded = await database.find(task.task_id)
     assert reloaded is not None
     assert reloaded.datetime_started == running.datetime_started
 
@@ -245,7 +242,7 @@ async def test_mark_running_only_transitions_from_queued(database: TasksDatabase
     assert await database.mark_running(uuid.uuid4()) is None
 
     # Terminal task cannot transition to RUNNING.
-    await database.complete_task(task.task_id, state=TaskState.SUCCEEDED)
+    await database.complete(task.task_id, state=TaskState.SUCCEEDED)
     assert await database.mark_running(task.task_id) is None
 
 
@@ -255,13 +252,13 @@ async def test_complete_task_outcomes_and_previous_state_tracking(
     agent_id = uuid.uuid4()
 
     # Completing directly from QUEUED reports previous_state == QUEUED.
-    queued_task = await database.create_task(
+    queued_task = await database.create(
         agent_id=agent_id,
         command="fast",
         arguments={},
         channels={},
     )
-    queued_result = await database.complete_task(
+    queued_result = await database.complete(
         queued_task.task_id,
         state=TaskState.SUCCEEDED,
         event_type=EventLogEntryType.SUCCESS,
@@ -282,7 +279,7 @@ async def test_complete_task_outcomes_and_previous_state_tracking(
 
     # Completing an already-terminal task is a 0-row no-op.
     assert (
-        await database.complete_task(
+        await database.complete(
             queued_task.task_id,
             state=TaskState.ERRORED,
             error=TaskErrorRecord(code="ERR", message="late"),
@@ -295,7 +292,7 @@ async def test_complete_task_outcomes_and_previous_state_tracking(
     assert page_after_noop.total_count == 1
 
     # Completing from RUNNING without a terminal entry (log-only capability pattern).
-    running_task = await database.create_task(
+    running_task = await database.create(
         agent_id=agent_id,
         command="log_only",
         arguments={},
@@ -307,7 +304,7 @@ async def test_complete_task_outcomes_and_previous_state_tracking(
         event_type=EventLogEntryType.INFO,
         message="progress note",
     )
-    log_only_result = await database.complete_task(
+    log_only_result = await database.complete(
         running_task.task_id,
         state=TaskState.SUCCEEDED,
     )
@@ -319,7 +316,7 @@ async def test_complete_task_outcomes_and_previous_state_tracking(
     assert log_only_result.task.datetime_completed is not None
 
     # Completing to FAILED stores error and appends entry at next sequence.
-    failing_task = await database.create_task(
+    failing_task = await database.create(
         agent_id=agent_id,
         command="fail_cmd",
         arguments={},
@@ -336,7 +333,7 @@ async def test_complete_task_outcomes_and_previous_state_tracking(
         message="Access denied",
         detail={"path": "/root"},
     )
-    failed_result = await database.complete_task(
+    failed_result = await database.complete(
         failing_task.task_id,
         state=TaskState.FAILED,
         error=error,
@@ -353,21 +350,21 @@ async def test_complete_task_outcomes_and_previous_state_tracking(
     assert failed_result.entry.sequence == 1
 
     # Missing task returns None.
-    assert await database.complete_task(uuid.uuid4(), state=TaskState.SUCCEEDED) is None
+    assert await database.complete(uuid.uuid4(), state=TaskState.SUCCEEDED) is None
 
     # Contract validation errors fail before opening a transaction.
     with pytest.raises(ValueError):
-        await database.complete_task(failing_task.task_id, state=TaskState.RUNNING)
+        await database.complete(failing_task.task_id, state=TaskState.RUNNING)
     with pytest.raises(ValueError):
-        await database.complete_task(failing_task.task_id, state=TaskState.FAILED)
+        await database.complete(failing_task.task_id, state=TaskState.FAILED)
     with pytest.raises(ValueError):
-        await database.complete_task(
+        await database.complete(
             failing_task.task_id,
             state=TaskState.SUCCEEDED,
             error=error,
         )
     with pytest.raises(ValueError):
-        await database.complete_task(
+        await database.complete(
             failing_task.task_id,
             state=TaskState.SUCCEEDED,
             entry_message="dangling message",
@@ -379,7 +376,7 @@ async def test_complete_task_and_append_roll_back_atomically_on_entry_insert_fai
     database: TasksDatabase,
 ):
     agent_id = uuid.uuid4()
-    task = await database.create_task(
+    task = await database.create(
         agent_id=agent_id, command="atomic", arguments={}, channels={}
     )
     running = await database.mark_running(task.task_id)
@@ -404,9 +401,9 @@ async def test_complete_task_and_append_roll_back_atomically_on_entry_insert_fai
             )
         )
 
-    # Failed complete_task must leave no partial terminal state or sequence increment.
+    # A failed `complete` must leave no partial terminal state or sequence increment.
     with pytest.raises(BaseDatabaseError):
-        await database.complete_task(
+        await database.complete(
             task.task_id,
             state=TaskState.ERRORED,
             error=TaskErrorRecord(code="ERR", message="boom"),
@@ -414,7 +411,7 @@ async def test_complete_task_and_append_roll_back_atomically_on_entry_insert_fai
             entry_message="boom",
         )
 
-    after_complete = await database.get_task_by_task_id(task.task_id)
+    after_complete = await database.find(task.task_id)
     assert after_complete is not None
     assert after_complete.state == TaskState.RUNNING
     assert after_complete.error is None
@@ -430,16 +427,16 @@ async def test_complete_task_and_append_roll_back_atomically_on_entry_insert_fai
             message="should roll back",
         )
 
-    after_append = await database.get_task_by_task_id(task.task_id)
+    after_append = await database.find(task.task_id)
     assert after_append is not None
     assert after_append.total_count == 1
     assert await _count_entries_for_task(engine=engine, task_id=task.task_id) == 1
 
     # A failed bulk recovery must also roll back every task update.
     with pytest.raises(BaseDatabaseError):
-        await database.recover_interrupted_tasks()
+        await database.recover_interrupted()
 
-    after_bulk = await database.get_task_by_task_id(task.task_id)
+    after_bulk = await database.find(task.task_id)
     assert after_bulk is not None
     assert after_bulk.state == TaskState.RUNNING
     assert after_bulk.error is None
@@ -451,7 +448,7 @@ async def test_concurrent_appends_produce_unique_contiguous_sequences(
     database: TasksDatabase,
     db_file: pathlib.Path,
 ):
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="spam",
         arguments={},
@@ -496,7 +493,7 @@ async def test_progress_replaces_in_place_clears_and_is_excluded_from_total_coun
     database: TasksDatabase,
     engine: AsyncEngine,
 ):
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="upload",
         arguments={},
@@ -570,7 +567,7 @@ async def test_pagination_matches_in_memory_event_log_across_all_ranges(
     database: TasksDatabase,
     entry_count: int,
 ):
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="paginate",
         arguments={},
@@ -656,12 +653,12 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
     agent_id = uuid.uuid4()
 
     # Missing task -> (None, None) -> 404.
-    missing = await database.delete_task_by_task_id(uuid.uuid4())
+    missing = await database.delete(uuid.uuid4())
     assert missing.deleted_task is None
     assert missing.existing_task is None
 
     # QUEUED task -> not deleted, existing_task returned -> 409.
-    queued = await database.create_task(
+    queued = await database.create(
         agent_id=agent_id,
         command="queued_cmd",
         arguments={"k": "v"},
@@ -675,7 +672,7 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
     )
 
     # Unrelated task whose entries must survive cascade.
-    survivor = await database.create_task(
+    survivor = await database.create(
         agent_id=agent_id,
         command="survivor",
         arguments={},
@@ -685,25 +682,25 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
         survivor.task_id, event_type=EventLogEntryType.INFO, message="keep me"
     )
 
-    queued_delete = await database.delete_task_by_task_id(queued.task_id)
+    queued_delete = await database.delete(queued.task_id)
     assert queued_delete.deleted_task is None
     assert queued_delete.existing_task is not None
     assert queued_delete.existing_task.state == TaskState.QUEUED
 
     # Finished, with entries and progress -> deleted, snapshot authoritative, cascaded.
-    await database.complete_task(queued.task_id, state=TaskState.SUCCEEDED)
-    queued_delete = await database.delete_task_by_task_id(queued.task_id)
+    await database.complete(queued.task_id, state=TaskState.SUCCEEDED)
+    queued_delete = await database.delete(queued.task_id)
     assert queued_delete.existing_task is None
     assert queued_delete.deleted_task is not None
     assert queued_delete.deleted_task.task_id == queued.task_id
     assert queued_delete.deleted_task.total_count == 1
     assert queued_delete.deleted_task.current_progress == progress
-    assert await database.get_task_by_task_id(queued.task_id) is None
+    assert await database.find(queued.task_id) is None
     assert await _count_entries_for_task(engine=engine, task_id=queued.task_id) == 0
     assert await _count_entries_for_task(engine=engine, task_id=survivor.task_id) == 1
 
     # RUNNING task -> not deleted, existing_task returned -> 409; entries preserved.
-    running = await database.create_task(
+    running = await database.create(
         agent_id=agent_id,
         command="running_cmd",
         arguments={},
@@ -714,7 +711,7 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
         running.task_id, event_type=EventLogEntryType.INFO, message="still running"
     )
 
-    running_delete = await database.delete_task_by_task_id(running.task_id)
+    running_delete = await database.delete(running.task_id)
     assert running_delete.deleted_task is None
     assert running_delete.existing_task is not None
     assert running_delete.existing_task.task_id == running.task_id
@@ -723,14 +720,14 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
     assert await _count_entries_for_task(engine=engine, task_id=running.task_id) == 1
 
     # Once terminal, delete succeeds and cascades entries.
-    completed = await database.complete_task(
+    completed = await database.complete(
         running.task_id,
         state=TaskState.SUCCEEDED,
         event_type=EventLogEntryType.SUCCESS,
         entry_message="done",
     )
     assert completed is not None
-    terminal_delete = await database.delete_task_by_task_id(running.task_id)
+    terminal_delete = await database.delete(running.task_id)
     assert terminal_delete.existing_task is None
     assert terminal_delete.deleted_task == completed.task
     assert await _count_entries_for_task(engine=engine, task_id=running.task_id) == 0
@@ -747,13 +744,13 @@ async def test_recover_interrupted_tasks_across_restart_lifetime(
     engine_1 = await _create_file_backed_engine(db_file=db_file)
     try:
         db_1 = TasksDatabase(session_factory=create_session_factory(engine=engine_1))
-        queued = await db_1.create_task(
+        queued = await db_1.create(
             agent_id=agent_a,
             command="cmd_queued",
             arguments={},
             channels={},
         )
-        running = await db_1.create_task(
+        running = await db_1.create(
             agent_id=agent_b,
             command="cmd_running",
             arguments={"a": 1},
@@ -763,14 +760,14 @@ async def test_recover_interrupted_tasks_across_restart_lifetime(
         await db_1.append_event_log_entry(
             running.task_id, event_type=EventLogEntryType.INFO, message="before crash"
         )
-        finished = await db_1.create_task(
+        finished = await db_1.create(
             agent_id=agent_a,
             command="cmd_done",
             arguments={},
             channels={},
         )
         await db_1.mark_running(finished.task_id)
-        await db_1.complete_task(
+        await db_1.complete(
             finished.task_id,
             state=TaskState.SUCCEEDED,
             event_type=EventLogEntryType.SUCCESS,
@@ -783,7 +780,7 @@ async def test_recover_interrupted_tasks_across_restart_lifetime(
     engine_2 = await _create_file_backed_engine(db_file=db_file)
     try:
         db_2 = TasksDatabase(session_factory=create_session_factory(engine=engine_2))
-        recovered = await db_2.recover_interrupted_tasks()
+        recovered = await db_2.recover_interrupted()
 
         assert {t.task_id for t in recovered} == {queued.task_id, running.task_id}
         for rec in recovered:
@@ -800,7 +797,7 @@ async def test_recover_interrupted_tasks_across_restart_lifetime(
         ]
         assert running_page.entries[1].event_type == EventLogEntryType.ERROR
 
-        finished_reloaded = await db_2.get_task_by_task_id(finished.task_id)
+        finished_reloaded = await db_2.find(finished.task_id)
         assert finished_reloaded is not None
         assert finished_reloaded.state == TaskState.SUCCEEDED
         finished_page = await db_2.get_event_log_page(finished.task_id)
@@ -808,7 +805,7 @@ async def test_recover_interrupted_tasks_across_restart_lifetime(
         assert finished_page.entries[0].message == "completed cleanly"
 
         # Running recovery again is idempotent.
-        assert await db_2.recover_interrupted_tasks() == []
+        assert await db_2.recover_interrupted() == []
     finally:
         await engine_2.dispose()
 
@@ -819,7 +816,7 @@ async def test_concurrent_transitions_and_deletes_have_single_winner(
     agent_id = uuid.uuid4()
 
     # 10 concurrent mark_running calls: exactly one wins.
-    run_task = await database.create_task(
+    run_task = await database.create(
         agent_id=agent_id,
         command="race_run",
         arguments={},
@@ -832,10 +829,10 @@ async def test_concurrent_transitions_and_deletes_have_single_winner(
     assert len(run_winners) == 1
     assert run_winners[0].state == TaskState.RUNNING
 
-    # 10 concurrent complete_task calls: exactly one wins and writes one entry.
+    # 10 concurrent `complete` calls: exactly one wins and writes one entry.
     complete_results = await asyncio.gather(
         *(
-            database.complete_task(
+            database.complete(
                 run_task.task_id,
                 state=TaskState.SUCCEEDED,
                 event_type=EventLogEntryType.SUCCESS,
@@ -852,9 +849,9 @@ async def test_concurrent_transitions_and_deletes_have_single_winner(
     assert page.total_count == 1
     assert len(page.entries) == 1
 
-    # 10 concurrent delete_task_by_task_id calls: exactly one deletes the row.
+    # 10 concurrent `delete` calls: exactly one deletes the row.
     delete_results = await asyncio.gather(
-        *(database.delete_task_by_task_id(run_task.task_id) for _ in range(10))
+        *(database.delete(run_task.task_id) for _ in range(10))
     )
     delete_winners = [
         result.deleted_task
@@ -888,21 +885,19 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
     agent_id = uuid.uuid4()
 
     with pytest.raises(BaseDatabaseError):
-        await db.create_task(
-            agent_id=agent_id, command="ping", arguments={}, channels={}
-        )
+        await db.create(agent_id=agent_id, command="ping", arguments={}, channels={})
     with pytest.raises(BaseDatabaseError):
-        await db.get_task_by_task_id(task_id)
+        await db.find(task_id)
     with pytest.raises(BaseDatabaseError):
-        await db.get_task_with_event_log_page(task_id)
+        await db.find_with_event_log_page(task_id)
     with pytest.raises(BaseDatabaseError):
-        await db.get_all_tasks()
+        await db.get_all()
     with pytest.raises(BaseDatabaseError):
         await db.mark_running(task_id)
     with pytest.raises(BaseDatabaseError):
-        await db.complete_task(task_id, state=TaskState.SUCCEEDED)
+        await db.complete(task_id, state=TaskState.SUCCEEDED)
     with pytest.raises(BaseDatabaseError):
-        await db.recover_interrupted_tasks()
+        await db.recover_interrupted()
     with pytest.raises(BaseDatabaseError):
         await db.append_event_log_entry(
             task_id, event_type=EventLogEntryType.INFO, message="x"
@@ -914,14 +909,14 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
     with pytest.raises(BaseDatabaseError):
         await db.get_event_log_page(task_id)
     with pytest.raises(BaseDatabaseError):
-        await db.delete_task_by_task_id(task_id)
+        await db.delete(task_id)
 
 
 async def test_complete_task_snapshots_error_detail_before_await(
     database: TasksDatabase,
     monkeypatch,
 ):
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="snap",
         arguments={},
@@ -954,7 +949,7 @@ async def test_complete_task_snapshots_error_detail_before_await(
     monkeypatch.setattr(database._session_factory, "begin", lambda: _PausingBegin())
 
     complete_future = asyncio.create_task(
-        database.complete_task(
+        database.complete(
             task.task_id,
             state=TaskState.FAILED,
             error=error,
@@ -996,7 +991,7 @@ async def test_corrupt_task_json_columns_translate_to_base_database_error(
     ]
 
     for column, raw_value in corrupt_cases:
-        task = await database.create_task(
+        task = await database.create(
             agent_id=uuid.uuid4(),
             command="bad_json",
             arguments={},
@@ -1008,7 +1003,7 @@ async def test_corrupt_task_json_columns_translate_to_base_database_error(
                 {"raw": raw_value, "id": task.task_id.hex},
             )
         with pytest.raises(BaseDatabaseError):
-            await database.get_task_by_task_id(task.task_id)
+            await database.find(task.task_id)
         async with engine.begin() as conn:
             await conn.execute(
                 text("DELETE FROM tasks WHERE task_id = :id"),
@@ -1020,7 +1015,7 @@ async def test_get_event_log_page_detects_delete_between_header_and_entries(
     engine: AsyncEngine,
     database: TasksDatabase,
 ):
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="vanish",
         arguments={},
@@ -1070,13 +1065,13 @@ async def test_get_event_log_page_detects_delete_between_header_and_entries(
         session_factory=Mock(begin=lambda: _WrappingBegin()),
     )
 
-    assert await wrapped_db.get_task_with_event_log_page(task.task_id) is None
+    assert await wrapped_db.find_with_event_log_page(task.task_id) is None
 
 
 async def test_complete_task_clear_started_clears_timestamp_and_reports_queued(
     database: TasksDatabase,
 ):
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="ping",
         arguments={},
@@ -1086,7 +1081,7 @@ async def test_complete_task_clear_started_clears_timestamp_and_reports_queued(
     assert running is not None
     assert running.datetime_started is not None
 
-    completed = await database.complete_task(
+    completed = await database.complete(
         task_id=task.task_id,
         state=TaskState.CANCELLED,
         clear_started=True,
@@ -1110,7 +1105,7 @@ async def test_terminal_tasks_reject_event_log_and_progress_mutations(
     database: TasksDatabase,
     terminal_state: TaskState,
 ):
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="immutable",
         arguments={},
@@ -1129,9 +1124,7 @@ async def test_terminal_tasks_reject_event_log_and_progress_mutations(
         if terminal_state in (TaskState.SUCCEEDED, TaskState.CANCELLED)
         else TaskErrorRecord(code="ERR", message="failed")
     )
-    await database.complete_task(
-        task_id=task.task_id, state=terminal_state, error=error
-    )
+    await database.complete(task_id=task.task_id, state=terminal_state, error=error)
 
     with pytest.raises(DatabaseStateError) as append_exc:
         await database.append_event_log_entry(
@@ -1163,7 +1156,7 @@ async def test_terminal_tasks_reject_event_log_and_progress_mutations(
 async def test_characters_that_text_columns_cannot_hold_are_replaced(
     database: TasksDatabase,
 ):
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="shell",
         arguments={},
@@ -1172,7 +1165,7 @@ async def test_characters_that_text_columns_cannot_hold_are_replaced(
     await database.append_event_log_entry(
         task.task_id, event_type=EventLogEntryType.INFO, message="log\x00line"
     )
-    completion = await database.complete_task(
+    completion = await database.complete(
         task.task_id,
         state=TaskState.SUCCEEDED,
         event_type=EventLogEntryType.SUCCESS,
@@ -1192,7 +1185,7 @@ async def test_characters_that_text_columns_cannot_hold_are_replaced(
 # a task would make the listing of every task fail.
 async def test_a_stored_task_can_always_be_sent_to_a_client(database: TasksDatabase):
     bad: dict[str, JsonValue] = {"bad\ud800": ["\udfff", {"nul": "a\x00b"}]}
-    task = await database.create_task(
+    task = await database.create(
         agent_id=uuid.uuid4(),
         command="shell",
         arguments=bad,
@@ -1202,7 +1195,7 @@ async def test_a_stored_task_can_always_be_sent_to_a_client(database: TasksDatab
     await database.append_event_log_entry(
         task.task_id, event_type=EventLogEntryType.INFO, message="bad\ud800", data=bad
     )
-    await database.complete_task(
+    await database.complete(
         task.task_id,
         state=TaskState.FAILED,
         error=TaskErrorRecord(code="ERR", message="bad\ud800", detail=bad),
@@ -1211,7 +1204,7 @@ async def test_a_stored_task_can_always_be_sent_to_a_client(database: TasksDatab
         entry_data=bad,
     )
 
-    result = await database.get_task_with_event_log_page(task.task_id)
+    result = await database.find_with_event_log_page(task.task_id)
     assert result is not None
     stored, page = result
     model = TaskModel.model_validate(stored.to_json(event_log_page=page))

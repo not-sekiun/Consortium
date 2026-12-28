@@ -51,6 +51,7 @@ def test_sinks_receive_messages_at_their_level_until_removed():
         (info.label, info.sink, info.level, info.is_server_default)
         for info in service.get_all_sinks()
     ] == [("debug", debug, "DEBUG", False), ("warning", warning, "WARNING", True)]
+    assert service.get_sink("warning").sink is warning
 
     _log("INFO", "info message")
     _log("WARNING", "warning message")
@@ -70,6 +71,7 @@ def test_sinks_receive_messages_at_their_level_until_removed():
         ("add duplicate", SinkLabelAlreadyExistsError),
         ("add invalid level", SinkConfigurationError),
         ("remove unknown", SinkNotFoundError),
+        ("get unknown", SinkNotFoundError),
         ("modify unknown", SinkNotFoundError),
     ],
 )
@@ -84,8 +86,10 @@ def test_sink_operations_that_cannot_apply_are_errors(operation, error):
             service.add_sink(sink=io.StringIO(), level="NOT_A_LEVEL", label="other")
         elif operation == "remove unknown":
             service.remove_sink("nonexistent")
+        elif operation == "get unknown":
+            service.get_sink("nonexistent")
         else:
-            service.modify_sink("nonexistent", level="INFO")
+            service.update_sink("nonexistent", level="INFO")
 
 
 def test_modifying_a_sink_layers_on_its_current_configuration():
@@ -93,9 +97,9 @@ def test_modifying_a_sink_layers_on_its_current_configuration():
     old_sink, new_sink = io.StringIO(), io.StringIO()
     service.add_sink(sink=old_sink, level="DEBUG", label="test", colorize=False)
 
-    service.modify_sink("test", level="INFO")
-    service.modify_sink("test", sink=new_sink)
-    service.modify_sink("test", level="WARNING")
+    service.update_sink("test", level="INFO")
+    service.update_sink("test", sink=new_sink)
+    service.update_sink("test", level="WARNING")
     _log("INFO", "info message")
     _log("WARNING", "warning message")
 
@@ -108,7 +112,7 @@ def test_modifying_a_sink_layers_on_its_current_configuration():
     assert "\x1b[" not in new_sink.getvalue()
 
 
-def test_modify_sink_rollback_on_rebuild_failure_restores_original_sink():
+def test_update_sink_rollback_on_rebuild_failure_restores_original_sink():
     # Forcing logger.add to fail during the rebuild (an invalid level string) must
     # raise the typed configuration error while restoring the sink to its previous,
     # working configuration rather than leaving it removed.
@@ -117,7 +121,7 @@ def test_modify_sink_rollback_on_rebuild_failure_restores_original_sink():
     service.add_sink(sink=sink, level="DEBUG", label="test")
 
     with pytest.raises(SinkConfigurationError):
-        service.modify_sink("test", level="NOT_A_REAL_LEVEL")
+        service.update_sink("test", level="NOT_A_REAL_LEVEL")
 
     info = service.get_all_sinks()[0]
     # The sink is still registered under its original configuration, not stale: its
@@ -137,7 +141,7 @@ def test_modify_sink_rollback_on_rebuild_failure_restores_original_sink():
 
 
 # ---------------------------------------------------------------------------
-# configure_default_logging
+# configure_defaults
 # ---------------------------------------------------------------------------
 
 
@@ -146,7 +150,7 @@ def test_default_logging_writes_to_stdout_and_any_log_file_at_its_level(
     tmp_path, log_file
 ):
     service = LoggingService()
-    service.configure_default_logging(
+    service.configure_defaults(
         LoggingConfigModel(
             level="ERROR",
             log_file=str(tmp_path / "test.log") if log_file else None,
@@ -178,7 +182,7 @@ def test_logged_text_cannot_control_the_terminal_or_forge_an_entry(
 ):
     log_file = tmp_path / "server.log"
     service = LoggingService()
-    service.configure_default_logging(
+    service.configure_defaults(
         LoggingConfigModel(
             level="INFO", log_file=str(log_file), log_traceback_variables=log_variables
         ),
@@ -259,13 +263,11 @@ def test_secret_is_masked_in_a_loguru_message():
 
 
 @pytest.mark.parametrize("color", [False, True])
-def test_configure_default_logging_colors_the_terminal_only(color, tmp_path, capsys):
+def test_configure_defaults_colors_the_terminal_only(color, tmp_path, capsys):
     log_file = tmp_path / "server.log"
     service = LoggingService()
 
-    service.configure_default_logging(
-        LoggingConfigModel(log_file=str(log_file)), color=color
-    )
+    service.configure_defaults(LoggingConfigModel(log_file=str(log_file)), color=color)
     logger.bind(logger_name="Test").error("message")
     service.remove_all_sinks()
 
@@ -275,7 +277,7 @@ def test_configure_default_logging_colors_the_terminal_only(color, tmp_path, cap
     assert "\x1b[" not in logged
 
 
-def test_configure_default_logging_warns_when_log_secrets_enabled():
+def test_configure_defaults_warns_when_log_secrets_enabled():
     service = LoggingService()
     config = LoggingConfigModel(
         level="INFO",
@@ -292,14 +294,14 @@ def test_configure_default_logging_warns_when_log_secrets_enabled():
         filter=lambda record: "log_secrets is enabled" in record["message"],
     )
     try:
-        service.configure_default_logging(config, color=False)
+        service.configure_defaults(config, color=False)
     finally:
         logger.remove(handler_id)
 
     assert any("log_secrets is enabled" in record["message"] for record in warnings)
 
 
-def test_configure_default_logging_writes_log_secrets_warning_to_log_file(tmp_path):
+def test_configure_defaults_writes_log_secrets_warning_to_log_file(tmp_path):
     log_file = tmp_path / "server.log"
     service = LoggingService()
     config = LoggingConfigModel(
@@ -310,7 +312,7 @@ def test_configure_default_logging_writes_log_secrets_warning_to_log_file(tmp_pa
         log_secrets=True,
     )
 
-    service.configure_default_logging(config, color=False)
+    service.configure_defaults(config, color=False)
     service.remove_all_sinks()
 
     assert "log_secrets is enabled" in log_file.read_text(encoding="utf-8")
@@ -321,7 +323,7 @@ def test_tracebacks_show_variables_only_when_enabled(enabled, tmp_path):
     log_file = tmp_path / "server.log"
     service = LoggingService()
     # DEBUG, which must not turn the variables on by itself.
-    service.configure_default_logging(
+    service.configure_defaults(
         LoggingConfigModel(
             level="DEBUG", log_file=str(log_file), log_traceback_variables=enabled
         ),

@@ -97,10 +97,10 @@ class ExtensionAppService(ExtensionAppServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     def get_openapi_schema(self) -> dict[str, Any]:
-        return self._app_service.get_app().openapi()
+        return self._app_service.get().openapi()
 
     async def call_api(self, scope: Scope, receive: Receive, send: Send) -> None:
-        await self._app_service.get_app()(scope, receive, send)
+        await self._app_service.get()(scope, receive, send)
 
     @log_and_propagate_error_on_service_method
     def include_router(self, router: APIRouter, *, prefix: str) -> None:

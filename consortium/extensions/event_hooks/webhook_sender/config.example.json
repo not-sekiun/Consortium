@@ -1,7 +1,7 @@
 {
     "events": [
-        "STOP_SERVER",
-        "START_SERVER",
+        "SERVER_STOPPING",
+        "SERVER_STARTED",
         "AGENT_REGISTERED"
     ],
     "webhooks": [

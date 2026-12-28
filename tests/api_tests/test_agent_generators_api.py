@@ -246,11 +246,7 @@ async def test_update_reports_the_detail_of_an_options_validating_function(
         raise OptionValueValidationError("Taken.", detail={"allowed": ["free"]})
 
     generator_id = generator["agent_generator_id"]
-    template = (
-        services.agent_generators_service.get_agent_generator_by_agent_generator_id(
-            generator_id
-        ).creating_agent_template
-    )
+    template = services.agent_generators.get(generator_id).creating_agent_template
     monkeypatch.setattr(template.options["name"], "validating_function", _reject)
 
     response = validate_response(
@@ -271,11 +267,7 @@ async def test_update_reports_why_the_template_rejects_the_parameters(
         raise OptionValueValidationError("these do not go together")
 
     generator_id = generator["agent_generator_id"]
-    template = (
-        services.agent_generators_service.get_agent_generator_by_agent_generator_id(
-            generator_id
-        ).creating_agent_template
-    )
+    template = services.agent_generators.get(generator_id).creating_agent_template
     monkeypatch.setattr(template, "validating_function", _reject)
 
     validate_response(

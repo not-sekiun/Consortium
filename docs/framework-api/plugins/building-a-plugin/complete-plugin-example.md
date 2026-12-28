@@ -48,7 +48,7 @@ class Plugin(BasePlugin):
     async def on_running(self) -> None:
         while True:
             try:
-                agents = self.services.agents_service.get_all_agents()
+                agents = self.services.agents.get_all()
             except Exception as exc:
                 raise PluginRuntimeError(
                     message=f"Failed to query agents service: {exc}",
@@ -104,7 +104,7 @@ Companion `config.json`:
 The built-in plugins in `consortium/extensions/plugins/` cover the full range of plugin
 patterns:
 
-- `persistence/plugin.py` - subscribes to `START_SERVER` and `STOP_SERVER` in
+- `persistence/plugin.py` - subscribes to `SERVER_STARTED` and `SERVER_STOPPING` in
   `on_setup` to restore listeners and agent generators from a JSON file and save them
   back, while `on_running` only waits on `stop_event`. The canonical example of a
   plugin that reacts to server events instead of running a loop, and that bridges

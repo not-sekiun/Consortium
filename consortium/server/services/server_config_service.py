@@ -26,5 +26,5 @@ class ServerConfigService(ServerConfigServiceProtocol):
         return f"ServerConfigService(server_config={self._server_config!r})"
 
     @property
-    def server_config(self) -> ServerConfigModel:
+    def current(self) -> ServerConfigModel:
         return self._server_config

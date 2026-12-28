@@ -56,7 +56,7 @@ class UsersService(UsersServiceProtocol):
         return normalize_uuid(value=user_id) in self._users
 
     @log_and_propagate_error_on_service_method
-    def get_user_by_user_id(self, user_id: str | uuid.UUID) -> User:
+    def get(self, user_id: str | uuid.UUID) -> User:
         user_id = normalize_uuid(user_id)
 
         try:
@@ -68,8 +68,8 @@ class UsersService(UsersServiceProtocol):
         return user
 
     @log_and_propagate_error_on_service_method
-    def get_user_by_access_token(self, access_token: str) -> User:
-        for user in self.get_all_users():
+    def get_by_access_token(self, access_token: str) -> User:
+        for user in self.get_all():
             if str(user.json_web_token.subject) == access_token:
                 self._logger.debug(
                     "Retrieved user by access value '{}': {!r}",
@@ -80,7 +80,7 @@ class UsersService(UsersServiceProtocol):
         raise UserAccessTokenNotFoundError(access_token=access_token)
 
     @log_and_propagate_error_on_service_method
-    def get_all_users(self) -> list[User]:
+    def get_all(self) -> list[User]:
         all_users = list(self._users.values())
         self._logger.debug(
             "Retrieved all users ({} user(s) retrieved)",
@@ -89,14 +89,14 @@ class UsersService(UsersServiceProtocol):
         return all_users
 
     @log_and_propagate_error_on_service_method
-    def get_users_by_user_account_id(
+    def get_all_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
     ) -> list[User]:
         normalized_account_id = normalize_uuid(value=user_account_id)
         matching_users = [
             user
-            for user in self.get_all_users()
+            for user in self.get_all()
             if (
                 user.user_account_id is not None
                 and str(user.user_account_id) == normalized_account_id
@@ -110,12 +110,12 @@ class UsersService(UsersServiceProtocol):
         return matching_users
 
     @log_and_propagate_error_on_service_method
-    def update_user_display_name_by_user_id(
+    def update(
         self,
-        display_name: str,
         user_id: str | uuid.UUID,
+        display_name: str,
     ) -> User:
-        user = self.get_user_by_user_id(user_id=user_id)
+        user = self.get(user_id=user_id)
 
         old_display_name = user.display_name
         user.display_name = display_name
@@ -128,7 +128,7 @@ class UsersService(UsersServiceProtocol):
         return user
 
     @log_and_propagate_error_on_service_method
-    def create_user(
+    def create(
         self,
         username: str | None = None,
         role: RoleReference | None = None,
@@ -166,11 +166,11 @@ class UsersService(UsersServiceProtocol):
         # session exists, so it has to be removed for them to end with it.
         self._expiry_timers[str(user.user_id)] = asyncio.get_running_loop().call_later(
             (user.json_web_token.expires - utc_now()).total_seconds(),
-            partial(self.delete_user_by_user_id, user_id=user.user_id),
+            partial(self.delete, user_id=user.user_id),
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.USER_LOGGED_IN,
                 message=f"User logged in: {user}",
                 data=user.to_json(),
@@ -182,14 +182,14 @@ class UsersService(UsersServiceProtocol):
         return user
 
     @log_and_propagate_error_on_service_method
-    def delete_user_by_user_id(self, user_id: str | uuid.UUID) -> None:
-        user = self.get_user_by_user_id(user_id=user_id)
+    def delete(self, user_id: str | uuid.UUID) -> None:
+        user = self.get(user_id=user_id)
 
         deleted_user = self._users.pop(str(user.user_id))
         self._expiry_timers.pop(str(user.user_id)).cancel()
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.USER_LOGGED_OUT,
                 message=f"User logged out: {deleted_user}",
                 data={"user_id": str(user.user_id)},
@@ -199,13 +199,13 @@ class UsersService(UsersServiceProtocol):
         self._logger.debug("- {!r}", deleted_user)
 
     @log_and_propagate_error_on_service_method
-    def delete_users_by_user_account_id(
+    def delete_all_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
     ) -> list[User]:
-        revoked_users = self.get_users_by_user_account_id(
+        revoked_users = self.get_all_by_user_account_id(
             user_account_id=user_account_id,
         )
         for user in revoked_users:
-            self.delete_user_by_user_id(user_id=user.user_id)
+            self.delete(user_id=user.user_id)
         return revoked_users

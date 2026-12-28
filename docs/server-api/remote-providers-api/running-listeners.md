@@ -24,8 +24,8 @@ sequenceDiagram
         S-->>P: header, chunks (or empty stream)
         P-->>A: Task message
         A->>P: Send task output
-        P->>S: ListenerBridge.SubmitTaskOutput (header, chunks)
-        S-->>P: SubmitTaskOutputResponse (delivered)
+        P->>S: ListenerBridge.SubmitTaskMessage (header, chunks)
+        S-->>P: SubmitTaskMessageResponse (delivered)
     end
     S->>P: StopListener (run_id)
     P->>S: StopListenerAck (accepted)
@@ -99,11 +99,11 @@ check-in timestamp.
     a message before delivering it to the agent, the server will not re-send it. Call
     `GetNextTaskMessage` only when the provider is ready to forward the message.
 
-### `SubmitTaskOutput`
+### `SubmitTaskMessage`
 
 Client-streaming RPC that submits a task result from an agent:
 
-1. Send `SubmitTaskOutputHeader` as the first message, containing `run_id`, `agent_id`,
+1. Send `SubmitTaskMessageHeader` as the first message, containing `run_id`, `agent_id`,
    `message_json`, and an optional `payload` (`AgentPayload`).
 2. If the task output includes binary content, set `payload` in the header (even if
    `filename` and `content_type` are unset) and stream the bytes in subsequent `chunk`
@@ -258,7 +258,7 @@ class TcpListener(Provider):
             async with asyncio.TaskGroup() as tasks:
                 sending = tasks.create_task(self.send_tasks(run_id, agent_id, writer))
                 async for line in reader:
-                    await self.bridge.SubmitTaskOutput(
+                    await self.bridge.SubmitTaskMessage(
                         self.task_output(run_id, agent_id, line)
                     )
                 sending.cancel()  # (4)!
@@ -286,8 +286,8 @@ class TcpListener(Provider):
             await writer.drain()
 
     async def task_output(self, run_id, agent_id, message_json):
-        yield pb2.SubmitTaskOutputRequest(
-            header=pb2.SubmitTaskOutputHeader(
+        yield pb2.SubmitTaskMessageRequest(
+            header=pb2.SubmitTaskMessageHeader(
                 run_id=run_id, agent_id=agent_id, message_json=message_json
             )
         )

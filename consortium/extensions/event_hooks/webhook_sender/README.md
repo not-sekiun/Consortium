@@ -47,8 +47,8 @@ Edit `config.json`:
 ```json
 {
     "events": [
-        "STOP_SERVER",
-        "START_SERVER",
+        "SERVER_STOPPING",
+        "SERVER_STARTED",
         "AGENT_REGISTERED"
     ],
     "webhooks": [
@@ -66,12 +66,12 @@ Edit `config.json`:
 }
 ```
 
-| Field                 | Default | Description |
-|-----------------------|---------|-------------|
-| `events`              | Required | List of `EventType` names to subscribe to (such as `AGENT_TASK_COMPLETED`, `LISTENER_STARTED`, `PAYLOAD_CREATED`). |
-| `webhooks`            | Required | List of destination objects, each with `platform` (`discord`, `slack`, or `generic`) and `url`. |
-| `max_retries`         | `3`     | Number of retry attempts after an initial delivery failure. |
-| `retry_delay_seconds` | `5`     | Delay in seconds between retry attempts. |
+| Field                 | Default  | Description                                                                                                  |
+|-----------------------|----------|--------------------------------------------------------------------------------------------------------------|
+| `events`              | Required | List of `EventType` names to subscribe to (such as `TASK_COMPLETED`, `LISTENER_STARTED`, `PAYLOAD_CREATED`). |
+| `webhooks`            | Required | List of destination objects, each with `platform` (`discord`, `slack`, or `generic`) and `url`.              |
+| `max_retries`         | `3`      | Number of retry attempts after an initial delivery failure.                                                  |
+| `retry_delay_seconds` | `5`      | Delay in seconds between retry attempts.                                                                     |
 
 Configuration is read once during setup. Restart the server or reload the hook after
 editing `config.json`.

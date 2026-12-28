@@ -116,7 +116,7 @@ async def test_ctrl_c_ends_only_the_running_command(connected, client_sessions, 
     assert isinstance(await _type(interpreter, "wait"), ExitClientSignal)
 
     assert "interrupted" in capsys.readouterr().out
-    assert len(client_sessions.get_all_client_sessions()) == connected
+    assert len(client_sessions.get_all()) == connected
     assert signals.getsignal(signals.SIGINT) is handler
 
 

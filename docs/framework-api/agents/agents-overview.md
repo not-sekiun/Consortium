@@ -144,7 +144,7 @@ AgentGenerator.on_started()
 AgentGenerator.on_completed()
 ```
 
-Each build step calls `self.services.agent_templates_payloads_service` to store build artifacts
+Each build step calls `self.services.agent_templates_payloads` to store built payloads
 for later retrieval via the REST API.
 
 For example, one step can render source and leave it in the shared environment, while a
@@ -165,7 +165,7 @@ class StorePayload(BaseAgentGeneratorBuildStep):
     name = "Store payload"
 
     async def build(self, parameters: dict) -> None:
-        await self.services.agent_templates_payloads_service.create_payload_file(
+        await self.services.agent_templates_payloads.create_file(
             build_parameters=parameters,
             content=self.environment.rendered_source,
             name="agent.py",

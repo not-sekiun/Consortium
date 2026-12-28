@@ -71,19 +71,19 @@ class _KindSpec:
 
 _LISTENERS = _KindSpec(
     key="listeners",
-    templates_service="listener_templates_service",
-    get_all_templates="get_all_listener_templates",
-    items_service="listeners_service",
-    get_all_items="get_all_listeners",
-    create_item="create_listener_from_listener_template_by_listener_template_id",
+    templates_service="listener_templates",
+    get_all_templates="get_all",
+    items_service="listeners",
+    get_all_items="get_all",
+    create_item="create",
 )
 _AGENT_GENERATORS = _KindSpec(
     key="agent_generators",
-    templates_service="agent_templates_service",
-    get_all_templates="get_all_agent_templates",
-    items_service="agent_generators_service",
-    get_all_items="get_all_agent_generators",
-    create_item="create_agent_generator_from_agent_template_by_agent_template_id",
+    templates_service="agent_templates",
+    get_all_templates="get_all",
+    items_service="agent_generators",
+    get_all_items="get_all",
+    create_item="create",
 )
 _KINDS = (_LISTENERS, _AGENT_GENERATORS)
 both_kinds = pytest.mark.parametrize(
@@ -122,9 +122,7 @@ def _make_server(data_directory):
 
 async def _load(services):
     plugin = persistence.Plugin()
-    await services.extensions_service.load_extension(
-        loaded=plugin, kind=services.plugin_kind
-    )
+    await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
     return plugin
 
 
@@ -137,15 +135,15 @@ async def _run_server(
     when a later plugin fails to start.
     """
 
-    async def load_framework_extensions(**kwargs):
+    async def load_all(**kwargs):
         await _load(services)
         if fail_startup:
             raise RuntimeError("a later extension failed to start")
 
     monkeypatch.setattr(
-        services.extensions_service,
-        "load_framework_extensions",
-        load_framework_extensions,
+        services.extensions,
+        "load_all",
+        load_all,
     )
     await run_server(server, services, while_serving)
 
@@ -153,25 +151,21 @@ async def _run_server(
 async def _run_start_handler(services):
     # Calls what the plugin registered for the start event without emitting it:
     # emitting yields long enough for the plugin to reach RUNNING.
-    (handler,) = services.events_service.get_registered_event_handlers_from_event_type(
-        event_type=EventType.START_SERVER
-    )
+    (handler,) = services.events.get_handlers(event_type=EventType.SERVER_STARTED)
     await handler(None)
 
 
 async def _start(services):
-    await services.events_service.trigger_event(event_type=EventType.START_SERVER)
+    await services.events.trigger(event_type=EventType.SERVER_STARTED)
 
 
 async def _stop(services):
-    await services.events_service.trigger_event(event_type=EventType.STOP_SERVER)
+    await services.events.trigger(event_type=EventType.SERVER_STOPPING)
 
 
 async def _stop_plugin(services, plugin):
     await plugin.wait_until_started()
-    await services.plugins_service.stop_plugin_by_plugin_id(
-        plugin_id=str(plugin.plugin_id)
-    )
+    await services.plugins.stop(plugin_id=str(plugin.plugin_id))
 
 
 def _patch_items(monkeypatch, services, spec, created, label="label"):
@@ -201,22 +195,20 @@ async def test_the_plugin_runs_until_stopped_and_unsubscribes_on_teardown(
 ):
     _, services = _make_server(tmp_path / "data")
     plugin = await _load(services)
-    events_service = services.events_service
+    events_service = services.events
 
     def subscriptions():
         return {
             event_type
-            for event_type in (EventType.START_SERVER, EventType.STOP_SERVER)
-            if events_service.get_registered_event_handlers_from_event_type(
-                event_type=event_type
-            )
+            for event_type in (EventType.SERVER_STARTED, EventType.SERVER_STOPPING)
+            if events_service.get_handlers(event_type=event_type)
         }
 
     await plugin.wait_until_started()
     assert plugin.status.state == State.RUNNING
-    assert subscriptions() == {EventType.START_SERVER, EventType.STOP_SERVER}
+    assert subscriptions() == {EventType.SERVER_STARTED, EventType.SERVER_STOPPING}
 
-    await services.extensions_service.unload_extension(label=plugin.label)
+    await services.extensions.unload(label=plugin.label)
 
     assert subscriptions() == set()
 
@@ -273,9 +265,7 @@ async def test_a_plugin_stopped_and_started_again_still_saves(
     await _start(services)
     created.append(spec.item("made later", "label"))
     await _stop_plugin(services, plugin)
-    await services.plugins_service.start_plugin_by_plugin_id(
-        plugin_id=str(plugin.plugin_id)
-    )
+    await services.plugins.start(plugin_id=str(plugin.plugin_id))
     await _stop(services)
 
     saved = json.loads(file.read_text())
@@ -414,8 +404,8 @@ async def test_a_failed_save_keeps_the_previous_file(
     plugin = await _load(services)
     parameters = {"value": object()} if failure == "unserialisable" else {}
     monkeypatch.setattr(
-        services.listeners_service,
-        "get_all_listeners",
+        services.listeners,
+        "get_all",
         lambda: [_LISTENERS.item("item", "label", parameters=parameters)],
     )
     if failure == "write-error":
@@ -598,9 +588,7 @@ async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
         # As when the server is stopped while it is still starting.
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(
-        services.listeners_service, "start_listener_by_listener_id", cancelled_start
-    )
+    monkeypatch.setattr(services.listeners, "start", cancelled_start)
 
     with pytest.raises(asyncio.CancelledError):
         await _run_start_handler(services)
@@ -626,13 +614,11 @@ async def test_running_listeners_are_started_again_after_a_restart(
 
     async def while_serving():
         monkeypatch.setattr(
-            services.listeners_service,
-            "get_all_listeners",
+            services.listeners,
+            "get_all",
             lambda: [running, stopped],
         )
-        monkeypatch.setattr(
-            services.listeners_service, "stop_listener_by_listener_id", stop_listener
-        )
+        monkeypatch.setattr(services.listeners, "stop", stop_listener)
 
     await _run_server(monkeypatch, server, services, while_serving)
 
@@ -660,18 +646,16 @@ async def test_running_listeners_are_started_again_after_a_restart(
 
     start_listener = AsyncMock()
     monkeypatch.setattr(
-        services.listener_templates_service,
-        "get_all_listener_templates",
+        services.listener_templates,
+        "get_all",
         lambda: [template],
     )
     monkeypatch.setattr(
-        services.listeners_service,
-        "create_listener_from_listener_template_by_listener_template_id",
+        services.listeners,
+        "create",
         create_listener,
     )
-    monkeypatch.setattr(
-        services.listeners_service, "start_listener_by_listener_id", start_listener
-    )
+    monkeypatch.setattr(services.listeners, "start", start_listener)
     await _start(services)
 
     assert list(created) == ["running", "stopped"]
@@ -699,9 +683,7 @@ async def test_a_listener_that_fails_to_start_stays_created(
             raise OSError("port in use")
         started.append(listener_id)
 
-    monkeypatch.setattr(
-        services.listeners_service, "start_listener_by_listener_id", start_listener
-    )
+    monkeypatch.setattr(services.listeners, "start", start_listener)
 
     await _start(services)
 
@@ -724,8 +706,8 @@ async def test_agent_generators_are_created_again_after_a_restart(
 
     async def while_serving():
         monkeypatch.setattr(
-            services.agent_generators_service,
-            "get_all_agent_generators",
+            services.agent_generators,
+            "get_all",
             lambda: [agent_generator],
         )
 
@@ -738,13 +720,13 @@ async def test_agent_generators_are_created_again_after_a_restart(
         side_effect=lambda **kwargs: SimpleNamespace(name=kwargs["name"])
     )
     monkeypatch.setattr(
-        services.agent_templates_service,
-        "get_all_agent_templates",
+        services.agent_templates,
+        "get_all",
         lambda: [template],
     )
     monkeypatch.setattr(
-        services.agent_generators_service,
-        "create_agent_generator_from_agent_template_by_agent_template_id",
+        services.agent_generators,
+        "create",
         create_agent_generator,
     )
     await _start(services)

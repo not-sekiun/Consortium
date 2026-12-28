@@ -102,7 +102,7 @@ _SOURCES: tuple[_Source, ...] = (
             lambda listener: listener.parameters,
         ),
         Autocomplete.LISTENER_ID,
-        ("LISTENER_CREATED", "LISTENER_ADDED", "LISTENER_UPDATED", "LISTENER_REMOVED"),
+        ("LISTENER_CREATED", "LISTENER_UPDATED", "LISTENER_DELETED"),
         Autocomplete.LISTENER_ID_WITH_PARAMETERS,
     ),
     _Source(
@@ -123,9 +123,8 @@ _SOURCES: tuple[_Source, ...] = (
         Autocomplete.AGENT_GENERATOR_ID,
         (
             "AGENT_GENERATOR_CREATED",
-            "AGENT_GENERATOR_ADDED",
             "AGENT_GENERATOR_UPDATED",
-            "AGENT_GENERATOR_REMOVED",
+            "AGENT_GENERATOR_DELETED",
         ),
         Autocomplete.AGENT_GENERATOR_ID_WITH_PARAMETERS,
     ),
