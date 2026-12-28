@@ -83,9 +83,11 @@ restarts, so agents do not need to re-register when a listener is stopped and st
 If an `ON_REGISTERED` hook on the agent's handler denies registration, or an operator removes
 the agent before registration completes, the RPC fails with `FAILED_PRECONDITION` (distinct
 from `INVALID_ARGUMENT` for malformed messages and `PERMISSION_DENIED` when the listener run
-has ended). Because `ON_REGISTERED` hooks run inline before `RegisterAgent` returns (up to
-10 seconds per hook by default), allow sufficient RPC deadline headroom for handlers with
-registration hooks.
+has ended).
+
+`RegisterAgent` waits for each `ON_REGISTERED` hook in turn (up to 10 seconds per hook by default).
+Allow time for all of them in the RPC deadline. The server sets the limit for each hook
+with [`server.extensions.timeouts.agent_hook`](../../server-usage/server-configuration.md#extension-time-limits).
 
 ### `GetNextTaskMessage`
 
