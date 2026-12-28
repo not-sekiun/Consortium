@@ -24,6 +24,7 @@ dependencies = [
     "aiosqlite>=0.22.1",
     "asyncpg>=0.32.0",
     "argon2-cffi>=25.1.0",
+    "cryptography>=51.0.1",
 ]
 
 [project.optional-dependencies]
