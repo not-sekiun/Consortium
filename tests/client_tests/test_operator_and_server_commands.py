@@ -274,7 +274,7 @@ async def test_user_commands_reach_the_server_and_show_users_literally(
     assert _sent(fake_server, "PATCH", f"/users/{_USER_ID}") == [
         {"display_name": "Admin Alias"}
     ]
-    assert fake_server.calls("POST", f"/logout/user/{_USER_ID}") == 1
+    assert fake_server.calls("POST", f"/users/{_USER_ID}/logout") == 1
 
 
 async def test_account_listing_and_info_never_show_passwords(
@@ -336,7 +336,7 @@ async def test_creating_and_removing_accounts_refreshes_account_completions(
         {"username": "bob", "password": "pw", "role_id": _role("SPECTATOR")["role_id"]}
     ]
     assert fake_server.calls("DELETE", f"/user-accounts/{_OTHER_ACCOUNT_ID}") == 1
-    assert fake_server.calls("POST", f"/logout/user-account/{_OTHER_ACCOUNT_ID}") == 1
+    assert fake_server.calls("POST", f"/user-accounts/{_OTHER_ACCOUNT_ID}/logout") == 1
     # Each change made the next completion request fetch the accounts again.
     assert fake_server.calls("GET", "/user-accounts") == 3
     assert "bob" in _shown(terminal)

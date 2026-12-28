@@ -9,10 +9,10 @@ pytestmark = pytest.mark.anyio
 # Every operator API route and the RestAPI method that calls it. The method's return
 # annotation must be the model the route declares for its success status.
 ROUTE_METHODS: dict[tuple[str, str], str] = {
-    ("POST", "/api/logout/user/{user_id}"): "logout_user",
+    ("POST", "/api/users/{user_id}/logout"): "logout_user",
     (
         "POST",
-        "/api/logout/user-account/{user_account_id}",
+        "/api/user-accounts/{user_account_id}/logout",
     ): "logout_user_account",
     ("POST", "/api/ws/ticket"): "issue_websocket_ticket",
     ("GET", "/api/ws/channels"): "get_all_channels",
