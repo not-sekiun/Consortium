@@ -82,7 +82,7 @@ def load_client_config(
 ) -> ClientConfig:
     # overrides (the client command's flags) maps the path of a setting, such as
     # `logging.level`, to the value that replaces the one in the file.
-    path = path or CLIENT_CONFIG_YAML_FILE
+    path = CLIENT_CONFIG_YAML_FILE if path is None else path
     description = "client configuration"
     data = _read_file(path=path, description=description, parse=yaml.safe_load)
     config = _validate(

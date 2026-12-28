@@ -23,7 +23,11 @@ from consortium.terminal.text import escape_message
 
 # Returns the exit code of the process.
 async def _start_client(arguments: argparse.Namespace) -> int:
-    config_path = pathlib.Path(arguments.client_config or CLIENT_CONFIG_YAML_FILE)
+    config_path = (
+        CLIENT_CONFIG_YAML_FILE
+        if arguments.client_config is None
+        else pathlib.Path(arguments.client_config)
+    )
     # The options that override a setting are stored under the path of that setting,
     # such as `logging.level`, and only when they are given.
     overrides = {name: value for name, value in vars(arguments).items() if "." in name}
