@@ -33,7 +33,10 @@ SERVER_CONFIG_HELP = (
     "Server configuration file naming the database to use. Defaults to "
     "data/server/server_config.yaml."
 )
-PERMISSION_HELP = "A permission the role grants; repeat for each permission"
+PERMISSION_HELP = (
+    "A permission the role grants, ALL, or a group: a domain (listeners), an action "
+    "(read) or both (listeners:read); repeat for more"
+)
 LIVE_SERVER_NOTE = (
     "Role changes are saved to the database immediately, but a running server keeps "
     "the role permissions it loaded at startup until it restarts. Use the REST API to "
@@ -272,7 +275,11 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             [
                 (
                     Text(role.name),
-                    Text(str(len(role.permissions))),
+                    Text(
+                        "all"
+                        if "ALL" in role.permissions
+                        else str(len(role.permissions))
+                    ),
                     Text(role.description),
                     Text(role.role_id or "-", style="dim"),
                 )
@@ -294,12 +301,15 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
     elif command == "create":
         prefix = "Dry run: would create" if dry_run else "Created"
         print_line(
-            f"{prefix} role {result.name} with {len(result.permissions)} permission(s)."
+            f"{prefix} role {result.name} with permissions: "
+            f"{', '.join(result.permissions) or 'none'}."
         )
     elif command == "update":
         verb = "Dry run: would update" if dry_run else "Updated"
         fields = ", ".join(result.changed_fields) or "nothing (already up to date)"
         print_line(f"{verb} role {result.role.name}: {fields}.")
+        if "permissions" in result.changed_fields:
+            print_line(f"Permissions: {', '.join(result.role.permissions) or 'none'}.")
     else:
         prefix = "Dry run: would delete" if dry_run else "Deleted"
         print_line(f"{prefix} role {result.name}.")

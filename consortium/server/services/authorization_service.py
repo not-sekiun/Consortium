@@ -171,7 +171,8 @@ class AuthorizationService(AuthorizationServiceProtocol):
         self._logger.info("Deleted role: {}", normalize_uuid(value=role_id))
 
     def has_permission(self, role_id: uuid.UUID, permission: UserPermissions) -> bool:
-        return permission in self._role_permissions.get(role_id, frozenset())
+        granted = self._role_permissions.get(role_id, frozenset())
+        return permission in granted or UserPermissions.ALL in granted
 
 
 def _parse_role_id(role_id: str | uuid.UUID) -> uuid.UUID | None:
