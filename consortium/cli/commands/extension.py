@@ -665,8 +665,8 @@ def render_result(arguments: argparse.Namespace, result: Any) -> None:
             if result.unknown_labels:
                 print_note(
                     message="Could not read the label of "
-                    f"{', '.join(result.unknown_labels)}, so any data stored by it was "
-                    "kept. See `consortium extension list-data`."
+                    f"{', '.join(result.unknown_labels)}, so stored data that may "
+                    "belong to it was kept. See `consortium extension list-data`."
                 )
         for failure in result.failures:
             print_error(message=f"{failure.identifier}: {failure.error}")

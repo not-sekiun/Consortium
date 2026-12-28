@@ -81,7 +81,7 @@ class UninstallPlan:
 class UninstallResult(BatchResult):
     # The labels whose stored data was deleted.
     cleared_data: list[str] = field(default_factory=list)
-    # The extensions whose label could not be read, so any data they stored was kept.
+    # The extensions whose label could not be read, so data that may be theirs was kept.
     unknown_labels: list[str] = field(default_factory=list)
 
 
@@ -296,21 +296,34 @@ def _read_label(extension: DiscoveredExtension) -> str | None:
         module = ast.parse(module_file.read_bytes())
     except OSError, SyntaxError, ValueError:
         return None
-    for node in module.body:
-        if not isinstance(node, ast.ClassDef) or node.name != symbol:
+    # Everything in the class that sets `label`, nested or not. More than one leaves open
+    # which of them counts.
+    assignments = [
+        node
+        for extension_class in module.body
+        if isinstance(extension_class, ast.ClassDef) and extension_class.name == symbol
+        for node in ast.walk(extension_class)
+        if isinstance(node, ast.Name)
+        and node.id == "label"
+        and isinstance(node.ctx, ast.Store)
+    ]
+    if len(assignments) != 1:
+        return None
+    for extension_class in module.body:
+        if not isinstance(extension_class, ast.ClassDef):
             continue
-        for statement in node.body:
+        for statement in extension_class.body:
             match statement:
                 case (
                     ast.Assign(
-                        targets=[ast.Name(id="label")],
+                        targets=[ast.Name() as target],
                         value=ast.Constant(value=str() as label),
                     )
                     | ast.AnnAssign(
-                        target=ast.Name(id="label"),
+                        target=ast.Name() as target,
                         value=ast.Constant(value=str() as label),
                     )
-                ):
+                ) if target is assignments[0]:
                     return label
     return None
 
@@ -458,7 +471,8 @@ def labels_to_clear(
     """Returns the labels whose stored data goes when the targets are removed.
 
     The data of a label that an extension outside the targets has too is kept: it is
-    that extension's data as well.
+    that extension's data as well. While the label of any of them cannot be read, it could
+    be any label, so everything is kept.
     """
     removed = {extension.identifier for extension in _extensions_of(targets=targets)}
     removed_labels = {
@@ -467,6 +481,8 @@ def labels_to_clear(
     kept_labels = {
         label for identifier, label in plan.labels.items() if identifier not in removed
     }
+    if None in kept_labels:
+        return []
     return [
         label
         for label in plan.stored_labels
@@ -500,11 +516,24 @@ async def uninstall(
                 ItemSuccess(identifier=extension.identifier, changed=True)
                 for extension in target.extensions
             )
+    if plan.labels:
+        # Extensions installed since the plan was made keep their data too.
+        for extension in discover_extensions(
+            extensions_directory=context.paths_service.extensions_directory
+        ):
+            if extension.identifier not in plan.labels:
+                plan.labels[extension.identifier] = _read_label(extension=extension)
+    removed_identifiers = {
+        extension.identifier for extension in _extensions_of(targets=removed)
+    }
+    removed_have_data = any(
+        plan.labels.get(identifier) in plan.stored_labels
+        for identifier in removed_identifiers
+    )
     result.unknown_labels = [
-        extension.identifier
-        for extension in _extensions_of(targets=removed)
-        if extension.identifier in plan.labels
-        and plan.labels[extension.identifier] is None
+        identifier
+        for identifier, label in plan.labels.items()
+        if label is None and (identifier in removed_identifiers or removed_have_data)
     ]
     labels = labels_to_clear(plan=plan, targets=removed)
     if labels:

@@ -469,6 +469,9 @@ def test_uninstall_clears_only_the_data_of_what_it_removes(extension_root, capsy
         ("'acme.one'", "'acme.one'", [], []),
         # Only running the extension would tell its label.
         ("'acme.' + 'one'", "'acme.other'", [], ["plugins/one"]),
+        ("'acme.one'\n    label = 'acme.new'", "'acme.other'", [], ["plugins/one"]),
+        # The remaining copy may have the same label.
+        ("'acme.one'", "'acme.' + 'one'", [], ["plugins/copy"]),
     ],
 )
 def test_uninstall_keeps_data_it_should_not_clear(
@@ -517,6 +520,30 @@ def test_confirmations_name_the_data_that_is_deleted(
         code, _result = invoke(capsys=capsys, arguments=arguments)
         assert code == 130 and "acme.one" in confirmation.call_args.kwargs["message"]
     assert one.exists() and "acme.one" in stored_labels(capsys=capsys)
+
+
+@pytest.mark.usefixtures("stored_data")
+def test_what_changes_during_the_confirmation_loses_no_other_data(
+    extension_root, server_data_directory, capsys, monkeypatch
+):
+    plugins = extension_root / "plugins"
+    labeled_project(directory=plugins / "one", label="'acme.one'")
+    labeled_project(directory=plugins / "two", label="'acme.two'")
+    config = server_data_directory / "server_config.yaml"
+
+    def confirm(**_kwargs):
+        labeled_project(directory=plugins / "copy", label="'acme.one'")
+        write_server_config(config, server_data_directory / "other.db")
+        return True
+
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setattr(widgets, "confirm", confirm)
+    code, result = invoke(capsys=capsys, arguments=["uninstall", "one", "two"])
+    assert code == 0 and result["result"]["cleared_data"] == ["acme.two"]
+    assert not (server_data_directory / "other.db").exists()
+    write_server_config(config, server_data_directory / "consortium.db")
+    assert stored_labels(capsys=capsys) == ["acme.gone", "acme.one"]
 
 
 def test_an_unreachable_database_stops_the_uninstall_unless_data_is_kept(
