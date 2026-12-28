@@ -124,7 +124,7 @@ class AgentsService(AgentsServiceProtocol):
             if agent_type is None:
                 agent_type = payload.agent_type
         try:
-            return self._agent_handlers_service.get_agent_handler_by_agent_type(
+            return self._agent_handlers_service.get_by_agent_type(
                 agent_type=agent_type,
             )
         except AgentHandlerNotFoundError:
@@ -133,7 +133,7 @@ class AgentsService(AgentsServiceProtocol):
             ) from None
 
     @log_and_propagate_error_on_service_method
-    def register_agent(
+    def register(
         self,
         listener_id: str | uuid.UUID,
         registration_message: RegistrationMessageModel | None = None,
@@ -206,7 +206,7 @@ class AgentsService(AgentsServiceProtocol):
 
         # Check if the provided listener ID corresponds to an existing listener. This
         # will raise `ListenerNotFoundError` if it does not.
-        self._listeners_service.get_listener_by_listener_id(listener_id=listener_id)
+        self._listeners_service.get(listener_id=listener_id)
         agent_handler = self._resolve_agent_handler(
             payload_id=payload_id,
             agent_type=agent_type,
@@ -247,11 +247,11 @@ class AgentsService(AgentsServiceProtocol):
         return agent
 
     @log_and_propagate_error_on_service_method
-    async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+    async def deregister(self, agent_id: str | uuid.UUID) -> None:
+        agent = self.get(agent_id=agent_id)
         del self._agents[str(agent.agent_id)]
 
-        await self._task_execution_service.stop_tasks_of_removed_agent(
+        await self._task_execution_service.stop_for_removed_agent(
             agent_id=agent.agent_id,
             error_message="The owning agent deregistered before this task completed.",
         )
@@ -267,11 +267,11 @@ class AgentsService(AgentsServiceProtocol):
         self._logger.debug("- {!r}", agent)
 
     @log_and_propagate_error_on_service_method
-    async def delete_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+    async def delete(self, agent_id: str | uuid.UUID) -> None:
+        agent = self.get(agent_id=agent_id)
         del self._agents[str(agent.agent_id)]
 
-        await self._task_execution_service.stop_tasks_of_removed_agent(
+        await self._task_execution_service.stop_for_removed_agent(
             agent_id=agent.agent_id,
             error_message=(
                 "The owning agent was deleted by an operator before this task "
@@ -290,8 +290,8 @@ class AgentsService(AgentsServiceProtocol):
         self._logger.debug("- {!r}", agent)
 
     @log_and_propagate_error_on_service_method
-    def check_in_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+    def check_in(self, agent_id: str | uuid.UUID) -> None:
+        agent = self.get(agent_id=agent_id)
         agent.datetime_last_checked_in = utc_now()
         agent.mark_as_active()
         # Serialize after the update so subscribers see this check-in, not the
@@ -306,13 +306,13 @@ class AgentsService(AgentsServiceProtocol):
         self._logger.debug("Checked in agent {!r}", agent)
 
     @log_and_propagate_error_on_service_method
-    async def get_next_task_message_by_task_id(
+    async def get_next_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
     ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
         return await self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
         ).get_next_task_message_by_task_id(task_id=task_id, timeout=timeout)
@@ -323,7 +323,7 @@ class AgentsService(AgentsServiceProtocol):
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
     ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
         task_message = await self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
         ).get_next_task_message_sequential(timeout=timeout)
@@ -337,7 +337,7 @@ class AgentsService(AgentsServiceProtocol):
         agent_id: str | uuid.UUID,
         timeout: float | None = None,
     ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
         task_message = await self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
         ).get_next_task_message_any(timeout=timeout)
@@ -345,12 +345,12 @@ class AgentsService(AgentsServiceProtocol):
             raise AgentNotFoundError(agent_id=str(agent.agent_id))
         return task_message
 
-    async def drain_task_messages_by_task_id(
+    async def drain_task_messages(
         self,
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
     ) -> AsyncGenerator[TaskLaunchMessageModel | TaskInputMessageModel]:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
         async for task_message in self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
         ).drain_task_messages_by_task_id(task_id=task_id):
@@ -360,7 +360,7 @@ class AgentsService(AgentsServiceProtocol):
         self,
         agent_id: str | uuid.UUID,
     ) -> AsyncGenerator[TaskLaunchMessageModel | TaskInputMessageModel]:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
         async for task_message in self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
         ).drain_task_messages_sequential():
@@ -370,7 +370,7 @@ class AgentsService(AgentsServiceProtocol):
         self,
         agent_id: str | uuid.UUID,
     ) -> AsyncGenerator[TaskLaunchMessageModel | TaskInputMessageModel]:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
         async for task_message in self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id
         ).drain_task_messages_any():
@@ -406,7 +406,7 @@ class AgentsService(AgentsServiceProtocol):
                 payload=payload,
             )
 
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
         delivered = await self._task_execution_service.dispatch_task_output_message(
             agent_id=agent.agent_id,
             task_output_message=task_output_message,
@@ -420,7 +420,7 @@ class AgentsService(AgentsServiceProtocol):
         return delivered
 
     @log_and_propagate_error_on_service_method
-    def get_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> Agent:
+    def get(self, agent_id: str | uuid.UUID) -> Agent:
         agent_id = normalize_uuid(value=agent_id)
 
         try:
@@ -432,7 +432,7 @@ class AgentsService(AgentsServiceProtocol):
         return agent
 
     @log_and_propagate_error_on_service_method
-    def get_all_agents(self) -> list[Agent]:
+    def get_all(self) -> list[Agent]:
         all_agents = list(self._agents.values())
         self._logger.debug(
             "Retrieved all agents ({} retrieved)",
@@ -441,15 +441,15 @@ class AgentsService(AgentsServiceProtocol):
         return all_agents
 
     @log_and_propagate_error_on_service_method
-    async def task_agent_by_agent_id(
+    async def task(
         self,
         agent_id: str | uuid.UUID,
         command: str,
         arguments: dict[str, Any],
     ) -> Task:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
 
-        task = await self._task_execution_service.submit_task(
+        task = await self._task_execution_service.submit(
             agent=agent, command=command, arguments=arguments
         )
 
@@ -458,17 +458,17 @@ class AgentsService(AgentsServiceProtocol):
         return task
 
     @log_and_propagate_error_on_service_method
-    async def cancel_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
-        await self._task_execution_service.cancel_task(task_id=task_id)
+    async def cancel_task(self, task_id: str | uuid.UUID) -> None:
+        await self._task_execution_service.cancel(task_id=task_id)
 
     @log_and_propagate_error_on_service_method
-    def update_agent_by_agent_id(
+    def update(
         self,
         agent_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
     ) -> Agent:
-        agent = self.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self.get(agent_id=agent_id)
 
         updated = {}
 

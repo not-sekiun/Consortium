@@ -86,7 +86,7 @@ class RemoteAgentTemplate:
     # after a reconnect, or none.
     def get_current(self) -> RemoteAgentTemplate | None:
         try:
-            agent_template = self._agent_templates_service.get_agent_template_by_label(
+            agent_template = self._agent_templates_service.get_by_label(
                 label=self.label
             )
         except AgentTemplateLabelNotFoundError:

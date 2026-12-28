@@ -123,7 +123,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
             agent_generator._remove_on_run_ended_callback(callback)
 
     @log_and_propagate_error_on_service_method
-    def get_agent_generator_by_agent_generator_id(
+    def get(
         self,
         agent_generator_id: str | uuid.UUID,
     ) -> BaseAgentGenerator | RemoteAgentGenerator:
@@ -143,7 +143,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         return agent_generator
 
     @log_and_propagate_error_on_service_method
-    def get_all_agent_generators(
+    def get_all(
         self,
     ) -> list[BaseAgentGenerator | RemoteAgentGenerator]:
         all_agent_generators = list(self._agent_generators.values())
@@ -154,17 +154,15 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         return all_agent_generators
 
     @log_and_propagate_error_on_service_method
-    def create_agent_generator_from_agent_template_by_agent_template_id(
+    def create_from_template(
         self,
         agent_template_id: str | uuid.UUID,
         parameters: dict[str, Any],
         name: str | None = None,
         description: str = "",
     ) -> BaseAgentGenerator | RemoteAgentGenerator:
-        agent_template = (
-            self._agent_templates_service.get_agent_template_by_agent_template_id(
-                agent_template_id=agent_template_id,
-            )
+        agent_template = self._agent_templates_service.get(
+            agent_template_id=agent_template_id,
         )
 
         agent_generator = agent_template.create_agent_generator(
@@ -172,7 +170,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
             description=description,
             parameters=parameters,
         )
-        # Same guard as add_agent_generator: a colliding ID must be rejected rather than
+        # Same guard as `add`: a colliding ID must be rejected rather than
         # silently replacing a live generator that callers still hold a reference to.
         if str(agent_generator.agent_generator_id) in self._agent_generators:
             raise AgentGeneratorAlreadyExistsError(
@@ -202,9 +200,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         return agent_generator
 
     @log_and_propagate_error_on_service_method
-    def add_agent_generator(
-        self, agent_generator: BaseAgentGenerator | RemoteAgentGenerator
-    ) -> None:
+    def add(self, agent_generator: BaseAgentGenerator | RemoteAgentGenerator) -> None:
         if str(agent_generator.agent_generator_id) in self._agent_generators:
             raise AgentGeneratorAlreadyExistsError(
                 agent_generator_id=str(agent_generator.agent_generator_id),
@@ -232,11 +228,11 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    def remove_agent_generator_by_agent_generator_id(
+    def remove(
         self,
         agent_generator_id: str | uuid.UUID,
     ) -> None:
-        agent_generator = self.get_agent_generator_by_agent_generator_id(
+        agent_generator = self.get(
             agent_generator_id=agent_generator_id,
         )
         if agent_generator._is_in_use():
@@ -260,16 +256,14 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         self._logger.debug("- {!r}", removed_agent_generator)
 
     @log_and_propagate_error_on_service_method
-    def update_agent_generator_by_agent_generator_id(
+    def update(
         self,
         agent_generator_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
         parameters: dict[str, Any] | None = None,
     ) -> BaseAgentGenerator | RemoteAgentGenerator:
-        agent_generator = self.get_agent_generator_by_agent_generator_id(
-            agent_generator_id=agent_generator_id
-        )
+        agent_generator = self.get(agent_generator_id=agent_generator_id)
 
         # Changed dictionary is used to track what attributes were updated. This data
         # is sent as part of the `AGENT_GENERATOR_UPDATED` event.
@@ -434,12 +428,12 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         return agent_generator
 
     @log_and_propagate_error_on_service_method
-    async def start_agent_generator_by_agent_generator_id(
+    async def start(
         self,
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
-        agent_generator = self.get_agent_generator_by_agent_generator_id(
+        agent_generator = self.get(
             agent_generator_id=agent_generator_id,
         )
 
@@ -460,12 +454,12 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         self._logger.debug("- {!r}", agent_generator)
 
     @log_and_propagate_error_on_service_method
-    async def stop_agent_generator_by_agent_generator_id(
+    async def stop(
         self,
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
-        agent_generator = self.get_agent_generator_by_agent_generator_id(
+        agent_generator = self.get(
             agent_generator_id=agent_generator_id,
         )
 
@@ -486,12 +480,12 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         self._logger.debug("- {!r}", agent_generator)
 
     @log_and_propagate_error_on_service_method
-    async def cancel_agent_generator_by_agent_generator_id(
+    async def cancel(
         self,
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
-        agent_generator = self.get_agent_generator_by_agent_generator_id(
+        agent_generator = self.get(
             agent_generator_id=agent_generator_id,
         )
 

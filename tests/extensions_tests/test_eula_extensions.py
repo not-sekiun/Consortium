@@ -124,14 +124,11 @@ async def test_bundled_eula_handler_and_profiles_load_together(env):
     await env.extensions.load_extension_from_directory(_EULA_PYTHON_DIR)
     await env.extensions.load_extension_from_directory(_EULA_GOLANG_DIR)
 
-    handler = env.handlers.get_agent_handler_by_agent_type("eula_multi")
+    handler = env.handlers.get_by_agent_type("eula_multi")
     assert handler.label == "consortium.handlers.eula"
     assert set(handler.capabilities) == _EULA_CAPABILITY_NAMES
 
-    templates = {
-        template.label: template
-        for template in env.agent_templates.get_all_agent_templates()
-    }
+    templates = {template.label: template for template in env.agent_templates.get_all()}
     assert set(templates) == {
         "consortium.agents.eula_python",
         "consortium.agents.eula_golang",
@@ -143,7 +140,7 @@ async def test_bundled_eula_handler_and_profiles_load_together(env):
         assert generator.agent_type == "eula_multi"
         assert generator.compatible_listener_types == {"http_consortium"}
 
-    compatible = env.agent_templates.get_agent_templates_by_compatible_listener_type(
+    compatible = env.agent_templates.get_all_by_compatible_listener_type(
         listener_type="http_consortium"
     )
     assert {template.label for template in compatible} == set(templates)
@@ -158,11 +155,12 @@ async def test_framework_discovery_loads_bundled_eula_extensions_without_errors(
     await env.extensions.load_framework_extensions(
         disabled_types=("plugin", "event-hook"),
     )
-    handler = env.handlers.get_agent_handler_by_agent_type("eula_multi")
+    handler = env.handlers.get_by_agent_type("eula_multi")
     assert handler.label == "consortium.handlers.eula"
-    assert {
-        template.label for template in env.agent_templates.get_all_agent_templates()
-    } >= {"consortium.agents.eula_python", "consortium.agents.eula_golang"}
+    assert {template.label for template in env.agent_templates.get_all()} >= {
+        "consortium.agents.eula_python",
+        "consortium.agents.eula_golang",
+    }
 
 
 @pytest.mark.parametrize("profile_dir", [_EULA_PYTHON_DIR, _EULA_GOLANG_DIR])

@@ -86,10 +86,8 @@ class PayloadsService(PayloadsServiceProtocol):
         payload_data: dict[str, JsonValue] | None,
         **kwargs: Any,
     ) -> Payload:
-        agent_template = (
-            self._agent_templates_service.get_agent_template_by_agent_template_id(
-                agent_template_id=agent_template_id,
-            )
+        agent_template = self._agent_templates_service.get(
+            agent_template_id=agent_template_id,
         )
         # Validates the parameters and fills in the defaults of those left out.
         agent_generator = agent_template.create_agent_generator(
@@ -253,10 +251,8 @@ class PayloadsService(PayloadsServiceProtocol):
         if agent_template_id is not None:
             # Validate the (possibly new) build parameters against the agent template and
             # confirm the agent template exists, exactly as the create methods do.
-            agent_template = (
-                self._agent_templates_service.get_agent_template_by_agent_template_id(
-                    agent_template_id=agent_template_id,
-                )
+            agent_template = self._agent_templates_service.get(
+                agent_template_id=agent_template_id,
             )
             agent_generator = agent_template.create_agent_generator(
                 parameters=build_parameters

@@ -37,12 +37,12 @@ def _agents_service(events_service: RecordingEventsService) -> AgentsService:
 async def test_the_checked_in_event_describes_this_check_in():
     events = RecordingEventsService()
     service = _agents_service(events_service=events)
-    agent = service.register_agent(
+    agent = service.register(
         listener_id=uuid.uuid4(), agent_type="mock_alpha", endpoint="127.0.0.1"
     )
     before = agent.to_json()["datetime_last_checked_in"]
 
-    service.check_in_agent_by_agent_id(agent_id=agent.agent_id)
+    service.check_in(agent_id=agent.agent_id)
     await flush_background_tasks()
 
     [event] = events.events_of_type(EventType.AGENT_CHECKED_IN)
@@ -53,19 +53,15 @@ async def test_the_checked_in_event_describes_this_check_in():
 async def test_the_updated_event_describes_what_changed_and_is_not_sent_otherwise():
     events = RecordingEventsService()
     service = _agents_service(events_service=events)
-    agent = service.register_agent(
+    agent = service.register(
         listener_id=uuid.uuid4(), agent_type="mock_alpha", name="ALPHA"
     )
 
-    service.update_agent_by_agent_id(
-        agent_id=agent.agent_id, name="ALPHA", description=""
-    )
+    service.update(agent_id=agent.agent_id, name="ALPHA", description="")
     await flush_background_tasks()
     assert events.events_of_type(EventType.AGENT_UPDATED) == []
 
-    service.update_agent_by_agent_id(
-        agent_id=agent.agent_id, name="ALPHA", description="first"
-    )
+    service.update(agent_id=agent.agent_id, name="ALPHA", description="first")
     await flush_background_tasks()
     [event] = events.events_of_type(EventType.AGENT_UPDATED)
     assert event.data == {
@@ -92,8 +88,8 @@ async def test_an_agent_that_cannot_be_described_is_not_registered(details, erro
         resource_id="unknown"
     )
     agent_handlers_service = MagicMock()
-    agent_handlers_service.get_agent_handler_by_agent_type.side_effect = (
-        AgentHandlerNotFoundError(extension_id="unknown")
+    agent_handlers_service.get_by_agent_type.side_effect = AgentHandlerNotFoundError(
+        extension_id="unknown"
     )
     service = AgentsService(
         events_service=RecordingEventsService(),
@@ -104,9 +100,9 @@ async def test_an_agent_that_cannot_be_described_is_not_registered(details, erro
     )
 
     with pytest.raises(error):
-        service.register_agent(listener_id=uuid.uuid4(), **details)
+        service.register(listener_id=uuid.uuid4(), **details)
 
-    assert service.get_all_agents() == []
+    assert service.get_all() == []
 
 
 # A listener with a wire format of its own can pass text that no client could be sent.
@@ -119,16 +115,14 @@ async def test_an_agent_with_text_that_cannot_be_encoded_is_not_registered(detai
     service = _agents_service(events_service=RecordingEventsService())
 
     with pytest.raises(AgentCreationParameterTypeError):
-        service.register_agent(
-            listener_id=uuid.uuid4(), agent_type="mock_alpha", **details
-        )
+        service.register(listener_id=uuid.uuid4(), agent_type="mock_alpha", **details)
 
-    assert service.get_all_agents() == []
+    assert service.get_all() == []
 
 
 async def test_changing_a_serialized_agent_does_not_change_the_agent():
     service = _agents_service(events_service=RecordingEventsService())
-    agent = service.register_agent(
+    agent = service.register(
         listener_id=uuid.uuid4(),
         agent_type="mock_alpha",
         agent_data={"hosts": ["a"]},

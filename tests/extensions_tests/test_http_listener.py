@@ -16,7 +16,7 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 async def connected_agents_service():
     service = MagicMock()
-    service.register_agent.return_value = SimpleNamespace(agent_id=uuid.uuid4())
+    service.register.return_value = SimpleNamespace(agent_id=uuid.uuid4())
     service.dispatch_task_output_message = AsyncMock(return_value=True)
     return service
 
@@ -59,7 +59,7 @@ async def test_a_registration_with_unencodable_text_is_registered_readable(
     )
 
     assert response.status == 200
-    [call] = connected_agents_service.register_agent.call_args_list
+    [call] = connected_agents_service.register.call_args_list
     # Escaped, as the test runner cannot report a text that has no encoding either.
     assert ascii(call.kwargs["registration_message"].hostname) == "'h?'"
 

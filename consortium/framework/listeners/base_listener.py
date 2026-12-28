@@ -216,7 +216,7 @@ class BaseListener(
             A list of Agent instances that have registered with and are actively
             managed by this listener.
         """
-        return self.services.connected_agents.get_all_agents()
+        return self.services.connected_agents.get_all()
 
     async def on_started(self) -> None:
         """Called once immediately after the listener enters the running state."""
@@ -368,7 +368,7 @@ class BaseListener(
             "listener_type": self.listener_type,
             "compatible_agent_templates": [
                 agent_template.to_json_reference()
-                for agent_template in self.services.agent_templates.get_agent_templates_by_compatible_listener_type(
+                for agent_template in self.services.agent_templates.get_all_by_compatible_listener_type(
                     listener_type=self.listener_type,
                 )
             ],

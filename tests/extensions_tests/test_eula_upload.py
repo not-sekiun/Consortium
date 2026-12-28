@@ -98,17 +98,17 @@ class _Upload:
     async def run(self, **arguments):
         agent_id = self.agent.agent_id
         agents_service = self.harness.agents_service
-        task = await agents_service.task_agent_by_agent_id(
+        task = await agents_service.task(
             agent_id=agent_id, command="upload", arguments=arguments
         )
-        launch = await agents_service.get_next_task_message_by_task_id(
+        launch = await agents_service.get_next_task_message(
             agent_id=agent_id, task_id=task.task_id, timeout=5
         )
         loop = asyncio.get_running_loop()
 
         def _get_input(expected_task_id):
             async def _pull():
-                msg = await agents_service.get_next_task_message_by_task_id(
+                msg = await agents_service.get_next_task_message(
                     agent_id=agent_id, task_id=task.task_id, timeout=5
                 )
                 assert msg is not None and msg is not END_OF_STREAM

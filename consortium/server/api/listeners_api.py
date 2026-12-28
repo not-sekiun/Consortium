@@ -84,7 +84,7 @@ async def get_all_listeners(
     # page a specific listener's event log via limit/offset.
     return [
         ListenerModel(**listener.to_json(include_event_log_entries=False))
-        for listener in services.listeners.get_all_listeners()
+        for listener in services.listeners.get_all()
     ]
 
 
@@ -105,7 +105,7 @@ async def create_listener(
     services: Services,
 ) -> ListenerModel:
     try:
-        listener = services.listeners.create_listener_from_listener_template_by_listener_template_id(
+        listener = services.listeners.create_from_template(
             listener_template_id=create_listener_request_body.listener_template_id,
             parameters=create_listener_request_body.options,
             name=create_listener_request_body.name,
@@ -159,7 +159,7 @@ async def get_listener(
 ) -> ListenerModel:
     try:
         return ListenerModel(
-            **services.listeners.get_listener_by_listener_id(listener_id).to_json(
+            **services.listeners.get(listener_id).to_json(
                 limit=event_log_pagination.limit,
                 offset=event_log_pagination.offset,
             ),
@@ -190,9 +190,7 @@ async def start_listener(
     services: Services,
 ) -> ListenerModel:
     try:
-        listener = await services.listeners.start_listener_by_listener_id(
-            listener_id=listener_id
-        )
+        listener = await services.listeners.start(listener_id=listener_id)
     except listeners_framework_exceptions.ListenerStartError as exc:
         raise api_excs.ListenerStartError.from_consortium_exception(
             consortium_exception=exc,
@@ -234,9 +232,7 @@ async def stop_listener(
     services: Services,
 ) -> ListenerModel:
     try:
-        listener = await services.listeners.stop_listener_by_listener_id(
-            listener_id=listener_id
-        )
+        listener = await services.listeners.stop(listener_id=listener_id)
     except listeners_framework_exceptions.ListenerStopError as exc:
         raise api_excs.ListenerStopError.from_consortium_exception(
             consortium_exception=exc,
@@ -278,9 +274,7 @@ async def cancel_listener(
     services: Services,
 ) -> ListenerModel:
     try:
-        listener = await services.listeners.cancel_listener_by_listener_id(
-            listener_id=listener_id
-        )
+        listener = await services.listeners.cancel(listener_id=listener_id)
     except listeners_framework_exceptions.ListenerStopError as exc:
         raise api_excs.ListenerStopError.from_consortium_exception(
             consortium_exception=exc,
@@ -326,7 +320,7 @@ async def update_listener(
     parameters = update_listener_request_body.parameters
 
     try:
-        listener = services.listeners.update_listener_by_listener_id(
+        listener = services.listeners.update(
             listener_id=listener_id,
             name=name,
             description=description,
@@ -382,7 +376,7 @@ async def delete_listener(
     services: Services,
 ) -> None:
     try:
-        services.listeners.remove_listener_by_listener_id(listener_id=listener_id)
+        services.listeners.remove(listener_id=listener_id)
     except consortium_exceptions.ListenerNotFoundError as exc:
         raise api_excs.ListenerNotFoundError.from_consortium_exception(
             consortium_exception=exc,

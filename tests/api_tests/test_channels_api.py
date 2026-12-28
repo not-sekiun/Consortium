@@ -41,7 +41,7 @@ async def open_channel(services: ServerServices):
     yield _open
 
     for channel in opened:
-        if services.channels.find_channel(channel_id=channel.channel_id):
+        if services.channels.find(channel_id=channel.channel_id):
             services.channels.dispose(channel_id=channel.channel_id)
 
 

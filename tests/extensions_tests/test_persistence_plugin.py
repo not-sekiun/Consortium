@@ -72,18 +72,18 @@ class _KindSpec:
 _LISTENERS = _KindSpec(
     key="listeners",
     templates_service="listener_templates",
-    get_all_templates="get_all_listener_templates",
+    get_all_templates="get_all",
     items_service="listeners",
-    get_all_items="get_all_listeners",
-    create_item="create_listener_from_listener_template_by_listener_template_id",
+    get_all_items="get_all",
+    create_item="create_from_template",
 )
 _AGENT_GENERATORS = _KindSpec(
     key="agent_generators",
     templates_service="agent_templates",
-    get_all_templates="get_all_agent_templates",
+    get_all_templates="get_all",
     items_service="agent_generators",
-    get_all_items="get_all_agent_generators",
-    create_item="create_agent_generator_from_agent_template_by_agent_template_id",
+    get_all_items="get_all",
+    create_item="create_from_template",
 )
 _KINDS = (_LISTENERS, _AGENT_GENERATORS)
 both_kinds = pytest.mark.parametrize(
@@ -409,7 +409,7 @@ async def test_a_failed_save_keeps_the_previous_file(
     parameters = {"value": object()} if failure == "unserialisable" else {}
     monkeypatch.setattr(
         services.listeners,
-        "get_all_listeners",
+        "get_all",
         lambda: [_LISTENERS.item("item", "label", parameters=parameters)],
     )
     if failure == "write-error":
@@ -592,9 +592,7 @@ async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
         # As when the server is stopped while it is still starting.
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(
-        services.listeners, "start_listener_by_listener_id", cancelled_start
-    )
+    monkeypatch.setattr(services.listeners, "start", cancelled_start)
 
     with pytest.raises(asyncio.CancelledError):
         await _run_start_handler(services)
@@ -621,12 +619,10 @@ async def test_running_listeners_are_started_again_after_a_restart(
     async def while_serving():
         monkeypatch.setattr(
             services.listeners,
-            "get_all_listeners",
+            "get_all",
             lambda: [running, stopped],
         )
-        monkeypatch.setattr(
-            services.listeners, "stop_listener_by_listener_id", stop_listener
-        )
+        monkeypatch.setattr(services.listeners, "stop", stop_listener)
 
     await _run_server(monkeypatch, server, services, while_serving)
 
@@ -655,17 +651,15 @@ async def test_running_listeners_are_started_again_after_a_restart(
     start_listener = AsyncMock()
     monkeypatch.setattr(
         services.listener_templates,
-        "get_all_listener_templates",
+        "get_all",
         lambda: [template],
     )
     monkeypatch.setattr(
         services.listeners,
-        "create_listener_from_listener_template_by_listener_template_id",
+        "create_from_template",
         create_listener,
     )
-    monkeypatch.setattr(
-        services.listeners, "start_listener_by_listener_id", start_listener
-    )
+    monkeypatch.setattr(services.listeners, "start", start_listener)
     await _start(services)
 
     assert list(created) == ["running", "stopped"]
@@ -693,9 +687,7 @@ async def test_a_listener_that_fails_to_start_stays_created(
             raise OSError("port in use")
         started.append(listener_id)
 
-    monkeypatch.setattr(
-        services.listeners, "start_listener_by_listener_id", start_listener
-    )
+    monkeypatch.setattr(services.listeners, "start", start_listener)
 
     await _start(services)
 
@@ -719,7 +711,7 @@ async def test_agent_generators_are_created_again_after_a_restart(
     async def while_serving():
         monkeypatch.setattr(
             services.agent_generators,
-            "get_all_agent_generators",
+            "get_all",
             lambda: [agent_generator],
         )
 
@@ -733,12 +725,12 @@ async def test_agent_generators_are_created_again_after_a_restart(
     )
     monkeypatch.setattr(
         services.agent_templates,
-        "get_all_agent_templates",
+        "get_all",
         lambda: [template],
     )
     monkeypatch.setattr(
         services.agent_generators,
-        "create_agent_generator_from_agent_template_by_agent_template_id",
+        "create_from_template",
         create_agent_generator,
     )
     await _start(services)

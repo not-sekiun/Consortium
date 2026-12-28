@@ -41,8 +41,8 @@ def services(tmp_path, agent, repository_database: RepositoryDatabase):
         repository_name=RepositoryName.ARTIFACTS,
     )
     events = RecordingEventsService()
-    agents_service = MagicMock(spec=["get_agent_by_agent_id"])
-    agents_service.get_agent_by_agent_id.return_value = agent
+    agents_service = MagicMock(spec=["get"])
+    agents_service.get.return_value = agent
     assets = AssetsService(
         events_service=events,
         repository_service=repository,

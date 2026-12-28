@@ -33,7 +33,7 @@ such as a listener's `connected_agents`, are unavailable here.
 
 ```python
 # Enrich event data with a live lookup
-listeners = self.services.listeners.get_all_listeners()
+listeners = self.services.listeners.get_all()
 active_listener_count = sum(1 for l in listeners if l.status.state == "RUNNING")
 ```
 
@@ -44,7 +44,7 @@ method's signature in the
 For example, to start a listener you have selected:
 
 ```python
-await self.services.listeners.start_listener_by_listener_id(
+await self.services.listeners.start(
     listener_id=listener.listener_id,
 )
 ```

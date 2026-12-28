@@ -321,7 +321,7 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
             "listener_type": self.listener_type,
             "compatible_agent_templates": [
                 agent_template.to_json_reference()
-                for agent_template in self.services.agent_templates.get_agent_templates_by_compatible_listener_type(
+                for agent_template in self.services.agent_templates.get_all_by_compatible_listener_type(
                     listener_type=self.listener_type,
                 )
             ],

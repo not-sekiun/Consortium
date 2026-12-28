@@ -55,9 +55,7 @@ class ListenerTemplatesService(ListenerTemplatesServiceProtocol):
         ]
 
     @log_and_propagate_error_on_service_method
-    def add_remote_listener_template(
-        self, listener_template: RemoteListenerTemplate
-    ) -> None:
+    def add_remote(self, listener_template: RemoteListenerTemplate) -> None:
         """Adds a listener template that a remote provider has registered.
 
         Args:
@@ -81,7 +79,7 @@ class ListenerTemplatesService(ListenerTemplatesServiceProtocol):
         self._logger.debug("Added remote listener template: {!r}", listener_template)
 
     @log_and_propagate_error_on_service_method
-    def remove_remote_listener_template_by_listener_template_id(
+    def remove_remote(
         self,
         listener_template_id: str | uuid.UUID,
     ) -> None:
@@ -104,7 +102,7 @@ class ListenerTemplatesService(ListenerTemplatesServiceProtocol):
         self._logger.debug("Removed remote listener template: {!r}", listener_template)
 
     @log_and_propagate_error_on_service_method
-    def get_listener_template_by_listener_template_id(
+    def get(
         self,
         listener_template_id: str | uuid.UUID,
     ) -> BaseListenerTemplate | RemoteListenerTemplate:
@@ -123,7 +121,7 @@ class ListenerTemplatesService(ListenerTemplatesServiceProtocol):
         return listener_template
 
     @log_and_propagate_error_on_service_method
-    def get_listener_template_by_label(
+    def get_by_label(
         self,
         label: str,
     ) -> BaseListenerTemplate | RemoteListenerTemplate:
@@ -140,7 +138,7 @@ class ListenerTemplatesService(ListenerTemplatesServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    def get_all_listener_templates(
+    def get_all(
         self,
     ) -> list[BaseListenerTemplate | RemoteListenerTemplate]:
         all_listener_templates = self._get_listener_templates()

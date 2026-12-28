@@ -39,7 +39,7 @@ async def open_channel(app):
 
     yield _open
 
-    for channel in channels_service.list_channels():
+    for channel in channels_service.get_all():
         channels_service.dispose(channel_id=channel.channel_id)
 
 

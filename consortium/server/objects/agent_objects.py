@@ -117,9 +117,7 @@ class Agent(AgentProtocol):
             return None
 
         try:
-            return self._listeners_service.get_listener_by_listener_id(
-                listener_id=self._listener_id
-            )
+            return self._listeners_service.get(listener_id=self._listener_id)
         except ListenerNotFoundError:
             # Listener was deleted, clear the reference to prevent repeated querying
             # of the non-existent listener.
@@ -131,9 +129,7 @@ class Agent(AgentProtocol):
         if self._listener_id is None:
             return AgentStatus.UNREACHABLE
         try:
-            listener = self._listeners_service.get_listener_by_listener_id(
-                listener_id=self._listener_id
-            )
+            listener = self._listeners_service.get(listener_id=self._listener_id)
         except ListenerNotFoundError:
             # Listener was deleted, clear the reference to prevent repeated querying
             # of the non-existent listener.

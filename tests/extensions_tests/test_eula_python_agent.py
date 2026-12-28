@@ -94,10 +94,10 @@ async def harness(tmp_path):
 async def _run_capability(harness, capability_cls, agent_fn, **arguments):
     harness.offer(capability_cls)
     agent = harness.register_agent()
-    task = await harness.agents_service.task_agent_by_agent_id(
+    task = await harness.agents_service.task(
         agent_id=agent.agent_id, command=capability_cls.name, arguments=arguments
     )
-    launch = await harness.agents_service.get_next_task_message_by_task_id(
+    launch = await harness.agents_service.get_next_task_message(
         agent_id=agent.agent_id, task_id=task.task_id, timeout=5
     )
 
@@ -117,7 +117,7 @@ async def _run_capability(harness, capability_cls, agent_fn, **arguments):
         )
     )
     for success, message, data, payload in messages:
-        task = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+        task = await harness.tasks_service.get(task_id=task.task_id)
         if task.state != TaskState.RUNNING:
             break
         await harness.agents_service.dispatch_task_output_message(
@@ -366,7 +366,7 @@ async def test_shell_rejects_non_positive_timeout(harness, bad_timeout):
     agent = harness.register_agent()
 
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id,
             command="shell",
             arguments={"command": "echo hi", "timeout": bad_timeout},
@@ -749,12 +749,12 @@ async def test_capability_option_nullability_rejects_none_on_concrete_defaults(h
 
     # delay.duration has a concrete default (1.0), so explicit None must be rejected.
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id, command="delay", arguments={"duration": None}
         )
 
     # download.name has default_value=None, so explicit None remains valid.
-    task = await harness.agents_service.task_agent_by_agent_id(
+    task = await harness.agents_service.task(
         agent_id=agent.agent_id,
         command="download",
         arguments={"source": "notes.txt", "name": None},
@@ -859,7 +859,7 @@ async def test_ps_filters_by_name_handler_side(harness):
     harness.offer(PsCapability)
     agent = harness.register_agent()
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id, command="ps", arguments={"name": ""}
         )
 
@@ -965,17 +965,17 @@ async def test_pkill_rejects_invalid_options(harness, bad_pid):
     agent = harness.register_agent()
 
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id, command="pkill", arguments={"pids": [bad_pid]}
         )
 
     with pytest.raises(AgentCapabilityOptionValueValidationError):
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id, command="pkill", arguments={"name": ""}
         )
 
     with pytest.raises(AgentCapabilityValidatingFunctionError):
-        await harness.agents_service.task_agent_by_agent_id(
+        await harness.agents_service.task(
             agent_id=agent.agent_id, command="pkill", arguments={}
         )
 

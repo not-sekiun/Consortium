@@ -66,7 +66,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         if agent_id is None:
             return {"agent": None}
 
-        agent = self._agents_service.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self._agents_service.get(agent_id=agent_id)
         agent_reference = PersistentAgentReferenceModel(
             agent_id=str(agent.agent_id),
             name=agent.name,

@@ -126,7 +126,7 @@ class TaskExecution:
 
     async def run(self) -> None:
         try:
-            task = await self._tasks_service.create_task(
+            task = await self._tasks_service.create(
                 agent_id=self.agent.agent_id,
                 command=self.capability_name,
                 arguments=self._arguments,
@@ -245,7 +245,7 @@ class TaskExecution:
                         agent=self.agent
                     ),
                     "_task_logger": task_logger,
-                    "_event_logger": self._tasks_service.create_event_logger_for_task(
+                    "_event_logger": self._tasks_service.create_event_logger(
                         task_id=task.task_id,
                         system_logger=task_logger,
                     ),
@@ -445,7 +445,7 @@ class TaskExecution:
                 self.outbox.is_discarded and not self.outbox.launch_delivered
             )
             try:
-                return await self._tasks_service.complete_task(
+                return await self._tasks_service.complete(
                     task_id=self.task_id,
                     state=current_outcome.state,
                     error=current_outcome.error,

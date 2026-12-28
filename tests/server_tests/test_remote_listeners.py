@@ -167,19 +167,15 @@ def agents(server_services):
 
 @pytest.fixture
 async def listener(anyio_backend, listeners, templates, provider):
-    return listeners.create_listener_from_listener_template_by_listener_template_id(
-        listener_template_id=templates.get_listener_template_by_label(
-            label=LABEL
-        ).listener_template_id,
+    return listeners.create_from_template(
+        listener_template_id=templates.get_by_label(label=LABEL).listener_template_id,
         parameters={"domain": "example.com"},
     )
 
 
 def _start(listeners, listener) -> asyncio.Task:
     return asyncio.create_task(
-        listeners.start_listener_by_listener_id(
-            listener_id=listener.listener_id, blocking=True
-        )
+        listeners.start(listener_id=listener.listener_id, blocking=True)
     )
 
 
@@ -217,13 +213,8 @@ async def _assert_refused(call, code: grpc.StatusCode) -> None:
 async def test_a_registered_template_is_like_a_local_one(
     provider, templates, listener, server_services
 ):
-    (template,) = templates.get_all_listener_templates()
-    assert (
-        templates.get_listener_template_by_listener_template_id(
-            listener_template_id=template.listener_template_id
-        )
-        is template
-    )
+    (template,) = templates.get_all()
+    assert templates.get(listener_template_id=template.listener_template_id) is template
     model = ListenerTemplateModel(**template.to_json())
     assert (model.label, model.name, model.version) == (LABEL, "Remote DNS", "1.2.0")
     assert model.listener_type == "dns"
@@ -242,7 +233,7 @@ async def test_a_registered_template_is_like_a_local_one(
         unregister_listener_template=pb2.UnregisterListenerTemplate(label=LABEL)
     )
     assert (await provider.register()).accepted
-    (registered_again,) = templates.get_all_listener_templates()
+    (registered_again,) = templates.get_all()
     assert registered_again is not template
 
 
@@ -264,18 +255,18 @@ async def test_a_bad_template_is_refused(provider, templates, fields, message):
 
     assert not result.accepted
     assert message in result.error_message
-    assert len(templates.get_all_listener_templates()) == 1
+    assert len(templates.get_all()) == 1
 
 
 async def test_options_are_checked_when_a_listener_is_created(
     provider, listeners, templates
 ):
-    (template,) = templates.get_all_listener_templates()
+    (template,) = templates.get_all()
     with pytest.raises(MissingRequiredListenerTemplateOptionError):
-        listeners.create_listener_from_listener_template_by_listener_template_id(
+        listeners.create_from_template(
             listener_template_id=template.listener_template_id, parameters={}
         )
-    assert listeners.get_all_listeners() == []
+    assert listeners.get_all() == []
 
 
 # ---- Runs ----
@@ -294,7 +285,7 @@ async def test_a_listener_runs_until_it_is_stopped(
     await _assert_refused(
         provider.register_agent(start.run_id), grpc.StatusCode.PERMISSION_DENIED
     )
-    assert agents.get_all_agents() == []
+    assert agents.get_all() == []
     await provider.send(
         start_listener_ack=pb2.StartListenerAck(
             run_id=start.run_id, accepted=True, endpoint=ENDPOINT
@@ -304,9 +295,7 @@ async def test_a_listener_runs_until_it_is_stopped(
     assert listener.status.state is State.RUNNING
     assert listener.endpoint == ENDPOINT
 
-    stopping = asyncio.create_task(
-        listeners.stop_listener_by_listener_id(listener_id=listener.listener_id)
-    )
+    stopping = asyncio.create_task(listeners.stop(listener_id=listener.listener_id))
     assert (await provider.receive("stop_listener")).run_id == start.run_id
     await provider.send(
         stop_listener_ack=pb2.StopListenerAck(
@@ -317,9 +306,7 @@ async def test_a_listener_runs_until_it_is_stopped(
         await stopping
     assert listener.status.state is State.RUNNING
 
-    stopping = asyncio.create_task(
-        listeners.stop_listener_by_listener_id(listener_id=listener.listener_id)
-    )
+    stopping = asyncio.create_task(listeners.stop(listener_id=listener.listener_id))
     await provider.receive("stop_listener")
     await provider.send(
         stop_listener_ack=pb2.StopListenerAck(run_id=start.run_id, accepted=True)
@@ -361,16 +348,12 @@ async def test_a_start_that_is_not_answered_is_cancelled(
 async def test_a_parameter_that_cannot_be_sent_fails_the_start(
     provider, listeners, listener
 ):
-    listeners.update_listener_by_listener_id(
-        listener_id=listener.listener_id, parameters={"ttl": 2**70}
-    )
+    listeners.update(listener_id=listener.listener_id, parameters={"ttl": 2**70})
     with pytest.raises(ListenerStartError, match="cannot be sent"):
         await _start(listeners, listener)
 
     # Other commands still reach the provider.
-    listeners.update_listener_by_listener_id(
-        listener_id=listener.listener_id, parameters={"ttl": 5}
-    )
+    listeners.update(listener_id=listener.listener_id, parameters={"ttl": 5})
     await _start_run(listeners, listener, provider)
 
 
@@ -387,7 +370,7 @@ async def test_a_listener_cannot_upload_a_payload(provider, run_id):
 async def test_a_cancelled_listener_is_cancelled_at_the_provider(
     provider, listeners, listener, run_id
 ):
-    await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
+    await listeners.cancel(listener_id=listener.listener_id)
 
     assert (await provider.receive("cancel_listener")).run_id == run_id
     assert listener.status.state is State.CANCELLED
@@ -427,7 +410,7 @@ async def test_an_agent_registers_and_exchanges_a_task(
     agent_id = await provider.register_agent(
         run_id, hostname="WS-1", remote_ip="203.0.113.7", endpoint="203.0.113.7"
     )
-    agent = agents.get_agent_by_agent_id(agent_id=agent_id)
+    agent = agents.get(agent_id=agent_id)
     assert agent.connected_listener is listener
     assert (agent.hostname, agent.remote_ip) == ("WS-1", "203.0.113.7")
     assert ListenerModel(**listener.to_json()).connected_agents[0].name == agent.name
@@ -443,9 +426,7 @@ async def test_an_agent_registers_and_exchanges_a_task(
             await asyncio.sleep(0.01)
     assert agent.datetime_last_checked_in > checked_in
 
-    task = await agents.task_agent_by_agent_id(
-        agent_id=agent_id, command="echo", arguments={}
-    )
+    task = await agents.task(agent_id=agent_id, command="echo", arguments={})
     message, payload = await waiting
     assert message["task_id"] == str(task.task_id)
     assert message["command"] == "echo"
@@ -475,7 +456,7 @@ async def test_an_agent_registers_and_exchanges_a_task(
     async with asyncio.timeout(5):
         while task.state is not TaskState.SUCCEEDED:
             await asyncio.sleep(0.01)
-            task = await tasks_service.get_task_by_task_id(task_id=task.task_id)
+            task = await tasks_service.get(task_id=task.task_id)
     page = await tasks_service.get_event_log_page(task_id=task.task_id)
     log = json.dumps(page.to_json())
     expected_digest = hashlib.sha256(TASK_PAYLOAD).hexdigest()
@@ -485,7 +466,7 @@ async def test_an_agent_registers_and_exchanges_a_task(
 
 async def test_a_message_without_a_payload_has_none(provider, agents, run_id):
     agent_id = await provider.register_agent(run_id)
-    await agents.task_agent_by_agent_id(agent_id=agent_id, command="ping", arguments={})
+    await agents.task(agent_id=agent_id, command="ping", arguments={})
 
     message, payload = await provider.get_task(run_id, agent_id, 5)
 
@@ -513,16 +494,14 @@ async def test_a_registration_that_is_not_valid_is_refused(
         ),
         grpc.StatusCode.INVALID_ARGUMENT,
     )
-    assert agents.get_all_agents() == []
+    assert agents.get_all() == []
 
 
 async def test_task_output_that_is_not_valid_is_refused(
     provider, server_services, agents, run_id
 ):
     agent_id = await provider.register_agent(run_id)
-    task = await agents.task_agent_by_agent_id(
-        agent_id=agent_id, command="ping", arguments={}
-    )
+    task = await agents.task(agent_id=agent_id, command="ping", arguments={})
     await provider.get_task(run_id, agent_id, 5)
     output = {"task_id": str(task.task_id), "success": True}
 
@@ -543,7 +522,7 @@ async def test_task_output_that_is_not_valid_is_refused(
         ),
         grpc.StatusCode.RESOURCE_EXHAUSTED,
     )
-    task = await server_services.tasks.get_task_by_task_id(task_id=task.task_id)
+    task = await server_services.tasks.get(task_id=task.task_id)
     assert task.state is TaskState.RUNNING
 
     assert (await submit(run_id, agent_id, output)).delivered
@@ -554,11 +533,9 @@ async def test_output_for_a_task_that_is_not_running_is_dropped_without_an_error
     provider, server_services, agents, run_id
 ):
     agent_id = await provider.register_agent(run_id)
-    task = await agents.task_agent_by_agent_id(
-        agent_id=agent_id, command="ping", arguments={}
-    )
+    task = await agents.task(agent_id=agent_id, command="ping", arguments={})
     await provider.get_task(run_id, agent_id, 5)
-    await server_services.task_execution.cancel_task(task_id=task.task_id)
+    await server_services.task_execution.cancel(task_id=task.task_id)
 
     for task_id in (str(task.task_id), UNKNOWN_ID):
         response = await provider.submit(
@@ -567,7 +544,7 @@ async def test_output_for_a_task_that_is_not_running_is_dropped_without_an_error
         assert not response.delivered
 
     # The agent can still be tasked.
-    await agents.task_agent_by_agent_id(agent_id=agent_id, command="ping", arguments={})
+    await agents.task(agent_id=agent_id, command="ping", arguments={})
     message, _ = await provider.get_task(run_id, agent_id, 5)
     assert message["command"] == "ping"
 
@@ -590,8 +567,8 @@ async def test_a_call_about_what_does_not_exist_is_refused(provider, run_id):
 async def test_an_agent_belongs_to_the_listener_it_registered_with(
     provider, listeners, templates, run_id
 ):
-    (template,) = templates.get_all_listener_templates()
-    other = listeners.create_listener_from_listener_template_by_listener_template_id(
+    (template,) = templates.get_all()
+    other = listeners.create_from_template(
         listener_template_id=template.listener_template_id,
         parameters={"domain": "example.org"},
     )
@@ -609,18 +586,18 @@ async def test_a_listener_that_ends_leaves_a_waiting_call_without_a_message(
     agent_id = await provider.register_agent(run_id)
     waiting = asyncio.create_task(provider.get_task(run_id, agent_id, 60))
     # Once the agent has checked in, the call is waiting.
-    agent = agents.get_agent_by_agent_id(agent_id=agent_id)
+    agent = agents.get(agent_id=agent_id)
     registered = agent.datetime_last_checked_in
     async with asyncio.timeout(5):
         while agent.datetime_last_checked_in == registered:
             await asyncio.sleep(0.01)
 
-    await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
+    await listeners.cancel(listener_id=listener.listener_id)
     async with asyncio.timeout(5):
         await _assert_refused(waiting, grpc.StatusCode.PERMISSION_DENIED)
 
     # So the task is still there for the next run.
-    await agents.task_agent_by_agent_id(agent_id=agent_id, command="ping", arguments={})
+    await agents.task(agent_id=agent_id, command="ping", arguments={})
     await provider.receive("cancel_listener")
     run_id = await _start_run(listeners, listener, provider)
     message, _ = await provider.get_task(run_id, agent_id, 5)
@@ -634,14 +611,14 @@ async def test_a_listener_and_its_agents_go_on_after_a_reconnect(
     provider, connect_provider, listeners, listener, templates, agents, run_id
 ):
     agent_id = await provider.register_agent(run_id)
-    agent = agents.get_agent_by_agent_id(agent_id=agent_id)
+    agent = agents.get(agent_id=agent_id)
 
     await provider.disconnect()
     await _wait_for_end(listener)
     assert listener.status.state is State.ERRORED
     assert "disconnected" in listener.status.error.message
     assert agent.status is AgentStatus.ORPHANED
-    assert templates.get_all_listener_templates() == []
+    assert templates.get_all() == []
     with pytest.raises(ListenerStartError, match=LABEL):
         await _start(listeners, listener)
     ListenerModel(**listener.to_json())
@@ -663,17 +640,17 @@ async def test_an_agent_is_inactive_after_a_restart_until_it_checks_in(
     provider, listeners, listener, agents, run_id, is_read_while_stopped
 ):
     agent_id = await provider.register_agent(run_id)
-    agent = agents.get_agent_by_agent_id(agent_id=agent_id)
+    agent = agents.get(agent_id=agent_id)
     assert agent.status is AgentStatus.ACTIVE
 
-    await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
+    await listeners.cancel(listener_id=listener.listener_id)
     await provider.receive("cancel_listener")
     if is_read_while_stopped:
         assert agent.status is AgentStatus.ORPHANED
     await _start_run(listeners, listener, provider)
 
     assert agent.status is AgentStatus.INACTIVE
-    agents.check_in_agent_by_agent_id(agent_id=agent_id)
+    agents.check_in(agent_id=agent_id)
     assert agent.status is AgentStatus.ACTIVE
 
 
@@ -695,13 +672,13 @@ async def test_a_listener_can_be_updated_after_a_template_changes_options(
     with pytest.raises(ListenerStartError, match="port"):
         await _start(listeners, listener)
     with pytest.raises(MissingRequiredListenerTemplateOptionError):
-        listeners.update_listener_by_listener_id(
+        listeners.update(
             listener_id=listener.listener_id,
             parameters={"domain": "new.example.com"},
         )
 
     # Supplying the added option succeeds and drops the removed option (`ttl`).
-    updated = listeners.update_listener_by_listener_id(
+    updated = listeners.update(
         listener_id=listener.listener_id,
         parameters={"port": 443},
     )

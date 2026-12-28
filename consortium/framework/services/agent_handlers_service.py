@@ -9,7 +9,7 @@ class AgentHandlersServiceProtocol(Protocol):
     """Gives access to the loaded agent handlers."""
 
     @abstractmethod
-    def get_all_agent_handlers(self) -> list[BaseAgentHandler]:
+    def get_all(self) -> list[BaseAgentHandler]:
         """Returns all currently loaded agent handlers.
 
         Returns:
@@ -17,7 +17,7 @@ class AgentHandlersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_agent_handler_by_agent_type(self, agent_type: str) -> BaseAgentHandler:
+    def get_by_agent_type(self, agent_type: str) -> BaseAgentHandler:
         """Returns the loaded agent handler that owns an agent type.
 
         Args:

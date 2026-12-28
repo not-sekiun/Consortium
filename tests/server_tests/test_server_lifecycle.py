@@ -109,17 +109,15 @@ async def _create_listener_and_generator(services):
         await services.extensions.load_extension_from_directory(
             directory=_MOCK_PROFILES / folder
         )
-    listener_template = services.listener_templates.get_listener_template_by_label(
+    listener_template = services.listener_templates.get_by_label(
         "consortium.listeners.mock_1"
     )
-    listener = services.listeners.create_listener_from_listener_template_by_listener_template_id(
+    listener = services.listeners.create_from_template(
         listener_template_id=listener_template.listener_template_id,
         parameters=_defaults(listener_template),
     )
-    agent_template = services.agent_templates.get_agent_template_by_label(
-        "consortium.agents.mock_1"
-    )
-    generator = services.agent_generators.create_agent_generator_from_agent_template_by_agent_template_id(
+    agent_template = services.agent_templates.get_by_label("consortium.agents.mock_1")
+    generator = services.agent_generators.create_from_template(
         agent_template_id=agent_template.agent_template_id,
         parameters=_defaults(agent_template),
     )
@@ -127,10 +125,8 @@ async def _create_listener_and_generator(services):
 
 
 async def _start(services, listener, generator):
-    await services.listeners.start_listener_by_listener_id(
-        listener_id=listener.listener_id, blocking=True
-    )
-    await services.agent_generators.start_agent_generator_by_agent_generator_id(
+    await services.listeners.start(listener_id=listener.listener_id, blocking=True)
+    await services.agent_generators.start(
         agent_generator_id=generator.agent_generator_id, blocking=True
     )
 
@@ -629,14 +625,14 @@ async def test_shutdown_ends_the_running_tasks_before_the_extensions(server):
 
     class _TaskObservingPlugin(_ParkedPlugin):
         async def on_teardown(self):
-            tasks_at_teardown.extend(await services.tasks.get_all_tasks())
+            tasks_at_teardown.extend(await services.tasks.get_all())
 
     async def while_serving():
         listener, _ = await _create_listener_and_generator(services)
-        agent = services.agents.register_agent(
+        agent = services.agents.register(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
-        await services.agents.task_agent_by_agent_id(
+        await services.agents.task(
             agent_id=agent.agent_id, command="mock_blocking_cmd", arguments={}
         )
         await services.extensions.load_extension(
@@ -672,14 +668,14 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
             self._agent_id = agent_id
 
         async def on_teardown(self):
-            task = await services.agents.task_agent_by_agent_id(
+            task = await services.agents.task(
                 agent_id=self._agent_id, command="mock_blocking_cmd", arguments={}
             )
             late_task_ids.append(task.task_id)
 
     async def while_serving():
         listener, _ = await _create_listener_and_generator(services=services)
-        agent = services.agents.register_agent(
+        agent = services.agents.register(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
         services.events.register_event_handler_to_event_type(
@@ -713,7 +709,7 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
     _, check_services = _build(tmp_path=tmp_path, database=database)
     await check_services.database.start()
     try:
-        saved = await check_services.tasks.get_task_by_task_id(task_id=late_task_ids[0])
+        saved = await check_services.tasks.get(task_id=late_task_ids[0])
         assert saved.state == TaskState.ERRORED
     finally:
         await check_services.database.stop()
@@ -988,12 +984,10 @@ async def test_shutdown_waits_for_a_starting_listener_and_generator_then_stops_t
         runnables.extend([listener, generator])
         states.append(_finish_starting_at_shutdown(services, runnables))
         run_async_background_task(
-            services.listeners.start_listener_by_listener_id(
-                listener_id=listener.listener_id
-            )
+            services.listeners.start(listener_id=listener.listener_id)
         )
         run_async_background_task(
-            services.agent_generators.start_agent_generator_by_agent_generator_id(
+            services.agent_generators.start(
                 agent_generator_id=generator.agent_generator_id
             )
         )
@@ -1061,14 +1055,14 @@ async def test_operators_wait_for_extensions_as_long_as_the_config_says(
         (
             listener,
             listener.listener_id,
-            listeners.start_listener_by_listener_id,
-            getattr(listeners, f"{limit}_listener_by_listener_id"),
+            listeners.start,
+            getattr(listeners, limit),
         ),
         (
             generator,
             generator.agent_generator_id,
-            generators.start_agent_generator_by_agent_generator_id,
-            getattr(generators, f"{limit}_agent_generator_by_agent_generator_id"),
+            generators.start,
+            getattr(generators, limit),
         ),
         (
             plugin,
