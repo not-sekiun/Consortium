@@ -373,6 +373,24 @@ def test_an_archive_that_cannot_be_unpacked_is_an_invalid_archive(
         )
 
 
+# Unpacking a zip archive would leave this member out without an error.
+@pytest.mark.parametrize("name", ["/srv/a.txt", "../a.txt", "sub/../../a.txt"])
+def test_a_zip_with_a_member_outside_the_directory_is_refused_naming_it(tmp_path, name):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode="w") as archive:
+        archive.writestr(name, b"")
+        archive.writestr("b.txt", b"")
+
+    with pytest.raises(InvalidRepositoryDirectoryArchiveFileFormatError) as exc_info:
+        RepositoryDirectory.create(
+            path=tmp_path / "directory",
+            content=buffer.getvalue(),
+            archive_file_format="zip",
+        )
+    assert repr(name) in exc_info.value.message
+    assert "b.txt" not in exc_info.value.message
+
+
 # Unpacking would drop these members, or overwrite one with another, without an error.
 @pytest.mark.skipif(os.name != "nt", reason="other systems can store these names")
 @pytest.mark.parametrize("archive_file_format", ["zip", "tar"])

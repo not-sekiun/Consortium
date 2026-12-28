@@ -134,6 +134,8 @@ def _unpack_archive(
     archive: pathlib.Path, archive_file_format: str | None, directory: pathlib.Path
 ) -> None:
     try:
+        if archive_file_format == "zip":
+            _check_zip_members_are_inside(archive=archive)
         if os.name == "nt":
             _check_windows_can_store_members(
                 archive=archive, archive_file_format=archive_file_format
@@ -159,6 +161,28 @@ def _unpack_archive(
         ) from None
 
 
+# Unpacking leaves these out of a zip archive without an error, and refuses them in a tar
+# archive.
+def _check_zip_members_are_inside(archive: pathlib.Path) -> None:
+    with zipfile.ZipFile(archive) as zip_file:
+        paths = [pathlib.PurePosixPath(name) for name in zip_file.namelist()]
+    outside = [str(path) for path in paths if path.is_absolute() or ".." in path.parts]
+    if outside:
+        raise InvalidRepositoryDirectoryArchiveFileFormatError(
+            reason=(
+                f"These members would be unpacked outside of the directory: "
+                f"{_format_member_names(members=outside)}."
+            )
+        )
+
+
+def _format_member_names(members: list[str]) -> str:
+    names = ", ".join(repr(member) for member in members[:_MAX_NAMES_IN_ERROR])
+    if len(members) > _MAX_NAMES_IN_ERROR:
+        names += f" and {len(members) - _MAX_NAMES_IN_ERROR} more"
+    return names
+
+
 # Windows cannot store some names that other systems can. Unpacking would leave those
 # members out, or overwrite one with another, without an error.
 def _check_windows_can_store_members(
@@ -180,13 +204,11 @@ def _check_windows_can_store_members(
         or first_spellings.setdefault(ntpath.normcase(member), member) != member
     ]
     if refused:
-        names = ", ".join(repr(member) for member in refused[:_MAX_NAMES_IN_ERROR])
-        if len(refused) > _MAX_NAMES_IN_ERROR:
-            names += f" and {len(refused) - _MAX_NAMES_IN_ERROR} more"
         raise InvalidRepositoryDirectoryArchiveFileFormatError(
             reason=(
                 f"The server runs on Windows, which cannot store these names, or not "
-                f"next to a name that differs only in case: {names}."
+                f"next to a name that differs only in case: "
+                f"{_format_member_names(members=refused)}."
             )
         )
 
