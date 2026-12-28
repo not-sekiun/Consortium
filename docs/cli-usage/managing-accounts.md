@@ -17,7 +17,7 @@ uv run consortium.py account list --json       # direct command
 
 Unlike the server, `account` refuses an in-memory database, which would be thrown away
 when the command exits. Like the server, it fails if the configured database cannot be
-reached or uses an incompatible pre-hashing schema.
+reached.
 
 A new database has no user accounts. Create the first one with `account create` (see
 [User Accounts](../server-usage/user-accounts.md#creating-the-first-account)).

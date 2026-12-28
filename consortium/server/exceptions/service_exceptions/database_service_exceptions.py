@@ -5,7 +5,6 @@ Exception hierarchy:
     - [`DatabaseServiceError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseServiceError]
         - [`DatabaseNotStartedError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseNotStartedError]
         - [`DatabaseOperationError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.DatabaseOperationError]
-        - [`IncompatibleDatabaseSchemaError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.IncompatibleDatabaseSchemaError]
         - [`PersistentDatabaseUnavailableError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.PersistentDatabaseUnavailableError]
         - [`ExtensionStoreError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.ExtensionStoreError]
             - [`ExtensionStoreInvalidIdentifierError`][consortium.server.exceptions.service_exceptions.database_service_exceptions.ExtensionStoreInvalidIdentifierError]
@@ -46,12 +45,6 @@ class DatabaseOperationError(DatabaseServiceError):
     """
 
     code = "DATABASE_OPERATION_ERROR"
-
-
-class IncompatibleDatabaseSchemaError(DatabaseServiceError):
-    """Raised when an existing database was created by an earlier, unsupported version."""
-
-    code = "INCOMPATIBLE_DATABASE_SCHEMA_ERROR"
 
 
 class PersistentDatabaseUnavailableError(DatabaseServiceError):
