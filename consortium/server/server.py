@@ -154,7 +154,9 @@ class Server:
                     if isinstance(error, dict):
                         detail = error.pop("detail", None)
                         error["detail"] = detail
-            app.openapi_schema = schema
+            # Extensions can still register routes until then.
+            if self._services.app_service.is_frozen:
+                app.openapi_schema = schema
             return schema
 
         app.openapi = customized_openapi
