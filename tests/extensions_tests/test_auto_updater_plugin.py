@@ -146,8 +146,8 @@ def _plugin(
     release_server["release"] = (200, _release(latest).model_dump_json().encode(), 0)
     plugin = auto_updater.Plugin()
     plugin._services = SimpleNamespace(
-        paths_service=SimpleNamespace(consortium_root=tmp_path),
-        release_service=SimpleNamespace(release=_release("0.1.0a1")),
+        paths=SimpleNamespace(consortium_root=tmp_path),
+        release=SimpleNamespace(current=_release("0.1.0a1")),
     )
     record = tmp_path / "ran.log"
     monkeypatch.setattr(auto_updater, "PULL_COMMAND", pull or _step("pull", record))

@@ -14,18 +14,17 @@ from consortium.harness.tools._consortium_helpers import (
     EventLogOffset,
     LifecycleAction,
     ServerArgument,
-    build_patch_payload,
     classify_id_call,
     classify_lifecycle_call,
     error_json,
     run_api,
     server_phrase,
+    summarize_agent_generator,
     summarize_agent_template,
-    summarize_generator,
 )
 
 
-def build_generator_tools(servers: Servers) -> list[BaseTool]:
+def build_agent_generator_tools(servers: Servers) -> list[BaseTool]:
     """Return tools for inspecting and managing agent templates and generators."""
 
     @risk(Risk.SAFE)
@@ -53,7 +52,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         """Return full details and configurable options for one agent template."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            template = await rest_api.get_agent_template_by_agent_template_id(
+            template = await rest_api.get_agent_template(
                 agent_template_id=agent_template_id
             )
             return template.model_dump(mode="json")
@@ -67,13 +66,14 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
 
     @risk(Risk.SAFE)
     @tool
-    async def list_generators(server: ServerArgument) -> str:
+    async def list_agent_generators(server: ServerArgument) -> str:
         """List all agent generators on the Consortium server (compact summaries)."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
             generators = await rest_api.get_all_agent_generators()
             return [
-                summarize_generator(generator=generator) for generator in generators
+                summarize_agent_generator(agent_generator=generator)
+                for generator in generators
             ]
 
         return await run_api(servers=servers, server=server, operation=_op)
@@ -86,7 +86,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         )
     )
     @tool
-    async def get_generator(
+    async def get_agent_generator(
         server: ServerArgument,
         agent_generator_id: str,
         limit: EventLogLimit = None,
@@ -95,7 +95,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         """Return details, build steps, parameters, and recent event log for one generator."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            generator = await rest_api.get_agent_generator_by_agent_generator_id(
+            generator = await rest_api.get_agent_generator(
                 agent_generator_id=agent_generator_id,
                 limit=limit,
                 offset=offset,
@@ -119,7 +119,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         )
     )
     @tool
-    async def create_generator(
+    async def create_agent_generator(
         server: ServerArgument,
         agent_template_id: str,
         options: Annotated[
@@ -137,9 +137,9 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         """Create an agent generator from a template in the INITIALIZED state (not started yet)."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            generator = await rest_api.create_agent_generator_through_agent_template_by_agent_template_id(
+            generator = await rest_api.create_agent_generator(
                 agent_template_id=agent_template_id,
-                agent_template_option_values=options or {},
+                options=options or {},
                 name=name,
                 description=description,
             )
@@ -160,7 +160,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         )
     )
     @tool
-    async def update_generator(
+    async def update_agent_generator(
         server: ServerArgument,
         agent_generator_id: str,
         name: str | None = None,
@@ -176,18 +176,17 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         ] = None,
     ) -> str:
         """Update an agent generator's name, description, or parameters."""
-        body = build_patch_payload(
-            name=name, description=description, parameters=parameters
-        )
-        if not body:
+        if name is None and description is None and parameters is None:
             return error_json(
                 "Provide at least one of 'name', 'description', or 'parameters' to update."
             )
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            generator = await rest_api.update_agent_generator_by_agent_generator_id(
+            generator = await rest_api.update_agent_generator(
                 agent_generator_id=agent_generator_id,
-                new_agent_generator_attributes=body,
+                name=name,
+                description=description,
+                parameters=parameters,
             )
             return generator.model_dump(mode="json")
 
@@ -208,13 +207,13 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         )
     )
     @tool
-    async def delete_generator(server: ServerArgument, agent_generator_id: str) -> str:
+    async def delete_agent_generator(
+        server: ServerArgument, agent_generator_id: str
+    ) -> str:
         """Permanently delete a stopped agent generator from the server."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            await rest_api.delete_agent_generator_by_agent_generator_id(
-                agent_generator_id=agent_generator_id
-            )
+            await rest_api.delete_agent_generator(agent_generator_id=agent_generator_id)
             return {"deleted": True, "agent_generator_id": agent_generator_id}
 
         return await run_api(
@@ -226,7 +225,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
 
     @risk(classify_lifecycle_call("agent_generator_id", "agent generator"))
     @tool
-    async def manage_generator(
+    async def manage_agent_generator(
         server: ServerArgument,
         agent_generator_id: str,
         action: Annotated[
@@ -234,7 +233,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
             Field(
                 description=(
                     "Lifecycle action: 'start' requests async build startup (poll "
-                    "get_generator for progress), 'stop' requests a graceful stop, "
+                    "get_agent_generator for progress), 'stop' requests a graceful stop, "
                     "and 'cancel' aborts immediately."
                 )
             ),
@@ -244,7 +243,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             if action == "start":
-                await rest_api.start_agent_generator_by_agent_generator_id(
+                await rest_api.start_agent_generator(
                     agent_generator_id=agent_generator_id
                 )
                 return {
@@ -252,16 +251,14 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
                     "agent_generator_id": agent_generator_id,
                 }
             if action == "stop":
-                await rest_api.stop_agent_generator_by_agent_generator_id(
+                await rest_api.stop_agent_generator(
                     agent_generator_id=agent_generator_id
                 )
                 return {
                     "stop_requested": True,
                     "agent_generator_id": agent_generator_id,
                 }
-            await rest_api.cancel_agent_generator_by_agent_generator_id(
-                agent_generator_id=agent_generator_id
-            )
+            await rest_api.cancel_agent_generator(agent_generator_id=agent_generator_id)
             return {
                 "cancel_requested": True,
                 "agent_generator_id": agent_generator_id,
@@ -280,10 +277,10 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
     return [
         list_agent_templates,
         get_agent_template,
-        list_generators,
-        get_generator,
-        create_generator,
-        update_generator,
-        delete_generator,
-        manage_generator,
+        list_agent_generators,
+        get_agent_generator,
+        create_agent_generator,
+        update_agent_generator,
+        delete_agent_generator,
+        manage_agent_generator,
     ]

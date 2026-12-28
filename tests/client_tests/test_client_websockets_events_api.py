@@ -193,7 +193,7 @@ async def test_a_ticket_response_not_matching_the_schema_is_typed(fake_connect):
     rest_api = _FakeRestAPI(
         error_to_raise=RestAPIProtocolError(
             method="POST",
-            url="http://127.0.0.1:9999/api/ws/ticket",
+            url="http://127.0.0.1:9999/api/ws/tickets",
             status_code=200,
             message="The response did not match the expected schema",
         )
@@ -927,7 +927,7 @@ async def test_a_large_event_arrives_and_no_proxy_is_used(monkeypatch):
             json.dumps(
                 {
                     "type": "event",
-                    "event_type": "AGENT_TASK_COMPLETED",
+                    "event_type": "TASK_COMPLETED",
                     "message": "Completed",
                     "data": {"output": output},
                 }
@@ -943,7 +943,7 @@ async def test_a_large_event_arrives_and_no_proxy_is_used(monkeypatch):
         )
         await events_api.connect(rest_api=_FakeRestAPI())
         try:
-            await events_api.subscribe_to_events({"AGENT_TASK_COMPLETED": received.put})
+            await events_api.subscribe_to_events({"TASK_COMPLETED": received.put})
             event = await asyncio.wait_for(received.get(), 5)
         finally:
             await events_api.disconnect()

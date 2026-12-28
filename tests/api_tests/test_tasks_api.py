@@ -16,7 +16,7 @@ async def _submit_task(admin_client, agent_id: str, command: str) -> dict:
         f"/api/agents/{agent_id}/tasks",
         json={"command": command, "arguments": {}},
     )
-    assert response.status_code == 200
+    assert response.status_code == 201
     return response.json()
 
 
@@ -34,7 +34,7 @@ async def _wait_for_terminal_task(admin_client, task_id: str) -> dict:
 async def test_get_all_tasks_with_unknown_agent_filter_returns_empty_list(client):
     agent_id = "00000000-0000-4000-8000-000000000011"
     validate_response(
-        test_response=await client.get(f"/api/tasks/all?agent_id={agent_id}"),
+        test_response=await client.get(f"/api/tasks?agent_id={agent_id}"),
         expected_model=list[TaskModel],
         expected_status_code=200,
         validator_function=lambda response: response.json() == [],
@@ -88,7 +88,7 @@ async def test_get_all_tasks_rejects_invalid_uuid_agent_id_filter(admin_client):
     # The agent ID filter is a query parameter, so it falls through to the generic
     # request validation error rather than the path-parameter UUID reformatting.
     validate_response(
-        test_response=await admin_client.get("/api/tasks/all?agent_id=not-a-uuid"),
+        test_response=await admin_client.get("/api/tasks?agent_id=not-a-uuid"),
         expected_error_code="UNPROCESSABLE_ENTITY_ERROR",
         validator_function=lambda r: isinstance(
             r.json()["error"]["detail"]["validation_errors"], list
@@ -112,7 +112,7 @@ async def test_get_all_tasks_filters_by_agent_and_status(admin_client, mock_agen
     await _wait_for_terminal_task(admin_client, succeeded_task["task_id"])
 
     validate_response(
-        test_response=await admin_client.get("/api/tasks/all"),
+        test_response=await admin_client.get("/api/tasks"),
         expected_model=list[TaskModel],
         expected_status_code=200,
         validator_function=lambda response: {
@@ -121,7 +121,7 @@ async def test_get_all_tasks_filters_by_agent_and_status(admin_client, mock_agen
         }.issubset({task["task_id"] for task in response.json()}),
     )
     validate_response(
-        test_response=await admin_client.get(f"/api/tasks/all?agent_id={agent_id}"),
+        test_response=await admin_client.get(f"/api/tasks?agent_id={agent_id}"),
         expected_model=list[TaskModel],
         expected_status_code=200,
         validator_function=lambda response: (
@@ -130,7 +130,7 @@ async def test_get_all_tasks_filters_by_agent_and_status(admin_client, mock_agen
         ),
     )
     validate_response(
-        test_response=await admin_client.get("/api/tasks/all?status=QUEUED"),
+        test_response=await admin_client.get("/api/tasks?status=QUEUED"),
         expected_model=list[TaskModel],
         expected_status_code=200,
         validator_function=lambda response: (
@@ -139,7 +139,7 @@ async def test_get_all_tasks_filters_by_agent_and_status(admin_client, mock_agen
     )
     validate_response(
         test_response=await admin_client.get(
-            f"/api/tasks/all?agent_id={agent_id}&status=SUCCEEDED"
+            f"/api/tasks?agent_id={agent_id}&status=SUCCEEDED"
         ),
         expected_model=list[TaskModel],
         expected_status_code=200,
@@ -303,21 +303,21 @@ async def test_task_and_agent_task_routes_return_sanitized_500_on_database_error
     services,
     monkeypatch,
 ):
-    tasks_db = services.tasks_service._tasks_database
+    tasks_db = services.tasks._tasks_database
 
     async def _fail(*_args, **_kwargs):
         raise BaseDatabaseError(message="sensitive SQL detail should never leak")
 
-    monkeypatch.setattr(tasks_db, "get_all_tasks", _fail)
-    monkeypatch.setattr(tasks_db, "get_task_with_event_log_page", _fail)
-    monkeypatch.setattr(tasks_db, "delete_task_by_task_id", _fail)
-    monkeypatch.setattr(tasks_db, "create_task", _fail)
+    monkeypatch.setattr(tasks_db, "get_all", _fail)
+    monkeypatch.setattr(tasks_db, "find_with_event_log_page", _fail)
+    monkeypatch.setattr(tasks_db, "delete", _fail)
+    monkeypatch.setattr(tasks_db, "create", _fail)
 
     task_id = "00000000-0000-4000-8000-000000000099"
     agent_id = mock_agent["agent_id"]
 
     for response in (
-        await admin_client.get("/api/tasks/all"),
+        await admin_client.get("/api/tasks"),
         await admin_client.get(f"/api/tasks/{task_id}"),
         await admin_client.delete(f"/api/tasks/{task_id}"),
         await admin_client.post(

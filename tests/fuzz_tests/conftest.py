@@ -117,15 +117,13 @@ def fuzz_server(
         await lifespan_stack.enter_async_context(app.router.lifespan_context(app))
         # The auth middleware guards every route (including /openapi.json), so a bearer
         # token is required both to load the schema and to make authorized fuzz requests.
-        # `create_user` schedules a background task via `asyncio.create_task`, so it must run
+        # `create` schedules a background task via `asyncio.create_task`, so it must run
         # inside a coroutine on the portal loop where a loop is running.
-        user_account = (
-            await services.user_accounts_service.authenticate_user_account_credentials(
-                username="admin",
-                password="admin",
-            )
+        user_account = await services.user_accounts.authenticate(
+            username="admin",
+            password="admin",
         )
-        user = services.users_service.create_user(
+        user = services.users.create(
             user_account=user_account,
         )
         return app, user.json_web_token.to_json()["access_token"]
@@ -164,7 +162,7 @@ def fuzz_api_schema(
     # relies on. `POST /api/logout` invalidates the bearer token used for every other
     # request, and `POST /api/user-accounts` mutates the seeded account list. `path_regex`
     # is anchored so only these exact operations are dropped (not the parameterised
-    # `/api/logout/user/{user_id}` style routes, which are guarded by a path parameter and
+    # `/api/users/{user_id}/logout` style routes, which are guarded by a path parameter and
     # therefore safe to fuzz). Every other mutating endpoint is addressed by a path
     # parameter, and the random UUID4s Hypothesis generates never collide with seeded
     # resources, so those remain safe to fuzz.

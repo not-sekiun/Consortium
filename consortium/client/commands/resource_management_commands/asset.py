@@ -6,7 +6,6 @@ from argparse import Namespace, RawDescriptionHelpFormatter
 from typing import TYPE_CHECKING, Any
 
 from prompt_toolkit.completion import PathCompleter
-from pydantic import JsonValue
 from rich.table import Table
 
 from consortium.api.models.repository_models import AssetModel
@@ -44,7 +43,7 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
           asset download 123e4567-e89b-12d3-a456-426614174000
           asset rename 123e4567-e89b-12d3-a456-426614174000 "New name"
           asset describe 123e4567-e89b-12d3-a456-426614174000 "New description"
-          asset remove 123e4567-e89b-12d3-a456-426614174000
+          asset delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
           Every sub-command carries its own help, for example:
@@ -61,7 +60,7 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
         "download": Autocomplete.ASSET_ID,
         "rename": Autocomplete.ASSET_ID,
         "describe": Autocomplete.ASSET_ID,
-        "remove": Autocomplete.ASSET_ID,
+        "delete": Autocomplete.ASSET_ID,
     }
 
     def _configure_extra_subparsers(self, subparsers: Any) -> None:
@@ -105,20 +104,24 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str
     ) -> AssetModel:
-        return await rest_api.get_asset_by_resource_id(resource_id=resource_id)
+        return await rest_api.get_asset(resource_id=resource_id)
 
     async def _update_resource_by_id(
-        self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+        name: str | None = None,
+        description: str | None = None,
     ) -> AssetModel:
-        return await rest_api.update_asset_by_resource_id(
-            resource_id=resource_id, new_asset_attributes=attributes
+        return await rest_api.update_asset(
+            resource_id=resource_id, name=name, description=description
         )
 
     async def _delete_resource_by_id(self, rest_api: RestAPI, resource_id: str) -> None:
-        await rest_api.delete_asset_by_resource_id(resource_id=resource_id)
+        await rest_api.delete_asset(resource_id=resource_id)
 
     def _download_resource_by_id(self, rest_api: RestAPI, resource_id: str):
-        return rest_api.download_asset_by_resource_id(resource_id=resource_id)
+        return rest_api.download_asset(resource_id=resource_id)
 
     def _format_list_extra_column(self, resource: AssetModel) -> str:
         user_account = resource.data.user_account

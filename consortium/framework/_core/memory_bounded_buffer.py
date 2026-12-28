@@ -7,11 +7,7 @@ from collections.abc import Callable
 # exhausted stream from a timeout (which raises TimeoutError) and from a still-open but
 # momentarily empty buffer. Callers compare against it by identity (`result is
 # END_OF_STREAM`).
-#
-# Defined with the object() trick: a bare, unique object whose only meaningful property
-# is its identity. This is a deliberate placeholder for first class sentinel support
-# (PEP 661, targeted for Python 3.15), at which point this becomes a proper Sentinel.
-END_OF_STREAM = object()
+END_OF_STREAM = sentinel("END_OF_STREAM")
 
 
 # A FIFO whose depth is measured in bytes rather than entries, with back pressure on the
@@ -99,7 +95,7 @@ class MemoryBoundedBuffer[T]:
         self,
         # 0 means get without waiting, None means no timeout
         timeout: float | None = None,
-    ) -> T | object:
+    ) -> T | END_OF_STREAM:
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
 

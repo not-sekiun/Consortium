@@ -3,7 +3,6 @@ from __future__ import annotations
 from argparse import Namespace
 from typing import TYPE_CHECKING
 
-from pydantic import JsonValue
 from rich.table import Table
 
 from consortium.api.models.repository_models import ArtifactModel
@@ -29,7 +28,7 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
           artifact download 123e4567-e89b-12d3-a456-426614174000
           artifact rename 123e4567-e89b-12d3-a456-426614174000 "New name"
           artifact describe 123e4567-e89b-12d3-a456-426614174000 "New description"
-          artifact remove 123e4567-e89b-12d3-a456-426614174000
+          artifact delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
           Every sub-command carries its own help, for example:
@@ -49,7 +48,7 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
         "download": Autocomplete.ARTIFACT_ID,
         "rename": Autocomplete.ARTIFACT_ID,
         "describe": Autocomplete.ARTIFACT_ID,
-        "remove": Autocomplete.ARTIFACT_ID,
+        "delete": Autocomplete.ARTIFACT_ID,
     }
 
     async def _get_all_resources(self, rest_api: RestAPI) -> list[ArtifactModel]:
@@ -58,20 +57,24 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str
     ) -> ArtifactModel:
-        return await rest_api.get_artifact_by_resource_id(resource_id=resource_id)
+        return await rest_api.get_artifact(resource_id=resource_id)
 
     async def _update_resource_by_id(
-        self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+        name: str | None = None,
+        description: str | None = None,
     ) -> ArtifactModel:
-        return await rest_api.update_artifact_by_resource_id(
-            resource_id=resource_id, new_artifact_attributes=attributes
+        return await rest_api.update_artifact(
+            resource_id=resource_id, name=name, description=description
         )
 
     async def _delete_resource_by_id(self, rest_api: RestAPI, resource_id: str) -> None:
-        await rest_api.delete_artifact_by_resource_id(resource_id=resource_id)
+        await rest_api.delete_artifact(resource_id=resource_id)
 
     def _download_resource_by_id(self, rest_api: RestAPI, resource_id: str):
-        return rest_api.download_artifact_by_resource_id(resource_id=resource_id)
+        return rest_api.download_artifact(resource_id=resource_id)
 
     def _format_list_extra_column(self, resource: ArtifactModel) -> str:
         agent = resource.data.agent

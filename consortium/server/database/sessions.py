@@ -30,19 +30,18 @@ class BaseDatabase:
     def __init__(self, session_factory: SessionFactory) -> None:
         self._session_factory = session_factory
 
+    # Opens one transaction that commits on success and rolls back on error.
+    #
+    # Reads use it too: committing a transaction that only read is harmless, and a write
+    # slipped into a read is then saved rather than silently discarded.
+    #
+    # `StaleDataError` passes through untouched: it means the row was deleted
+    # concurrently, which callers report as not found rather than as a database failure.
+    # Every other SQLAlchemy error, and a failure to connect, is raised as a
+    # `BaseDatabaseError` naming `action`, or as a `DatabaseIntegrityError` for a violated
+    # constraint.
     @asynccontextmanager
     async def _session(self, action: str) -> AsyncGenerator[AsyncSession]:
-        """Opens one transaction that commits on success and rolls back on error.
-
-        Reads use it too: committing a transaction that only read is harmless, and a
-        write slipped into a read is then saved rather than silently discarded.
-
-        `StaleDataError` passes through untouched: it means the row was deleted
-        concurrently, which callers report as not found rather than as a database
-        failure. Every other SQLAlchemy error, and a failure to connect, is raised as a
-        `BaseDatabaseError` naming `action`, or as a `DatabaseIntegrityError` for a
-        violated constraint.
-        """
         try:
             async with self._session_factory.begin() as session:
                 yield session

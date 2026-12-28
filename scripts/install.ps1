@@ -5,7 +5,7 @@
     Installs the prerequisites for a local Consortium install on Windows using winget.
 
 .DESCRIPTION
-    Checks for Python 3.14 or newer, Git, uv, and (unless -SkipDocker is passed) Docker
+    Checks for Python 3.15 or newer, Git, uv, and (unless -SkipDocker is passed) Docker
     Desktop and whether the Docker engine is running. Local installs use the shipped
     SQLite database (data\server\consortium.db) by default; pass -WithPostgres to also
     install and configure a local PostgreSQL database.
@@ -76,7 +76,7 @@ function Invoke-ConsortiumInstall {
     # minimum python the framework supports, kept in step with
     # docs/getting-started/installation.md
     $script:MinPythonMajor = 3
-    $script:MinPythonMinor = 14
+    $script:MinPythonMinor = 15
     $script:DefaultRepoUrl = 'https://github.com/not-sekiun/Consortium.git'
     $script:PostgresDatabaseUrl = 'postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium'
 
@@ -337,7 +337,7 @@ Environment overrides:
         # the py launcher is preferred because it can select an interpreter by version
         # regardless of which python happens to be first on PATH
         $candidates = @(
-            @{ File = 'py'; Arguments = @('-3.14', '--version') },
+            @{ File = 'py'; Arguments = @('-3.15', '--version') },
             @{ File = 'py'; Arguments = @('-3', '--version') },
             @{ File = 'python'; Arguments = @('--version') },
             @{ File = 'python3'; Arguments = @('--version') }
@@ -361,10 +361,10 @@ Environment overrides:
         }
 
         # uv can manage interpreters itself, and uv run/uv sync pick a managed one up
-        # automatically, so a uv managed 3.14 satisfies the requirement just as well
+        # automatically, so a uv managed 3.15 satisfies the requirement just as well
         if (Get-UsableCommand -Name 'uv') {
             try {
-                $managed = (& uv python find '>=3.14' 2>$null | Out-String).Trim()
+                $managed = (& uv python find '>=3.15' 2>$null | Out-String).Trim()
             } catch {
                 $managed = ''
             }
@@ -374,7 +374,7 @@ Environment overrides:
         }
 
         if ($older) {
-            return [pscustomobject]@{ Found = $false; Detail = "found $older, older than 3.14" }
+            return [pscustomobject]@{ Found = $false; Detail = "found $older, older than 3.15" }
         }
         return [pscustomobject]@{ Found = $false; Detail = 'not found' }
     }
@@ -432,8 +432,8 @@ Environment overrides:
         $items = [System.Collections.Generic.List[object]]::new()
         $items.Add([pscustomobject]@{
             Key      = 'python'
-            Name     = 'Python 3.14+'
-            WingetId = 'Python.Python.3.14'
+            Name     = 'Python 3.15+'
+            WingetId = 'Python.Python.3.15'
             Service  = $false
             Found    = $false
             Detail   = ''
@@ -867,8 +867,8 @@ Environment overrides:
             $env:CONSORTIUM_ADMIN_PASSWORD = $password
             try {
                 & uv run --no-project --with ruamel.yaml python scripts/set_config_values.py `
-                    data/client/client_config.yaml connection.username=CONSORTIUM_ADMIN_USERNAME `
-                    connection.password=CONSORTIUM_ADMIN_PASSWORD | Out-Host
+                    data/client/client_config.yaml servers.local.username=CONSORTIUM_ADMIN_USERNAME `
+                    servers.local.password=CONSORTIUM_ADMIN_PASSWORD | Out-Host
             } finally {
                 Remove-Item Env:\CONSORTIUM_ADMIN_USERNAME, Env:\CONSORTIUM_ADMIN_PASSWORD -ErrorAction SilentlyContinue
             }

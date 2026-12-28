@@ -47,7 +47,7 @@ _remote_provider_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_REMOTE_PROVIDERS)],
     responses={
         200: {"model": list[RemoteProviderSummaryModel]},
@@ -60,13 +60,13 @@ async def get_all_remote_providers(
 ) -> list[RemoteProviderSummaryModel]:
     return [
         remote_provider_to_summary_model(remote_provider=remote_provider)
-        for remote_provider in services.remote_providers_service.get_all_remote_providers()
+        for remote_provider in services.remote_providers.get_all()
     ]
 
 
 @router.get(
     "/{provider_id}",
-    dependencies=[requires(UserPermissions.READ_REMOTE_PROVIDER_BY_PROVIDER_ID)],
+    dependencies=[requires(UserPermissions.READ_REMOTE_PROVIDER)],
     responses={
         200: {"model": RemoteProviderModel},
         404: {"model": _remote_provider_not_found_error.to_pydantic_model()},
@@ -77,16 +77,12 @@ async def get_all_remote_providers(
         "Return the specified connected remote provider and its registered templates."
     ),
 )
-async def get_remote_provider_by_provider_id(
+async def get_remote_provider(
     provider_id: UUID4,
     services: Services,
 ) -> RemoteProviderModel:
     try:
-        remote_provider = (
-            services.remote_providers_service.get_remote_provider_by_provider_id(
-                provider_id=provider_id
-            )
-        )
+        remote_provider = services.remote_providers.get(provider_id=provider_id)
     except svc_excs.RemoteProviderNotFoundError as exc:
         raise api_excs.RemoteProviderNotFoundError.from_consortium_exception(
             consortium_exception=exc

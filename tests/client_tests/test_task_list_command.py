@@ -54,7 +54,7 @@ def _task(label: str, agent_label: str, state: str) -> dict:
 
 def _serve(fake_server, agents: list[dict], tasks: list[dict]) -> None:
     async def task_listing():
-        params = fake_server.bodies("GET", "/tasks/all")[-1].get("params") or {}
+        params = fake_server.bodies("GET", "/tasks")[-1].get("params") or {}
         return [
             task
             for task in tasks
@@ -62,10 +62,10 @@ def _serve(fake_server, agents: list[dict], tasks: list[dict]) -> None:
             and params.get("status", task["status"]["state"]) == task["status"]["state"]
         ]
 
-    fake_server.respond("GET", "/agents/all", body=agents)
+    fake_server.respond("GET", "/agents", body=agents)
     for agent in agents:
         fake_server.respond("GET", f"/agents/{agent['agent_id']}", body=agent)
-    fake_server.respond("GET", "/tasks/all", body=task_listing)
+    fake_server.respond("GET", "/tasks", body=task_listing)
 
 
 @pytest.fixture
@@ -103,18 +103,18 @@ async def test_listing_all_agents_groups_tasks_and_names_agents_without_any(
     for text in ("Alpha", "Gamma", "Beta", *map(_id, ("t-1", "t-2", "t-3"))):
         assert text in shown
     # One listing for every agent, not one per agent.
-    assert fake_server.calls("GET", "/tasks/all") == 1
+    assert fake_server.calls("GET", "/tasks") == 1
 
 
 async def test_no_agents_still_fetches_and_displays_historical_tasks(
     session, fake_server, terminal
 ):
     # Durable tasks survive server restarts and agent removal, so `task list` must
-    # still query `/tasks/all` when no agents are currently connected.
+    # still query `/tasks` when no agents are currently connected.
     _serve(fake_server, [], [])
     empty_output = await _list_tasks(session, terminal)
     assert "No tasks to list" in empty_output
-    assert fake_server.calls("GET", "/tasks/all") == 1
+    assert fake_server.calls("GET", "/tasks") == 1
 
     _serve(fake_server, [], [_task("t-hist", "old-agent", "SUCCEEDED")])
     shown = await _list_tasks(session, terminal)
@@ -188,8 +188,8 @@ async def test_status_flags_show_only_matching_tasks(
 
     assert {label for label in _STATES if _id(label) in shown} == shown_ids
     # The request list says which listing was extra or missing if this ever fails.
-    assert fake_server.calls("GET", "/tasks/all") == fetches, fake_server.bodies(
-        "GET", "/tasks/all"
+    assert fake_server.calls("GET", "/tasks") == fetches, fake_server.bodies(
+        "GET", "/tasks"
     )
 
 
@@ -200,13 +200,13 @@ async def test_a_task_that_moves_between_fetches_is_shown_once(
     moving = _task("t-moving", "a-1", "QUEUED")
 
     async def task_listing():
-        params = fake_server.bodies("GET", "/tasks/all")[-1]["params"]
+        params = fake_server.bodies("GET", "/tasks")[-1]["params"]
         if params["status"] == "QUEUED":
             return [_task("t-q", "a-1", "QUEUED"), moving]
         return [{**moving, "status": {"state": "RUNNING", "error": None}}]
 
-    fake_server.respond("GET", "/agents/all", body=[_agent("a-1", "Alpha")])
-    fake_server.respond("GET", "/tasks/all", body=task_listing)
+    fake_server.respond("GET", "/agents", body=[_agent("a-1", "Alpha")])
+    fake_server.respond("GET", "/tasks", body=task_listing)
 
     shown = await _list_tasks(session, terminal, "--queued", "--running")
 

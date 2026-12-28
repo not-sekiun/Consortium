@@ -536,7 +536,7 @@ async def test_task_completed_events_render_task_output_literally(
 
     async with running(interpreter):
         fake_server.sockets_of("operator")[0].push_event(
-            "AGENT_TASK_COMPLETED",
+            "TASK_COMPLETED",
             {
                 "agent_id": "agent-1",
                 "task": wire_payload(

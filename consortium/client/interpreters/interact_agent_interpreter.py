@@ -121,7 +121,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
             self.register_command(command)
             self._capability_command_names.add(invocation_name)
 
-    async def _agent_task_completed_event_handler(
+    async def _task_completed_event_handler(
         self,
         event: EventMessageModel,
     ) -> None:
@@ -168,7 +168,7 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
     def get_event_handlers(self) -> dict[str, EventHandler]:
         return {
             **super().get_event_handlers(),
-            "AGENT_TASK_COMPLETED": self._agent_task_completed_event_handler,
+            "TASK_COMPLETED": self._task_completed_event_handler,
         }
 
     async def on_enter(self) -> None:

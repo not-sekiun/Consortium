@@ -8,7 +8,6 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
-from pydantic import JsonValue
 from rich.table import Table
 
 from consortium.api.models.repository_models import RepositoryResourceModel
@@ -205,19 +204,19 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
             nargs=1,
         )
 
-        # remove sub-command
-        parser_remove = subparsers.add_parser(
-            "remove",
+        # delete sub-command
+        parser_delete = subparsers.add_parser(
+            "delete",
             help=f"Delete {self.resource_article} {self.name} by its resource ID.",
             formatter_class=RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 f"""
                 Examples:
-                  {self.name} remove 123e4567-e89b-12d3-a456-426614174000
+                  {self.name} delete 123e4567-e89b-12d3-a456-426614174000
                 """,
             ),
         )
-        parser_remove.add_argument(
+        parser_delete.add_argument(
             "resource_id",
             help=f"The {self.name}'s resource ID.",
             nargs=1,
@@ -233,7 +232,11 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
 
     @abstractmethod
     async def _update_resource_by_id(
-        self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+        name: str | None = None,
+        description: str | None = None,
     ) -> ResourceT: ...
 
     @abstractmethod
@@ -478,7 +481,9 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_name = parsed_args.name[0]
-        await self._update_resource_by_id(rest_api, resource_id, {"name": new_name})
+        await self._update_resource_by_id(
+            rest_api=rest_api, resource_id=resource_id, name=new_name
+        )
         print_success(
             f"Renamed {self.name} '{resource.name}' ({resource.resource_id}) to "
             f"'{new_name}'",
@@ -493,7 +498,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_desc = parsed_args.description[0]
         await self._update_resource_by_id(
-            rest_api, resource_id, {"description": new_desc}
+            rest_api=rest_api, resource_id=resource_id, description=new_desc
         )
         print_success(
             f"Updated description of {self.name} '{resource.name}' "
@@ -501,7 +506,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         )
         return ContinueSignal()
 
-    async def _handle_remove_sub_command(
+    async def _handle_delete_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
@@ -533,8 +538,8 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
                 return await self._handle_describe_sub_command(
                     parsed_args=parsed_args, context=context
                 )
-            case "remove":
-                return await self._handle_remove_sub_command(
+            case "delete":
+                return await self._handle_delete_sub_command(
                     parsed_args=parsed_args, context=context
                 )
             case _:

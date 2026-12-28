@@ -52,11 +52,11 @@ queued records are flushed before the hook unloads.
 }
 ```
 
-| Field            | Default  | Description |
-|------------------|----------|-------------|
+| Field            | Default  | Description                                                                                                                                                                 |
+|------------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `output_file`    | Required | Destination JSONL path. Relative paths resolve against the hook's root directory. Missing parent directories are created automatically, and existing files are appended to. |
-| `event_types`    | `null`   | `null` records all event types. Provide a list of `EventType` names (such as `AGENT_TASK_COMPLETED`, `LISTENER_STARTED`, `PAYLOAD_CREATED`) to filter recorded events. |
-| `queue_max_size` | `null`   | `null` leaves the in-memory queue unbounded. Set a positive integer to bound memory usage; `on_triggered` then waits when the writer falls behind. |
+| `event_types`    | `null`   | `null` records all event types. Provide a list of `EventType` names (such as `TASK_COMPLETED`, `LISTENER_STARTED`, `PAYLOAD_CREATED`) to filter recorded events.            |
+| `queue_max_size` | `null`   | `null` leaves the in-memory queue unbounded. Set a positive integer to bound memory usage; `on_triggered` then waits when the writer falls behind.                          |
 
 Configuration is loaded once during setup. Restart the server or reload the hook after
 editing `config.json`.

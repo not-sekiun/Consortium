@@ -47,7 +47,7 @@ class AgentInfoCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
-        agent = await rest_api.get_agent_by_agent_id(
+        agent = await rest_api.get_agent(
             agent_id=parsed_args.agent_id[0],
         )
         display_agent_info(

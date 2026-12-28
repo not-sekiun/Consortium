@@ -9,7 +9,7 @@ set -u
 # minimum python the framework supports, kept in step with
 # docs/getting-started/installation.md
 MIN_PYTHON_MAJOR=3
-MIN_PYTHON_MINOR=14
+MIN_PYTHON_MINOR=15
 
 DEFAULT_REPO_URL="https://github.com/not-sekiun/Consortium.git"
 POSTGRES_DATABASE_URL="postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium"
@@ -240,7 +240,7 @@ label_of() {
     case "$1" in
         brew) printf 'Homebrew' ;;
         git) printf 'Git' ;;
-        python) printf 'Python 3.14+' ;;
+        python) printf 'Python 3.15+' ;;
         uv) printf 'uv' ;;
         postgres) printf 'PostgreSQL' ;;
         postgresd) printf 'PostgreSQL svc' ;;
@@ -265,7 +265,7 @@ detect_platform() {
         Linux)
             PLATFORM=linux
             command -v apt-get >/dev/null 2>&1 ||
-                die "No apt-get found. This script only supports Debian based distributions; install Python 3.14+, Git, uv, and (optionally) Docker with your distribution's package manager instead."
+                die "No apt-get found. This script only supports Debian based distributions; install Python 3.15+, Git, uv, and (optionally) Docker with your distribution's package manager instead."
             PACKAGE_MANAGER="apt"
             REQUIREMENTS="git python uv"
             ;;
@@ -393,7 +393,7 @@ detect_simple() {
 
 detect_python() {
     older=""
-    for candidate in python3.14 python3 python; do
+    for candidate in python3.15 python3 python; do
         command -v "$candidate" >/dev/null 2>&1 || continue
         version=$("$candidate" --version 2>&1 | awk 'NR==1 {print $2}')
         [ -n "$version" ] || continue
@@ -405,9 +405,9 @@ detect_python() {
     done
 
     # uv can manage interpreters itself, and uv run/uv sync pick a managed one up
-    # automatically, so a uv managed 3.14 satisfies the requirement just as well
+    # automatically, so a uv managed 3.15 satisfies the requirement just as well
     if command -v uv >/dev/null 2>&1; then
-        managed=$(uv python find '>=3.14' 2>/dev/null)
+        managed=$(uv python find '>=3.15' 2>/dev/null)
         if [ -n "$managed" ]; then
             set_state python ok "uv managed ($managed)"
             return 0
@@ -415,7 +415,7 @@ detect_python() {
     fi
 
     if [ -n "$older" ]; then
-        set_state python missing "found $older, older than 3.14"
+        set_state python missing "found $older, older than 3.15"
     else
         set_state python missing "not found"
     fi
@@ -520,11 +520,11 @@ missing_count() {
 # planning
 # ---------------------------------------------------------------------------
 
-# apt does not carry python3.14 on every release, and pulling in a third party archive
+# apt does not carry python3.15 on every release, and pulling in a third party archive
 # to get it is a bigger commitment than this script should make on its own, so fall back
 # to letting uv provide the interpreter
-apt_has_python314() {
-    apt-cache policy python3.14 2>/dev/null | grep -q 'Candidate: [0-9]'
+apt_has_python315() {
+    apt-cache policy python3.15 2>/dev/null | grep -q 'Candidate: [0-9]'
 }
 
 plan_linux() {
@@ -538,8 +538,8 @@ plan_linux() {
 
     python_from_uv=0
     if [ "$(status_of python)" != "ok" ]; then
-        if apt_has_python314; then
-            APT_PACKAGES="$APT_PACKAGES python3.14"
+        if apt_has_python315; then
+            APT_PACKAGES="$APT_PACKAGES python3.15"
         else
             python_from_uv=1
         fi
@@ -561,7 +561,7 @@ plan_linux() {
         add_plan uv-install "curl -LsSf https://astral.sh/uv/install.sh | sh"
     fi
     if [ "$python_from_uv" -eq 1 ]; then
-        add_plan uv-python "uv python install 3.14"
+        add_plan uv-python "uv python install 3.15"
     fi
     if [ "$WITH_POSTGRES" -eq 1 ] && [ "$(status_of postgresd)" != "ok" ] && [ "$SUDO_AVAILABLE" -eq 1 ]; then
         if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
@@ -582,7 +582,7 @@ plan_macos() {
     fi
 
     [ "$(status_of git)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE git"
-    [ "$(status_of python)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE python@3.14"
+    [ "$(status_of python)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE python@3.15"
     [ "$(status_of uv)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE uv"
     if [ "$WITH_POSTGRES" -eq 1 ]; then
         [ "$(status_of postgres)" = "ok" ] || BREW_FORMULAE="$BREW_FORMULAE postgresql@18"
@@ -624,7 +624,7 @@ run_action() {
             ;;
         uv-python)
             load_uv_path
-            uv python install 3.14
+            uv python install 3.15
             ;;
         postgres-service)
             if [ "$PLATFORM" = "linux" ]; then
@@ -826,7 +826,7 @@ setup_admin_account() {
     run_echo 'save the credentials in data/client/client_config.yaml'
     if ! (cd "$REPO_ROOT" && CONSORTIUM_ADMIN_USERNAME=admin CONSORTIUM_ADMIN_PASSWORD="$password" uv run --no-project --with ruamel.yaml \
         python scripts/set_config_values.py data/client/client_config.yaml \
-        connection.username=CONSORTIUM_ADMIN_USERNAME connection.password=CONSORTIUM_ADMIN_PASSWORD); then
+        servers.local.username=CONSORTIUM_ADMIN_USERNAME servers.local.password=CONSORTIUM_ADMIN_PASSWORD); then
         fail 'could not save the credentials in data/client/client_config.yaml'
         note 'The account was created; its password could not be saved. Reset it with:'
         note 'uv run consortium.py account passwd admin'

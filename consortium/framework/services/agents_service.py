@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
     from consortium.framework.agents.agent_message_models import (
         Payload,
         RegistrationMessageModel,
@@ -19,7 +20,7 @@ class AgentsServiceProtocol(Protocol):
     """Manages every agent on the server, its tasks and its messages."""
 
     @abstractmethod
-    def register_agent(
+    def register(
         self,
         listener_id: str | uuid.UUID,
         registration_message: RegistrationMessageModel | None = None,
@@ -100,7 +101,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    async def deregister(self, agent_id: str | uuid.UUID) -> None:
         """Removes a registered agent from the service and emits an `AGENT_DEREGISTERED` event.
 
         The agent's unfinished tasks are stopped and end as `ERRORED` shortly after this
@@ -114,10 +115,10 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def delete_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    async def delete(self, agent_id: str | uuid.UUID) -> None:
         """Deletes a registered agent from the service and emits an `AGENT_DELETED` event.
 
-        Unlike `deregister_agent_by_agent_id`, which reflects an agent that has left of
+        Unlike `deregister`, which reflects an agent that has left of
         its own accord, this is an operator-initiated removal of the agent regardless of
         whether it is still active. The agent's unfinished tasks are stopped and end as
         `ERRORED` shortly after this returns. Their records are kept.
@@ -130,7 +131,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def check_in_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    def check_in(self, agent_id: str | uuid.UUID) -> None:
         """Records a check-in from an agent, updating its last activity timestamp and marking it active.
 
         Emits an `AGENT_CHECKED_IN` event.
@@ -143,12 +144,12 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def get_next_task_message_by_task_id(
+    async def get_next_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | END_OF_STREAM:
         """Get the next task message produced by a running capability of an agent for a
         specific task.
 
@@ -230,7 +231,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def drain_task_messages_by_task_id(
+    def drain_task_messages(
         self,
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
@@ -306,7 +307,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def dispatch_task_output_message(
+    async def submit_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_output_message: TaskOutputMessageModel | None = None,
@@ -352,7 +353,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> AgentProtocol:
+    def get(self, agent_id: str | uuid.UUID) -> AgentProtocol:
         """Returns a registered agent by its ID.
 
         Args:
@@ -366,7 +367,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_agents(self) -> Sequence[AgentProtocol]:
+    def get_all(self) -> Sequence[AgentProtocol]:
         """Returns all registered agents.
 
         Returns:
@@ -374,7 +375,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def task_agent_by_agent_id(
+    async def task(
         self,
         agent_id: str | uuid.UUID,
         command: str,
@@ -412,7 +413,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def cancel_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
+    async def cancel_task(self, task_id: str | uuid.UUID) -> None:
         """Cancels a queued or running task so it ends as `CANCELLED`.
 
         The task's capability is stopped, and the task ends shortly after this returns. A
@@ -429,7 +430,7 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def update_agent_by_agent_id(
+    def update(
         self,
         agent_id: str | uuid.UUID,
         name: str | None = None,

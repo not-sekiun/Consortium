@@ -228,19 +228,17 @@ async def webui_env(tmp_path):
 
     plugin = Plugin()
     try:
-        await services.database_service.start()
-        await services.authorization_service.load_roles()
+        await services.database.start()
+        await services.authorization.load_roles()
         await server._prepare_user_accounts()
-        await services.assets_service.load_repository_metadata()
-        await services.artifacts_service.load_repository_metadata()
-        await services.payloads_service.load_repository_metadata()
+        await services.assets.load_metadata()
+        await services.artifacts.load_metadata()
+        await services.payloads.load_metadata()
 
-        await services.extensions_service.load_extension(
-            loaded=plugin, kind=services.plugin_kind
-        )
+        await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
         await plugin.wait_until_started()
 
-        services.app_service.freeze()
+        services.app.freeze()
 
         # Log in as admin to obtain a real Consortium JWT
         async with httpx2.AsyncClient(
@@ -262,11 +260,11 @@ async def webui_env(tmp_path):
             )
     finally:
         if plugin.status.state.value == "RUNNING":
-            await services.plugins_service.stop_plugin_by_plugin_id(
+            await services.plugins.stop(
                 plugin_id=plugin.plugin_id,
                 blocking=True,
             )
-        await services.database_service.stop()
+        await services.database.stop()
 
 
 async def test_static_mount_is_public_and_api_mount_requires_auth(webui_env):
@@ -305,7 +303,7 @@ async def test_static_mount_is_public_and_api_mount_requires_auth(webui_env):
 
 
 async def test_stopped_plugin_returns_503(webui_env):
-    await webui_env.services.plugins_service.stop_plugin_by_plugin_id(
+    await webui_env.services.plugins.stop(
         plugin_id=webui_env.plugin.plugin_id,
         blocking=True,
     )
@@ -322,17 +320,17 @@ async def test_list_inspect_preview_and_content_security_headers(webui_env):
     headers = webui_env.admin_headers
 
     # Create a text asset, a binary PNG artifact, and a ZIP asset
-    txt_asset = await webui_env.services.assets_service.create_asset_file(
+    txt_asset = await webui_env.services.assets.create_file(
         content=b'{"key": "value"}\n',
         name="config.json",
         description="Test JSON config",
     )
-    png_artifact = await webui_env.services.artifacts_service.create_artifact_file(
+    png_artifact = await webui_env.services.artifacts.create_file(
         content=_make_minimal_png(16, 16),
         name="capture.png",
         description="Screenshot",
     )
-    zip_asset = await webui_env.services.assets_service.create_asset_file(
+    zip_asset = await webui_env.services.assets.create_file(
         content=zip_bytes({"notes/hello.txt": b"inside zip"}),
         name="pack.zip",
     )
@@ -428,9 +426,9 @@ async def test_folder_upload_tree_browsing_and_batch_download(webui_env):
 
     # Verify folder metadata is persisted in SQL (not `.repository.json`) and survives reload
     assert not (
-        webui_env.services.assets_service.repository_directory_path / ".repository.json"
+        webui_env.services.assets.repository_directory_path / ".repository.json"
     ).exists()
-    await webui_env.services.assets_service.load_repository_metadata()
+    await webui_env.services.assets.load_metadata()
     reloaded_resp = await client.get(
         f"{API_MOUNT_PATH}/resources/assets/{res_id}/inspect", headers=headers
     )
@@ -473,7 +471,7 @@ async def test_folder_upload_tree_browsing_and_batch_download(webui_env):
     assert bad_upload.status_code == 400
 
     # Batch download combining a file asset and the directory asset
-    single_asset = await webui_env.services.assets_service.create_asset_file(
+    single_asset = await webui_env.services.assets.create_file(
         content=b"standalone",
         name="notes.txt",
     )
@@ -498,15 +496,15 @@ async def test_rbac_permissions_are_enforced(webui_env):
     client = webui_env.client
 
     # Create a read-only-assets role (no download, no upload, no artifacts)
-    role = await services.authorization_service.create_role(
+    role = await services.authorization.create_role(
         name="ASSETS_META_ONLY",
         description="Can read asset metadata only",
         permissions={
             UserPermissions.READ_ALL_ASSETS,
-            UserPermissions.READ_ASSET_BY_ASSET_ID,
+            UserPermissions.READ_ASSET,
         },
     )
-    await services.user_accounts_service.create_user_account(
+    await services.user_accounts.create(
         username="viewer",
         password="viewerpass",
         role_id=role.role_id,
@@ -518,9 +516,7 @@ async def test_rbac_permissions_are_enforced(webui_env):
     assert login_resp.status_code == 200
     viewer_headers = {"Authorization": f"Bearer {login_resp.json()['access_token']}"}
 
-    asset = await services.assets_service.create_asset_file(
-        content=b"secret data", name="secret.txt"
-    )
+    asset = await services.assets.create_file(content=b"secret data", name="secret.txt")
 
     # Can list & inspect asset metadata
     assert (
@@ -533,7 +529,7 @@ async def test_rbac_permissions_are_enforced(webui_env):
         )
     ).status_code == 200
 
-    # Cannot read/preview bytes without DOWNLOAD_ASSETS
+    # Cannot read/preview bytes without DOWNLOAD_ASSET
     assert (
         await client.get(
             f"{API_MOUNT_PATH}/resources/assets/{asset.resource_id}/preview/text",
@@ -554,7 +550,7 @@ async def test_rbac_permissions_are_enforced(webui_env):
         )
     ).status_code == 403
 
-    # Cannot upload folder without UPLOAD_ASSETS
+    # Cannot upload folder without UPLOAD_ASSET
     assert (
         await client.post(
             f"{API_MOUNT_PATH}/assets/upload-folder",

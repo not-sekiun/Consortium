@@ -29,8 +29,8 @@ _BASE_URL = "http://localhost:9999/api"
 # Each operation: the route it uses and how to run it on a logged-in client.
 _OPERATIONS = {
     "login": ("POST", "/login"),
-    "request": ("GET", "/assets/all"),
-    "download": ("GET", "/assets/download/asset"),
+    "request": ("GET", "/assets"),
+    "download": ("GET", "/assets/asset/download"),
 }
 
 
@@ -58,7 +58,7 @@ async def _perform(api: RestAPI, operation: str) -> None:
     if operation == "request":
         await api.get_all_assets()
     else:
-        async for _chunk in api.download_asset_by_resource_id("asset"):
+        async for _chunk in api.download_asset("asset"):
             pass
 
 
@@ -101,7 +101,7 @@ async def test_a_valid_login_authenticates_later_requests(api, fake_server):
     await api.get_all_assets()
 
     assert api.logged_in
-    assert fake_server.calls("GET", "/assets/all", user="operator") == 1
+    assert fake_server.calls("GET", "/assets", user="operator") == 1
 
 
 async def test_a_rejected_login_is_a_credentials_error(api, fake_server):
@@ -115,10 +115,10 @@ async def test_a_rejected_login_is_a_credentials_error(api, fake_server):
     ("method_name", "args", "is_stream"),
     [
         ("get_all_assets", (), False),
-        ("get_asset_by_resource_id", ("asset",), False),
-        ("download_asset_by_resource_id", ("asset",), True),
-        ("download_artifact_by_resource_id", ("artifact",), True),
-        ("download_payload_by_resource_id", ("payload",), True),
+        ("get_asset", ("asset",), False),
+        ("download_asset", ("asset",), True),
+        ("download_artifact", ("artifact",), True),
+        ("download_payload", ("payload",), True),
     ],
 )
 async def test_authenticated_endpoints_refuse_before_login_without_a_request(
@@ -166,7 +166,7 @@ async def test_error_responses_without_the_error_envelope_keep_status_and_body(
 async def test_server_errors_keep_their_code_message_and_detail(
     api, fake_server, detail
 ):
-    fake_server.fail("GET", "/assets/all", 409, "CONFLICT", "Try later", detail)
+    fake_server.fail("GET", "/assets", 409, "CONFLICT", "Try later", detail)
 
     with pytest.raises(RestAPIOperationError) as raised:
         await _perform(api, "request")
@@ -233,7 +233,7 @@ async def test_undecodable_bodies_are_classified_by_status(
 
 
 async def test_a_redirect_is_a_protocol_error(api, fake_server):
-    fake_server.respond("GET", "/assets/all", 302, {})
+    fake_server.respond("GET", "/assets", 302, {})
 
     with pytest.raises(RestAPIProtocolError):
         await _perform(api, "request")
@@ -247,7 +247,7 @@ async def test_accepted_generator_lifecycle_requests_return_none(
     fake_server.respond("POST", f"/agent-generators/generator/{action}", 202)
     await api.connect()
 
-    method = getattr(api, f"{action}_agent_generator_by_agent_generator_id")
+    method = getattr(api, f"{action}_agent_generator")
 
     assert await method("generator") is None
     assert fake_server.calls("POST", f"/agent-generators/generator/{action}") == 1
@@ -258,10 +258,10 @@ async def test_downloads_yield_the_resource_bytes(api, fake_server):
         yield b"first"
         yield b"second"
 
-    fake_server.respond("GET", "/assets/download/asset", 200, chunks)
+    fake_server.respond("GET", "/assets/asset/download", 200, chunks)
     await api.connect()
 
-    assert [chunk async for chunk in api.download_asset_by_resource_id("asset")] == [
+    assert [chunk async for chunk in api.download_asset("asset")] == [
         b"first",
         b"second",
     ]
@@ -270,11 +270,11 @@ async def test_downloads_yield_the_resource_bytes(api, fake_server):
 @pytest.mark.parametrize(
     ("method_name", "arguments"),
     [
-        ("logout_user_by_user_id", ["user-1"]),
-        ("logout_user_account_by_user_account_id", ["ua-1"]),
-        ("delete_task_by_task_id", ["task"]),
-        ("delete_listener_by_listener_id", ["listener"]),
-        ("delete_user_account_by_user_account_id", ["ua-1"]),
+        ("logout_user", ["user-1"]),
+        ("logout_user_account", ["ua-1"]),
+        ("delete_task", ["task"]),
+        ("delete_listener", ["listener"]),
+        ("delete_user_account", ["ua-1"]),
     ],
 )
 async def test_no_content_responses_return_none(api, method_name, arguments):
@@ -360,21 +360,21 @@ _RESPONSE_MODELS = {
     ("call", "method", "path", "body"),
     [
         (
-            lambda api: api.update_own_user_display_name("Alice"),
+            lambda api: api.update_own_user("Alice"),
             "PATCH",
             "/users/me",
             {"display_name": "Alice"},
         ),
         (
-            lambda api: api.update_user_display_name_by_user_id("u1", "Bob"),
+            lambda api: api.update_user("u1", "Bob"),
             "PATCH",
             "/users/u1",
             {"display_name": "Bob"},
         ),
-        (lambda api: api.get_all_user_accounts(), "GET", "/user-accounts/all", None),
+        (lambda api: api.get_all_user_accounts(), "GET", "/user-accounts", None),
         (lambda api: api.get_own_user_account(), "GET", "/user-accounts/me", None),
         (
-            lambda api: api.get_user_account_by_user_account_id("ua1"),
+            lambda api: api.get_user_account("ua1"),
             "GET",
             "/user-accounts/ua1",
             None,
@@ -401,16 +401,16 @@ _RESPONSE_MODELS = {
             },
         ),
         (
-            lambda api: api.update_user_account_by_user_account_id(
+            lambda api: api.update_user_account(
                 "ua1", username="alice3", role_id="admin-role-id"
             ),
             "PATCH",
             "/user-accounts/ua1",
             {"username": "alice3", "role_id": "admin-role-id"},
         ),
-        (lambda api: api.get_all_roles(), "GET", "/roles/all", None),
+        (lambda api: api.get_all_roles(), "GET", "/roles", None),
         (
-            lambda api: api.get_role_by_role_id("admin-role-id"),
+            lambda api: api.get_role("admin-role-id"),
             "GET",
             "/roles/admin-role-id",
             None,
@@ -430,15 +430,13 @@ _RESPONSE_MODELS = {
             },
         ),
         (
-            lambda api: api.update_role_by_role_id(
-                "role1", name="AUDIT", permissions=[]
-            ),
+            lambda api: api.update_role("role1", name="AUDIT", permissions=[]),
             "PATCH",
             "/roles/role1",
             {"name": "AUDIT", "permissions": []},
         ),
         (
-            lambda api: api.delete_role_by_role_id("role1"),
+            lambda api: api.delete_role("role1"),
             "DELETE",
             "/roles/role1",
             None,
@@ -476,9 +474,9 @@ async def test_task_filters_are_sent_as_query_parameters(
 ):
     await api.connect()
 
-    assert await api.get_all_agent_tasks(**filters) == []
+    assert await api.get_all_tasks(**filters) == []
 
-    (sent,) = fake_server.bodies("GET", "/tasks/all")
+    (sent,) = fake_server.bodies("GET", "/tasks")
     assert sent.get("params") == expected_params
 
 
@@ -493,7 +491,7 @@ async def test_changing_a_password_needs_both_old_and_new(api, fake_server):
 
 async def test_responses_are_returned_as_their_models(api, fake_server):
     asset = wire_payload(AssetModel, name="asset")
-    fake_server.respond("GET", "/assets/all", body=[asset])
+    fake_server.respond("GET", "/assets", body=[asset])
     await api.connect()
 
     assert await api.get_all_assets() == [AssetModel.model_validate(asset)]
@@ -503,7 +501,7 @@ async def test_responses_are_returned_as_their_models(api, fake_server):
 async def test_a_response_that_does_not_match_its_model_is_a_protocol_error(
     api, fake_server
 ):
-    fake_server.respond("GET", "/assets/all", body=[{"resource_id": "not-a-uuid"}])
+    fake_server.respond("GET", "/assets", body=[{"resource_id": "not-a-uuid"}])
     await api.connect()
 
     with pytest.raises(RestAPIProtocolError):

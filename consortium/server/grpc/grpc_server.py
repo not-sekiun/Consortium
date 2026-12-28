@@ -2,8 +2,10 @@ import hmac
 
 import grpc
 
+from consortium.server.grpc.agent_generator_bridge_servicer import (
+    AgentGeneratorBridgeServicer,
+)
 from consortium.server.grpc.generated import provider_pb2_grpc as pb2_grpc
-from consortium.server.grpc.generator_bridge_servicer import GeneratorBridgeServicer
 from consortium.server.grpc.listener_bridge_servicer import ListenerBridgeServicer
 from consortium.server.grpc.provider_control_servicer import ProviderControlServicer
 from consortium.server.models.server_models import GrpcConfigModel
@@ -57,8 +59,8 @@ async def start_grpc_server(
         ),
         server,
     )
-    pb2_grpc.add_GeneratorBridgeServicer_to_server(
-        GeneratorBridgeServicer(
+    pb2_grpc.add_AgentGeneratorBridgeServicer_to_server(
+        AgentGeneratorBridgeServicer(
             remote_providers_service=remote_providers_service,
             max_payload_bytes=grpc_config.max_payload_bytes,
             read_timeout_seconds=grpc_config.heartbeat_timeout_seconds,

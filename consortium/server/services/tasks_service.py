@@ -179,7 +179,7 @@ class TasksService(TasksServiceProtocol):
     def __repr__(self) -> str:
         return "TasksService()"
 
-    def create_event_logger_for_task(
+    def create_event_logger(
         self,
         task_id: uuid.UUID,
         system_logger: Any = None,
@@ -195,7 +195,7 @@ class TasksService(TasksServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def get_all_tasks(
+    async def get_all(
         self,
         agent_id: str | uuid.UUID | None = None,
         status: TaskState | None = None,
@@ -212,7 +212,7 @@ class TasksService(TasksServiceProtocol):
                 return []
 
         try:
-            tasks = await self._tasks_database.get_all_tasks(
+            tasks = await self._tasks_database.get_all(
                 agent_id=parsed_agent_id,
                 status=status,
             )
@@ -231,8 +231,8 @@ class TasksService(TasksServiceProtocol):
         return tasks
 
     @log_and_propagate_error_on_service_method
-    async def get_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        task = await self.find_task(task_id=task_id)
+    async def get(self, task_id: str | uuid.UUID) -> Task:
+        task = await self.find(task_id=task_id)
         if task is None:
             normalized_task_id = canonicalize_uuid(value=task_id)
             raise TaskNotFoundError(
@@ -243,7 +243,7 @@ class TasksService(TasksServiceProtocol):
         return task
 
     @log_and_propagate_error_on_service_method
-    async def get_task_with_event_log_page(
+    async def get_with_event_log_page(
         self,
         task_id: str | uuid.UUID,
         limit: int = 10,
@@ -255,7 +255,7 @@ class TasksService(TasksServiceProtocol):
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
         try:
-            result = await self._tasks_database.get_task_with_event_log_page(
+            result = await self._tasks_database.find_with_event_log_page(
                 task_id=parsed_task_id,
                 limit=limit,
                 offset=offset,
@@ -302,15 +302,13 @@ class TasksService(TasksServiceProtocol):
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
+    async def delete(self, task_id: str | uuid.UUID) -> None:
         parsed_task_id = _parse_uuid(value=task_id)
         if parsed_task_id is None:
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
         try:
-            deletion = await self._tasks_database.delete_task_by_task_id(
-                task_id=parsed_task_id
-            )
+            deletion = await self._tasks_database.delete(task_id=parsed_task_id)
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
                 operation="delete the task",
@@ -329,11 +327,11 @@ class TasksService(TasksServiceProtocol):
         for channel in deleted_task.channels.values():
             # Already gone if the client could only send on it, or if the task is from
             # before the server restarted.
-            if self._channels_service.find_channel(channel_id=channel["channel_id"]):
+            if self._channels_service.find(channel_id=channel["channel_id"]):
                 self._channels_service.dispose(channel_id=channel["channel_id"])
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.TASK_DELETED,
                 message=f"Deleted task: {deleted_task}",
                 data=deleted_task.to_json(
@@ -343,7 +341,7 @@ class TasksService(TasksServiceProtocol):
         )
         self._logger.debug("Deleted task {}", deleted_task)
 
-    async def find_task(
+    async def find(
         self,
         task_id: str | uuid.UUID,
         agent_id: str | uuid.UUID | None = None,
@@ -360,7 +358,7 @@ class TasksService(TasksServiceProtocol):
                 return None
 
         try:
-            return await self._tasks_database.get_task_by_task_id(
+            return await self._tasks_database.find(
                 task_id=parsed_task_id,
                 agent_id=parsed_agent_id,
                 status=status,
@@ -372,7 +370,7 @@ class TasksService(TasksServiceProtocol):
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def create_task(
+    async def create(
         self,
         agent_id: uuid.UUID,
         command: str,
@@ -383,7 +381,7 @@ class TasksService(TasksServiceProtocol):
         # Internal, like the two transitions below: only a TaskExecution creates and
         # finishes tasks.
         try:
-            task = await self._tasks_database.create_task(
+            task = await self._tasks_database.create(
                 agent_id=agent_id,
                 command=command,
                 arguments=arguments,
@@ -400,7 +398,7 @@ class TasksService(TasksServiceProtocol):
         return task
 
     @log_and_propagate_error_on_service_method
-    async def mark_task_running(self, task_id: uuid.UUID) -> Task | None:
+    async def mark_running(self, task_id: uuid.UUID) -> Task | None:
         try:
             return await self._tasks_database.mark_running(task_id=task_id)
         except BaseDatabaseError as exc:
@@ -409,8 +407,10 @@ class TasksService(TasksServiceProtocol):
                 underlying_error=exc.message,
             ) from exc
 
+    # Records how a task ended, whichever way: `state` is any final state, not only
+    # success. Returns `None` if the task had already ended or was deleted.
     @log_and_propagate_error_on_service_method
-    async def complete_task(
+    async def complete(
         self,
         task_id: uuid.UUID,
         state: TaskState,
@@ -421,7 +421,7 @@ class TasksService(TasksServiceProtocol):
         clear_started: bool = False,
     ) -> TaskCompletionResult | None:
         try:
-            return await self._tasks_database.complete_task(
+            return await self._tasks_database.complete(
                 task_id=task_id,
                 state=state,
                 error=error,
@@ -437,10 +437,10 @@ class TasksService(TasksServiceProtocol):
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def recover_interrupted_tasks(self) -> list[Task]:
+    async def recover_interrupted(self) -> list[Task]:
         """Marks leftover QUEUED/RUNNING tasks as ERRORED after a server restart."""
         try:
-            recovered = await self._tasks_database.recover_interrupted_tasks()
+            recovered = await self._tasks_database.recover_interrupted()
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
                 operation="recover interrupted tasks",

@@ -54,7 +54,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
     def __repr__(self) -> str:
         return f"ArtifactsService(repository_service={self._repository_service!r})"
 
-    def _build_artifact_resource_data(
+    def _build_resource_data(
         self,
         agent_id: str | uuid.UUID | None,
     ) -> dict[str, JsonValue]:
@@ -66,7 +66,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         if agent_id is None:
             return {"agent": None}
 
-        agent = self._agents_service.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self._agents_service.get(agent_id=agent_id)
         agent_reference = PersistentAgentReferenceModel(
             agent_id=str(agent.agent_id),
             name=agent.name,
@@ -74,7 +74,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         )
         return {"agent": agent_reference.model_dump(mode="json")}
 
-    async def _create_artifact(
+    async def _create(
         self,
         operation: Callable[..., Awaitable[RepositoryFile | RepositoryDirectory]],
         message: str,
@@ -82,10 +82,10 @@ class ArtifactsService(ArtifactsServiceProtocol):
         event_message: str | None = None,
         **kwargs: Any,
     ) -> Artifact:
-        data = self._build_artifact_resource_data(agent_id=agent_id)
+        data = self._build_resource_data(agent_id=agent_id)
         resource = await operation(data=data, **kwargs)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ARTIFACT_CREATED,
                 message=f"{event_message or message}: {resource.resource_id}",
                 data=resource.to_json(),
@@ -95,7 +95,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         return Artifact(resource=resource, agents_service=self._agents_service)
 
     @log_and_propagate_error_on_service_method
-    async def load_repository_metadata(self) -> None:
+    async def load_metadata(self) -> None:
         """Reloads the artifacts from the database, replacing those held in memory.
 
         The server calls this when it starts. Artifacts whose files or directories are
@@ -109,17 +109,17 @@ class ArtifactsService(ArtifactsServiceProtocol):
                 inspected.
             RepositoryDatabaseError: If the database cannot be read.
         """
-        await self._repository_service.load_repository_metadata()
+        await self._repository_service.load_metadata()
         self._logger.debug("Loaded artifacts repository metadata")
 
     @log_and_propagate_error_on_service_method
-    def reserve_resource_id(self) -> uuid.UUID:
-        resource_id = self._repository_service.reserve_resource_id()
+    def reserve_id(self) -> uuid.UUID:
+        resource_id = self._repository_service.reserve_id()
         self._logger.debug("Reserved resource ID '{}'", str(resource_id))
         return resource_id
 
     @log_and_propagate_error_on_service_method
-    async def create_artifact_file(
+    async def create_file(
         self,
         content: str | bytes | TextIO | BinaryIO,
         name: str | None = None,
@@ -127,7 +127,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         resource_id: str | uuid.UUID | None = None,
         agent_id: str | uuid.UUID | None = None,
     ) -> Artifact:
-        return await self._create_artifact(
+        return await self._create(
             operation=self._repository_service.create_file,
             message="Created artifact file",
             event_message="Created artifact",
@@ -139,7 +139,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def add_artifact_file(
+    async def add_file(
         self,
         path: pathlib.Path | str,
         name: str | None = None,
@@ -148,7 +148,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         copy: bool = False,
         agent_id: str | uuid.UUID | None = None,
     ) -> Artifact:
-        return await self._create_artifact(
+        return await self._create(
             operation=self._repository_service.add_file,
             message="Added artifact file",
             event_message="Added artifact",
@@ -161,7 +161,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def create_artifact_directory(
+    async def create_directory(
         self,
         content: bytes | BinaryIO | str | pathlib.Path | None = None,
         archive_file_format: Literal["zip", "tar", "gztar", "bztar", "xztar"]
@@ -171,7 +171,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         resource_id: str | uuid.UUID | None = None,
         agent_id: str | uuid.UUID | None = None,
     ) -> Artifact:
-        return await self._create_artifact(
+        return await self._create(
             operation=self._repository_service.create_directory,
             message="Created artifact directory",
             agent_id=agent_id,
@@ -183,7 +183,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def add_artifact_directory(
+    async def add_directory(
         self,
         path: pathlib.Path | str,
         name: str | None = None,
@@ -192,7 +192,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         copy: bool = False,
         agent_id: str | uuid.UUID | None = None,
     ) -> Artifact:
-        return await self._create_artifact(
+        return await self._create(
             operation=self._repository_service.add_directory,
             message="Added artifact directory",
             agent_id=agent_id,
@@ -204,19 +204,19 @@ class ArtifactsService(ArtifactsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def update_artifact_by_resource_id(
+    async def update(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
     ) -> Artifact:
-        artifact = await self._repository_service.update_resource_by_resource_id(
+        artifact = await self._repository_service.update(
             resource_id=resource_id,
             name=name,
             description=description,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ARTIFACT_UPDATED,
                 message=f"Updated artifact: {artifact.resource_id}",
                 data=artifact.to_json(),
@@ -226,19 +226,15 @@ class ArtifactsService(ArtifactsServiceProtocol):
         return Artifact(resource=artifact, agents_service=self._agents_service)
 
     @log_and_propagate_error_on_service_method
-    async def delete_artifact_by_resource_id(
-        self, resource_id: str | uuid.UUID
-    ) -> None:
+    async def delete(self, resource_id: str | uuid.UUID) -> None:
         # Snapshot JSON before deletion since to_json() reads from disk
-        artifact = self._repository_service.get_resource_by_resource_id(
-            resource_id=resource_id
-        )
+        artifact = self._repository_service.get(resource_id=resource_id)
         artifact_json = artifact.to_json()
-        await self._repository_service.delete_resource_by_resource_id(
+        await self._repository_service.delete(
             resource_id=resource_id,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ARTIFACT_DELETED,
                 message=f"Deleted artifact: {resource_id}",
                 data=artifact_json,
@@ -247,8 +243,8 @@ class ArtifactsService(ArtifactsServiceProtocol):
         self._logger.debug("Deleted artifact: {}", str(resource_id))
 
     @log_and_propagate_error_on_service_method
-    def get_all_artifacts(self) -> list[Artifact]:
-        artifacts = self._repository_service.get_all_resources()
+    def get_all(self) -> list[Artifact]:
+        artifacts = self._repository_service.get_all()
         self._logger.debug(
             "Retrieved all artifacts ({} artifact(s) retrieved)",
             len(artifacts),
@@ -259,12 +255,10 @@ class ArtifactsService(ArtifactsServiceProtocol):
         ]
 
     @log_and_propagate_error_on_service_method
-    def get_artifact_by_resource_id(
+    def get(
         self,
         resource_id: str | uuid.UUID,
     ) -> Artifact:
-        artifact = self._repository_service.get_resource_by_resource_id(
-            resource_id=resource_id
-        )
+        artifact = self._repository_service.get(resource_id=resource_id)
         self._logger.debug("Retrieved artifact: {!r}", artifact)
         return Artifact(resource=artifact, agents_service=self._agents_service)

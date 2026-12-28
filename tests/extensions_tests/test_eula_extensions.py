@@ -91,9 +91,9 @@ def env():
         listener_template_kind=listener_kind,
     )
     extension_services = make_extension_services(
-        agent_handlers_service=agent_handlers_service,
-        agent_templates_service=agent_templates_service,
-        listener_templates_service=listener_templates_service,
+        agent_handlers=agent_handlers_service,
+        agent_templates=agent_templates_service,
+        listener_templates=listener_templates_service,
     )
     extensions_service = ExtensionsService(
         kinds=[listener_kind, handler_kind, agent_kind, event_hook_kind, plugin_kind],
@@ -119,19 +119,16 @@ def env():
 
 
 async def test_bundled_eula_handler_and_profiles_load_together(env):
-    await env.extensions.load_extension_from_directory(_HTTP_LISTENER_DIR)
-    await env.extensions.load_extension_from_directory(_EULA_HANDLER_DIR)
-    await env.extensions.load_extension_from_directory(_EULA_PYTHON_DIR)
-    await env.extensions.load_extension_from_directory(_EULA_GOLANG_DIR)
+    await env.extensions.load_from_directory(_HTTP_LISTENER_DIR)
+    await env.extensions.load_from_directory(_EULA_HANDLER_DIR)
+    await env.extensions.load_from_directory(_EULA_PYTHON_DIR)
+    await env.extensions.load_from_directory(_EULA_GOLANG_DIR)
 
-    handler = env.handlers.get_agent_handler_by_agent_type("eula_multi")
+    handler = env.handlers.get_by_agent_type("eula_multi")
     assert handler.label == "consortium.handlers.eula"
     assert set(handler.capabilities) == _EULA_CAPABILITY_NAMES
 
-    templates = {
-        template.label: template
-        for template in env.agent_templates.get_all_agent_templates()
-    }
+    templates = {template.label: template for template in env.agent_templates.get_all()}
     assert set(templates) == {
         "consortium.agents.eula_python",
         "consortium.agents.eula_golang",
@@ -143,38 +140,39 @@ async def test_bundled_eula_handler_and_profiles_load_together(env):
         assert generator.agent_type == "eula_multi"
         assert generator.compatible_listener_types == {"http_consortium"}
 
-    compatible = env.agent_templates.get_agent_templates_by_compatible_listener_type(
+    compatible = env.agent_templates.get_all_by_compatible_listener_type(
         listener_type="http_consortium"
     )
     assert {template.label for template in compatible} == set(templates)
 
 
 async def test_framework_discovery_loads_bundled_eula_extensions_without_errors(env):
-    discovered = env.extensions.discover_extensions(
+    discovered = env.extensions.discover(
         disabled_types=("plugin", "event-hook"),
     )
     assert discovered.errored == []
 
-    await env.extensions.load_framework_extensions(
+    await env.extensions.load_all(
         disabled_types=("plugin", "event-hook"),
     )
-    handler = env.handlers.get_agent_handler_by_agent_type("eula_multi")
+    handler = env.handlers.get_by_agent_type("eula_multi")
     assert handler.label == "consortium.handlers.eula"
-    assert {
-        template.label for template in env.agent_templates.get_all_agent_templates()
-    } >= {"consortium.agents.eula_python", "consortium.agents.eula_golang"}
+    assert {template.label for template in env.agent_templates.get_all()} >= {
+        "consortium.agents.eula_python",
+        "consortium.agents.eula_golang",
+    }
 
 
 @pytest.mark.parametrize("profile_dir", [_EULA_PYTHON_DIR, _EULA_GOLANG_DIR])
 async def test_eula_profiles_require_their_handler(env, profile_dir):
     with pytest.raises(ExtensionDependencyNotFoundError):
-        await env.extensions.load_extension_from_directory(profile_dir)
+        await env.extensions.load_from_directory(profile_dir)
 
-    await env.extensions.load_extension_from_directory(_EULA_HANDLER_DIR)
-    profile = await env.extensions.load_extension_from_directory(profile_dir)
+    await env.extensions.load_from_directory(_EULA_HANDLER_DIR)
+    profile = await env.extensions.load_from_directory(profile_dir)
 
     with pytest.raises(ExtensionHasDependentsError):
-        await env.extensions.unload_extension(label="consortium.handlers.eula")
+        await env.extensions.unload(label="consortium.handlers.eula")
 
-    await env.extensions.unload_extension(label=profile.label)
-    await env.extensions.unload_extension(label="consortium.handlers.eula")
+    await env.extensions.unload(label=profile.label)
+    await env.extensions.unload(label="consortium.handlers.eula")
