@@ -15,7 +15,7 @@ listeners, agents, agent handlers, plugins and event hooks. For guides, see the
 | [Options](options-reference.md) | The option classes templates and capabilities declare their inputs with |
 | [Plugins](plugins-reference.md) | Plugins, long-running server extensions |
 | [Runnables](runnables-reference.md) | The status and lifecycle phases that listeners, agent generators and plugins share |
-| [Utilities](utilities-reference.md) | Helpers for files, paths, shells, containers, networking and strings |
+| [Utilities](utilities-reference.md) | Helpers for files, paths, containers, networking and strings |
 | Framework Exceptions | Errors the framework raises at your extension |
 | Signal Exceptions | Errors your extension raises to the framework |
 
