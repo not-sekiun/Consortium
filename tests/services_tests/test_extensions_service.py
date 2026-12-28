@@ -2249,6 +2249,7 @@ async def test_a_start_that_waited_since_before_the_unload_is_refused(env):
     with pytest.raises(PluginStartError, match="being unloaded"):
         await starting
     await unloading
+    assert plugin.status.state is State.STOPPED
     assert recorder.labels_of("start") == []
     assert labels(env) == []
 
