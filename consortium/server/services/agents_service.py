@@ -468,7 +468,7 @@ class AgentsService(AgentsServiceProtocol):
 
         updated = {}
 
-        if name is not None:
+        if name is not None and name != agent.name:
             old_name = agent.name
             agent.name = name
             self._logger.info(
@@ -483,7 +483,7 @@ class AgentsService(AgentsServiceProtocol):
                 "new": agent.name,
             }
 
-        if description is not None:
+        if description is not None and description != agent.description:
             old_description = agent.description
             agent.description = description
             self._logger.debug(
