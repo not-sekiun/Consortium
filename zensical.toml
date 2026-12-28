@@ -139,6 +139,7 @@ nav = [
         "framework-api/framework-api-overview.md",
         "framework-api/runnable-lifecycle.md",
         "framework-api/persisting-extension-data.md",
+        "framework-api/staging.md",
         { "Listeners" = [
             "framework-api/listeners/listeners-overview.md",
             { "Building a Listener Profile" = [

@@ -6,6 +6,9 @@ enabled (as well as agent capabilities and hooks) serve a stage by its opaque ke
 stage ID, enforcing enabled state, allowed listener restrictions, and optional download
 limits.
 
+See [Staging](../../framework-api/staging.md) for how stages relate to listeners and
+agent sessions, and what counts as a download.
+
 The `stage` command is available in every connected interpreter under the
 **Resource Management Commands** group in `help`.
 

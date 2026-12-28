@@ -4,6 +4,9 @@ An agent hook runs for agents owned by one [handler](agent-handler.md). For exam
 it can log when an agent registers or leaves. [Event hooks](../../event-hooks/event-hooks-overview.md)
 are a separate extension type that subscribes to server events.
 
+For the difference between a stager registering and a stage being served, see
+[Staging](../../staging.md).
+
 ## Declare a hook
 
 Subclass `BaseAgentHook` and give it a non-empty `name`, an optional `description` and
