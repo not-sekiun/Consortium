@@ -23,7 +23,7 @@ When the server creates a new database it adds three roles:
 
 | Role        | Access                                                                                                     |
 |-------------|------------------------------------------------------------------------------------------------------------|
-| `ADMIN`     | Every permission, including managing user accounts and roles.                                              |
+| `ADMIN`     | Every permission, through [`ALL`](#all-permissions), including managing user accounts and roles.           |
 | `OPERATOR`  | Runs operations (listeners, agents, tasks and repositories), but cannot manage user accounts, users or roles. |
 | `SPECTATOR` | Read-only access to operations.                                                                            |
 
@@ -33,7 +33,8 @@ adds them back.
 
 !!! note
     A permission added in a later release of Consortium is not added to existing roles,
-    including `ADMIN`. Grant it to the roles that need it after upgrading.
+    except those that grant [`ALL`](#all-permissions). Grant it to the other roles that need
+    it after upgrading.
 
 ## Managing roles
 
@@ -51,6 +52,7 @@ In the client:
 role list
 role info OPERATOR
 role create AUDITOR -d "Reads agents" -p READ_ALL_AGENTS -p READ_ALL_LISTENERS
+role create LISTENER_ADMIN -p listeners -p agents:read
 role update AUDITOR -n AUDIT -p READ_ALL_AGENTS
 role delete AUDIT
 ```
@@ -69,10 +71,59 @@ first. Users logged in without an account whose role is deleted lose every permi
     Renaming a role does not update the role name shown for sessions that were already
     logged in; it is corrected when they log in again. Their permissions are not affected.
 
+## Permission groups
+
+The client's `role` command and `consortium role` accept a group anywhere they accept a
+permission:
+
+| Group                   | Grants                                          | Example          |
+|-------------------------|-------------------------------------------------|------------------|
+| A domain                | Every permission of one part of the server      | `listeners`      |
+| An action               | Every permission for that action, in any domain | `read`           |
+| A domain and an action  | The permissions that are in both                | `listeners:read` |
+
+The action is the first word of a permission's name, in lowercase: `read`, `create`,
+`update`, `delete`, `start`, `stop`, `cancel`, `task`, `upload`, `download`, `logout` or
+`use`. The domains are:
+
+| Domain             | Permissions                                                                 |
+|--------------------|-----------------------------------------------------------------------------|
+| `user-accounts`    | User accounts, including logging one out                                    |
+| `roles`            | Roles                                                                       |
+| `users`            | Users, including logging one out                                            |
+| `server`           | The server's release and configuration                                      |
+| `listeners`        | Listeners and listener templates                                            |
+| `agent-generators` | Agent generators and agent templates                                        |
+| `remote-providers` | Remote providers                                                            |
+| `agents`           | Agents and their tasks                                                      |
+| `events`           | `USE_EVENTS_WEBSOCKET`                                                      |
+| `channels`         | `USE_CHANNELS_WEBSOCKET`                                                    |
+| `assets`           | Assets                                                                      |
+| `artifacts`        | Artifacts                                                                   |
+| `payloads`         | Payloads                                                                    |
+
+A group is shorthand for typing its permissions. The role stores the permissions, not the
+group, so a permission added to the group in a later release is not added to the role. The
+REST API accepts only the names in the [permission catalog](#permission-catalog).
+
+!!! warning
+    `update`, `roles` and `user-accounts` let their holder become an administrator, by
+    adding permissions to their own role or by moving their account to another role. The
+    server does not limit them to permissions they already have.
+
+`read` differs from the default `SPECTATOR` role: it includes reading user accounts and
+roles, but not `USE_EVENTS_WEBSOCKET` or `UPDATE_OWN_USER`.
+
 ## Permission catalog
 
 The permissions below are the complete set the server recognizes. They are grouped by the
 REST API endpoint or WebSocket API they authorize.
+
+### All permissions
+
+| Permission | Grants                                                             |
+|------------|--------------------------------------------------------------------|
+| `ALL`      | Every permission below, and those that later releases add.         |
 
 ### User account and session management
 

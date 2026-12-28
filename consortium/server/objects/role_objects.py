@@ -82,7 +82,7 @@ DEFAULT_ROLES = (
     DefaultRole(
         name="ADMIN",
         description="Full access, including user accounts and roles.",
-        permissions=frozenset(UserPermissions),
+        permissions=frozenset({UserPermissions.ALL}),
     ),
     DefaultRole(
         name="OPERATOR",

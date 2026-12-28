@@ -110,6 +110,26 @@ async def test_update_role_changes_only_given_fields_and_permission_checks(
     assert service.has_permission(role_id=role.role_id, permission=READ_OWN_USER)
 
 
+async def test_all_grants_every_permission_until_it_is_removed(
+    service: AuthorizationService,
+):
+    role = await service.create_role(
+        name="ROOT", description="", permissions=[UserPermissions.ALL]
+    )
+
+    # Saved as it is, so that it also covers permissions added later.
+    assert role.permissions == (UserPermissions.ALL,)
+    assert all(
+        service.has_permission(role_id=role.role_id, permission=permission)
+        for permission in UserPermissions
+    )
+
+    await service.update_role_by_role_id(
+        role_id=role.role_id, permissions=[READ_OWN_USER]
+    )
+    assert not service.has_permission(role_id=role.role_id, permission=READ_ALL_USERS)
+
+
 async def test_update_role_rejects_unknown_id_and_bad_names(
     service: AuthorizationService,
 ):

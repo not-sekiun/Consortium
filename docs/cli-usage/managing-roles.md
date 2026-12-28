@@ -39,8 +39,14 @@ lists every valid one, and the
 [permission catalog](../server-usage/roles-and-permissions.md#permission-catalog) describes
 them.
 
+`--permission` also takes `ALL`, or a
+[permission group](../server-usage/roles-and-permissions.md#permission-groups) such as
+`listeners`, `read` or `listeners:read`. Add `--dry-run` to see the permissions a group
+stands for without saving the role.
+
 ```shell
 uv run consortium.py role create AUDITOR --description "Reads agents." --permission READ_ALL_AGENTS --permission READ_ALL_TASKS
+uv run consortium.py role create LISTENER_ADMIN --permission listeners --permission agents:read
 uv run consortium.py role update AUDITOR --name AUDIT
 ```
 
