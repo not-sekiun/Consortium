@@ -38,6 +38,9 @@ class OptionType(StrEnum):
 class UserPermissions(StrEnum):
     """Permissions a role can grant for REST operations and the events WebSocket."""
 
+    ALL = "ALL"
+    """Every permission, including those that later releases add."""
+
     # Permissions for the /api/user-accounts endpoint
     CREATE_USER_ACCOUNT = "CREATE_USER_ACCOUNT"
     READ_USER_ACCOUNT = "READ_USER_ACCOUNT"
