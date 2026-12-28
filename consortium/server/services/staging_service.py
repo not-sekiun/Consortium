@@ -48,7 +48,7 @@ from consortium.server.utils.uuid_utils import canonicalize_uuid
 
 # Sentinel distinguishing an omitted nullable update argument from an explicit `None`
 # that clears the field.
-_UNSET: Any = object()
+_UNSET = sentinel("_UNSET")
 
 _RESOURCE_MISSING_ERRORS = (FileNotFoundError, NotADirectoryError)
 
@@ -144,9 +144,7 @@ class StagingService(StagingServiceProtocol):
         resource_id: str | uuid.UUID,
     ) -> Payload | Asset:
         if source_type is StageSourceType.PAYLOAD:
-            return self._payloads_service.get(
-                resource_id=resource_id
-            )
+            return self._payloads_service.get(resource_id=resource_id)
         return self._assets_service.get(resource_id=resource_id)
 
     def _validate_allowed_listener_ids(
@@ -155,21 +153,19 @@ class StagingService(StagingServiceProtocol):
     ) -> frozenset[uuid.UUID]:
         resolved: set[uuid.UUID] = set()
         for listener_id in allowed_listener_ids:
-            listener = self._listeners_service.get(
-                listener_id=listener_id
-            )
+            listener = self._listeners_service.get(listener_id=listener_id)
             resolved.add(listener.listener_id)
         if not resolved:
             raise InvalidStageAllowedListenersError()
         return frozenset(resolved)
 
-    def _require_stage_by_id(self, stage_id: str | uuid.UUID) -> Stage:
+    def _require(self, stage_id: str | uuid.UUID) -> Stage:
         canonical_stage_id = canonicalize_uuid(value=stage_id)
         if canonical_stage_id is None or canonical_stage_id not in self._stages:
             raise StageNotFoundError(identifier=stage_id)
         return self._stages[canonical_stage_id]
 
-    def _resolve_stage_by_identifier(self, identifier: str | uuid.UUID) -> Stage:
+    def _resolve(self, identifier: str | uuid.UUID) -> Stage:
         if isinstance(identifier, str):
             lookup_key = identifier.lstrip("/")
             stage = self._stages_by_key.get(lookup_key)
@@ -253,7 +249,7 @@ class StagingService(StagingServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     def get(self, stage_id: str | uuid.UUID) -> Stage:
-        stage = self._require_stage_by_id(stage_id=stage_id)
+        stage = self._require(stage_id=stage_id)
         self._logger.debug("Retrieved stage: {!r}", stage)
         return stage
 
@@ -278,14 +274,14 @@ class StagingService(StagingServiceProtocol):
         stage_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
-        key: str | None = _UNSET,
-        allowed_listener_ids: Iterable[str | uuid.UUID] | None = _UNSET,
-        max_downloads: int | None = _UNSET,
+        key: str | None | _UNSET = _UNSET,
+        allowed_listener_ids: Iterable[str | uuid.UUID] | None | _UNSET = _UNSET,
+        max_downloads: int | None | _UNSET = _UNSET,
         enabled: bool | None = None,
         reset_download_count: bool = False,
         stage_data: dict[str, JsonValue] | None = None,
     ) -> Stage:
-        stage = self._require_stage_by_id(stage_id=stage_id)
+        stage = self._require(stage_id=stage_id)
 
         # Validate every requested change before mutating the stage so a rejected
         # update leaves the stage completely unchanged.
@@ -380,7 +376,7 @@ class StagingService(StagingServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     def delete(self, stage_id: str | uuid.UUID) -> None:
-        stage = self._require_stage_by_id(stage_id=stage_id)
+        stage = self._require(stage_id=stage_id)
         del self._stages[str(stage.stage_id)]
         if stage.key is not None:
             self._stages_by_key.pop(stage.key, None)
@@ -412,7 +408,7 @@ class StagingService(StagingServiceProtocol):
         else:
             copied_metadata = {}
 
-        stage = self._resolve_stage_by_identifier(identifier=identifier)
+        stage = self._resolve(identifier=identifier)
 
         if not stage.enabled:
             raise StageDisabledError(stage_id=stage.stage_id)

@@ -230,7 +230,7 @@ async def test_on_registered_hooks_run_in_order_and_queue_task_before_return(
     harness.offer(_PingCapability)
     harness.agent_handler.hooks = (_FirstHook, _AutoTaskHook)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     agent = await harness.register_agent()
@@ -291,7 +291,7 @@ async def test_on_registered_denial_rolls_back_agent_and_queued_tasks(
     harness.offer(_NoopCapability)
     harness.agent_handler.hooks = (_QueueTaskHook, _DenyHook, _NeverRunsHook)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     with pytest.raises(AgentRegistrationDeniedError) as exc_info:
@@ -333,16 +333,14 @@ async def test_unexpected_hook_exception_is_isolated(harness: AgentHarness):
 
     harness.agent_handler.hooks = (_CrashingHook, _SurvivorHook)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     agent = await harness.register_agent()
     await flush_background_tasks()
 
     assert ran == ["crash", "survivor"]
-    assert (
-        harness.agents_service.get(agent_id=agent.agent_id) is agent
-    )
+    assert harness.agents_service.get(agent_id=agent.agent_id) is agent
     assert len(harness.events.events_of_type(EventType.AGENT_REGISTERED)) == 1
 
 
@@ -374,7 +372,7 @@ async def test_checked_in_deregistered_and_deleted_hooks(harness: AgentHarness):
 
     harness.agent_handler.hooks = (_CheckInHook, _RemovalHook)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     first = await harness.register_agent()
@@ -434,7 +432,7 @@ async def test_hanging_and_self_cancelling_hooks_are_bounded_and_isolated(
     harness.agents_service._hook_timeout_seconds = 0.05
     harness.agent_handler.hooks = (_HangingHook, _SelfCancellingHook, _AfterHook)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     agent = await harness.register_agent()
@@ -478,7 +476,7 @@ async def test_caller_cancellation_during_on_registered_rolls_back(
     harness.offer(_NoopCapability)
     harness.agent_handler.hooks = (_QueueThenWaitHook,)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     reg_task = asyncio.create_task(harness.register_agent())
@@ -508,9 +506,7 @@ async def test_agent_removed_during_on_registered_is_not_announced(
 
         async def on_execute(self, event: AgentLifecycleEvent) -> None:
             ran.append("self-delete")
-            await self.services.agents.delete(
-                agent_id=self.agent.agent_id
-            )
+            await self.services.agents.delete(agent_id=self.agent.agent_id)
 
     class _ShouldNotRunHook(BaseAgentHook):
         name = "after-delete"
@@ -521,7 +517,7 @@ async def test_agent_removed_during_on_registered_is_not_announced(
 
     harness.agent_handler.hooks = (_SelfDeletingHook, _ShouldNotRunHook)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     with pytest.raises(AgentRegistrationDeniedError):
@@ -549,7 +545,7 @@ async def test_object_registration_denied_error_also_denies_registration(
 
     harness.agent_handler.hooks = (_ObjectDenialHook,)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     with pytest.raises(AgentRegistrationDeniedError, match="Wrong import still denies"):
@@ -581,7 +577,7 @@ async def test_on_checked_in_hooks_coalesce_and_cancel_on_removal(
 
     harness.agent_handler.hooks = (_SlowCheckInHook,)
     harness.agent_handler._services = make_extension_services(
-        agents_service=harness.agents_service,
+        agents=harness.agents_service,
     )
 
     agent = await harness.register_agent()
@@ -635,12 +631,8 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
         )
 
         agent_templates_service = MagicMock(spec=AgentTemplatesService)
-        agent_templates_service.get.return_value = (
-            stager_template
-        )
-        agent_templates_service.get_by_label.return_value = (
-            stager_template
-        )
+        agent_templates_service.get.return_value = stager_template
+        agent_templates_service.get_by_label.return_value = stager_template
 
         payloads_service = PayloadsService(
             events_service=events,
@@ -730,9 +722,7 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
 
             async def on_execute(self, event: AgentLifecycleEvent) -> None:
                 assert self.agent.payload_id is not None
-                payload = self.services.payloads.get(
-                    resource_id=self.agent.payload_id
-                )
+                payload = self.services.payloads.get(resource_id=self.agent.payload_id)
                 stage_id = payload.data["payload_data"]["stage_id"]
                 await self.services.agents.task(
                     agent_id=self.agent.agent_id,
@@ -762,9 +752,9 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
             agent_handlers_service=agent_handlers_service,
         )
         handler._services = make_extension_services(
-            agents_service=agents_service,
-            payloads_service=payloads_service,
-            staging_service=staging_service,
+            agents=agents_service,
+            payloads=payloads_service,
+            staging=staging_service,
         )
 
         # 1. Create Stage-1 asset and host it as a one-shot stage.
@@ -812,8 +802,6 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
         # 5. Burn-after-read stage is now EXHAUSTED; clean up Stage 0.
         assert stage.download_count == 1
         assert stage.status is StageStatus.EXHAUSTED
-        await agents_service.deregister(
-            agent_id=stage0_agent.agent_id
-        )
+        await agents_service.deregister(agent_id=stage0_agent.agent_id)
     finally:
         await engine.dispose()

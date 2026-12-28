@@ -39,9 +39,7 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 async def connected_agents_service():
     service = MagicMock()
-    service.register = AsyncMock(
-        return_value=SimpleNamespace(agent_id=uuid.uuid4())
-    )
+    service.register = AsyncMock(return_value=SimpleNamespace(agent_id=uuid.uuid4()))
     service.submit_task_message = AsyncMock(return_value=True)
     return service
 
@@ -224,8 +222,8 @@ async def _start_http_listener(
         }
     )
     listener._services = SimpleNamespace(
-        connected_agents_service=connected_agents_service,
-        staging_service=staging_service,
+        connected_agents=connected_agents_service,
+        staging=staging_service,
     )
     await listener.on_started()
     return listener, port

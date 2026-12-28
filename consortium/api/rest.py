@@ -74,7 +74,7 @@ _ARTIFACT_LIST = TypeAdapter(list[ArtifactModel])
 _PAYLOAD_LIST = TypeAdapter(list[PayloadModel])
 _STAGE_LIST = TypeAdapter(list[StageModel])
 
-_UNSET: Any = object()
+_UNSET = sentinel("_UNSET")
 
 
 @functools.cache
@@ -2004,9 +2004,9 @@ class RestAPI:
         stage_id: str | UUID,
         name: str | None = None,
         description: str | None = None,
-        key: str | None = _UNSET,
-        allowed_listener_ids: list[str | UUID] | None = _UNSET,
-        max_downloads: int | None = _UNSET,
+        key: str | None | _UNSET = _UNSET,
+        allowed_listener_ids: list[str | UUID] | None | _UNSET = _UNSET,
+        max_downloads: int | None | _UNSET = _UNSET,
         enabled: bool | None = None,
         reset_download_count: bool = False,
         stage_data: dict[str, JsonValue] | None = None,
