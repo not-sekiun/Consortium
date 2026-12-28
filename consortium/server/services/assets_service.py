@@ -29,12 +29,6 @@ from consortium.server.utils.error_utils import (
 if TYPE_CHECKING:
     from consortium.server.services.user_accounts_service import UserAccountsService
 
-# Sentinel distinguishing "leave the asset's stored data untouched" from an explicit
-# request to rebuild it. This matters because `user_account_id=None` is itself a
-# meaningful value (an asset attributed to no uploading user account), so it cannot
-# double as "do not update the data".
-_UNSET: Any = object()
-
 
 class AssetsService(AssetsServiceProtocol):
     def __init__(
@@ -222,19 +216,11 @@ class AssetsService(AssetsServiceProtocol):
         resource_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
-        user_account_id: str | uuid.UUID | None = _UNSET,
     ) -> Asset:
-        data = None
-        if user_account_id is not _UNSET:
-            data = await self._build_asset_resource_data(
-                user_account_id=user_account_id
-            )
-
         asset = await self._repository_service.update_resource_by_resource_id(
             resource_id=resource_id,
             name=name,
             description=description,
-            data=data,
         )
         run_async_background_task(
             coroutine=self._events_service.trigger_event(

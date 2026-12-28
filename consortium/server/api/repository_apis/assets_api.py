@@ -156,8 +156,6 @@ async def update_asset_by_resource_id(
     services: Services,
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
 ) -> AssetModel:
-    # Only the name and description can be changed over the REST API. The service can also
-    # rebuild the asset's `data`, but that is deliberately not offered here.
     try:
         asset = await services.assets_service.update_asset_by_resource_id(
             resource_id=str(resource_id),

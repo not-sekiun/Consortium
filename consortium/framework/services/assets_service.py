@@ -242,15 +242,12 @@ class AssetsServiceProtocol(Protocol):
         resource_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
-        user_account_id: str | uuid.UUID | None = ...,
     ) -> AssetProtocol:
         """Updates an asset's mutable metadata.
 
-        `name` and `description` are updated in place when provided. The asset's stored
-        `data` is only rebuilt when `user_account_id` is passed, mirroring the attribution
-        parameter of the asset creation methods: the given user account is resolved into a
-        stored reference exactly as it would be on creation. When `user_account_id` is
-        omitted the existing `data` is left untouched. An `ASSET_UPDATED` event is emitted.
+        `name` and `description` are updated in place when provided. The uploading user
+        account recorded when the asset was created cannot be changed. An `ASSET_UPDATED`
+        event is emitted.
 
         Args:
             resource_id: The ID of the asset to update.
@@ -258,19 +255,12 @@ class AssetsServiceProtocol(Protocol):
                 existing name is preserved.
             description: A new description for the asset. When `None`, the existing
                 description is preserved.
-            user_account_id: When provided, rebuilds the asset's attribution data from
-                this user account ID (or clears attribution when `None`). When omitted
-                entirely, the asset's existing data is left unchanged.
 
         Returns:
             The updated asset resource.
 
         Raises:
             ResourceNotFoundError: If no asset with the given ID exists.
-            UserAccountIDNotFoundError: If `user_account_id` is provided but no user
-                account with that ID exists.
-            UserAccountsDatabaseError: If `user_account_id` is provided but the user
-                account cannot be read from the database.
             RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
         """
 
