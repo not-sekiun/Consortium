@@ -50,6 +50,27 @@ async def test_the_checked_in_event_describes_this_check_in():
     assert event.data["datetime_last_checked_in"] != before
 
 
+async def test_an_update_that_changes_nothing_sends_no_event():
+    events = RecordingEventsService()
+    service = _agents_service(events_service=events)
+    agent = service.register_agent(
+        listener_id=uuid.uuid4(), agent_type="mock_alpha", name="ALPHA"
+    )
+
+    service.update_agent_by_agent_id(
+        agent_id=agent.agent_id, name="ALPHA", description=""
+    )
+    await flush_background_tasks()
+    assert events.events_of_type(EventType.AGENT_UPDATED) == []
+
+    service.update_agent_by_agent_id(
+        agent_id=agent.agent_id, name="ALPHA", description="first"
+    )
+    await flush_background_tasks()
+    [event] = events.events_of_type(EventType.AGENT_UPDATED)
+    assert event.data["description"] == "first"
+
+
 # An agent that cannot be tied to an agent type could never be tasked, so registration
 # refuses it and nothing is registered.
 @pytest.mark.parametrize(
