@@ -92,7 +92,7 @@ states reported by `self.status.state`. The plugin guides cover
 
 - `consortium/extensions/plugins/persistence/` restores listeners and agent generators
   on server restart, and starts the listeners that were running. It subscribes to
-  `START_SERVER` (read a JSON file and recreate them) and `STOP_SERVER` (write the
+  `SERVER_STARTED` (read a JSON file and recreate them) and `SERVER_STOPPING` (write the
   current ones, before the server stops them) in `on_setup`. Its `on_running` only waits on `stop_event`, so it
   shows as running, and its handlers do nothing while it is stopped.
 

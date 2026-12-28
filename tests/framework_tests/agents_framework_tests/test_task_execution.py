@@ -716,9 +716,9 @@ async def test_a_submitter_that_gives_up_does_not_stop_the_task(
     announced = [
         event.event_type
         for event in harness.events.events
-        if event.event_type in (EventType.AGENT_TASKED, EventType.AGENT_TASK_COMPLETED)
+        if event.event_type in (EventType.AGENT_TASKED, EventType.TASK_COMPLETED)
     ]
-    assert announced == [EventType.AGENT_TASKED, EventType.AGENT_TASK_COMPLETED]
+    assert announced == [EventType.AGENT_TASKED, EventType.TASK_COMPLETED]
 
 
 async def test_a_task_that_cannot_be_recorded_is_not_run(harness, agent, monkeypatch):
@@ -975,7 +975,7 @@ async def test_a_slow_completion_event_handler_does_not_pin_the_execution(
     original_trigger = harness.events.trigger
 
     async def _slow_completion(event_type, message, data):
-        if event_type is EventType.AGENT_TASK_COMPLETED:
+        if event_type is EventType.TASK_COMPLETED:
             entered.set()
             await release.wait()
         return await original_trigger(event_type=event_type, message=message, data=data)
@@ -1021,7 +1021,7 @@ async def test_a_failed_completion_announcement_is_logged_and_keeps_the_outcome(
     original_trigger = harness.events.trigger
 
     async def _failing_trigger(event_type, message, data):
-        if event_type is EventType.AGENT_TASK_COMPLETED:
+        if event_type is EventType.TASK_COMPLETED:
             # EventsService collects handler failures into an ExceptionGroup.
             raise ExceptionGroup("handlers failed", [ValueError("a handler broke")])
         return await original_trigger(event_type=event_type, message=message, data=data)
@@ -1157,7 +1157,7 @@ async def test_no_sequence_of_events_leaves_a_task_unfinished(
         await harness.wait_for_terminal(task.task_id)
     await harness.wait_for_completions(len(tasks))
     assert not await wait_for_background_tasks(timeout=2)
-    announced = harness.events.events_of_type(EventType.AGENT_TASK_COMPLETED)
+    announced = harness.events.events_of_type(EventType.TASK_COMPLETED)
     assert Counter(event.data["task"]["task_id"] for event in announced) == Counter(
         str(task.task_id) for task in tasks
     )

@@ -87,7 +87,7 @@ async def test_interact_agent_interpreter_announces_its_agents_completed_tasks(
 
     async with running(_build_interpreter(InteractAgentInterpreter, session)):
         fake_server.sockets_of("operator")[0].push_event(
-            "AGENT_TASK_COMPLETED", {"agent_id": _AGENT_ID, "task": task}
+            "TASK_COMPLETED", {"agent_id": _AGENT_ID, "task": task}
         )
         await _printed_line(capsys, "task output")
 
@@ -113,7 +113,7 @@ async def test_how_a_task_ended_decides_how_it_is_announced(
 
     async with running(_build_interpreter(InteractAgentInterpreter, session)):
         fake_server.sockets_of("operator")[0].push_event(
-            "AGENT_TASK_COMPLETED", {"agent_id": _AGENT_ID, "task": task}
+            "TASK_COMPLETED", {"agent_id": _AGENT_ID, "task": task}
         )
         # The fake server sends the event type as the event's message.
-        assert prefix in await _printed_line(capsys, "AGENT_TASK_COMPLETED")
+        assert prefix in await _printed_line(capsys, "TASK_COMPLETED")

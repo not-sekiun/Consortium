@@ -2407,7 +2407,7 @@ async def test_wait_for_task_uses_events_websocket_without_polling() -> None:
                 # Event for a different task must be ignored.
                 other_id = str(uuid.uuid4())
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {"agent_id": _AGENT_ID, "task": _sample_task(task_id=other_id)},
                 )
                 await asyncio.sleep(0.05)
@@ -2415,7 +2415,7 @@ async def test_wait_for_task_uses_events_websocket_without_polling() -> None:
 
                 # Matching event wakes wait_for_task immediately.
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {"agent_id": _AGENT_ID, "task": completed_task},
                 )
                 result = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
@@ -2570,7 +2570,7 @@ async def test_wait_for_task_catches_completion_arriving_during_initial_fetch() 
         if not emitted:
             emitted = True
             await fake.emit(
-                "AGENT_TASK_COMPLETED",
+                "TASK_COMPLETED",
                 {"agent_id": _AGENT_ID, "task": completed},
             )
 
@@ -2708,7 +2708,7 @@ async def test_wait_for_task_concurrent_waiters_cancellation_and_cleanup() -> No
 
                 # Waiter B still receives its event immediately on the same socket.
                 await fake.emit(
-                    "AGENT_TASK_COMPLETED",
+                    "TASK_COMPLETED",
                     {
                         "agent_id": _AGENT_ID,
                         "task": _sample_task(
