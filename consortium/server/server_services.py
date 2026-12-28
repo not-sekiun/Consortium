@@ -70,6 +70,7 @@ from consortium.server.services.release_service import ReleaseService
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 from consortium.server.services.repository_service import RepositoryService
 from consortium.server.services.server_config_service import ServerConfigService
+from consortium.server.services.staging_service import StagingService
 from consortium.server.services.task_execution_service import TaskExecutionService
 from consortium.server.services.tasks_service import TasksService
 from consortium.server.services.user_accounts_service import UserAccountsService
@@ -104,6 +105,7 @@ class ExtensionServices:
     channels: ChannelsService
     agents: AgentsService
     payloads: PayloadsService
+    staging: StagingService
     assets: AssetsService
     artifacts: ArtifactsService
     user_accounts: UserAccountsService
@@ -192,6 +194,7 @@ class ServerServices:
     task_execution: TaskExecutionService
     channels: ChannelsService
     payloads: PayloadsService
+    staging: StagingService
     agents: AgentsService
     assets: AssetsService
     artifacts: ArtifactsService
@@ -229,6 +232,7 @@ class ServerServices:
             channels=self.channels,
             agents=self.agents,
             payloads=self.payloads,
+            staging=self.staging,
             assets=self.assets,
             artifacts=self.artifacts,
             user_accounts=self.user_accounts,
@@ -451,6 +455,12 @@ def build_server_services(
         repository_service=assets_repository_service,
         user_accounts_service=user_accounts_service,
     )
+    staging_service = StagingService(
+        events_service=events_service,
+        payloads_service=payloads_service,
+        assets_service=assets_service,
+        listeners_service=listeners_service,
+    )
     artifacts_repository_service = RepositoryService(
         repository_directory_path=paths_service.artifacts_directory,
         repository_database=repository_database,
@@ -493,6 +503,7 @@ def build_server_services(
         task_execution=task_execution_service,
         channels=channels_service,
         payloads=payloads_service,
+        staging=staging_service,
         agents=agents_service,
         assets=assets_service,
         artifacts=artifacts_service,

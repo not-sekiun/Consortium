@@ -1,0 +1,333 @@
+import asyncio
+import copy
+import os
+import pathlib
+import tempfile
+import threading
+import uuid
+import weakref
+import zipfile
+from collections.abc import AsyncIterator
+from datetime import datetime
+from types import TracebackType
+from typing import BinaryIO, Self
+
+from pydantic import JsonValue
+
+from consortium.api.models.enums import StageSourceType, StageStatus
+from consortium.framework._core.utils import (
+    generate_random_human_readable_name,
+    utc_now,
+)
+from consortium.framework.agents._resource_limits import SPOOL_TO_DISK_ABOVE
+from consortium.framework.agents.agent_message_models import Payload
+from consortium.framework.object_exceptions.repository_object_exceptions import (
+    RepositoryResourceFileSystemError,
+)
+from consortium.framework.objects.stage_objects import (
+    StageDeliveryProtocol,
+    StageProtocol,
+)
+
+_DEFAULT_CHUNK_SIZE = 64 * 1024
+
+
+def _close_quietly(fileobj: tempfile.SpooledTemporaryFile) -> None:
+    try:
+        fileobj.close()
+    except OSError:
+        pass
+
+
+def _is_link(entry: os.DirEntry) -> bool:
+    return entry.is_symlink() or entry.is_junction()
+
+
+def _open_binary_file(path: pathlib.Path) -> BinaryIO:
+    return open(path, "rb")
+
+
+def sanitize_stage_filename(name: str, resource_id: uuid.UUID) -> str:
+    # Strip any path components using Windows path semantics so both `/` and `\` are
+    # handled consistently regardless of the server's host OS.
+    download_name = pathlib.PureWindowsPath(name).name
+    if download_name in ("", ".", ".."):
+        return str(resource_id)
+    return download_name
+
+
+def pack_directory_to_spool(
+    directory_path: pathlib.Path,
+) -> tuple[tempfile.SpooledTemporaryFile, int]:
+    # Pack into a SpooledTemporaryFile off the event loop. Symlinks and junctions are
+    # skipped (matching RepositoryDirectory._walk_entries) so links inside a repository
+    # directory can never pull host files into a staged archive.
+    spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_TO_DISK_ABOVE)
+    try:
+        with zipfile.ZipFile(
+            spool,
+            mode="w",
+            compression=zipfile.ZIP_DEFLATED,
+            strict_timestamps=False,
+        ) as archive:
+            stack = [directory_path]
+            while stack:
+                current_dir = stack.pop()
+                with os.scandir(current_dir) as entries:
+                    sorted_entries = sorted(entries, key=lambda entry: entry.name)
+                for entry in sorted_entries:
+                    if _is_link(entry=entry):
+                        continue
+                    entry_path = pathlib.Path(entry.path)
+                    arcname = entry_path.relative_to(directory_path)
+                    if entry.is_dir(follow_symlinks=False):
+                        archive.write(entry_path, arcname=arcname)
+                        stack.append(entry_path)
+                    elif entry.is_file(follow_symlinks=False):
+                        archive.write(entry_path, arcname=arcname)
+        size = spool.tell()
+        spool.seek(0)
+        return spool, size
+    except BaseException:
+        _close_quietly(fileobj=spool)
+        raise
+
+
+class Stage(StageProtocol):
+    def __init__(
+        self,
+        source_type: StageSourceType,
+        resource_id: uuid.UUID,
+        key: str | None = None,
+        name: str | None = None,
+        description: str = "",
+        allowed_listener_ids: frozenset[uuid.UUID] | None = None,
+        max_downloads: int | None = None,
+        enabled: bool = True,
+        stage_data: dict[str, JsonValue] | None = None,
+    ) -> None:
+        self.stage_id: uuid.UUID = uuid.uuid4()
+        self.key: str | None = key
+        self.name: str = generate_random_human_readable_name() if name is None else name
+        self.description: str = description
+        self.source_type: StageSourceType = source_type
+        self.resource_id: uuid.UUID = resource_id
+        self.allowed_listener_ids: frozenset[uuid.UUID] | None = allowed_listener_ids
+        self.max_downloads: int | None = max_downloads
+        self.download_count: int = 0
+        self.enabled: bool = enabled
+        self.datetime_created: datetime = utc_now()
+        self.datetime_last_served: datetime | None = None
+        self.stage_data: dict[str, JsonValue] = (
+            {} if stage_data is None else copy.deepcopy(stage_data)
+        )
+
+    def __str__(self) -> str:
+        return f"'{self.name}' ({self.stage_id})"
+
+    def __repr__(self) -> str:
+        return (
+            f"Stage("
+            f"stage_id={self.stage_id!r}, "
+            f"key={self.key!r}, "
+            f"name={self.name!r}, "
+            f"source_type={self.source_type!r}, "
+            f"resource_id={self.resource_id!r}, "
+            f"status={self.status!r}"
+            f")"
+        )
+
+    @property
+    def status(self) -> StageStatus:
+        if not self.enabled:
+            return StageStatus.DISABLED
+        if self.max_downloads is not None and self.download_count >= self.max_downloads:
+            return StageStatus.EXHAUSTED
+        return StageStatus.ACTIVE
+
+    def to_json(self) -> dict[str, JsonValue]:
+        allowed_listener_ids: list[JsonValue] | None = (
+            [str(listener_id) for listener_id in sorted(self.allowed_listener_ids)]
+            if self.allowed_listener_ids is not None
+            else None
+        )
+        return {
+            "stage_id": str(self.stage_id),
+            "key": self.key,
+            "name": self.name,
+            "description": self.description,
+            "source_type": str(self.source_type),
+            "resource_id": str(self.resource_id),
+            "allowed_listener_ids": allowed_listener_ids,
+            "max_downloads": self.max_downloads,
+            "download_count": self.download_count,
+            "enabled": self.enabled,
+            "status": str(self.status),
+            "datetime_created": self.datetime_created.isoformat(),
+            "datetime_last_served": (
+                self.datetime_last_served.isoformat()
+                if self.datetime_last_served is not None
+                else None
+            ),
+            "stage_data": copy.deepcopy(self.stage_data),
+        }
+
+
+class StageDelivery(StageDeliveryProtocol):
+    def __init__(
+        self,
+        stage_id: uuid.UUID,
+        key: str | None,
+        source_type: StageSourceType,
+        resource_id: uuid.UUID,
+        size: int,
+        filename: str,
+        content_type: str,
+        is_archive: bool,
+        file_path: pathlib.Path | None = None,
+        spool: tempfile.SpooledTemporaryFile | None = None,
+    ) -> None:
+        if (file_path is None) == (spool is None):
+            raise ValueError(
+                "StageDelivery must be backed by exactly one of file_path or spool."
+            )
+        self.stage_id = stage_id
+        self.key = key
+        self.source_type = source_type
+        self.resource_id = resource_id
+        self.size = size
+        self.filename = filename
+        self.content_type = content_type
+        self.is_archive = is_archive
+
+        self._file_path = file_path
+        self._spool = spool
+        self._spool_lock = threading.Lock()
+        self._closed = False
+        self._finalizer = (
+            weakref.finalize(self, _close_quietly, spool) if spool is not None else None
+        )
+
+    def _require_open(self) -> None:
+        if self._closed:
+            raise ValueError("Cannot read from a closed StageDelivery.")
+
+    def _read_spool_fully(self) -> bytes:
+        with self._spool_lock:
+            self._require_open()
+            assert self._spool is not None
+            self._spool.seek(0)
+            return self._spool.read()
+
+    def _read_spool_at(self, offset: int, size: int) -> bytes:
+        with self._spool_lock:
+            self._require_open()
+            assert self._spool is not None
+            self._spool.seek(offset)
+            return self._spool.read(size)
+
+    def _read_file_fully(self) -> bytes:
+        self._require_open()
+        assert self._file_path is not None
+        try:
+            return self._file_path.read_bytes()
+        except OSError as exc:
+            raise RepositoryResourceFileSystemError(
+                operation="read the staged file",
+                path=str(self._file_path),
+                underlying_error=f"{type(exc).__name__}: {exc}",
+            ) from exc
+
+    async def read(self) -> bytes:
+        self._require_open()
+        if self._file_path is not None:
+            return await asyncio.to_thread(self._read_file_fully)
+        return await asyncio.to_thread(self._read_spool_fully)
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self._stream()
+
+    async def _stream(self) -> AsyncIterator[bytes]:
+        self._require_open()
+        if self._file_path is not None:
+            path = self._file_path
+            try:
+                fileobj = await asyncio.to_thread(_open_binary_file, path)
+            except OSError as exc:
+                raise RepositoryResourceFileSystemError(
+                    operation="open the staged file",
+                    path=str(path),
+                    underlying_error=f"{type(exc).__name__}: {exc}",
+                ) from exc
+            try:
+                while True:
+                    self._require_open()
+                    try:
+                        chunk = await asyncio.to_thread(
+                            fileobj.read, _DEFAULT_CHUNK_SIZE
+                        )
+                    except OSError as exc:
+                        raise RepositoryResourceFileSystemError(
+                            operation="read the staged file",
+                            path=str(path),
+                            underlying_error=f"{type(exc).__name__}: {exc}",
+                        ) from exc
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                await asyncio.to_thread(fileobj.close)
+            return
+
+        offset = 0
+        while True:
+            chunk = await asyncio.to_thread(
+                self._read_spool_at, offset, _DEFAULT_CHUNK_SIZE
+            )
+            if not chunk:
+                break
+            offset += len(chunk)
+            yield chunk
+
+    async def to_payload(self) -> Payload:
+        self._require_open()
+        if self._file_path is not None:
+            try:
+                return await Payload.from_file(
+                    path=self._file_path,
+                    filename=self.filename,
+                    content_type=self.content_type,
+                )
+            except OSError as exc:
+                raise RepositoryResourceFileSystemError(
+                    operation="read the staged file into a payload",
+                    path=str(self._file_path),
+                    underlying_error=f"{type(exc).__name__}: {exc}",
+                ) from exc
+        return await Payload.from_async_iterable(
+            source=self,
+            filename=self.filename,
+            content_type=self.content_type,
+        )
+
+    def close(self) -> None:
+        with self._spool_lock:
+            if self._closed:
+                return
+            self._closed = True
+            finalizer = self._finalizer
+            self._finalizer = None
+            self._spool = None
+        if finalizer is not None:
+            finalizer()
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
