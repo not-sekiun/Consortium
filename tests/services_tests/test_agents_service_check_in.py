@@ -50,7 +50,7 @@ async def test_the_checked_in_event_describes_this_check_in():
     assert event.data["datetime_last_checked_in"] != before
 
 
-async def test_an_update_that_changes_nothing_sends_no_event():
+async def test_the_updated_event_describes_what_changed_and_is_not_sent_otherwise():
     events = RecordingEventsService()
     service = _agents_service(events_service=events)
     agent = service.register_agent(
@@ -68,7 +68,10 @@ async def test_an_update_that_changes_nothing_sends_no_event():
     )
     await flush_background_tasks()
     [event] = events.events_of_type(EventType.AGENT_UPDATED)
-    assert event.data["description"] == "first"
+    assert event.data == {
+        "agent": agent.to_json(),
+        "updated": {"description": {"old": "", "new": "first"}},
+    }
 
 
 # An agent that cannot be tied to an agent type could never be tasked, so registration
