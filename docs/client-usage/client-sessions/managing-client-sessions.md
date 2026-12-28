@@ -51,8 +51,8 @@ session connect -u admin -p admin -rh 10.0.0.5 -rp 9999 --tls --tls-ca-file serv
 ```
 
 The connection flags (`-u`, `-p`, `-rh`, `-rp`) replace the matching details of the named
-server, or of the first one if you give no name. When all four are supplied without a name,
-nothing is taken from the configuration.
+server, or of the first one if you give no name. When all four are supplied without a name
+or `-c`, nothing is taken from the configuration.
 
 The client reads its configuration, `data/client/client_config.yaml` or the file it was
 started with, once at startup. Restart it to use a server you have added since.
