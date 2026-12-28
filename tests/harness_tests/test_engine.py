@@ -242,6 +242,7 @@ def test_cli_harness_without_a_prompt_opens_the_ui_with_the_default_config() -> 
         engine_factory=ANY,
         permissions=ANY,
         overrides={},
+        server=None,
     )
     permissions = ui_cls.call_args.kwargs["permissions"]
     assert (permissions.mode, permissions.bypass) == (Mode.ASK_RISKY, False)
@@ -282,6 +283,53 @@ def test_cli_harness_prompt_runs_once_with_the_default_config(capsys) -> None:
     )
     engine_cls.return_value.close.assert_awaited_once()
     assert capsys.readouterr().out == "Hello, world!\n"
+
+
+_TWO_SERVERS = """
+llm: {provider: ollama, model: fake}
+servers:
+  lab: {remote_host: 127.0.0.1, remote_port: 1, username: admin, password: admin}
+  prod: {remote_host: 127.0.0.1, remote_port: 2, username: admin, password: admin}
+logging: {log_file: null}
+"""
+
+
+@pytest.mark.parametrize(
+    ("options", "opened"), [([], ["lab"]), (["--server", "prod"], ["prod"])]
+)
+def test_cli_harness_opens_the_first_server_or_the_one_named(
+    tmp_path: Path, options: list[str], opened: list[str]
+) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(_TWO_SERVERS, encoding="utf-8")
+    seen = []
+
+    async def arun(**_: Any) -> str:
+        seen.extend(engine_cls.call_args.kwargs["servers"].open_names)
+        return "Pong"
+
+    with patch("consortium.harness.start_harness.Engine") as engine_cls:
+        engine_cls.return_value.arun = arun
+        engine_cls.return_value.close = AsyncMock()
+        exit_code = run(argv=["harness", "-c", str(config), "-p", "Ping", *options])
+    assert exit_code == EXIT_OK
+    assert seen == opened
+
+
+@pytest.mark.parametrize("options", [[], ["-p", "Ping"]])
+def test_cli_harness_reports_an_unknown_server(
+    tmp_path: Path, capsys, options: list[str]
+) -> None:
+    config = tmp_path / "config.yaml"
+    config.write_text(_TWO_SERVERS, encoding="utf-8")
+    with patch("consortium.harness.start_harness.Engine") as engine_cls:
+        exit_code = run(
+            argv=["harness", "-c", str(config), "--server", "other", *options]
+        )
+    assert exit_code == EXIT_USAGE
+    engine_cls.assert_not_called()
+    stderr = capsys.readouterr().err
+    assert all(name in stderr for name in ("other", "lab", "prod"))
 
 
 def test_cli_harness_runs_with_custom_config_and_prompt(
