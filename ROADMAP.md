@@ -198,7 +198,9 @@ Let an operator pick a listener and create an agent generator for it with the co
 1. **Listener Template Hook**
    * Add an optional method to `BaseListenerTemplate`, for example `resolve_agent_parameters_from_listener_parameters(agent_type, parameters)`, that returns the agent parameters for a listener's parameters. A template that does not override it does not support this.
 2. **API and Client**
-   * Expose creating an agent generator from a listener, limited to agent templates that are compatible with the listener's type, and let the operator override the resolved parameters.
+   * Expose creating an agent generator from a listener, limited to agent templates that are compatible with the listener's type, and let the operator override the resolved parameters. `agent_templates.get_all_by_compatible_listener_type` already finds those templates.
+3. **The Other Way Round (optional)**
+   * To start from an agent template and pick or create a listener for it, add `listener_templates.get_all_by_listener_type(listener_type)`. An agent template only names the listener types it works with, and nothing finds the listener templates of a type today. Add it together with its first caller.
 
 ### Optional Agent Generator Build Steps
 
