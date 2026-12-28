@@ -18,13 +18,18 @@ from consortium.framework.utils.network_utils import (
     is_valid_ip,
     is_valid_port,
 )
-from consortium.framework.utils.path_utils import ensure_within_root, unique_path
+from consortium.framework.utils.path_utils import (
+    atomic_write_bytes,
+    ensure_within_root,
+    unique_path,
+)
 from consortium.framework.utils.random_utils import random_string
 from consortium.framework.utils.string_utils import replace_all
 
 __all__ = [
     "ContainerBuildError",
     "ContainerRuntimeUnavailableError",
+    "atomic_write_bytes",
     "build_artifact_in_container",
     "build_container_image",
     "chunked",
