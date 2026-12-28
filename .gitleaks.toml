@@ -1,0 +1,21 @@
+# Read by the gitleaks pre-commit hook. The rules add to the default ones. The allowlists
+# hold values that look like secrets but protect nothing.
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "discord-webhook-url"
+description = "Discord webhook URL, which lets anyone who has it post to the channel"
+regex = '''https?://(?:\w+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d{17,20}/[\w-]{60,}'''
+keywords = ["webhooks/"]
+
+[[allowlists]]
+description = "Throwaway TLS keys used by tests only, see tests/tls_helpers.py"
+targetRules = ["private-key"]
+paths = ['''^tests/tls_files/''']
+
+[[allowlists]]
+description = "Expired JSON Web Token shown as an example"
+targetRules = ["jwt"]
+paths = ['''^docs/server-api/events-websockets-api/authentication\.md$''']
