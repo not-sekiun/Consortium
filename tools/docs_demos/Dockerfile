@@ -17,6 +17,9 @@ RUN useradd --create-home --shell /bin/bash deploy \
     && chown -R deploy:deploy /home/deploy
 USER consortium
 
+# For the harness demos. The normal image leaves out the harness's dependencies.
+RUN uv sync --locked --no-cache --no-dev --all-packages --group harness-ollama
+
 # The client warns about unmounted directories when this is set, which is noise in a demo.
 ENV RUNNING_IN_DOCKER= \
     LANG=C.UTF-8
