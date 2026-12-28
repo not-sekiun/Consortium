@@ -7,6 +7,7 @@ from consortium.client.commands.core_commands.client_session import (
     ConnectedSessionCommand,
     DisconnectedSessionCommand,
 )
+from consortium.client.commands.core_commands.credential import CredentialCommand
 from consortium.client.commands.core_commands.exec import ExecCommand
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.commands.core_commands.generators import GeneratorsCommand
@@ -46,6 +47,7 @@ CONNECTED_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
     UserAccountCommand,
     RoleCommand,
     ChannelCommand,
+    CredentialCommand,
 )
 
 DISCONNECTED_CORE_COMMANDS: tuple[type[BaseCommand], ...] = (
