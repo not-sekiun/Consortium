@@ -76,7 +76,7 @@ _SOURCES: tuple[_Source, ...] = (
             lambda stage: stage.stage_id,
         ),
         Autocomplete.STAGE_ID,
-        ("STAGE_CREATED", "STAGE_UPDATED", "STAGE_DELETED"),
+        ("STAGE_CREATED", "STAGE_DELETED"),
     ),
     _Source(
         "agents",

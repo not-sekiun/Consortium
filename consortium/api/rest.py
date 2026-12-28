@@ -2023,11 +2023,12 @@ class RestAPI:
                 `LISTENER_NOT_FOUND_ERROR`; 409 `DUPLICATE_STAGE_KEY_ERROR`; 422 on
                 invalid field values.
         """
-        body: dict[str, Any] = {}
-        if name is not None:
-            body["name"] = name
-        if description is not None:
-            body["description"] = description
+        body = _without_none(
+            name=name,
+            description=description,
+            enabled=enabled,
+            stage_data=stage_data,
+        )
         if key is not _UNSET:
             body["key"] = key
         if allowed_listener_ids is not _UNSET:
@@ -2038,12 +2039,8 @@ class RestAPI:
             )
         if max_downloads is not _UNSET:
             body["max_downloads"] = max_downloads
-        if enabled is not None:
-            body["enabled"] = enabled
         if reset_download_count:
             body["reset_download_count"] = True
-        if stage_data is not None:
-            body["stage_data"] = stage_data
 
         return await self._request_model(
             "PATCH",

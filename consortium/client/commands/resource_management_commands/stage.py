@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import tempfile
+import uuid
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from typing import Any
 
@@ -35,7 +37,10 @@ from consortium.client.ui.tables import (
     create_id_cell,
     shorten_id,
 )
-from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    positive_int,
+)
 from consortium.client.utils.commands.repository_resources import (
     archive_directory_to_file,
     report_resource_upload_progress,
@@ -52,6 +57,8 @@ def _parse_stage_data(raw_stage_data: str | None) -> dict[str, JsonValue] | None
         return None
     try:
         parsed = json.loads(raw_stage_data)
+        # `loads` accepts NaN and infinity, which the server refuses.
+        json.dumps(parsed, allow_nan=False)
     except ValueError as exc:
         raise ValueError(f"Invalid JSON for --stage-data: {exc}") from None
     if not isinstance(parsed, dict):
@@ -184,6 +191,7 @@ class StageCommand(BaseConnectedCommand):
             "-l",
             "--allowed-listener-id",
             dest="allowed_listener_ids",
+            type=uuid.UUID,
             help=(
                 "Listener ID permitted to serve this stage; repeat for more. "
                 "Omit to allow any staging-enabled listener."
@@ -194,7 +202,7 @@ class StageCommand(BaseConnectedCommand):
         parser_create.add_argument(
             "-m",
             "--max-downloads",
-            type=int,
+            type=positive_int,
             help="Maximum number of deliveries before the stage becomes EXHAUSTED.",
             default=None,
         )
@@ -220,7 +228,7 @@ class StageCommand(BaseConnectedCommand):
                 """
                 Examples:
                   stage upload ./beacon.exe
-                  stage upload ./beacon.exe -k win-x64 -m 1 -d "one-shot payload"
+                  stage upload ./beacon.exe -k win-x64 -m 1 -d "one-shot stage"
                   stage upload ./bundle_dir -n bundle -l 223e4567-e89b-12d3-a456-426614174000
                 """,
             ),
@@ -254,6 +262,7 @@ class StageCommand(BaseConnectedCommand):
             "-l",
             "--allowed-listener-id",
             dest="allowed_listener_ids",
+            type=uuid.UUID,
             help=(
                 "Listener ID permitted to serve this stage; repeat for more. "
                 "Omit to allow any staging-enabled listener."
@@ -264,7 +273,7 @@ class StageCommand(BaseConnectedCommand):
         parser_upload.add_argument(
             "-m",
             "--max-downloads",
-            type=int,
+            type=positive_int,
             help="Maximum number of deliveries before the stage becomes EXHAUSTED.",
             default=None,
         )
@@ -326,6 +335,7 @@ class StageCommand(BaseConnectedCommand):
             "-l",
             "--allowed-listener-id",
             dest="allowed_listener_ids",
+            type=uuid.UUID,
             help="Replace the allowed listener IDs; repeat for more.",
             action="append",
             default=None,
@@ -339,7 +349,7 @@ class StageCommand(BaseConnectedCommand):
         max_downloads_group.add_argument(
             "-m",
             "--max-downloads",
-            type=int,
+            type=positive_int,
             help="Set a new positive delivery cap.",
             default=None,
         )
@@ -534,7 +544,12 @@ class StageCommand(BaseConnectedCommand):
             return ContinueSignal()
 
         rest_api = context.client_session.rest_api
-        resource_name = parsed_args.name if parsed_args.name else asset_path.name
+        # The absolute path, because `.` and `..` have no name of their own.
+        resource_name = (
+            parsed_args.name
+            if parsed_args.name
+            else os.path.basename(os.path.abspath(asset_path))
+        )
         if asset_path.is_dir():
             print_info(f"Uploading asset directory: '{asset_path}'")
             with tempfile.TemporaryDirectory() as temp_dir_path:
