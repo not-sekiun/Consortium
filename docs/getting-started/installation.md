@@ -10,7 +10,7 @@ most users unless you specifically need **[Docker containerization](#docker-inst
 |----------------------------|---------------------------------------------------------------------|------------------------------------------------|---------------------------------------------------------------|
 | Runs                       | Directly on the host                                                | Directly on the host                           | Server in a container, client on demand                       |
 | Setup                      | Automated by platform install script                                | Prerequisites and setup done by hand           | Built and orchestrated via Docker Compose                     |
-| Requires                   | `winget` (Windows), `apt` (Debian-based Linux), or macOS            | Python 3.14+, `uv`, Git, Docker *(optional)*   | Docker, Git                                                   |
+| Requires                   | `winget` (Windows), `apt` (Debian-based Linux), or macOS            | Python 3.15+, `uv`, Git, Docker *(optional)*   | Docker, Git                                                   |
 | Database                   | Persistent SQLite by default (`--with-postgres` for PostgreSQL)     | Persistent SQLite by default (PostgreSQL optional) | PostgreSQL 18 (`postgres` service)                        |
 | Extension dependencies     | Synced into the local environment                                   | Synced into the local environment              | Bundled ones built into the image, added ones synced on start |
 | Framework reloading (`-r`) | Supported                                                           | Supported                                      | Not supported                                                 |
@@ -133,11 +133,11 @@ distribution) or prefer to install prerequisites and configure Consortium by han
 ### Prerequisites
 
 !!! important
-    Consortium requires **Python 3.14 or newer**, and only supports
-    [Python versions](https://devguide.python.org/versions/#versions) from 3.14 onwards
+    Consortium requires **Python 3.15 or newer**, and only supports
+    [Python versions](https://devguide.python.org/versions/#versions) from 3.15 onwards
     that have not reached end-of-life.
 
-- [Python (3.14 or newer)](https://www.python.org/downloads/)
+- [Python (3.15 or newer)](https://www.python.org/downloads/)
 - [Git](https://git-scm.com/downloads)
 - [uv](https://docs.astral.sh/uv/getting-started/installation/), which manages
   Consortium's Python dependencies.
