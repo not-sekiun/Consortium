@@ -5,7 +5,7 @@ from consortium.framework.service_exceptions.app_service_exceptions import (
 
 
 class Plugin(BasePlugin):
-    label = "consortium.tests.services.mock_plugin_early_app"
+    label = "consortium.tests.services.mock_plugin_early_app_service"
     name = "Mock Early App Service Plugin"
     description = "Plugin that uses its app service before the base constructor runs."
     version = "0.1.0"
