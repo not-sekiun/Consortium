@@ -28,11 +28,11 @@ async def _seed_resource(
 ) -> tuple[str, dict]:
     if resource_kind == "assets":
         response = await admin_client.post(
-            "/api/assets/upload",
+            "/api/assets",
             data={"is_directory": "false"},
             files={"file": ("original.txt", io.BytesIO(b"hello world"), "text/plain")},
         )
-        assert response.status_code == 200, response.text
+        assert response.status_code == 201, response.text
         body = response.json()
         return body["resource_id"], body["data"]
 
@@ -68,7 +68,7 @@ async def test_get_all_repository_resources(
     client, resource_kind, all_model, _item_model
 ):
     validate_response(
-        test_response=await client.get(f"/api/{resource_kind}/all"),
+        test_response=await client.get(f"/api/{resource_kind}"),
         expected_model=all_model,
         expected_status_code=200,
     )
@@ -94,7 +94,7 @@ async def test_get_repository_resource_by_unknown_id_returns_404(
     ("method", "suffix", "json_body"),
     [
         ("DELETE", f"/{_MISSING_UUID}", None),
-        ("GET", f"/download/{_MISSING_UUID}", None),
+        ("GET", f"/{_MISSING_UUID}/download", None),
         ("PATCH", f"/{_MISSING_UUID}", {"name": "new-name"}),
     ],
 )

@@ -1565,7 +1565,7 @@ async def test_extension_app_service_auth_helpers_on_mounted_app_and_router(
         return {
             "username": user.username,
             "can_read": auth.has_permission(user, UserPermissions.READ_ALL_ASSETS),
-            "can_upload": auth.has_permission(user, UserPermissions.UPLOAD_ASSETS),
+            "can_upload": auth.has_permission(user, UserPermissions.UPLOAD_ASSET),
         }
 
     @sub_app.get(
@@ -1577,7 +1577,7 @@ async def test_extension_app_service_auth_helpers_on_mounted_app_and_router(
 
     @sub_app.post(
         "/upload",
-        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSETS)],
+        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSET)],
     )
     async def sub_upload():
         return {"uploaded": True}
@@ -1591,7 +1591,7 @@ async def test_extension_app_service_auth_helpers_on_mounted_app_and_router(
 
     @router.get(
         "/secret",
-        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSETS)],
+        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSET)],
     )
     async def router_secret():
         return {"secret": True}

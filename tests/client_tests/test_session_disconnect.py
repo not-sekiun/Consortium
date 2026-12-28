@@ -236,7 +236,7 @@ async def test_failed_completion_refresh_is_reported_without_breaking_the_sessio
     client_sessions, fake_server, capsys
 ):
     session = await connect_session(client_sessions, "operator")
-    fake_server.fail("GET", "/assets/all", 503, "UNAVAILABLE", "Assets unavailable")
+    fake_server.fail("GET", "/assets", 503, "UNAVAILABLE", "Assets unavailable")
 
     resolved = await session.completion_store.get(Autocomplete.ASSET_ID)
 
@@ -249,7 +249,7 @@ async def test_completions_without_permission_are_empty_and_say_nothing(
     client_sessions, fake_server, capsys
 ):
     session = await connect_session(client_sessions, "operator")
-    fake_server.fail("GET", "/roles/all", 403, "FORBIDDEN_ERROR", "No permission")
+    fake_server.fail("GET", "/roles", 403, "FORBIDDEN_ERROR", "No permission")
     capsys.readouterr()
 
     assert not await session.completion_store.get(Autocomplete.ROLE_ID)

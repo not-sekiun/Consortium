@@ -14,7 +14,6 @@ from consortium.harness.tools._consortium_helpers import (
     EventLogOffset,
     LifecycleAction,
     ServerArgument,
-    build_patch_payload,
     classify_id_call,
     classify_lifecycle_call,
     error_json,
@@ -56,7 +55,7 @@ def build_listener_tools(servers: Servers) -> list[BaseTool]:
         """Return details, parameters, agents, and recent event log for one listener."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            listener = await rest_api.get_listener_by_listener_id(
+            listener = await rest_api.get_listener(
                 listener_id=listener_id,
                 limit=limit,
                 offset=offset,
@@ -97,7 +96,7 @@ def build_listener_tools(servers: Servers) -> list[BaseTool]:
         """Return full details and configurable options for one listener template."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            template = await rest_api.get_listener_template_by_listener_template_id(
+            template = await rest_api.get_listener_template(
                 listener_template_id=listener_template_id
             )
             return template.model_dump(mode="json")
@@ -137,9 +136,9 @@ def build_listener_tools(servers: Servers) -> list[BaseTool]:
         """Create a listener from a template in the INITIALIZED state (not started yet)."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            listener = await rest_api.create_listener_through_listener_template_by_listener_template_id(
+            listener = await rest_api.create_listener(
                 listener_template_id=listener_template_id,
-                listener_template_option_values=options or {},
+                options=options or {},
                 name=name,
                 description=description,
             )
@@ -176,18 +175,17 @@ def build_listener_tools(servers: Servers) -> list[BaseTool]:
         ] = None,
     ) -> str:
         """Update a listener's name, description, or parameters."""
-        body = build_patch_payload(
-            name=name, description=description, parameters=parameters
-        )
-        if not body:
+        if name is None and description is None and parameters is None:
             return error_json(
                 "Provide at least one of 'name', 'description', or 'parameters' to update."
             )
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            listener = await rest_api.update_listener_by_listener_id(
+            listener = await rest_api.update_listener(
                 listener_id=listener_id,
-                new_listener_attributes=body,
+                name=name,
+                description=description,
+                parameters=parameters,
             )
             return listener.model_dump(mode="json")
 
@@ -212,7 +210,7 @@ def build_listener_tools(servers: Servers) -> list[BaseTool]:
         """Permanently delete a stopped listener from the server."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            await rest_api.delete_listener_by_listener_id(listener_id=listener_id)
+            await rest_api.delete_listener(listener_id=listener_id)
             return {"deleted": True, "listener_id": listener_id}
 
         return await run_api(
@@ -242,17 +240,11 @@ def build_listener_tools(servers: Servers) -> list[BaseTool]:
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             if action == "start":
-                listener = await rest_api.start_listener_by_listener_id(
-                    listener_id=listener_id
-                )
+                listener = await rest_api.start_listener(listener_id=listener_id)
             elif action == "stop":
-                listener = await rest_api.stop_listener_by_listener_id(
-                    listener_id=listener_id
-                )
+                listener = await rest_api.stop_listener(listener_id=listener_id)
             else:
-                listener = await rest_api.cancel_listener_by_listener_id(
-                    listener_id=listener_id
-                )
+                listener = await rest_api.cancel_listener(listener_id=listener_id)
             return listener.model_dump(mode="json")
 
         if action not in ("start", "stop", "cancel"):

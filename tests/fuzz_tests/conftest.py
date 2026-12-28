@@ -164,7 +164,7 @@ def fuzz_api_schema(
     # relies on. `POST /api/logout` invalidates the bearer token used for every other
     # request, and `POST /api/user-accounts` mutates the seeded account list. `path_regex`
     # is anchored so only these exact operations are dropped (not the parameterised
-    # `/api/logout/user/{user_id}` style routes, which are guarded by a path parameter and
+    # `/api/users/{user_id}/logout` style routes, which are guarded by a path parameter and
     # therefore safe to fuzz). Every other mutating endpoint is addressed by a path
     # parameter, and the random UUID4s Hypothesis generates never collide with seeded
     # resources, so those remain safe to fuzz.

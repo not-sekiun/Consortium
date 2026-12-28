@@ -46,7 +46,7 @@ async def _create_role(admin_client, name, permissions) -> dict:
 async def test_get_all_roles(admin_client, client):
     if client == admin_client:
         validate_response(
-            test_response=await client.get("/api/roles/all"),
+            test_response=await client.get("/api/roles"),
             expected_model=list[RoleModel],
             expected_status_code=200,
             validator_function=lambda r: (
@@ -59,7 +59,7 @@ async def test_get_all_roles(admin_client, client):
         )
     else:
         validate_response(
-            test_response=await client.get("/api/roles/all"),
+            test_response=await client.get("/api/roles"),
             expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
@@ -142,12 +142,14 @@ async def test_create_role_rejects_bad_names_and_permissions(admin_client):
             expected_error_code="EMPTY_ROLE_NAME_ERROR",
             expected_status_code=422,
         )
-    response = await admin_client.post(
-        "/api/roles", json={"name": "BAD", "permissions": ["NOT_A_PERMISSION"]}
-    )
-    assert response.status_code == 422
+    # Groups of permissions are expanded by the clients; the API takes exact names.
+    for unknown in ("NOT_A_PERMISSION", "listeners"):
+        response = await admin_client.post(
+            "/api/roles", json={"name": "BAD", "permissions": [unknown]}
+        )
+        assert response.status_code == 422
     assert "BAD" not in {
-        role["name"] for role in (await admin_client.get("/api/roles/all")).json()
+        role["name"] for role in (await admin_client.get("/api/roles")).json()
     }
 
 

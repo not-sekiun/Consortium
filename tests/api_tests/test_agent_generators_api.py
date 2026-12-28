@@ -17,7 +17,7 @@ pytestmark = pytest.mark.anyio
 
 @pytest.fixture
 async def generator(admin_client, load_mock_agent_profiles):
-    templates = (await admin_client.get("/api/agent-templates/all")).json()
+    templates = (await admin_client.get("/api/agent-templates")).json()
     template_id = next(
         template["agent_template_id"]
         for template in templates
@@ -49,7 +49,7 @@ async def test_every_role_can_read_agent_generators(client, generator):
     generator_id = generator["agent_generator_id"]
 
     validate_response(
-        test_response=await client.get("/api/agent-generators/all"),
+        test_response=await client.get("/api/agent-generators"),
         expected_model=list[AgentGeneratorModel],
         expected_status_code=200,
         validator_function=lambda r: (
@@ -315,14 +315,16 @@ async def test_numbers_that_json_cannot_represent_are_rejected(
     admin_client, generator, number
 ):
     generator_url = f"/api/agent-generators/{generator['agent_generator_id']}"
-    template_url = (
-        "/api/agent-templates/"
-        + generator["creating_agent_template"]["agent_template_id"]
-    )
+    template_id = generator["creating_agent_template"]["agent_template_id"]
     for method, url, body in (
         ("PATCH", generator_url, f'{{"parameters": {{"sleep_time": {number}}}}}'),
         ("PATCH", generator_url, f'{{"parameters": {{"retry_count": {number}}}}}'),
-        ("POST", template_url, f'{{"options": {{"sleep_time": {number}}}}}'),
+        (
+            "POST",
+            "/api/agent-generators",
+            f'{{"agent_template_id": "{template_id}", '
+            f'"options": {{"sleep_time": {number}}}}}',
+        ),
     ):
         response = await admin_client.request(
             method, url, content=body, headers={"Content-Type": "application/json"}

@@ -5,9 +5,9 @@
 Collection endpoints return lists of the same Pydantic models as their detail endpoints,
 but omit event log entries so total response sizes stay bounded:
 
-- `GET /api/listeners/all`
-- `GET /api/agent-generators/all`
-- `GET /api/tasks/all`
+- `GET /api/listeners`
+- `GET /api/agent-generators`
+- `GET /api/tasks`
 
 Query the individual resource's detail endpoint to fetch its event log entries:
 

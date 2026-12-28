@@ -47,7 +47,7 @@ _remote_provider_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_REMOTE_PROVIDERS)],
     responses={
         200: {"model": list[RemoteProviderSummaryModel]},
@@ -66,7 +66,7 @@ async def get_all_remote_providers(
 
 @router.get(
     "/{provider_id}",
-    dependencies=[requires(UserPermissions.READ_REMOTE_PROVIDER_BY_PROVIDER_ID)],
+    dependencies=[requires(UserPermissions.READ_REMOTE_PROVIDER)],
     responses={
         200: {"model": RemoteProviderModel},
         404: {"model": _remote_provider_not_found_error.to_pydantic_model()},
@@ -77,7 +77,7 @@ async def get_all_remote_providers(
         "Return the specified connected remote provider and its registered templates."
     ),
 )
-async def get_remote_provider_by_provider_id(
+async def get_remote_provider(
     provider_id: UUID4,
     services: Services,
 ) -> RemoteProviderModel:

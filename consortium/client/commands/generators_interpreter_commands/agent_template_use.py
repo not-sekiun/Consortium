@@ -32,7 +32,7 @@ class AgentTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
         rest_api: RestAPI,
         template_id: str,
     ) -> AgentTemplateModel:
-        return await rest_api.get_agent_template_by_agent_template_id(
+        return await rest_api.get_agent_template(
             agent_template_id=template_id,
         )
 

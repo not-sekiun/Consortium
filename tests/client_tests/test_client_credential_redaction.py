@@ -141,7 +141,7 @@ async def test_debug_logs_omit_response_bodies_and_credentials(
     assert "POST" in combined
     assert "/login" in combined
     assert "/ws/ticket" in combined
-    assert "/user-accounts/all" in combined
+    assert "/user-accounts" in combined
     assert "200 OK 42" in combined
     assert "ms" in combined
     assert "super-secret-password" not in combined

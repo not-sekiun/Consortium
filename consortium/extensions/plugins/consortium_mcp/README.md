@@ -23,14 +23,12 @@ through `extension_app_service.call_api()`.
 
 - **Excluded routes:** Authentication and binary transfer routes are excluded from the MCP
   toolset: `POST /api/login`, `POST /api/logout`, `POST /api/ws/ticket`,
-  `POST /api/assets/upload`, and `GET /api/{assets,artifacts,payloads}/download/{resource_id}`.
+  `POST /api/assets`, and `GET /api/{assets,artifacts,payloads}/{resource_id}/download`.
   Administrative logout endpoints remain available.
-- **Tool names:** Generated tool names use `snake_case` and stay within 56 characters.
-  Longer `operationId` values (`create_listener_through_listener_template_by_listener_template_id`
-  and `create_agent_generator_through_agent_template_by_agent_template_id`) are mapped to
-  `create_listener_from_template` and `create_agent_generator_from_template`.
+- **Tool names:** Each tool is named after its route's `operationId`, such as
+  `create_listener`.
 - **Tool annotations:** `GET` operations are annotated with `read_only_hint=True`. `DELETE`
-  operations and `task_agent_by_agent_id` are annotated with `destructive_hint=True`.
+  operations and `task_agent` are annotated with `destructive_hint=True`.
 
 ## Enabling and usage
 

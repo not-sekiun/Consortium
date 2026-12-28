@@ -90,7 +90,7 @@ def build_consortium_tools(
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             release = await rest_api.get_server_release()
-            user = await rest_api.get_own_user_info()
+            user = await rest_api.get_own_user()
             return {
                 "release": release.model_dump(mode="json"),
                 "user": {

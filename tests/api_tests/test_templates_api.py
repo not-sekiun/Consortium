@@ -16,13 +16,14 @@ pytestmark = [
 ]
 
 # Listener templates create listeners and agent templates create agent generators
-# through the same routes and rules, so each test runs once per kind, on that kind's
+# through matching routes and the same rules, so each test runs once per kind, on that kind's
 # mock_1 template.
 
 
 @dataclass(frozen=True)
 class _Kind:
     path: str
+    created_path: str
     template_id_key: str
     template_model: type
     created_model: type
@@ -34,6 +35,7 @@ class _Kind:
 _KINDS = {
     "listener": _Kind(
         path="/api/listener-templates",
+        created_path="/api/listeners",
         template_id_key="listener_template_id",
         template_model=ListenerTemplateModel,
         created_model=ListenerModel,
@@ -43,6 +45,7 @@ _KINDS = {
     ),
     "agent": _Kind(
         path="/api/agent-templates",
+        created_path="/api/agent-generators",
         template_id_key="agent_template_id",
         template_model=AgentTemplateModel,
         created_model=AgentGeneratorModel,
@@ -61,7 +64,7 @@ def kind(request, load_mock_listener_profiles, load_mock_agent_profiles) -> _Kin
 
 @pytest.fixture
 async def template(admin_client, kind) -> dict:
-    templates = (await admin_client.get(f"{kind.path}/all")).json()
+    templates = (await admin_client.get(f"{kind.path}")).json()
     return next(t for t in templates if t["label"] == kind.label)
 
 
@@ -73,8 +76,10 @@ async def _create(
     admin_client, kind, template, options=None, name=None, description=""
 ):
     return await admin_client.post(
-        f"{kind.path}/{template[kind.template_id_key]}",
+        kind.created_path,
         json=build_create_request_body(
+            template_id_key=kind.template_id_key,
+            template_id=template[kind.template_id_key],
             options=_defaults(template) | (options or {}),
             name=name,
             description=description,
@@ -84,7 +89,7 @@ async def _create(
 
 async def test_every_role_can_read_templates(client, kind, template):
     validate_response(
-        test_response=await client.get(f"{kind.path}/all"),
+        test_response=await client.get(f"{kind.path}"),
         expected_model=list[kind.template_model],
         expected_status_code=200,
     )
@@ -95,16 +100,38 @@ async def test_every_role_can_read_templates(client, kind, template):
     )
 
 
-@pytest.mark.parametrize("method", ["GET", "POST"])
-async def test_unknown_template_returns_404(admin_client, kind, method):
-    validate_response(
-        test_response=await admin_client.request(
-            method,
-            f"{kind.path}/00000000-0000-4000-8000-000000000060",
-            json=build_create_request_body(options={}) if method == "POST" else None,
+async def test_unknown_template_returns_404(admin_client, kind):
+    unknown_id = "00000000-0000-4000-8000-000000000060"
+    for response in (
+        await admin_client.get(f"{kind.path}/{unknown_id}"),
+        await admin_client.post(
+            kind.created_path,
+            json=build_create_request_body(
+                template_id_key=kind.template_id_key,
+                template_id=unknown_id,
+                options={},
+            ),
         ),
-        expected_error_code=f"{kind.error_prefix}_NOT_FOUND_ERROR",
-        expected_status_code=404,
+    ):
+        validate_response(
+            test_response=response,
+            expected_error_code=f"{kind.error_prefix}_NOT_FOUND_ERROR",
+            expected_status_code=404,
+        )
+
+
+async def test_creating_from_a_malformed_template_id_returns_422(admin_client, kind):
+    validate_response(
+        test_response=await admin_client.post(
+            kind.created_path,
+            json=build_create_request_body(
+                template_id_key=kind.template_id_key,
+                template_id="not-a-uuid",
+                options={},
+            ),
+        ),
+        expected_error_code="UNPROCESSABLE_ENTITY_ERROR",
+        expected_status_code=422,
     )
 
 
@@ -112,8 +139,12 @@ async def test_creating_from_a_template_needs_admin_or_operator(
     admin_client, spectator_client, client, kind, template
 ):
     response = await client.post(
-        f"{kind.path}/{template[kind.template_id_key]}",
-        json=build_create_request_body(options=_defaults(template)),
+        kind.created_path,
+        json=build_create_request_body(
+            template_id_key=kind.template_id_key,
+            template_id=template[kind.template_id_key],
+            options=_defaults(template),
+        ),
     )
 
     if client is spectator_client:
@@ -181,15 +212,19 @@ async def test_creating_a_listener_without_a_required_option_returns_422(
 ):
     # Only the mock listener templates declare required options.
     kind = _KINDS["listener"]
-    templates = (await admin_client.get(f"{kind.path}/all")).json()
+    templates = (await admin_client.get(f"{kind.path}")).json()
     template = next(t for t in templates if t["label"] == kind.label)
     options = _defaults(template)
     del options["timeout"]
 
     validate_response(
         test_response=await admin_client.post(
-            f"{kind.path}/{template[kind.template_id_key]}",
-            json=build_create_request_body(options=options),
+            kind.created_path,
+            json=build_create_request_body(
+                template_id_key=kind.template_id_key,
+                template_id=template[kind.template_id_key],
+                options=options,
+            ),
         ),
         expected_error_code="MISSING_REQUIRED_LISTENER_TEMPLATE_OPTION_ERROR",
         validator_function=lambda r: (

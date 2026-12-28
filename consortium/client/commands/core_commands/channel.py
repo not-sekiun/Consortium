@@ -99,9 +99,7 @@ class ChannelCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        channel = await rest_api.get_channel_by_channel_id(
-            channel_id=parsed_args.channel_id
-        )
+        channel = await rest_api.get_channel(channel_id=parsed_args.channel_id)
         attachment = ChannelAttachment(
             name=str(channel.channel_id),
             channel_id=str(channel.channel_id),
