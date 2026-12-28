@@ -11,11 +11,11 @@ how the harness handles each risk level.
 | `disconnect_server` | Disconnect from a server. | safe |
 
 These tools read from a connected server, and are all **safe**: `get_server_info`,
-`get_server_config`, `list_agents`, `get_agent`, `list_agent_tasks`, `get_task`,
+`get_server_config`, `list_agents`, `get_agent`, `list_tasks`, `get_task`,
 `wait_for_task`, `list_listeners`, `get_listener`, `list_listener_templates`,
 `get_listener_template`, `list_agent_templates`, `get_agent_template`,
-`list_agent_generators`, `get_agent_generator`, `list_resources` and `get_resource` (the last two
-take `resource: payload | artifact | asset`).
+`list_agent_generators`, `get_agent_generator`, `list_resources` and `get_resource` (the
+last two take `resource: payload | artifact | asset`).
 
 These tools modify state on a connected server, and are all **risky**:
 

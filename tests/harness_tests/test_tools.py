@@ -417,7 +417,7 @@ async def test_every_read_only_tool_is_tagged_safe() -> None:
         "get_server_config",
         "list_agents",
         "get_agent",
-        "list_agent_tasks",
+        "list_tasks",
         "get_task",
         "wait_for_task",
         "list_listeners",
@@ -502,7 +502,7 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
             assert "shell" in agent["capabilities"]
 
             tasks = json.loads(
-                await by_name["list_agent_tasks"].ainvoke(
+                await by_name["list_tasks"].ainvoke(
                     {"server": "lab", "agent_id": _AGENT_ID, "status": "SUCCEEDED"}
                 )
             )

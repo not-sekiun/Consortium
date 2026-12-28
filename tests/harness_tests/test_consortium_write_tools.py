@@ -1328,7 +1328,7 @@ async def test_crafted_ids_are_forbidden_even_under_safe_rules(
                     "task_agent",
                     {"server": "lab", "agent_id": bad_id, "command": "whoami"},
                 ),
-                ("list_agent_tasks", {"server": "lab", "agent_id": bad_id}),
+                ("list_tasks", {"server": "lab", "agent_id": bad_id}),
                 ("get_task", {"server": "lab", "task_id": bad_id}),
                 ("wait_for_task", {"server": "lab", "task_id": bad_id}),
                 ("delete_task", {"server": "lab", "task_id": bad_id}),
