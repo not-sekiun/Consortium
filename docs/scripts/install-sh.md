@@ -91,7 +91,7 @@ sync, PostgreSQL setup, or account creation does not cause failure.
 |----------------|---------------------|--------------------------------------------------------------------------------------|
 | Homebrew       | macOS only          | `brew` on PATH, or an install under `/opt/homebrew` or `/usr/local`                  |
 | Git            | Always              | `git --version`                                                                      |
-| Python 3.14+   | Always              | `python3.14`, `python3`, then `python`, falling back to a `uv` managed interpreter   |
+| Python 3.15+   | Always              | `python3.15`, `python3`, then `python`, falling back to a `uv` managed interpreter   |
 | uv             | Always              | `uv --version`                                                                       |
 | PostgreSQL     | `--with-postgres`   | `psql --version` (also checking Homebrew's keg-only `postgresql@*` prefixes on macOS). On Linux the server has to be installed or answering as well, not only the client |
 | PostgreSQL svc | `--with-postgres`   | `pg_isready` succeeding against a running PostgreSQL service                         |
@@ -102,7 +102,7 @@ Homebrew does not add itself to the PATH of a shell that is already running, so 
 looks for it under both of its usual prefixes (Apple silicon first, then Intel) and loads
 its environment with `brew shellenv` when it finds one there.
 
-A Python older than 3.14 is reported as missing, with the version that was found named in
+A Python older than 3.15 is reported as missing, with the version that was found named in
 the report so it is clear why. `uv` can manage interpreters itself, and `uv run` and
 `uv sync` pick a managed interpreter up automatically, so an interpreter that only `uv`
 knows about satisfies the requirement and is reported as `uv managed`.
@@ -125,14 +125,14 @@ runs.
 | Git          | `apt-get install -y git`                                     |
 | PostgreSQL   | `apt-get install -y postgresql` (with `--with-postgres`)     |
 | Docker       | `apt-get install -y docker.io` (unless `--skip-docker`)      |
-| Python 3.14+ | `apt-get install -y python3.14`, or `uv python install 3.14` |
+| Python 3.15+ | `apt-get install -y python3.15`, or `uv python install 3.15` |
 | uv           | `curl -LsSf https://astral.sh/uv/install.sh \| sh`           |
 
 The apt packages are installed in one `apt-get install` preceded by an `apt-get update`.
 
-Not every Debian or Ubuntu release carries a `python3.14` package. The script checks
+Not every Debian or Ubuntu release carries a `python3.15` package. The script checks
 whether apt has a candidate for it, and when it does not it installs the interpreter with
-`uv python install 3.14` instead, rather than adding a third party archive to the system's
+`uv python install 3.15` instead, rather than adding a third party archive to the system's
 sources. `uv` is installed with the official installer from `astral.sh`, which is the
 upstream supported way to install it on Linux, since it is not carried by apt. `curl` is
 added to the apt packages when it is needed for that and is not already present.
@@ -154,7 +154,7 @@ running and `systemctl` is available, the engine is enabled and started with
 |--------------|------------------------------------------------------------------------------------|
 | Homebrew     | The official installer from `raw.githubusercontent.com/Homebrew/install`           |
 | Git          | `brew install git`                                                                 |
-| Python 3.14+ | `brew install python@3.14`                                                         |
+| Python 3.15+ | `brew install python@3.15`                                                         |
 | uv           | `brew install uv`                                                                  |
 | PostgreSQL   | `brew install postgresql@18` (with `--with-postgres`)                              |
 | Docker       | `brew install --cask docker-desktop`, falling back to `docker` (unless `--skip-docker`) |
