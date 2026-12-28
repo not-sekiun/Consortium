@@ -13,18 +13,22 @@ Show
 Sleep 0.6
 
 Type 'alias set ll "session list"'
+Sleep 0.5
 Enter
 Sleep 0.8
 
 Type "ll"
+Sleep 0.5
 Enter
 Sleep 1.4
 
 Type 'alias set -g tpl "template list"'
+Sleep 0.5
 Enter
 Sleep 0.8
 
 Type "alias list"
+Sleep 0.5
 Enter
 Sleep 1
 Hide

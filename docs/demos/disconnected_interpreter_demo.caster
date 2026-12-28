@@ -7,26 +7,30 @@ Set Rows 30
 # Nothing listens on this port, so the client cannot log in.
 Sleep 0.3
 Type "uv run consortium.py client --port 9000"
+Sleep 0.5
 Enter
 Wait "DISCONNECTED"
 Sleep 1.7
 
 Type "session connect local"
+Sleep 0.5
 Enter
 Wait "New client session created"
 Sleep 1.4
 
 Type "session list"
+Sleep 0.5
 Enter
 Sleep 1.4
 
 Type "session interact "
 Tab
-Sleep 0.4
+Sleep 0.7
 Enter
 Sleep 1.4
 
 Type "session info"
+Sleep 0.5
 Enter
 Sleep 1
 Hide

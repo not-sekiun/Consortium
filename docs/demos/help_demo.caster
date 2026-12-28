@@ -13,10 +13,12 @@ Show
 Sleep 0.6
 
 Type "help"
+Sleep 0.5
 Enter
 Sleep 2.2
 
 Type clear
+Sleep 0.5
 Enter
 Sleep 0.3
 
@@ -30,15 +32,17 @@ Type " "
 Tab
 Sleep 0.4
 Tab
-Sleep 0.4
+Sleep 0.7
 Enter
 Sleep 1.4
 
 Type "help rc"
+Sleep 0.5
 Enter
 Sleep 1.4
 
 Type "rc --help"
+Sleep 0.5
 Enter
 Sleep 1
 Hide

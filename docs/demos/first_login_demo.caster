@@ -6,11 +6,13 @@ Set Rows 30
 
 Sleep 0.3
 Type "uv run consortium.py client"
+Sleep 0.5
 Enter
 Wait "Consortium (Home)"
 Sleep 1.9
 
 Type "server release"
+Sleep 0.5
 Enter
 Sleep 1
 Hide

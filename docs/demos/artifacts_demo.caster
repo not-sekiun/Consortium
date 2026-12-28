@@ -13,38 +13,43 @@ Show
 Sleep 0.6
 
 Type "agents"
+Sleep 0.5
 Enter
 Wait "web-01"
 Sleep 0.6
 
 Type "interact "
 Tab
-Sleep 0.4
+Sleep 0.7
 Enter
 Wait "Interacting with agent"
 Sleep 0.6
 
 Type clear
+Sleep 0.5
 Enter
 Sleep 0.3
 
 Type "download inventory.csv"
+Sleep 0.5
 Enter
 Wait "SUCCEEDED"
 Sleep 1.4
 
 Type "artifact list"
+Sleep 0.5
 Enter
 Sleep 1.4
 
 Type "artifact download "
 Tab
-Sleep 0.4
+Sleep 0.7
 Enter
 Wait "Finished downloading"
 Sleep 1.4
 
 Type "exec cat inventory.csv"
+Sleep 0.5
 Enter
 Sleep 1
 Hide

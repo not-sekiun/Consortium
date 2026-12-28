@@ -19,12 +19,15 @@
   var scriptSrc = (document.currentScript && document.currentScript.src) || "";
   var BASE = scriptSrc.replace(/javascripts\/asciinema-init\.js.*$/, "") || "/";
 
-  function buildOptions(el) {
+  function buildOptions(el, font) {
     var d = el.dataset;
     var opts = {
       cols: Number(d.cols) || 100,
       rows: Number(d.rows) || 30,
       theme: d.theme || "gruvbox-black",
+      terminalFontFamily: font,
+      // Low enough for the lines of a table to meet.
+      terminalLineHeight: 1.12,
     };
     // Only forward optional settings when the author actually set them.
     if (d.loop) opts.loop = d.loop === "true";
@@ -49,6 +52,7 @@
     if (typeof AsciinemaPlayer === "undefined") {
       return;
     }
+    var font = getComputedStyle(document.body).getPropertyValue("--md-code-font-family");
     var targets = document.querySelectorAll("[data-asciinema-cast]");
     targets.forEach(function (el) {
       // Guard against double-initialization (document$ can emit more than
@@ -57,10 +61,13 @@
         return;
       }
       el.dataset.asciinemaReady = "true";
-      var player = AsciinemaPlayer.create(
-        BASE + el.dataset.asciinemaCast, el, buildOptions(el)
-      );
-      if (el.dataset.autoplay !== "false") playWhenVisible(el, player);
+      // The player measures the font when it is created, so the font has to be there by then.
+      document.fonts.load("1em " + font).finally(function () {
+        var player = AsciinemaPlayer.create(
+          BASE + el.dataset.asciinemaCast, el, buildOptions(el, font)
+        );
+        if (el.dataset.autoplay !== "false") playWhenVisible(el, player);
+      });
     });
   }
 

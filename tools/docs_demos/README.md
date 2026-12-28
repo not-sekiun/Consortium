@@ -47,6 +47,8 @@ agent on `web-01` and a second server called `staging`.
 
 - IDs are different in every run. Complete them with `Tab`, once for the first in the list and
   twice for the second.
+- `Sleep 0.5` before `Enter`, so that a viewer can read the command before its output appears, and
+  `Sleep 0.7` after completing an ID.
 - After a command that takes time, `Wait` for text that is not on the screen yet. A `Sleep` alone
   records nonsense when the machine is slow.
 - Keep tapes at 100 by 30, which is readable at the width of a docs page. `clear` before output
