@@ -256,13 +256,13 @@ _MISSING_UUID = "00000000-0000-4000-8000-000000000099"
         ),
         (
             "POST",
-            f"/api/logout/user-account/{_MISSING_UUID}",
+            f"/api/user-accounts/{_MISSING_UUID}/logout",
             None,
             "USER_ACCOUNT_NOT_FOUND_ERROR",
         ),
         (
             "POST",
-            f"/api/logout/user/{_MISSING_UUID}",
+            f"/api/users/{_MISSING_UUID}/logout",
             None,
             "USER_NOT_FOUND_ERROR",
         ),

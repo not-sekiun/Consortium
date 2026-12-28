@@ -96,8 +96,9 @@ async def get_agent(
 @router.post(
     "/{agent_id}/tasks",
     dependencies=[requires(UserPermissions.TASK_AGENT)],
+    status_code=201,
     responses={
-        200: {"model": TaskModel},
+        201: {"model": TaskModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
         422: {"model": AgentTaskingValidationErrorResponse},
     },

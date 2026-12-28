@@ -96,6 +96,28 @@ async def get_user(
     return UserModel(**user.to_json())
 
 
+@router.post(
+    "/{user_id}/logout",
+    dependencies=[requires(UserPermissions.LOGOUT_USER)],
+    responses={
+        204: {},
+        404: {"model": _user_not_found_error.to_pydantic_model()},
+        422: {"model": RequestValidationErrorResponse},
+    },
+    status_code=204,
+    summary="Log Out User",
+    description="End the specified user session and invalidate its token.",
+)
+async def logout_user(
+    user_id: UUID4,
+    services: Services,
+) -> None:
+    try:
+        services.users_service.delete_user_by_user_id(user_id=str(user_id))
+    except svc_excs.UserIDNotFoundError:
+        raise api_excs.UserNotFoundError(user_id=str(user_id)) from None
+
+
 @router.patch(
     "/me",
     dependencies=[requires(UserPermissions.UPDATE_OWN_USER)],

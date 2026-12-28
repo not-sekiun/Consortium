@@ -427,3 +427,35 @@ async def delete_user_account(
         raise api_excs.UserAccountNotFoundError(
             user_account_id=str(user_account_id),
         ) from None
+
+
+@router.post(
+    "/{user_account_id}/logout",
+    dependencies=[requires(UserPermissions.LOGOUT_USER_ACCOUNT)],
+    responses={
+        204: {},
+        404: {"model": _user_account_not_found_error.to_pydantic_model()},
+        422: {"model": _invalid_uuid_error.to_pydantic_model()},
+    },
+    status_code=204,
+    summary="Log Out User Account",
+    description="End all sessions associated with the specified user account.",
+)
+async def logout_user_account(
+    user_account_id: UUID4,
+    services: Services,
+) -> None:
+    try:
+        await services.user_accounts_service.get_user_account_by_user_account_id(
+            user_account_id=str(user_account_id)
+        )
+    except svc_excs.UserAccountsDatabaseError:
+        raise InternalServerError() from None
+    except svc_excs.UserAccountIDNotFoundError:
+        raise api_excs.UserAccountNotFoundError(
+            user_account_id=str(user_account_id)
+        ) from None
+
+    services.users_service.delete_users_by_user_account_id(
+        user_account_id=user_account_id,
+    )

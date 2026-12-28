@@ -38,10 +38,6 @@ class OptionType(StrEnum):
 class UserPermissions(StrEnum):
     """Permissions a role can grant for REST operations and the events WebSocket."""
 
-    # Permissions for the /api/logout endpoint
-    LOGOUT_USER_ACCOUNT = "LOGOUT_USER_ACCOUNT"
-    LOGOUT_USER = "LOGOUT_USER"
-
     # Permissions for the /api/user-accounts endpoint
     CREATE_USER_ACCOUNT = "CREATE_USER_ACCOUNT"
     READ_USER_ACCOUNT = "READ_USER_ACCOUNT"
@@ -50,6 +46,7 @@ class UserPermissions(StrEnum):
     UPDATE_OWN_USER_ACCOUNT = "UPDATE_OWN_USER_ACCOUNT"
     UPDATE_USER_ACCOUNT = "UPDATE_USER_ACCOUNT"
     DELETE_USER_ACCOUNT = "DELETE_USER_ACCOUNT"
+    LOGOUT_USER_ACCOUNT = "LOGOUT_USER_ACCOUNT"
 
     # Permissions for the /api/roles endpoint
     CREATE_ROLE = "CREATE_ROLE"
@@ -64,6 +61,7 @@ class UserPermissions(StrEnum):
     READ_USER = "READ_USER"
     UPDATE_OWN_USER = "UPDATE_OWN_USER"
     UPDATE_USER = "UPDATE_USER"
+    LOGOUT_USER = "LOGOUT_USER"
 
     # Permissions for the /api/server endpoint
     READ_SERVER_RELEASE = "READ_SERVER_RELEASE"

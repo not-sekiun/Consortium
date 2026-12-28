@@ -37,8 +37,8 @@ Access tokens are backed by server-side sessions rather than being purely statel
   [Session lifetime](../../server-usage/server-configuration.md#session-lifetime). All
   active sessions are cleared when the server stops or restarts.
 - **Logout and revocation:** End the current session with `POST /api/logout`, or terminate
-  other sessions with `POST /api/logout/user/{user_id}` or
-  `POST /api/logout/user-account/{user_account_id}` (when permitted by your role).
+  other sessions with `POST /api/users/{user_id}/logout` or
+  `POST /api/user-accounts/{user_account_id}/logout` (when permitted by your role).
   Deleting an account, changing its password, or changing its role revokes existing
   sessions immediately; see
   [Session revocation](../../server-usage/user-accounts.md#session-revocation).

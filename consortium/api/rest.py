@@ -358,7 +358,7 @@ class RestAPI:
             RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if no session has that
                 ID.
         """
-        await self._post(f"/logout/user/{_path_segment(user_id, 'user_id')}")
+        await self._post(f"/users/{_path_segment(user_id, 'user_id')}/logout")
 
     async def logout_user_account(self, user_account_id: str) -> None:
         """End every session of the specified user account.
@@ -370,7 +370,7 @@ class RestAPI:
                 account has that ID.
         """
         await self._post(
-            f"/logout/user-account/{_path_segment(user_account_id, 'user_account_id')}"
+            f"/user-accounts/{_path_segment(user_account_id, 'user_account_id')}/logout"
         )
 
     async def issue_websocket_ticket(self) -> WebsocketTicketModel:

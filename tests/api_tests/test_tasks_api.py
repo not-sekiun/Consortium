@@ -16,7 +16,7 @@ async def _submit_task(admin_client, agent_id: str, command: str) -> dict:
         f"/api/agents/{agent_id}/tasks",
         json={"command": command, "arguments": {}},
     )
-    assert response.status_code == 200
+    assert response.status_code == 201
     return response.json()
 
 
