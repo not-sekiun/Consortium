@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import io
 import json
+import threading
 import zipfile
 
 import grpc
@@ -29,11 +30,15 @@ from consortium.framework.framework_exceptions.listeners_framework_exceptions im
     ListenerStartError,
     ListenerStopError,
 )
+from consortium.framework.object_exceptions.repository_object_exceptions import (
+    RepositoryResourceFileSystemError,
+)
 from consortium.server.grpc.generated import (
     provider_pb2 as pb2,
     provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.remote import remote_listener
+from consortium.server.services import staging_service as staging_module
 from tests.server_tests.conftest import (
     AGENT_TYPE,
     HANDLER_LABEL,
@@ -861,8 +866,102 @@ async def test_fetch_stage_streams_directory_stage_as_zip_archive(
         assert archive.read("lib/mod.txt") == b"module-data"
 
 
-async def test_fetch_stage_enforces_run_validation_scoping_and_error_codes(
-    provider, server_services, listeners, templates, listener, run_id
+async def test_fetch_stage_streams_empty_file_as_header_only(
+    provider, server_services, run_id
+):
+    asset = await server_services.assets_service.create_file(
+        content=b"",
+        name="empty.bin",
+    )
+    stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="empty",
+    )
+
+    header, chunks = await provider.fetch_stage(run_id=run_id, identifier=stage.key)
+
+    assert header.stage_id == str(stage.stage_id)
+    assert header.size == 0
+    assert chunks == []
+
+
+async def test_fetch_stage_rejects_unknown_or_stopped_run_with_permission_denied(
+    provider, server_services, listeners, listener, run_id
+):
+    asset = await server_services.assets_service.create_file(
+        content=b"payload",
+        name="small.bin",
+    )
+    stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="run-check",
+    )
+
+    await _assert_refused(
+        provider.fetch_stage(UNKNOWN_ID, stage.key),
+        grpc.StatusCode.PERMISSION_DENIED,
+    )
+
+    await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
+    await provider.receive("cancel_listener")
+    await _assert_refused(
+        provider.fetch_stage(run_id, stage.key),
+        grpc.StatusCode.PERMISSION_DENIED,
+    )
+    assert stage.download_count == 0
+
+
+async def test_fetch_stage_rejects_unknown_stage_with_not_found(provider, run_id):
+    await _assert_refused(
+        provider.fetch_stage(run_id, "does-not-exist"),
+        grpc.StatusCode.NOT_FOUND,
+    )
+    # Very long identifiers must still return NOT_FOUND without exceeding gRPC
+    # trailer limits.
+    await _assert_refused(
+        provider.fetch_stage(run_id, "x" * 16_384),
+        grpc.StatusCode.NOT_FOUND,
+    )
+
+
+@pytest.mark.parametrize(
+    "bad_metadata",
+    [
+        pytest.param(b"{", id="malformed-json"),
+        pytest.param(b"\xff", id="invalid-utf8"),
+        pytest.param(b"[]", id="not-an-object"),
+        pytest.param(b'{"a": NaN}', id="nan-constant"),
+        pytest.param(b'{"a": 1e999}', id="overflow-infinity"),
+        pytest.param(b'{"a":' * 2000 + b"1" + b"}" * 2000, id="too-deep"),
+        pytest.param(b'{"x": "\\ud800"}', id="lone-surrogate"),
+        pytest.param(b'{"x": "' + b"a" * (64 * 1024) + b'"}', id="over-64kib"),
+    ],
+)
+async def test_fetch_stage_rejects_invalid_metadata_with_invalid_argument(
+    provider, server_services, run_id, bad_metadata
+):
+    asset = await server_services.assets_service.create_file(
+        content=b"payload",
+        name="small.bin",
+    )
+    stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="meta-check",
+        max_downloads=1,
+    )
+
+    await _assert_refused(
+        provider.fetch_stage(run_id, stage.key, metadata=bad_metadata),
+        grpc.StatusCode.INVALID_ARGUMENT,
+    )
+    assert stage.download_count == 0
+
+
+async def test_fetch_stage_enforces_status_scoping_exhaustion_and_missing_resource(
+    provider, server_services, listeners, templates, run_id
 ):
     asset = await server_services.assets_service.create_file(
         content=b"payload",
@@ -909,19 +1008,6 @@ async def test_fetch_stage_enforces_run_validation_scoping_and_error_codes(
     )
 
     await _assert_refused(
-        provider.fetch_stage(UNKNOWN_ID, burn_stage.key),
-        grpc.StatusCode.PERMISSION_DENIED,
-    )
-    await _assert_refused(
-        provider.fetch_stage(run_id, "does-not-exist"),
-        grpc.StatusCode.NOT_FOUND,
-    )
-    for bad_metadata in (b"{", b"\xff", b"[]", b'{"a": NaN}'):
-        await _assert_refused(
-            provider.fetch_stage(run_id, burn_stage.key, metadata=bad_metadata),
-            grpc.StatusCode.INVALID_ARGUMENT,
-        )
-    await _assert_refused(
         provider.fetch_stage(run_id, disabled_stage.key),
         grpc.StatusCode.FAILED_PRECONDITION,
     )
@@ -929,11 +1015,9 @@ async def test_fetch_stage_enforces_run_validation_scoping_and_error_codes(
         provider.fetch_stage(run_id, scoped_stage.key),
         grpc.StatusCode.FAILED_PRECONDITION,
     )
-    # The allowed listener succeeds on the scoped stage.
     _, scoped_chunks = await provider.fetch_stage(other_run_id, scoped_stage.key)
     assert b"".join(scoped_chunks) == b"payload"
 
-    # Burn-after-read succeeds once, then fails with FAILED_PRECONDITION.
     _, burn_chunks = await provider.fetch_stage(run_id, burn_stage.key)
     assert b"".join(burn_chunks) == b"payload"
     await _assert_refused(
@@ -946,10 +1030,278 @@ async def test_fetch_stage_enforces_run_validation_scoping_and_error_codes(
         grpc.StatusCode.FAILED_PRECONDITION,
     )
 
-    # Stopping the listener invalidates its run_id for ConsumeStage.
-    await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
-    await provider.receive("cancel_listener")
-    await _assert_refused(
-        provider.fetch_stage(run_id, scoped_stage.key),
-        grpc.StatusCode.PERMISSION_DENIED,
+
+async def test_fetch_stage_returns_internal_on_pre_header_and_mid_stream_fs_errors(
+    provider, server_services, run_id, monkeypatch
+):
+    content = b"chunk-data-" * 12_000
+    asset = await server_services.assets_service.create_file(
+        content=content,
+        name="failing.bin",
     )
+    stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="fs-error",
+    )
+
+    # Pre-header filesystem error during consume rolls back the download count.
+    async def _fail_build_delivery(stage, resource):
+        raise RepositoryResourceFileSystemError(
+            operation="read stage",
+            path=str(resource.path),
+            underlying_error="Simulated pre-header read failure.",
+        )
+
+    monkeypatch.setattr(
+        server_services.staging_service, "_build_delivery", _fail_build_delivery
+    )
+    await _assert_refused(
+        provider.fetch_stage(run_id, stage.key),
+        grpc.StatusCode.INTERNAL,
+    )
+    assert stage.download_count == 0
+    monkeypatch.undo()
+
+    # Mid-stream filesystem error after StageHeader returns INTERNAL and closes delivery.
+    real_consume = server_services.staging_service.consume
+    closed = asyncio.Event()
+
+    class _MidStreamFailingDelivery:
+        def __init__(self, inner):
+            self._inner = inner
+            self.stage_id = inner.stage_id
+            self.key = inner.key
+            self.size = inner.size
+            self.filename = inner.filename
+            self.content_type = inner.content_type
+            self.is_archive = inner.is_archive
+
+        async def __aenter__(self):
+            await self._inner.__aenter__()
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            await self._inner.__aexit__(exc_type, exc, tb)
+            closed.set()
+
+        def close(self):
+            self._inner.close()
+            closed.set()
+
+        async def __aiter__(self):
+            yield b"first-chunk"
+            raise RepositoryResourceFileSystemError(
+                operation="stream stage",
+                path="failing.bin",
+                underlying_error="Simulated mid-stream read failure.",
+            )
+
+    async def _wrap_consume(*args, **kwargs):
+        return _MidStreamFailingDelivery(await real_consume(*args, **kwargs))
+
+    monkeypatch.setattr(server_services.staging_service, "consume", _wrap_consume)
+
+    received_parts = []
+    with pytest.raises(grpc.aio.AioRpcError) as exc_info:
+        async for part in provider.bridge.ConsumeStage(
+            pb2.ConsumeStageRequest(run_id=run_id, identifier=stage.key)
+        ):
+            received_parts.append(part)
+    assert exc_info.value.code() == grpc.StatusCode.INTERNAL
+    assert received_parts[0].WhichOneof("part") == "header"
+    assert any(p.WhichOneof("part") == "chunk" for p in received_parts[1:])
+    async with asyncio.timeout(5):
+        await closed.wait()
+
+
+async def test_fetch_stage_cancels_and_refunds_when_listener_run_ends_during_prep(
+    provider, server_services, listeners, listener, run_id, monkeypatch
+):
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, mode="w") as archive:
+        archive.writestr("a.txt", b"data")
+    asset = await server_services.assets_service.create_directory(
+        content=zip_buf.getvalue(),
+        archive_file_format="zip",
+        name="slow_dir",
+    )
+    stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="slow-pack",
+        max_downloads=1,
+    )
+
+    real_pack = staging_module.pack_directory_to_spool
+    started = threading.Event()
+    release = threading.Event()
+
+    def _blocking_pack(directory_path):
+        started.set()
+        release.wait(timeout=10)
+        return real_pack(directory_path=directory_path)
+
+    monkeypatch.setattr(staging_module, "pack_directory_to_spool", _blocking_pack)
+    try:
+        fetching = asyncio.create_task(provider.fetch_stage(run_id, stage.key))
+        assert await asyncio.to_thread(started.wait, 5)
+
+        await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
+        await provider.receive("cancel_listener")
+        await _assert_refused(fetching, grpc.StatusCode.PERMISSION_DENIED)
+        assert stage.download_count == 0
+    finally:
+        release.set()
+
+
+async def test_fetch_stage_client_cancel_refunds_prep_and_closes_mid_stream(
+    provider, server_services, run_id, monkeypatch
+):
+    # Client cancellation during directory packing refunds the reserved download.
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, mode="w") as archive:
+        archive.writestr("a.txt", b"data")
+    dir_asset = await server_services.assets_service.create_directory(
+        content=zip_buf.getvalue(),
+        archive_file_format="zip",
+        name="cancel_dir",
+    )
+    dir_stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=dir_asset.resource_id,
+        key="cancel-prep",
+        max_downloads=1,
+    )
+
+    real_pack = staging_module.pack_directory_to_spool
+    started = threading.Event()
+    release = threading.Event()
+
+    def _blocking_pack(directory_path):
+        started.set()
+        release.wait(timeout=10)
+        return real_pack(directory_path=directory_path)
+
+    monkeypatch.setattr(staging_module, "pack_directory_to_spool", _blocking_pack)
+    try:
+        call = provider.bridge.ConsumeStage(
+            pb2.ConsumeStageRequest(run_id=run_id, identifier=dir_stage.key)
+        )
+        reading = asyncio.create_task(call.read())
+        assert await asyncio.to_thread(started.wait, 5)
+        call.cancel()
+        with pytest.raises((asyncio.CancelledError, grpc.aio.AioRpcError)):
+            await reading
+        async with asyncio.timeout(5):
+            while dir_stage.download_count != 0:
+                await asyncio.sleep(0.01)
+    finally:
+        release.set()
+    monkeypatch.undo()
+
+    # Client cancellation mid-stream closes the underlying StageDelivery.
+    file_asset = await server_services.assets_service.create_file(
+        content=b"streaming-bytes-" * 16_000,
+        name="stream.bin",
+    )
+    file_stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=file_asset.resource_id,
+        key="cancel-stream",
+    )
+
+    real_consume = server_services.staging_service.consume
+    closed = asyncio.Event()
+    pause_stream = asyncio.Event()
+
+    class _PausingDelivery:
+        def __init__(self, inner):
+            self._inner = inner
+            self.stage_id = inner.stage_id
+            self.key = inner.key
+            self.size = inner.size
+            self.filename = inner.filename
+            self.content_type = inner.content_type
+            self.is_archive = inner.is_archive
+
+        async def __aenter__(self):
+            await self._inner.__aenter__()
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            await self._inner.__aexit__(exc_type, exc, tb)
+            closed.set()
+
+        def close(self):
+            self._inner.close()
+            closed.set()
+
+        async def __aiter__(self):
+            yield b"first-part"
+            await pause_stream.wait()
+
+    async def _wrap_consume(*args, **kwargs):
+        return _PausingDelivery(await real_consume(*args, **kwargs))
+
+    monkeypatch.setattr(server_services.staging_service, "consume", _wrap_consume)
+    try:
+        call = provider.bridge.ConsumeStage(
+            pb2.ConsumeStageRequest(run_id=run_id, identifier=file_stage.key)
+        )
+        first = await call.read()
+        assert first.WhichOneof("part") == "header"
+        second = await call.read()
+        assert second.WhichOneof("part") == "chunk"
+        call.cancel()
+        async with asyncio.timeout(5):
+            await closed.wait()
+    finally:
+        pause_stream.set()
+
+
+async def test_register_agent_returns_permission_denied_when_run_ends_during_hook(
+    provider, server_services, listeners, listener, agents, run_id
+):
+    hook_started = asyncio.Event()
+    hook_release = asyncio.Event()
+
+    class _SlowRegistrationHook(BaseAgentHook):
+        name = "grpc-slow-hook"
+        execution_triggers = {AgentLifecycleEvent.ON_REGISTERED}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            hook_started.set()
+            await hook_release.wait()
+
+    class _SlowHandler(BaseAgentHandler):
+        label = "tests.remote_listeners.slow_handler"
+        name = "Slow Remote Handler"
+        description = "Handler whose ON_REGISTERED hook waits while listener stops."
+        version = "0.1.0"
+        compatible_framework_version = ">=0.1.0a1"
+        authors = {"Test"}
+        agent_type = "remote_slow_type"
+        hooks = [_SlowRegistrationHook]
+
+    handler = _SlowHandler()
+    await server_services.extensions_service.load(
+        loaded=handler,
+        kind=server_services.agent_handler_kind,
+    )
+    try:
+        registering = asyncio.create_task(
+            provider.register(run_id, agent_type="remote_slow_type")
+        )
+        async with asyncio.timeout(5):
+            await hook_started.wait()
+
+        await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
+        await provider.receive("cancel_listener")
+        await _assert_refused(registering, grpc.StatusCode.PERMISSION_DENIED)
+        assert agents.get_all() == []
+    finally:
+        hook_release.set()
+        await server_services.extensions_service.unload(
+            label=handler.label,
+        )
