@@ -25,6 +25,9 @@ from consortium.framework.services.channels_service import ChannelsServiceProtoc
 from consortium.framework.services.connected_agents_service import (
     ConnectedAgentsServiceProtocol,
 )
+from consortium.framework.services.credentials_service import (
+    CredentialsServiceProtocol,
+)
 from consortium.framework.services.event_hooks_service import EventHooksServiceProtocol
 from consortium.framework.services.events_service import EventsServiceProtocol
 from consortium.framework.services.extension_app_service import (
@@ -119,6 +122,9 @@ class ExtensionServicesProtocol(Protocol):
 
     @property
     def artifacts(self) -> ArtifactsServiceProtocol: ...
+
+    @property
+    def credentials(self) -> CredentialsServiceProtocol: ...
 
     @property
     def user_accounts(self) -> UserAccountsServiceProtocol: ...

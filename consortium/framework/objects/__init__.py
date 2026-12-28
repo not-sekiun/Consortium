@@ -6,6 +6,15 @@ Live objects are protocols that the server implements. Records are plain classes
 from consortium.framework.objects.agent_generator_objects import AgentGeneratorProtocol
 from consortium.framework.objects.agent_objects import AgentProtocol
 from consortium.framework.objects.agent_template_objects import AgentTemplateProtocol
+from consortium.framework.objects.credential_objects import (
+    Credential,
+    CredentialAgentReference,
+    CredentialBulkCreateResult,
+    CredentialCreateResult,
+    CredentialInput,
+    CredentialSecret,
+    CredentialSighting,
+)
 from consortium.framework.objects.listener_template_objects import (
     ListenerTemplateProtocol,
 )
@@ -39,6 +48,13 @@ __all__ = [
     "AgentTemplateProtocol",
     "ArtifactProtocol",
     "AssetProtocol",
+    "Credential",
+    "CredentialAgentReference",
+    "CredentialBulkCreateResult",
+    "CredentialCreateResult",
+    "CredentialInput",
+    "CredentialSecret",
+    "CredentialSighting",
     "DatabaseConfigProtocol",
     "ExtensionTimeoutsConfigProtocol",
     "ExtensionsConfigProtocol",
