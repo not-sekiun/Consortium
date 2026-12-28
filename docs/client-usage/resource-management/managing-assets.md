@@ -65,7 +65,7 @@ the name the download is saved under when `-o` is not given (with `.zip` appende
 asset directory). The server stores the file itself under the asset's resource ID, so the
 name is free to be anything: it never has to match what is on disk.
 
-## Renaming, describing, and removing an asset
+## Renaming, describing, and deleting an asset
 
 ```text
 asset rename 123e4567-e89b-12d3-a456-426614174000 "new_name.exe"
