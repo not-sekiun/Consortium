@@ -16,6 +16,9 @@ from consortium.framework.service_exceptions.repository_service_exceptions impor
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.payload_objects import Payload
+from consortium.server.services.agent_templates_payloads_service import (
+    AgentTemplatesPayloadsService,
+)
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.repository_service import RepositoryService
@@ -178,3 +181,30 @@ async def test_update_payload_with_agent_template_id_defaults_omitted_params_to_
         "label": "test.label",
         "name": "Test Template",
     }
+
+
+# An agent generator may rename a payload of another agent template. It must not take it
+# over: the payload still says which template and parameters it was built from.
+async def test_a_template_updates_the_payload_of_another_without_changing_its_data(
+    service: PayloadsService, agent_templates_service: MagicMock
+):
+    agent_templates_service.get.return_value = _make_agent_template(label="first")
+    first = AgentTemplatesPayloadsService(
+        agent_template_id=uuid.uuid4(), payloads_service=service
+    )
+    payload = await first.create_file(
+        build_parameters={"key": "value"},
+        content=b"payload",
+        name="old",
+        description="kept",
+    )
+
+    agent_templates_service.get.return_value = _make_agent_template(label="second")
+    second = AgentTemplatesPayloadsService(
+        agent_template_id=uuid.uuid4(), payloads_service=service
+    )
+    updated = await second.update(payload_id=payload.resource_id, name="new")
+
+    assert (updated.name, updated.description) == ("new", "kept")
+    assert updated.data == payload.data
+    assert second.get(payload_id=payload.resource_id).name == "new"
