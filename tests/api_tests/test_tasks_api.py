@@ -309,7 +309,7 @@ async def test_task_and_agent_task_routes_return_sanitized_500_on_database_error
         raise BaseDatabaseError(message="sensitive SQL detail should never leak")
 
     monkeypatch.setattr(tasks_db, "get_all", _fail)
-    monkeypatch.setattr(tasks_db, "get_with_event_log_page", _fail)
+    monkeypatch.setattr(tasks_db, "find_with_event_log_page", _fail)
     monkeypatch.setattr(tasks_db, "delete", _fail)
     monkeypatch.setattr(tasks_db, "create", _fail)
 

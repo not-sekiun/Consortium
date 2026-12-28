@@ -78,7 +78,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         user_account_id: str | uuid.UUID,
     ) -> UserAccount:
         try:
-            user_account = await self._user_accounts_database.get(
+            user_account = await self._user_accounts_database.find(
                 user_account_id=user_account_id,
             )
         except BaseDatabaseError as exc:
@@ -97,7 +97,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
     @log_and_propagate_error_on_service_method
     async def get_by_username(self, username: str) -> UserAccount:
         try:
-            user_account = await self._user_accounts_database.get_by_username(
+            user_account = await self._user_accounts_database.find_by_username(
                 username=username,
             )
         except BaseDatabaseError as exc:
@@ -205,7 +205,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
                 if username != user_account.username:
                     try:
                         existing_user_account = (
-                            await self._user_accounts_database.get_by_username(
+                            await self._user_accounts_database.find_by_username(
                                 username=username,
                             )
                         )

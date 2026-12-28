@@ -255,7 +255,7 @@ class TasksService(TasksServiceProtocol):
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
         try:
-            result = await self._tasks_database.get_with_event_log_page(
+            result = await self._tasks_database.find_with_event_log_page(
                 task_id=parsed_task_id,
                 limit=limit,
                 offset=offset,
@@ -358,7 +358,7 @@ class TasksService(TasksServiceProtocol):
                 return None
 
         try:
-            return await self._tasks_database.get(
+            return await self._tasks_database.find(
                 task_id=parsed_task_id,
                 agent_id=parsed_agent_id,
                 status=status,

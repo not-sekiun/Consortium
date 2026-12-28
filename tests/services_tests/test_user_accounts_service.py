@@ -435,8 +435,8 @@ async def test_update_user_account_leaves_sessions_active_and_reflects_live_acco
 _DATABASE_METHODS = [
     "create",
     "get_all",
-    "get",
-    "get_by_username",
+    "find",
+    "find_by_username",
     "update",
     "delete",
 ]
@@ -621,17 +621,17 @@ async def test_concurrent_login_and_account_delete_leaves_no_active_session(
         role_id=OPERATOR.role_id,
     )
 
-    original_get_by_username = database.real.get_by_username
+    original_find_by_username = database.real.find_by_username
     login_in_db = asyncio.Event()
     release_login = asyncio.Event()
 
-    async def delayed_get_by_username(**kwargs):
-        result = await original_get_by_username(**kwargs)
+    async def delayed_find_by_username(**kwargs):
+        result = await original_find_by_username(**kwargs)
         login_in_db.set()
         await release_login.wait()
         return result
 
-    database.overrides["get_by_username"] = delayed_get_by_username
+    database.overrides["find_by_username"] = delayed_find_by_username
 
     async def login_flow():
         authenticated = await service.authenticate(

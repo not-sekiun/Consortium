@@ -822,7 +822,7 @@ def test_invalid_and_reserved_namespaces_are_atomic(app_service, owner, method, 
             )
     assert app.routes == routes
     assert not app_service.has_registrations(extension_label=owner.label)
-    assert app_service.get_registration_for_path(path=path) is None
+    assert app_service.find_registration_for_path(path=path) is None
 
 
 @pytest.mark.parametrize("first_kind", ["router", "mount"])
@@ -868,10 +868,10 @@ def test_same_owner_can_nest_paths_but_not_register_one_twice(
 
     register(kind=first_kind, path="/ui", name="first")
     register(kind=second_kind, path="/ui/assets", name="nested")
-    registered = app_service.get_registration_for_path(path="/ui")
+    registered = app_service.find_registration_for_path(path="/ui")
     with pytest.raises(AppRegistrationConflictError):
         register(kind=second_kind, path="/ui/", name="second")
-    assert app_service.get_registration_for_path(path="/ui") is registered
+    assert app_service.find_registration_for_path(path="/ui") is registered
     app_service.freeze()
 
 
@@ -1136,7 +1136,7 @@ async def test_prepare_app_resets_all_run_state(app_service, owner):
     assert not app_service.is_shutting_down
     assert new_app.state.services is old_app.state.services
     assert not app_service.has_registrations(extension_label=owner.label)
-    assert app_service.get_registration_for_path(path="/child/hello") is None
+    assert app_service.find_registration_for_path(path="/child/hello") is None
     assert "/old/hello" not in new_app.openapi()["paths"]
     app_service.include_router(
         router=make_router(), extension_label=owner.label, prefix="/new"

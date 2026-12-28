@@ -78,10 +78,10 @@ async def test_create_get_list_update_and_delete_round_trip(
     # Returned data is decoupled from input dicts.
     assert created_first.data is not first.data
 
-    assert await database.get(RepositoryName.ASSETS, first.resource_id) == (
+    assert await database.find(RepositoryName.ASSETS, first.resource_id) == (
         created_first
     )
-    assert await database.get(RepositoryName.ASSETS, uuid.uuid4()) is None
+    assert await database.find(RepositoryName.ASSETS, uuid.uuid4()) is None
     assert await database.get_all(RepositoryName.ASSETS) == [
         created_first,
         created_second,
@@ -100,7 +100,7 @@ async def test_create_get_list_update_and_delete_round_trip(
         "updated",
         {"k": [3]},
     )
-    assert await database.get(RepositoryName.ASSETS, first.resource_id) == (updated)
+    assert await database.find(RepositoryName.ASSETS, first.resource_id) == (updated)
 
     assert await database.delete(RepositoryName.ASSETS, first.resource_id)
     assert not await database.delete(RepositoryName.ASSETS, first.resource_id)
@@ -152,7 +152,7 @@ async def test_non_json_serializable_data_raises_type_error(
         await database.update(
             RepositoryName.ASSETS, stored.resource_id, data={"bad": object()}
         )
-    assert await database.get(RepositoryName.ASSETS, stored.resource_id) == (stored)
+    assert await database.find(RepositoryName.ASSETS, stored.resource_id) == (stored)
 
 
 async def test_update_returns_none_when_missing_or_stale(database: RepositoryDatabase):
@@ -192,7 +192,7 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
     with pytest.raises(BaseDatabaseError):
         await db.get_all(RepositoryName.ASSETS)
     with pytest.raises(BaseDatabaseError):
-        await db.get(RepositoryName.ASSETS, uuid.uuid4())
+        await db.find(RepositoryName.ASSETS, uuid.uuid4())
     with pytest.raises(BaseDatabaseError):
         await db.create(RepositoryName.ASSETS, _record())
     with pytest.raises(BaseDatabaseError):

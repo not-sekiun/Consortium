@@ -992,7 +992,7 @@ async def test_an_extension_whose_dependency_failed_to_set_up_is_not_loaded(env)
 
 
 def _label_serving(env, path):
-    return env.app.get_registration_for_path(path=path).extension_label
+    return env.app.find_registration_for_path(path=path).extension_label
 
 
 def _register_routes(env, label):
@@ -1015,7 +1015,7 @@ async def test_the_http_routes_of_an_extension_that_fails_to_set_up_are_dropped(
     await env.service.load_framework_extensions()
 
     assert labels(env) == []
-    assert env.app.get_registration_for_path(path="/fake/page") is None
+    assert env.app.find_registration_for_path(path="/fake/page") is None
     assert registry_is_idle(env)
 
 
@@ -1089,7 +1089,7 @@ async def test_a_skipped_extension_is_never_created(env):
     await env.service.load_framework_extensions()
 
     assert labels(env) == []
-    assert env.app.get_registration_for_path(path="/fake/page") is None
+    assert env.app.find_registration_for_path(path="/fake/page") is None
 
 
 async def test_an_extension_refused_its_label_is_never_created(env):
@@ -1101,7 +1101,7 @@ async def test_an_extension_refused_its_label_is_never_created(env):
     with pytest.raises(DuplicateExtensionLabelError):
         await env.service.load_from_directory(env.root / "listener")
 
-    assert env.app.get_registration_for_path(path="/fake/page") is None
+    assert env.app.find_registration_for_path(path="/fake/page") is None
 
 
 @pytest.mark.parametrize("force", [False, True])

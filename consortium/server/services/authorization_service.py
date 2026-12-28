@@ -77,7 +77,7 @@ class AuthorizationService(AuthorizationServiceProtocol):
         role = None
         if parsed_role_id is not None:
             try:
-                role = await self._roles_database.get(role_id=parsed_role_id)
+                role = await self._roles_database.find(role_id=parsed_role_id)
             except BaseDatabaseError as exc:
                 raise RolesDatabaseError(
                     operation="retrieve the role",

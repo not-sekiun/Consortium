@@ -389,7 +389,7 @@ async def test_own_username_change_keeps_the_session_and_updates_the_user_view(
         (
             "POST",
             "/api/login",
-            "get_by_username",
+            "find_by_username",
             {"data": {"username": "admin", "password": "admin"}},
             401,
         ),

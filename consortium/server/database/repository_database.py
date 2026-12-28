@@ -41,7 +41,7 @@ class RepositoryDatabase(BaseDatabase):
             result = await session.scalars(statement)
             return [row.to_record() for row in result.all()]
 
-    async def get(
+    async def find(
         self, repository: RepositoryName, resource_id: uuid.UUID
     ) -> RepositoryResourceRecord | None:
         async with self._session(action="get the repository resource by ID") as session:

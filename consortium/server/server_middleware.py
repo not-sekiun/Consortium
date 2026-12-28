@@ -126,7 +126,7 @@ class ExtensionDispatcher:
             return
 
         services: ServerServices = scope["app"].state.services
-        registration = services.app.get_registration_for_path(path=scope["path"])
+        registration = services.app.find_registration_for_path(path=scope["path"])
         if registration is None:
             await self._app(scope, receive, send)
             return

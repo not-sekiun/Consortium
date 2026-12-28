@@ -17,7 +17,7 @@ class RolesDatabase(BaseDatabase):
             )
             return [row.to_domain_model() for row in result.all()]
 
-    async def get(self, role_id: uuid.UUID) -> Role | None:
+    async def find(self, role_id: uuid.UUID) -> Role | None:
         async with self._session(action="get the role by ID") as session:
             result = await session.get(RoleDBModel, role_id)
             return result.to_domain_model() if result else None
