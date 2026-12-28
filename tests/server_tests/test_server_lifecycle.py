@@ -106,9 +106,7 @@ def _defaults(template):
 
 async def _create_listener_and_generator(services):
     for folder in ("mock_listener_1", "mock_handler_1", "mock_agent_1"):
-        await services.extensions.load_extension_from_directory(
-            directory=_MOCK_PROFILES / folder
-        )
+        await services.extensions.load_from_directory(directory=_MOCK_PROFILES / folder)
     listener_template = services.listener_templates.get_by_label(
         "consortium.listeners.mock_1"
     )
@@ -230,7 +228,7 @@ async def test_routes_are_frozen_before_the_server_start_event(server, monkeypat
         except AppConfigurationFrozenError as exc:
             errors.append(exc)
 
-    services.events.register_event_handler_to_event_type(
+    services.events.register_handler(
         event_type=EventType.START_SERVER, event_handler=add_route_on_start
     )
 
@@ -254,7 +252,7 @@ async def test_a_start_event_handler_that_does_not_end_does_not_block_the_stop(
             with contextlib.suppress(asyncio.CancelledError):
                 await release.wait()
 
-    services.events.register_event_handler_to_event_type(
+    services.events.register_handler(
         event_type=EventType.START_SERVER, event_handler=ignores_its_cancellation
     )
     try:
@@ -295,7 +293,7 @@ async def test_startup_loads_no_extension_of_a_type_the_config_disables(
     loaded = []
 
     async def while_serving():
-        loaded.extend(services.extensions.get_extensions())
+        loaded.extend(services.extensions.get_all())
 
     await run_server(server, services, while_serving)
 
@@ -346,9 +344,7 @@ def _client(port):
 def _mount_while_loading(monkeypatch, services, child, lifespan=None):
     async def on_load():
         hook = _SteppedEventHook([])
-        await services.extensions.load_extension(
-            loaded=hook, kind=services.event_hook_kind
-        )
+        await services.extensions.load(loaded=hook, kind=services.event_hook_kind)
         services.app.mount(
             path="/plugin",
             app=child,
@@ -371,7 +367,7 @@ async def test_the_server_accepts_requests_when_it_announces_its_start(tmp_path,
         with socket.create_connection(("127.0.0.1", port), timeout=0.3):
             connected.append(True)
 
-    services.events.register_event_handler_to_event_type(
+    services.events.register_handler(
         event_type=EventType.START_SERVER, event_handler=connect_on_start
     )
 
@@ -404,7 +400,7 @@ async def test_a_taken_port_is_reported_before_anything_loads(
 
     _load_extensions_with(monkeypatch, services, on_load)
     for event_type in (EventType.START_SERVER, EventType.STOP_SERVER):
-        services.events.register_event_handler_to_event_type(
+        services.events.register_handler(
             event_type=event_type,
             event_handler=lambda event: steps.append(event.event_type),
         )
@@ -446,7 +442,7 @@ async def test_an_unusable_certificate_fails_the_start(tmp_path):
         tmp_path, ssl=SSLConfigModel(keyfile=key, certfile=certificate)
     )
     started = []
-    services.events.register_event_handler_to_event_type(
+    services.events.register_handler(
         event_type=EventType.START_SERVER, event_handler=started.append
     )
 
@@ -515,7 +511,7 @@ async def test_a_bad_start_event_handler_neither_stops_nor_holds_up_the_server(
             raise RuntimeError("handler boom")
         await asyncio.Event().wait()
 
-    services.events.register_event_handler_to_event_type(
+    services.events.register_handler(
         event_type=EventType.START_SERVER, event_handler=bad_handler
     )
 
@@ -561,7 +557,7 @@ async def test_a_failure_loading_the_extensions_aborts_startup_and_shuts_down(
     # still shuts down.
     server, services = server
     started = []
-    services.events.register_event_handler_to_event_type(
+    services.events.register_handler(
         event_type=EventType.START_SERVER, event_handler=started.append
     )
 
@@ -596,13 +592,13 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
     async def while_serving():
         listener, generator = await _create_listener_and_generator(services)
         await _start(services, listener, generator)
-        services.events.register_event_handler_to_event_type(
+        services.events.register_handler(
             event_type=EventType.STOP_SERVER,
             event_handler=lambda event: steps.append(
                 ("stop event", listener.status.state, generator.status.state)
             ),
         )
-        await services.extensions.load_extension(
+        await services.extensions.load(
             loaded=_ObservingPlugin(steps, listener, generator),
             kind=services.plugin_kind,
         )
@@ -635,7 +631,7 @@ async def test_shutdown_ends_the_running_tasks_before_the_extensions(server):
         await services.agents.task(
             agent_id=agent.agent_id, command="mock_blocking_cmd", arguments={}
         )
-        await services.extensions.load_extension(
+        await services.extensions.load(
             loaded=_TaskObservingPlugin(), kind=services.plugin_kind
         )
 
@@ -678,11 +674,11 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
         agent = services.agents.register(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
-        services.events.register_event_handler_to_event_type(
+        services.events.register_handler(
             event_type=EventType.AGENT_TASK_COMPLETED,
             event_handler=_on_task_completed,
         )
-        await services.extensions.load_extension(
+        await services.extensions.load(
             loaded=_LateTaskingPlugin(agent_id=agent.agent_id),
             kind=services.plugin_kind,
         )
@@ -756,10 +752,10 @@ async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_do
                     never_returns if stuck_in == "stop hook" else refuses,
                 )
         await _start(services, listener, generator)
-        services.events.register_event_handler_to_event_type(
+        services.events.register_handler(
             event_type=EventType.STOP_SERVER, event_handler=never_returns
         )
-        await services.extensions.load_extension(
+        await services.extensions.load(
             loaded=_ObservingPlugin(steps, listener, generator),
             kind=services.plugin_kind,
         )
@@ -816,12 +812,10 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
                 runnable, hook, ignores_its_cancellation(type(runnable).__name__)
             )
         await _start(services, listener, generator)
-        await services.extensions.load_extension(
-            loaded=plugin, kind=services.plugin_kind
-        )
+        await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
         await plugin.start()
         await plugin.wait_until_started()
-        services.events.register_event_handler_to_event_type(
+        services.events.register_handler(
             event_type=EventType.STOP_SERVER,
             event_handler=ignores_its_cancellation("event"),
         )
@@ -849,7 +843,7 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     plugin = _SteppedPlugin(
         steps,
         emit_on_teardown=lambda: run_async_background_task(
-            events_service.trigger_event(event_type=EventType.LISTENER_REMOVED)
+            events_service.trigger(event_type=EventType.LISTENER_REMOVED)
         ),
     )
     event_hook = _SteppedEventHook(steps)
@@ -857,12 +851,8 @@ async def test_events_emitted_during_shutdown_arrive_before_teardown(
     async def while_serving():
         listener, generator = await _create_listener_and_generator(services)
         await _start(services, listener, generator)
-        await services.extensions.load_extension(
-            loaded=plugin, kind=services.plugin_kind
-        )
-        await services.extensions.load_extension(
-            loaded=event_hook, kind=services.event_hook_kind
-        )
+        await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
+        await services.extensions.load(loaded=event_hook, kind=services.event_hook_kind)
 
     await run_server(server, services, while_serving)
 
@@ -892,16 +882,16 @@ async def test_a_hung_event_handler_delays_shutdown_once(server, monkeypatch):
         await hang.wait()
 
     async def while_serving():
-        services.events.register_event_handler_to_event_type(
+        services.events.register_handler(
             event_type=EventType.LISTENER_STOPPED, event_handler=hung_handler
         )
         run_async_background_task(
-            services.events.trigger_event(event_type=EventType.LISTENER_STOPPED)
+            services.events.trigger(event_type=EventType.LISTENER_STOPPED)
         )
-        await services.extensions.load_extension(
+        await services.extensions.load(
             loaded=_SteppedPlugin(steps), kind=services.plugin_kind
         )
-        await services.extensions.load_extension(
+        await services.extensions.load(
             loaded=_SteppedEventHook(steps), kind=services.event_hook_kind
         )
         # Only what the server warns about while it shuts down.
@@ -947,7 +937,7 @@ def _finish_starting_at_shutdown(services, runnables):
 
     for runnable in runnables:
         runnable.on_started = on_started
-    services.events.register_event_handler_to_event_type(
+    services.events.register_handler(
         event_type=EventType.STOP_SERVER, event_handler=on_stop
     )
     return states
@@ -960,9 +950,7 @@ async def test_shutdown_waits_for_a_starting_plugin_then_stops_it(server):
     states = _finish_starting_at_shutdown(services, [plugin])
 
     async def while_serving():
-        await services.extensions.load_extension(
-            loaded=plugin, kind=services.plugin_kind
-        )
+        await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
         run_async_background_task(plugin.start())
 
     await run_server(server, services, while_serving)
@@ -1015,9 +1003,7 @@ async def test_shutdown_cancels_a_start_that_hangs(tmp_path):
     starts = []
 
     async def while_serving():
-        await services.extensions.load_extension(
-            loaded=plugin, kind=services.plugin_kind
-        )
+        await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
         starts.append(asyncio.create_task(plugin.start()))
         await asyncio.sleep(0)
         assert plugin.status.state == State.STARTED
@@ -1041,7 +1027,7 @@ async def test_operators_wait_for_extensions_as_long_as_the_config_says(
     _, services = _build(tmp_path, extensions=_extensions(**{limit: 0.05}))
     listener, generator = await _create_listener_and_generator(services)
     plugin = _ParkedPlugin()
-    await services.extensions.load_extension(loaded=plugin, kind=services.plugin_kind)
+    await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
 
     async def never_returns(*args):
         await asyncio.Event().wait()
@@ -1067,8 +1053,8 @@ async def test_operators_wait_for_extensions_as_long_as_the_config_says(
         (
             plugin,
             plugin.plugin_id,
-            plugins.start_plugin_by_plugin_id,
-            getattr(plugins, f"{limit}_plugin_by_plugin_id"),
+            plugins.start,
+            getattr(plugins, limit),
         ),
     ):
         monkeypatch.setattr(runnable, "on_running", never_returns)

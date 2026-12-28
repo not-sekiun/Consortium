@@ -286,7 +286,7 @@ def build_api_app(
                 ),
             }
 
-        release = services.release.release
+        release = services.release.current
         return {
             "user": {
                 "user_id": str(user.user_id),

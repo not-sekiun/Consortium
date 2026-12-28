@@ -52,13 +52,13 @@ class PluginsService(PluginsServiceProtocol):
         return "PluginsService()"
 
     @log_and_propagate_error_on_service_method
-    async def start_plugin_by_plugin_id(
+    async def start(
         self,
         plugin_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
         self._extension_registry.ensure_open()
-        plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        plugin = self.get(plugin_id=plugin_id)
         await start_within_time_limit(
             runnable=plugin, blocking=blocking, timeout=self._extension_timeouts.start
         )
@@ -66,12 +66,12 @@ class PluginsService(PluginsServiceProtocol):
         self._logger.debug("Started plugin: {!r}", plugin)
 
     @log_and_propagate_error_on_service_method
-    async def stop_plugin_by_plugin_id(
+    async def stop(
         self,
         plugin_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
-        plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        plugin = self.get(plugin_id=plugin_id)
         await stop_within_time_limit(
             runnable=plugin, blocking=blocking, timeout=self._extension_timeouts.stop
         )
@@ -79,15 +79,15 @@ class PluginsService(PluginsServiceProtocol):
         self._logger.debug("Stopped plugin: {!r}", plugin)
 
     @log_and_propagate_error_on_service_method
-    async def restart_plugin_by_plugin_id(
+    async def restart(
         self,
         plugin_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
         async def _restart_plugin():
             # Block and wait for the plugin to stop before immediately starting again.
-            await self.stop_plugin_by_plugin_id(plugin_id=plugin_id, blocking=True)
-            await self.start_plugin_by_plugin_id(plugin_id=plugin_id, blocking=True)
+            await self.stop(plugin_id=plugin_id, blocking=True)
+            await self.start(plugin_id=plugin_id, blocking=True)
 
         if blocking:
             await _restart_plugin()
@@ -96,7 +96,7 @@ class PluginsService(PluginsServiceProtocol):
             self._restart_plugin_tasks.add(task)
             task.add_done_callback(self._finish_background_restart)
 
-        plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        plugin = self.get(plugin_id=plugin_id)
         self._logger.debug("Restarted plugin: {!r}", plugin)
 
     def _finish_background_restart(self, task: asyncio.Task) -> None:
@@ -107,12 +107,12 @@ class PluginsService(PluginsServiceProtocol):
             task.exception()
 
     @log_and_propagate_error_on_service_method
-    async def cancel_plugin_by_plugin_id(
+    async def cancel(
         self,
         plugin_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
-        plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
+        plugin = self.get(plugin_id=plugin_id)
         await cancel_within_time_limit(
             runnable=plugin, blocking=blocking, timeout=self._extension_timeouts.cancel
         )
@@ -120,7 +120,7 @@ class PluginsService(PluginsServiceProtocol):
         self._logger.debug("Cancelled plugin: {!r}", plugin)
 
     @log_and_propagate_error_on_service_method
-    def get_plugin_by_plugin_id(self, plugin_id: str | uuid.UUID) -> BasePlugin:
+    def get(self, plugin_id: str | uuid.UUID) -> BasePlugin:
         plugin = self._extension_registry.get_extension_by_id(
             self._plugin_kind, plugin_id
         )
@@ -128,7 +128,7 @@ class PluginsService(PluginsServiceProtocol):
         return plugin
 
     @log_and_propagate_error_on_service_method
-    def get_plugin_by_label(self, label: str) -> BasePlugin:
+    def get_by_label(self, label: str) -> BasePlugin:
         for plugin in self._extension_registry.get_extensions(self._plugin_kind):
             if plugin.label == label:
                 self._logger.debug("Retrieved plugin: {!r}", plugin)
@@ -136,7 +136,7 @@ class PluginsService(PluginsServiceProtocol):
         raise PluginNotFoundError(extension_id=label)
 
     @log_and_propagate_error_on_service_method
-    def get_all_plugins(self) -> list[BasePlugin]:
+    def get_all(self) -> list[BasePlugin]:
         plugins = self._extension_registry.get_extensions(self._plugin_kind)
         self._logger.debug(
             "Retrieved all plugins ({} plugin(s) retrieved)",

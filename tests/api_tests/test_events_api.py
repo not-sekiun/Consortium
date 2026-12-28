@@ -99,7 +99,7 @@ async def test_cold_start_login_to_ticketed_websocket_event_delivery(app, ws, se
         event_type = EventType.LISTENER_CREATED
         await _subscribe(ws, event_type)
 
-        await services.events.trigger_event(
+        await services.events.trigger(
             event_type=event_type,
             message="cold start handshake",
             data={"key": "value"},
@@ -143,7 +143,7 @@ async def test_deleting_account_blocks_event_delivery_and_closes_socket(
         ).status_code == 204
         assert (await target_client.get("/api/users/me")).status_code == 401
 
-        await services.events.trigger_event(
+        await services.events.trigger(
             event_type=EventType.LISTENER_CREATED,
             message="after delete",
             data={},
@@ -253,7 +253,7 @@ async def test_expired_session_loses_http_open_sockets_and_tickets(
 ):
     # A login from long enough ago that its session has two seconds left.
     lifetime = datetime.timedelta(
-        hours=services.server_config.server_config.sessions.lifetime_hours
+        hours=services.server_config.current.sessions.lifetime_hours
     )
     monkeypatch.setattr(
         user_objects,
@@ -425,7 +425,7 @@ async def test_subscribe_and_unsubscribe_are_idempotent(ws, admin_client, servic
     await ws.send_json({"action": "subscribe", "events": [event, other_event]})
     assert (await ws.receive_json())["success"] is True
 
-    await services.events.trigger_event(
+    await services.events.trigger(
         event_type=EventType.PAYLOAD_CREATED,
         message="delivered once",
         data={},
@@ -507,14 +507,14 @@ async def test_event_delivery_filtering_and_unsubscribe(ws, admin_client, servic
     await _open_with_ticket(ws, admin_client)
     await _subscribe(ws, EventType.ARTIFACT_CREATED)
 
-    await services.events.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ARTIFACT_DELETED,
         message="not subscribed",
         data={},
     )
     assert not ws.has_pending_messages()
 
-    await services.events.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ARTIFACT_CREATED,
         message="test trigger",
         data={"key": "value"},
@@ -530,7 +530,7 @@ async def test_event_delivery_filtering_and_unsubscribe(ws, admin_client, servic
     )
     assert (await ws.receive_json())["success"] is True
 
-    await services.events.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ARTIFACT_CREATED,
         message="after unsubscribe",
         data={},
@@ -546,7 +546,7 @@ async def test_an_event_with_unencodable_text_is_delivered_readable(
     await _open_with_ticket(ws, admin_client)
     await _subscribe(ws, EventType.ARTIFACT_CREATED)
 
-    await services.events.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ARTIFACT_CREATED,
         message="Created \ud800",
         data={"name": "caf\udce9 \u00e9"},
@@ -583,7 +583,7 @@ async def test_multiple_clients_both_receive_same_event(
     await _subscribe(ws1, EventType.ASSET_UPDATED)
     await _subscribe(ws2, EventType.ASSET_UPDATED)
 
-    await services.events.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ASSET_UPDATED,
         message="broadcast",
         data={},
@@ -596,11 +596,7 @@ async def test_disconnect_deregisters_event_handlers(ws, admin_client, services)
     events_service = services.events
 
     def handlers():
-        return list(
-            events_service.get_registered_event_handlers_from_event_type(
-                event_type=EventType.PAYLOAD_DELETED
-            )
-        )
+        return list(events_service.get_handlers(event_type=EventType.PAYLOAD_DELETED))
 
     before = handlers()
     await _open_with_ticket(ws, admin_client)

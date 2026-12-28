@@ -161,9 +161,7 @@ async def test_slow_on_demand_completion_is_cancelled_by_disconnect_not_by_leavi
     assert not cancelled.is_set()
 
     await asyncio.wait_for(
-        client_sessions.remove_client_session_by_client_session_id(
-            session.client_session_id
-        ),
+        client_sessions.remove(session.client_session_id),
         5,
     )
     assert cancelled.is_set()

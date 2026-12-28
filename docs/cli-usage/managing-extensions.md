@@ -237,7 +237,7 @@ end up with separate copies of the same module, with separate variables and clas
 state on the plugin, and get the running plugin from the services:
 
 ```python
-plugin = self.services.plugins.get_plugin_by_label(PLUGIN_LABEL)
+plugin = self.services.plugins.get_by_label(PLUGIN_LABEL)
 ```
 
 ## Uninstalling an extension

@@ -30,7 +30,7 @@ class EventsServiceError(BaseServiceError):
 
 
 class EventHandlerCancelledError(EventsServiceError):
-    """Reported in the `ExceptionGroup` raised by `trigger_event` for a handler that
+    """Reported in the `ExceptionGroup` raised by `trigger` for a handler that
     ended with `asyncio.CancelledError` before it finished, usually because it awaited
     something that was cancelled under it.
 

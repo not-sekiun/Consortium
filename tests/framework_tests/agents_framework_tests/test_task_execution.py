@@ -974,7 +974,7 @@ async def test_a_slow_completion_event_handler_does_not_pin_the_execution(
     harness: AgentHarness, agent, monkeypatch
 ):
     entered, release = asyncio.Event(), asyncio.Event()
-    original_trigger = harness.events.trigger_event
+    original_trigger = harness.events.trigger
 
     async def _slow_completion(event_type, message, data):
         if event_type is EventType.AGENT_TASK_COMPLETED:
@@ -982,7 +982,7 @@ async def test_a_slow_completion_event_handler_does_not_pin_the_execution(
             await release.wait()
         return await original_trigger(event_type=event_type, message=message, data=data)
 
-    monkeypatch.setattr(harness.events, "trigger_event", _slow_completion)
+    monkeypatch.setattr(harness.events, "trigger", _slow_completion)
     task, _ = await harness.submit(
         agent=agent,
         capability=_ReturningCapability,
@@ -1020,7 +1020,7 @@ async def test_deleting_a_task_as_soon_as_it_finishes_keeps_its_completion_event
 async def test_a_failed_completion_announcement_is_logged_and_keeps_the_outcome(
     harness: AgentHarness, agent, monkeypatch
 ):
-    original_trigger = harness.events.trigger_event
+    original_trigger = harness.events.trigger
 
     async def _failing_trigger(event_type, message, data):
         if event_type is EventType.AGENT_TASK_COMPLETED:
@@ -1028,7 +1028,7 @@ async def test_a_failed_completion_announcement_is_logged_and_keeps_the_outcome(
             raise ExceptionGroup("handlers failed", [ValueError("a handler broke")])
         return await original_trigger(event_type=event_type, message=message, data=data)
 
-    monkeypatch.setattr(harness.events, "trigger_event", _failing_trigger)
+    monkeypatch.setattr(harness.events, "trigger", _failing_trigger)
     captured: list[str] = []
     sink_id = logger.add(lambda message: captured.append(str(message)), level="ERROR")
     try:

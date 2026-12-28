@@ -233,7 +233,7 @@ class AgentsService(AgentsServiceProtocol):
         self._agents[str(agent.agent_id)] = agent
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_REGISTERED,
                 message=f"Registered agent: {agent}",
                 data=agent.to_json(),
@@ -255,7 +255,7 @@ class AgentsService(AgentsServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_DEREGISTERED,
                 message=f"Deregistered agent: {agent}",
                 data=agent.to_json(),
@@ -278,7 +278,7 @@ class AgentsService(AgentsServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_DELETED,
                 message=f"Deleted agent: {agent}",
                 data=agent.to_json(),
@@ -295,7 +295,7 @@ class AgentsService(AgentsServiceProtocol):
         # Serialize after the update so subscribers see this check-in, not the
         # previous one.
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_CHECKED_IN,
                 message=f"Checked in agent: {agent}",
                 data=agent.to_json(),
@@ -502,7 +502,7 @@ class AgentsService(AgentsServiceProtocol):
 
         if updated:
             run_async_background_task(
-                coroutine=self._events_service.trigger_event(
+                coroutine=self._events_service.trigger(
                     event_type=EventType.AGENT_UPDATED,
                     message=f"Updated agent: {agent}",
                     data={

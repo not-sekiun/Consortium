@@ -47,7 +47,7 @@ class ChannelsService(ChannelsServiceProtocol):
         channel = OpenChannel(spec=spec, data=data)
         self._channels[str(channel.channel_id)] = channel
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.CHANNEL_OPENED,
                 message=f"Opened channel: {channel}",
                 data=channel.to_json(),
@@ -62,7 +62,7 @@ class ChannelsService(ChannelsServiceProtocol):
         channel._mark_disposed()
         run_async_background_task(coroutine=channel._discard_buffers())
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.CHANNEL_DISPOSED,
                 message=f"Disposed channel: {channel}",
                 data=channel.to_json(),

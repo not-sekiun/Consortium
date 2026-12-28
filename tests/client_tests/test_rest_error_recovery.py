@@ -73,7 +73,7 @@ async def test_a_failed_command_returns_to_the_prompt(
         signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
 
     assert isinstance(signal, ExitClientSignal)
-    assert client_sessions.get_all_client_sessions() == [session]
+    assert client_sessions.get_all() == [session]
     assert session.connected
 
 
@@ -88,7 +88,7 @@ async def test_a_lost_or_revoked_session_is_removed_and_left(
         signal = await asyncio.wait_for(_command_interpreter(session).run(), 5)
 
     assert isinstance(signal, ExitClientSessionSignal)
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert not session.connected
 
 
@@ -107,7 +107,7 @@ async def test_an_interpreter_that_fails_to_enter_returns_without_prompting(
 
     assert isinstance(signal, ExitClientSessionSignal)
     # Only a revoked session is dropped; other entry errors keep it for a retry.
-    assert (client_sessions.get_all_client_sessions() == []) is (failure == "revoked")
+    assert (client_sessions.get_all() == []) is (failure == "revoked")
 
 
 @pytest.mark.parametrize(
@@ -174,7 +174,7 @@ async def test_a_closed_events_websocket_says_why_and_removes_the_session(
         signal = await asyncio.wait_for(run, 5)
 
     assert isinstance(signal, ExitClientSessionSignal)
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     output = capsys.readouterr().out
     assert reported in output
     # The websockets framing detail stays out of what the operator reads.
@@ -227,7 +227,7 @@ async def test_a_failed_startup_login_falls_back_to_the_disconnected_prompt(
     with typed_input("exit"):
         await asyncio.wait_for(client.run(), 10)
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert "'operator'" in capsys.readouterr().out
 
 
@@ -261,7 +261,7 @@ async def test_an_unexpected_error_still_disconnects_every_session(
     with typed_input("agents"), pytest.raises(KeyError):
         await asyncio.wait_for(client.run(), 10)
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert not other.connected
     assert fake_server.calls("POST", "/logout", user="operator") == 1
 

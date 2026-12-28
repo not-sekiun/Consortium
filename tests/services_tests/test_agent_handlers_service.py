@@ -76,10 +76,10 @@ def _write_handler(env, name: str, agent_type: str) -> pathlib.Path:
 
 
 async def test_a_handler_is_found_by_the_agent_type_it_owns_while_it_is_loaded(env):
-    first = await env.extensions.load_extension_from_directory(
+    first = await env.extensions.load_from_directory(
         _write_handler(env, "first", agent_type="type_1")
     )
-    second = await env.extensions.load_extension_from_directory(
+    second = await env.extensions.load_from_directory(
         _write_handler(env, "second", agent_type="type_2")
     )
 
@@ -87,7 +87,7 @@ async def test_a_handler_is_found_by_the_agent_type_it_owns_while_it_is_loaded(e
     assert env.handlers.get_by_agent_type("type_1") is first
     assert env.handlers.get_by_agent_type("type_2") is second
 
-    await env.extensions.unload_extension(label=first.label)
+    await env.extensions.unload(label=first.label)
 
     assert env.handlers.get_all() == [second]
     with pytest.raises(AgentHandlerNotFoundError, match="'type_1'"):
@@ -95,20 +95,20 @@ async def test_a_handler_is_found_by_the_agent_type_it_owns_while_it_is_loaded(e
 
 
 async def test_a_handler_cannot_own_the_agent_type_of_a_loaded_handler(env):
-    first = await env.extensions.load_extension_from_directory(
+    first = await env.extensions.load_from_directory(
         _write_handler(env, "first", agent_type="shared")
     )
     second = _write_handler(env, "second", agent_type="shared")
 
     with pytest.raises(DuplicateAgentTypeNameError):
-        await env.extensions.load_extension_from_directory(second)
+        await env.extensions.load_from_directory(second)
     assert env.handlers.get_all() == [first]
 
     # The agent type is free again once its owner is gone, so a reload keeps it too.
-    reloaded = await env.extensions.reload_extension(label=first.label)
+    reloaded = await env.extensions.reload(label=first.label)
     assert env.handlers.get_by_agent_type("shared") is reloaded
-    await env.extensions.unload_extension(label=first.label)
-    replacement = await env.extensions.load_extension_from_directory(second)
+    await env.extensions.unload(label=first.label)
+    replacement = await env.extensions.load_from_directory(second)
     assert env.handlers.get_by_agent_type("shared") is replacement
 
 
@@ -302,7 +302,7 @@ async def test_a_handler_does_not_load_without_the_handler_it_references(env, di
 
     assert (await _load_handlers(env)).keys() == {"unrelated"}
     with pytest.raises(ExtensionDependencyNotFoundError):
-        await env.extensions.load_extension_from_directory(agent)
+        await env.extensions.load_from_directory(agent)
 
 
 async def test_a_handler_cannot_reference_an_extension_that_is_not_a_handler(env):
@@ -312,10 +312,10 @@ async def test_a_handler_cannot_reference_an_extension_that_is_not_a_handler(env
     agent = _write_reusing_handler(
         env, "agent", references=("'fake.plugin'",), depends_on=("plugin",)
     )
-    await env.extensions.load_extension_from_directory(plugin)
+    await env.extensions.load_from_directory(plugin)
 
     with pytest.raises(InvalidCapabilityReferenceTargetError):
-        await env.extensions.load_extension_from_directory(agent)
+        await env.extensions.load_from_directory(agent)
     assert env.handlers.get_all() == []
 
 
@@ -330,10 +330,10 @@ async def test_a_handler_cannot_name_a_capability_the_referenced_handler_lacks(
         references=(f"'fake.base', {parameter}={{'ls', 'absent'}}",),
         depends_on=("base",),
     )
-    loaded_base = await env.extensions.load_extension_from_directory(base)
+    loaded_base = await env.extensions.load_from_directory(base)
 
     with pytest.raises(ReferencedAgentCapabilityNotFoundError, match="absent"):
-        await env.extensions.load_extension_from_directory(agent)
+        await env.extensions.load_from_directory(agent)
     assert env.handlers.get_all() == [loaded_base]
 
 
@@ -356,12 +356,12 @@ async def test_a_handler_cannot_have_two_capabilities_of_one_name(env, own, refe
         depends_on=("first", "second"),
     )
     loaded = [
-        await env.extensions.load_extension_from_directory(directory)
+        await env.extensions.load_from_directory(directory)
         for directory in (first, second)
     ]
 
     with pytest.raises(ConflictingAgentCapabilityNameError, match="'ls'"):
-        await env.extensions.load_extension_from_directory(agent)
+        await env.extensions.load_from_directory(agent)
     assert env.handlers.get_all() == loaded
 
 
@@ -373,14 +373,14 @@ async def test_a_referenced_handler_stays_loaded_while_it_is_reused(env):
     handlers = await _load_handlers(env)
 
     with pytest.raises(ExtensionHasDependentsError):
-        await env.extensions.unload_extension(label="fake.base")
+        await env.extensions.unload(label="fake.base")
     assert env.handlers.get_all() == [
         handlers["base"],
         handlers["agent"],
     ]
 
-    await env.extensions.unload_extension(label="fake.agent")
-    await env.extensions.unload_extension(label="fake.base")
+    await env.extensions.unload(label="fake.agent")
+    await env.extensions.unload(label="fake.base")
     assert env.handlers.get_all() == []
 
 
@@ -392,9 +392,9 @@ async def test_an_unloaded_handler_that_is_loaded_again_resolves_its_references(
     )
     await _load_handlers(env)
 
-    agent = await env.extensions.unload_extension(label="fake.agent")
-    base = await env.extensions.reload_extension(label="fake.base")
-    await env.extensions.load_extension(loaded=agent, kind=env.kind)
+    agent = await env.extensions.unload(label="fake.agent")
+    base = await env.extensions.reload(label="fake.base")
+    await env.extensions.load(loaded=agent, kind=env.kind)
 
     assert agent.capabilities.keys() == {"ping", "ls"}
     assert agent.capabilities["ls"] is base.capabilities["ls"]

@@ -88,7 +88,7 @@ async def test_updating_a_generator_leaves_the_caller_parameters_alone():
 
     service = AgentGeneratorsService(
         agent_templates_service=MagicMock(),
-        events_service=MagicMock(trigger_event=AsyncMock()),
+        events_service=MagicMock(trigger=AsyncMock()),
         extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     service._agent_generators[str(generator.agent_generator_id)] = generator
@@ -113,7 +113,7 @@ async def test_updating_a_listener_leaves_the_caller_parameters_alone():
 
     service = ListenersService(
         listener_templates_service=MagicMock(),
-        events_service=MagicMock(trigger_event=AsyncMock()),
+        events_service=MagicMock(trigger=AsyncMock()),
         extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     service._listeners[str(listener.listener_id)] = listener

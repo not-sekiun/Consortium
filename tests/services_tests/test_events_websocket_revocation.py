@@ -203,7 +203,7 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
     assert target_ws.closed_codes == []
 
     other_sent_before = len(other_ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="must not reach victim",
         data={},
@@ -217,14 +217,7 @@ async def test_event_send_blocks_revoked_session_drops_subscriptions_and_wakes_r
     assert other_ws.sent_json[-1]["type"] == "event"
     assert other_ws.sent_json[-1]["message"] == "must not reach victim"
     assert other_ws.closed_codes == []
-    assert (
-        len(
-            events_service.get_registered_event_handlers_from_event_type(
-                EventType.LISTENER_CREATED
-            )
-        )
-        == 1
-    )
+    assert len(events_service.get_handlers(EventType.LISTENER_CREATED)) == 1
 
     await other_ws.push_disconnect()
     await asyncio.wait_for(other_task, timeout=2.0)
@@ -255,18 +248,8 @@ async def test_receive_blocks_logged_out_session_before_handling_or_replying(
 
     assert ws.closed_codes == [status.WS_1008_POLICY_VIOLATION]
     assert len(ws.sent_json) == responses_before
-    assert (
-        events_service.get_registered_event_handlers_from_event_type(
-            EventType.LISTENER_CREATED
-        )
-        == []
-    )
-    assert (
-        events_service.get_registered_event_handlers_from_event_type(
-            EventType.ASSET_CREATED
-        )
-        == []
-    )
+    assert events_service.get_handlers(EventType.LISTENER_CREATED) == []
+    assert events_service.get_handlers(EventType.ASSET_CREATED) == []
 
 
 @pytest.mark.anyio
@@ -292,7 +275,7 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
         role_id=OPERATOR_ID,
     )
     sent_before = len(ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="still authorized",
         data={},
@@ -308,7 +291,7 @@ async def test_role_change_invalidates_socket_while_non_role_updates_keep_it_ali
         user_account_id=account.user_account_id,
         role_id=SPECTATOR_ID,
     )
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="must be blocked",
         data={},
@@ -350,7 +333,7 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
         role_id=OPERATOR_ID, permissions=[UserPermissions.READ_OWN_USER]
     )
     admin_sent_before = len(admin_ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="after perm removal",
         data={},
@@ -394,7 +377,7 @@ async def test_permission_removal_update_and_role_delete_close_on_send_or_receiv
 
     await auth_service.delete_role(role_id=temporary_role.role_id)
     admin_sent_before = len(admin_ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="after role delete",
         data={},
@@ -461,7 +444,7 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
     # Triggering an event must cleanly handle the failing close without raising and
     # still deliver to the healthy socket.
     healthy_sent_before = len(healthy_ws.sent_json)
-    await events_service.trigger_event(
+    await events_service.trigger(
         event_type=EventType.LISTENER_CREATED,
         message="delivered to healthy",
         data={},
@@ -472,14 +455,7 @@ async def test_failing_close_on_revoked_socket_does_not_disrupt_event_delivery(
     assert failing_ws.close_started.is_set()
     assert all(msg.get("type") != "event" for msg in failing_ws.sent_json)
     assert healthy_ws.sent_json[-1]["message"] == "delivered to healthy"
-    assert (
-        len(
-            events_service.get_registered_event_handlers_from_event_type(
-                EventType.LISTENER_CREATED
-            )
-        )
-        == 1
-    )
+    assert len(events_service.get_handlers(EventType.LISTENER_CREATED)) == 1
 
     await healthy_ws.push_disconnect()
     await asyncio.wait_for(task_2, timeout=2.0)
@@ -510,12 +486,7 @@ async def test_parent_cancellation_propagates_and_cleans_up_subscriptions(
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(conn_task, timeout=2.0)
 
-    assert (
-        events_service.get_registered_event_handlers_from_event_type(
-            EventType.LISTENER_CREATED
-        )
-        == []
-    )
+    assert events_service.get_handlers(EventType.LISTENER_CREATED) == []
 
 
 @pytest.mark.anyio
@@ -550,7 +521,7 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
     # Event publication returns immediately without waiting for `ws.close()`, and
     # the connection task owns closing and stays alive until `ws.close()` finishes.
     await asyncio.wait_for(
-        events_service.trigger_event(
+        events_service.trigger(
             event_type=EventType.LISTENER_CREATED,
             message="revoked",
             data={},
@@ -561,7 +532,7 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
     assert not conn_task.done()
     assert all(msg.get("type") != "event" for msg in ws.sent_json)
     assert (
-        events_service.get_registered_event_handlers_from_event_type(
+        events_service.get_handlers(
             event_type=EventType.LISTENER_CREATED,
         )
         == []

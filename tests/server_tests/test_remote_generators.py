@@ -782,7 +782,7 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
 
     async def while_serving() -> None:
         nonlocal accepting
-        await services.extensions.load_extension_from_directory(
+        await services.extensions.load_from_directory(
             directory=pathlib.Path(__file__).parents[1]
             / "api_tests"
             / "mocks"

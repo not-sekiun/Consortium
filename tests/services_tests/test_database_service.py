@@ -333,14 +333,12 @@ async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
     services = _build_services(tmp_path=tmp_path)
 
     if binding == "loader":
-        plugin = await services.extensions.load_extension_from_directory(
+        plugin = await services.extensions.load_from_directory(
             directory=Plugin.root_directory
         )
     else:
         plugin = Plugin()
-        await services.extensions.load_extension(
-            loaded=plugin, kind=services.plugin_kind
-        )
+        await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
 
     assert plugin.services.extension_database.namespace == plugin.label
 
@@ -348,13 +346,13 @@ async def test_a_plugin_database_is_bound_automatically(tmp_path, binding):
 @pytest.mark.anyio
 async def test_the_objects_of_a_template_share_its_database_namespace(tmp_path):
     services = _build_services(tmp_path=tmp_path)
-    await services.extensions.load_extension_from_directory(
+    await services.extensions.load_from_directory(
         directory=_API_MOCKS / "mock_handler_1"
     )
-    agent_template = await services.extensions.load_extension_from_directory(
+    agent_template = await services.extensions.load_from_directory(
         directory=_API_MOCKS / "mock_agent_1", kind=services.agent_template_kind
     )
-    listener_template = await services.extensions.load_extension_from_directory(
+    listener_template = await services.extensions.load_from_directory(
         directory=_API_MOCKS / "mock_listener_1", kind=services.listener_template_kind
     )
 

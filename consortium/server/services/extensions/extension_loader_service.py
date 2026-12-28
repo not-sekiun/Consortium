@@ -93,7 +93,7 @@ class ExtensionLoaderService[ExtensionT: ExtensionMetadata]:
     ) -> None:
         self._kind = kind
         self._consortium_root = paths_service.consortium_root
-        self._release = release_service.release
+        self._release = release_service.current
         self._get_extension_services = get_extension_services
 
     @staticmethod

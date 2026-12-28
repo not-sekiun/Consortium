@@ -285,7 +285,7 @@ async def test_update_handles_remote_listener_after_template_options_change(
         protocol_version="1.0",
         remote_address="ipv4:127.0.0.1:53125",
     )
-    providers.add_remote_provider(remote_provider=remote_provider)
+    providers.add(remote_provider=remote_provider)
     listener_id = None
     try:
         v1 = providers.add_remote_listener_template(
@@ -362,5 +362,5 @@ async def test_update_handles_remote_listener_after_template_options_change(
     finally:
         if listener_id is not None:
             await admin_client.delete(f"/api/listeners/{listener_id}")
-        if remote_provider in providers.get_all_remote_providers():
-            providers.remove_remote_provider(remote_provider=remote_provider)
+        if remote_provider in providers.get_all():
+            providers.remove(remote_provider=remote_provider)

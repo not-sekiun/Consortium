@@ -37,7 +37,7 @@ router = APIRouter(
 async def get_server_release(
     services: Services,
 ) -> ReleaseModel:
-    return release_to_model(release=services.release.release)
+    return release_to_model(release=services.release.current)
 
 
 @router.get(
@@ -52,4 +52,4 @@ async def get_server_release(
 async def get_server_config(
     services: Services,
 ) -> ServerConfigResponseModel:
-    return server_config_to_model(server_config=services.server_config.server_config)
+    return server_config_to_model(server_config=services.server_config.current)

@@ -101,9 +101,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
             async with write_lock:
                 await context.write(command)
 
-        self._remote_providers_service.add_remote_provider(
-            remote_provider=remote_provider
-        )
+        self._remote_providers_service.add(remote_provider=remote_provider)
         sender = None
         try:
             await write(
@@ -189,9 +187,7 @@ class ProviderControlServicer(pb2_grpc.ProviderControlServicer):
                                 run=run, kind=kind, message=message
                             )
         finally:
-            self._remote_providers_service.remove_remote_provider(
-                remote_provider=remote_provider
-            )
+            self._remote_providers_service.remove(remote_provider=remote_provider)
             if sender is not None:
                 sender.cancel()
                 # Not awaited, which would raise its cancellation here.

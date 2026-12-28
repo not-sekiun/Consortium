@@ -91,7 +91,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
             self._logger.error("{}", message)
         self._logger.debug("- {!r}", agent_generator)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=event_type,
                 message=message,
                 data=agent_generator.to_json(),
@@ -183,7 +183,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         self._attach_run_ended_handler(agent_generator)
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_GENERATOR_CREATED,
                 message=f"Created agent generator: {agent_generator}",
                 data=agent_generator.to_json(),
@@ -212,7 +212,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         self._attach_run_ended_handler(agent_generator)
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_GENERATOR_ADDED,
                 message=f"Added agent generator: {agent_generator}",
                 data=agent_generator.to_json(),
@@ -246,7 +246,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         self._detach_run_ended_handler(removed_agent_generator)
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_GENERATOR_REMOVED,
                 message=f"Removed agent generator: {removed_agent_generator}",
                 data=removed_agent_generator.to_json(),
@@ -409,7 +409,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         # occurred.
         if updated:
             run_async_background_task(
-                coroutine=self._events_service.trigger_event(
+                coroutine=self._events_service.trigger(
                     event_type=EventType.AGENT_GENERATOR_UPDATED,
                     message=f"Updated agent generator: {agent_generator}",
                     data={
@@ -444,7 +444,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_GENERATOR_STARTED,
                 message=f"Started agent generator: {agent_generator}",
                 data=agent_generator.to_json(),
@@ -470,7 +470,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_GENERATOR_STOPPED,
                 message=f"Stopped agent generator: {agent_generator}",
                 data=agent_generator.to_json(),
@@ -496,7 +496,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         )
 
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.AGENT_GENERATOR_CANCELLED,
                 message=f"Cancelled agent generator: {agent_generator}",
                 data=agent_generator.to_json(),

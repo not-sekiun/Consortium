@@ -104,7 +104,7 @@ class PayloadsService(PayloadsServiceProtocol):
             agent_templates_service=self._agent_templates_service,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.PAYLOAD_CREATED,
                 message=f"Created payload: {resource.resource_id}",
                 data=await payload.to_json(),
@@ -274,7 +274,7 @@ class PayloadsService(PayloadsServiceProtocol):
             agent_templates_service=self._agent_templates_service,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.PAYLOAD_UPDATED,
                 message=f"Updated payload: {resource.resource_id}",
                 data=await payload.to_json(),
@@ -300,7 +300,7 @@ class PayloadsService(PayloadsServiceProtocol):
             resource_id=resource_id,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.PAYLOAD_DELETED,
                 message=f"Deleted payload: {resource_id}",
                 data=payload_json,

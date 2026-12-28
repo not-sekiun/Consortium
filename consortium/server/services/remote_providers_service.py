@@ -76,13 +76,11 @@ class RemoteProvidersService:
         return "RemoteProvidersService()"
 
     @log_and_propagate_error_on_service_method
-    def get_all_remote_providers(self) -> list[RemoteProvider]:
+    def get_all(self) -> list[RemoteProvider]:
         return list(self._remote_providers.values())
 
     @log_and_propagate_error_on_service_method
-    def get_remote_provider_by_provider_id(
-        self, provider_id: str | uuid.UUID
-    ) -> RemoteProvider:
+    def get(self, provider_id: str | uuid.UUID) -> RemoteProvider:
         provider_id = normalize_uuid(value=provider_id)
         try:
             return self._remote_providers[provider_id]
@@ -90,7 +88,7 @@ class RemoteProvidersService:
             raise RemoteProviderNotFoundError(provider_id=provider_id) from None
 
     @log_and_propagate_error_on_service_method
-    def add_remote_provider(self, remote_provider: RemoteProvider) -> None:
+    def add(self, remote_provider: RemoteProvider) -> None:
         self._remote_providers[str(remote_provider.provider_id)] = remote_provider
         self._logger.info(
             "Remote provider {} connected from {}",
@@ -101,7 +99,7 @@ class RemoteProvidersService:
     # Its generators and listeners stay. They can start again once a provider registers
     # their template.
     @log_and_propagate_error_on_service_method
-    def remove_remote_provider(self, remote_provider: RemoteProvider) -> None:
+    def remove(self, remote_provider: RemoteProvider) -> None:
         del self._remote_providers[str(remote_provider.provider_id)]
         for agent_template in remote_provider.agent_templates.values():
             self._agent_templates_service.remove_remote(
@@ -307,7 +305,7 @@ class RemoteProvidersService:
                 f"'{registration.version}' is not a valid version (PEP 440)."
             ) from None
         required_version = registration.compatible_framework_version
-        current_version = self._release_service.release.version
+        current_version = self._release_service.current.version
         try:
             is_compatible = not required_version or Version(
                 current_version

@@ -85,7 +85,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         data = self._build_artifact_resource_data(agent_id=agent_id)
         resource = await operation(data=data, **kwargs)
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ARTIFACT_CREATED,
                 message=f"{event_message or message}: {resource.resource_id}",
                 data=resource.to_json(),
@@ -216,7 +216,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
             description=description,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ARTIFACT_UPDATED,
                 message=f"Updated artifact: {artifact.resource_id}",
                 data=artifact.to_json(),
@@ -234,7 +234,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
             resource_id=resource_id,
         )
         run_async_background_task(
-            coroutine=self._events_service.trigger_event(
+            coroutine=self._events_service.trigger(
                 event_type=EventType.ARTIFACT_DELETED,
                 message=f"Deleted artifact: {resource_id}",
                 data=artifact_json,

@@ -145,21 +145,21 @@ class Plugin(BasePlugin):
         # The sections that could not be restored, written back as they were on save.
         self._kept_sections: dict[str, dict[str, list]] = {}
         events_service = self.services.events
-        events_service.register_event_handler_to_event_type(
+        events_service.register_handler(
             event_type=EventType.START_SERVER, event_handler=self._restore
         )
         # The server emits this before it stops anything, so whether each listener is
         # running is still known.
-        events_service.register_event_handler_to_event_type(
+        events_service.register_handler(
             event_type=EventType.STOP_SERVER, event_handler=self._save
         )
 
     async def on_teardown(self) -> None:
         events_service = self.services.events
-        events_service.deregister_event_handler_from_event_type(
+        events_service.deregister_handler(
             event_type=EventType.START_SERVER, event_handler=self._restore
         )
-        events_service.deregister_event_handler_from_event_type(
+        events_service.deregister_handler(
             event_type=EventType.STOP_SERVER, event_handler=self._save
         )
 

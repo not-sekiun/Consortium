@@ -101,7 +101,7 @@ def extension_case(request):
 
 def _make_loader(kind_class, tmp_path):
     release_service = MagicMock()
-    release_service.release.version = "0.1.0"
+    release_service.current.version = "0.1.0"
     if kind_class is PluginKind:
         kind = PluginKind(extension_timeouts=ExtensionTimeoutsConfigModel())
     elif kind_class is EventHookKind:

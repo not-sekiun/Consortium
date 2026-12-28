@@ -28,12 +28,10 @@ client_sessions_service = client_singletons.client_sessions_service
 
 async def disconnect_client_session(client_session_id: str | uuid.UUID) -> None:
     try:
-        client_session = (
-            client_sessions_service.get_client_session_by_client_session_id(
-                client_session_id=client_session_id,
-            )
+        client_session = client_sessions_service.get(
+            client_session_id=client_session_id,
         )
-        await client_sessions_service.remove_client_session_by_client_session_id(
+        await client_sessions_service.remove(
             client_session_id=client_session_id,
         )
         print_success(
@@ -54,10 +52,8 @@ def describe_client_session(
     description: str,
 ) -> None:
     try:
-        client_session = (
-            client_sessions_service.get_client_session_by_client_session_id(
-                client_session_id=client_session_id,
-            )
+        client_session = client_sessions_service.get(
+            client_session_id=client_session_id,
         )
     except ClientSessionNotFoundError as exc:
         print_error(str(exc))
@@ -79,7 +75,7 @@ def display_all_client_sessions(full_id: bool) -> None:
     table.add_column("Username")
     table.add_column("Remote Host")
     table.add_column("Remote Port")
-    for client_session in client_sessions_service.get_all_client_sessions():
+    for client_session in client_sessions_service.get_all():
         add_table_row(
             table,
             create_id_cell(
@@ -98,10 +94,8 @@ async def display_client_session_info(
     show_password: bool,
 ) -> None:
     try:
-        client_session = (
-            client_sessions_service.get_client_session_by_client_session_id(
-                client_session_id=client_session_id,
-            )
+        client_session = client_sessions_service.get(
+            client_session_id=client_session_id,
         )
     except ClientSessionNotFoundError as exc:
         print_error(str(exc))
@@ -173,10 +167,8 @@ async def display_client_session_info(
 
 def rename_client_session(client_session_id: str | uuid.UUID, name: str) -> None:
     try:
-        client_session = (
-            client_sessions_service.get_client_session_by_client_session_id(
-                client_session_id=client_session_id,
-            )
+        client_session = client_sessions_service.get(
+            client_session_id=client_session_id,
         )
     except ClientSessionNotFoundError as exc:
         print_error(str(exc))

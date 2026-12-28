@@ -55,7 +55,7 @@ _No dedicated client-only items tracked yet. Operator-facing work currently live
 
 #### Current State & Limitations
 
-Extensions can contribute FastAPI routers (`extension_app_service.include_router`) and ASGI mounts (`extension_app_service.mount`) during startup. Each registration has a small app of its own, which `ExtensionDispatcher` calls for the requests under its path. Once startup completes, `AppService.freeze()` locks further HTTP mutations (`AppConfigurationFrozenError`), and each mount's lifespan is entered in a task of its own.
+Extensions can contribute FastAPI routers (`extension_app.include_router`) and ASGI mounts (`extension_app.mount`) during startup. Each registration has a small app of its own, which `ExtensionDispatcher` calls for the requests under its path. Once startup completes, `AppService.freeze()` locks further HTTP mutations (`AppConfigurationFrozenError`), and each mount's lifespan is entered in a task of its own.
 
 Because of this design, unloading or reloading any extension that owns HTTP routes or mounts is currently blocked with `ExtensionRequiresServerRestartError`:
 
@@ -63,7 +63,7 @@ Because of this design, unloading or reloading any extension that owns HTTP rout
 * **Server-scoped ASGI lifespans:** Mounted ASGI app lifespans (for example, `consortium_mcp`'s `FastMCP` app) run in separate tasks, but are entered together when the server starts and only exit on full server shutdown.
 * **Zombie HTTP surfaces & leaked resources:** Allowing an unload without detaching HTTP registrations would either leave endpoints permanently returning `503 Service Unavailable` (with stale `/openapi.json` entries and leaked references) or route traffic into a torn-down plugin after `on_teardown()` has run.
 * **No re-registration after unload:** Even if an HTTP plugin were unloaded, reloading it or reusing its URL prefix would fail against the frozen `AppService`.
-* **Workaround today:** HTTP-owning plugins can still be stopped, started, cancelled, and restarted (`stop_plugin_by_plugin_id` / `start_plugin_by_plugin_id`). While stopped, `ExtensionDispatcher` returns `503 Service Unavailable` for their paths.
+* **Workaround today:** HTTP-owning plugins can still be stopped, started, cancelled, and restarted (`plugins.stop` / `plugins.start`). While stopped, `ExtensionDispatcher` returns `503 Service Unavailable` for their paths.
 
 #### Goal
 
@@ -116,7 +116,7 @@ Have the time a shutdown takes depend on the slowest item, not on how many are s
 Only the events in the `EventType` enum exist. An extension cannot announce something of its own, such as a plugin finishing a scan, for event hooks and WebSocket clients to react to:
 
 * **Subscribing is refused:** `EventsService`, `BaseEventHook.subscribe_to_event_type()` and the events WebSocket reject any name that is not an `EventType` member.
-* **Triggering does nothing:** `trigger_event()` does not check the name, so a custom event is dropped without an error because nothing can be subscribed to it.
+* **Triggering does nothing:** `events.trigger()` does not check the name, so a custom event is dropped without an error because nothing can be subscribed to it.
 * **Clients cannot read one:** The WebSocket models type event names as `EventType`, so a custom name fails validation.
 
 #### Goal

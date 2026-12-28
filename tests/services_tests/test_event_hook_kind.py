@@ -99,11 +99,11 @@ def registry(events_service, extension_timeouts):
 
 
 async def _load(registry, hook):
-    return await registry.service.load_extension(loaded=hook, kind=registry.kind)
+    return await registry.service.load(loaded=hook, kind=registry.kind)
 
 
 def _loaded(registry) -> list[_Hook]:
-    return registry.service.get_extensions(registry.kind)
+    return registry.service.get_all(registry.kind)
 
 
 @pytest.fixture
@@ -123,7 +123,7 @@ def _subscriptions(hook) -> set[EventType]:
 
 async def _trigger_all(events_service, *event_types):
     for event_type in event_types:
-        await events_service.trigger_event(event_type=event_type, message="", data={})
+        await events_service.trigger(event_type=event_type, message="", data={})
 
 
 async def test_a_loaded_hook_receives_its_declared_and_runtime_subscriptions(
@@ -190,7 +190,7 @@ async def test_no_event_reaches_a_hook_until_its_setup_has_finished(
     assert hook.triggered == [EventType.AGENT_REGISTERED]
 
     # Nor when the same hook is loaded again.
-    await registry.service.unload_extension(label=hook.label)
+    await registry.service.unload(label=hook.label)
     hook.triggered.clear()
     await load_with_an_event_during_setup()
     assert hook.triggered == []
@@ -200,7 +200,7 @@ async def test_an_unloaded_hook_is_unsubscribed(registry, events_service, hook_f
     hook = hook_factory()
     await _load(registry, hook)
 
-    await registry.service.unload_extension(label=hook.label)
+    await registry.service.unload(label=hook.label)
     await _trigger_all(events_service, EventType.AGENT_REGISTERED)
 
     assert _loaded(registry) == []
@@ -214,7 +214,7 @@ async def test_a_hook_that_fails_teardown_stays_loaded_and_subscribed(
     await _load(registry, hook)
 
     with pytest.raises(EventHookTeardownError):
-        await registry.service.unload_extension(label=hook.label)
+        await registry.service.unload(label=hook.label)
 
     assert _loaded(registry) == [hook]
     assert _subscriptions(hook) == {EventType.AGENT_REGISTERED}
@@ -261,7 +261,7 @@ async def _until(predicate, timeout: float = 2) -> None:
 
 async def _hold_in_on_triggered(events_service, hook) -> asyncio.Task:
     trigger = asyncio.create_task(
-        events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
+        events_service.trigger(event_type=EventType.AGENT_REGISTERED)
     )
     await _until(lambda: hook.calls == ["triggered"])
     return trigger
@@ -273,9 +273,7 @@ async def test_an_unload_waits_for_the_running_handler_before_tearing_down(
     await _load(registry, slow_hook)
     trigger = await _hold_in_on_triggered(events_service, slow_hook)
 
-    unload = asyncio.create_task(
-        registry.service.unload_extension(label=slow_hook.label)
-    )
+    unload = asyncio.create_task(registry.service.unload(label=slow_hook.label))
     try:
         await asyncio.sleep(0.01)
         assert not unload.done()
@@ -305,9 +303,7 @@ async def test_an_unload_is_refused_when_the_handler_runs_past_the_timeout(
     try:
         async with asyncio.timeout(2):
             with pytest.raises(EventHookTeardownError):
-                await registry.service.unload_extension(
-                    label=slow_hook.label, timeout=0.01
-                )
+                await registry.service.unload(label=slow_hook.label, timeout=0.01)
 
         # Nothing changed: not torn down, still loaded and subscribed.
         assert slow_hook.calls == ["triggered"]
@@ -326,7 +322,7 @@ async def test_a_forced_unload_cancels_the_handler_running_past_the_timeout_then
     trigger = await _hold_in_on_triggered(events_service, slow_hook)
     try:
         async with asyncio.timeout(2):
-            await registry.service.unload_extension(
+            await registry.service.unload(
                 label=slow_hook.label, force=True, timeout=0.01
             )
     finally:
@@ -345,7 +341,7 @@ async def test_a_forced_unload_goes_ahead_when_teardown_fails(
     hook = hook_factory(on_teardown=_raise(RuntimeError("teardown failed")))
     await _load(registry, hook)
 
-    await registry.service.unload_extension(label=hook.label, force=True)
+    await registry.service.unload(label=hook.label, force=True)
 
     assert _loaded(registry) == []
     assert _subscriptions(hook) == set()
@@ -357,9 +353,7 @@ async def test_a_cancelled_unload_leaves_the_hook_loaded_and_subscribed(
     await _load(registry, slow_hook)
     trigger = await _hold_in_on_triggered(events_service, slow_hook)
 
-    unload = asyncio.create_task(
-        registry.service.unload_extension(label=slow_hook.label)
-    )
+    unload = asyncio.create_task(registry.service.unload(label=slow_hook.label))
     try:
         await asyncio.sleep(0.01)
         unload.cancel()
@@ -384,7 +378,7 @@ class _EmittingHook(_Hook):
         self._events_service = events_service
 
     async def on_teardown(self):
-        await self._events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
+        await self._events_service.trigger(event_type=EventType.AGENT_REGISTERED)
 
 
 async def test_an_event_the_hook_emits_while_tearing_down_does_not_reach_it(
@@ -396,7 +390,7 @@ async def test_an_event_the_hook_emits_while_tearing_down_does_not_reach_it(
     hook._services = SimpleNamespace(events=events_service)
     await _load(registry, hook)
 
-    await registry.service.unload_extension(label=hook.label)
+    await registry.service.unload(label=hook.label)
 
     assert hook.triggered == []
 
@@ -428,13 +422,13 @@ async def test_a_cancelled_unload_restores_what_a_running_handler_subscribed_to(
     await _load(registry, hook)
     triggers = [
         asyncio.create_task(
-            events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
+            events_service.trigger(event_type=EventType.AGENT_REGISTERED)
         )
         for _ in range(2)
     ]
     await _until(lambda: len(hook.calls) == 2)
 
-    unload = asyncio.create_task(registry.service.unload_extension(label=hook.label))
+    unload = asyncio.create_task(registry.service.unload(label=hook.label))
     try:
         await asyncio.sleep(0.01)
         hook.first_gate.set()
@@ -558,9 +552,7 @@ async def test_a_forced_unload_tears_down_regardless_of_a_handler_ignoring_cance
     trigger = await _hold_in_on_triggered(events_service, hook)
     try:
         async with asyncio.timeout(1):
-            await registry.service.unload_extension(
-                label=hook.label, force=True, timeout=0.01
-            )
+            await registry.service.unload(label=hook.label, force=True, timeout=0.01)
     finally:
         hook.gate.set()
         async with asyncio.timeout(2):
@@ -592,9 +584,7 @@ async def test_a_forced_unload_undoes_a_subscription_made_while_the_handler_is_c
     trigger = await _hold_in_on_triggered(events_service, hook)
     try:
         async with asyncio.timeout(2):
-            await registry.service.unload_extension(
-                label=hook.label, force=True, timeout=0.01
-            )
+            await registry.service.unload(label=hook.label, force=True, timeout=0.01)
             await trigger
     finally:
         hook.gate.set()
@@ -633,9 +623,7 @@ async def test_a_forced_unload_leaves_no_subscription_added_during_teardown(
     trigger = await _hold_in_on_triggered(events_service, hook)
     try:
         async with asyncio.timeout(2):
-            await registry.service.unload_extension(
-                label=hook.label, force=True, timeout=0.01
-            )
+            await registry.service.unload(label=hook.label, force=True, timeout=0.01)
             await trigger
     finally:
         hook.gate.set()
@@ -665,9 +653,9 @@ async def test_a_subscription_added_by_teardown_is_removed(
     await _load(registry, hook)
 
     if how == "unload":
-        await registry.service.unload_extension(label=hook.label)
+        await registry.service.unload(label=hook.label)
     elif how == "forced_unload_after_error":
-        await registry.service.unload_extension(label=hook.label, force=True)
+        await registry.service.unload(label=hook.label, force=True)
     else:
         await registry.service.shutdown_framework_extensions()
 

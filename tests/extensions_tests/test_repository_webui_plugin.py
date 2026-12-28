@@ -235,9 +235,7 @@ async def webui_env(tmp_path):
         await services.artifacts.load_repository_metadata()
         await services.payloads.load_repository_metadata()
 
-        await services.extensions.load_extension(
-            loaded=plugin, kind=services.plugin_kind
-        )
+        await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
         await plugin.wait_until_started()
 
         services.app.freeze()
@@ -262,7 +260,7 @@ async def webui_env(tmp_path):
             )
     finally:
         if plugin.status.state.value == "RUNNING":
-            await services.plugins.stop_plugin_by_plugin_id(
+            await services.plugins.stop(
                 plugin_id=plugin.plugin_id,
                 blocking=True,
             )
@@ -305,7 +303,7 @@ async def test_static_mount_is_public_and_api_mount_requires_auth(webui_env):
 
 
 async def test_stopped_plugin_returns_503(webui_env):
-    await webui_env.services.plugins.stop_plugin_by_plugin_id(
+    await webui_env.services.plugins.stop(
         plugin_id=webui_env.plugin.plugin_id,
         blocking=True,
     )

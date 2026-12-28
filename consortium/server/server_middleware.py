@@ -181,7 +181,7 @@ def _is_logged_in(scope: Scope, receive: Receive, send: Send) -> bool:
 # Extensions that are not runnables serve while they are loaded.
 def _is_extension_serving(services: ServerServices, extension_label: str) -> bool:
     try:
-        extension = services.extensions.get_extension_by_label(label=extension_label)
+        extension = services.extensions.get_by_label(label=extension_label)
     except ExtensionLabelNotFoundError:
         return False
     return (
@@ -214,7 +214,7 @@ class RemoteHostMiddleware:
     def _is_allowed(connection: HTTPConnection) -> bool:
         # Note: an empty whitelist does not mean that no one is on the whitelist, rather
         # it means that everyone is permitted.
-        server_config = connection.app.state.services.server_config.server_config
+        server_config = connection.app.state.services.server_config.current
         whitelist = server_config.remote_host_whitelist
         blacklist = server_config.remote_host_blacklist
         host = connection.client.host
