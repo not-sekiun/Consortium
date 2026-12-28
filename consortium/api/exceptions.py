@@ -136,66 +136,15 @@ class RestAPIOperationError(RestAPIError):
 
 
 class WebsocketsAPIError(ConsortiumAPIError):
-    """Base class of errors raised by the events websocket client."""
+    """Base class of errors raised by the websocket clients.
+
+    Errors named `WebsocketsAPI...` can come from either client. Those only one of them
+    raises derive from `WebsocketsEventsAPIError` or `WebsocketsChannelAPIError`.
+    """
 
 
 class WebsocketsAPIConnectionError(WebsocketsAPIError):
-    """Base class of errors about the websocket connection and its state."""
-
-
-class WebsocketsAPIReceiverError(WebsocketsAPIConnectionError):
-    """Raised when the connection fails: the socket dropped or the receiver stopped."""
-
-    def __init__(self, message: str):
-        super().__init__(f"The websocket receiver stopped: {message}")
-
-
-class WebsocketsAPIConnectionLostError(WebsocketsAPIReceiverError):
-    """Raised when the connection to the server drops or the server closes it."""
-
-    def __init__(self):
-        super().__init__("The connection to the server was lost.")
-
-
-class WebsocketsAPIAccessRevokedError(WebsocketsAPIReceiverError):
-    """Raised when the server closes the connection because access was revoked."""
-
-    def __init__(self):
-        super().__init__(
-            "The server closed the connection because the session's access was revoked."
-        )
-
-
-class WebsocketsAPIAlreadyConnectedError(WebsocketsAPIConnectionError):
-    """Raised when `connect()` is called on a client that is already connected."""
-
-    def __init__(self):
-        super().__init__(
-            "Failed to connect to the server's websockets API. Client is already "
-            "connected to the server over its websockets API (Disconnect from the "
-            "server before attempting to reconnect).",
-        )
-
-
-class WebsocketsAPINotConnectedError(WebsocketsAPIConnectionError):
-    """Raised when an operation needs a connection and the client is not connected."""
-
-    def __init__(self):
-        super().__init__(
-            "Failed to perform the requested operation over the server's websockets API. "
-            "Client is not connected to the server over its websockets API.",
-        )
-
-
-class WebsocketsAPIFailedToConnectError(WebsocketsAPIConnectionError):
-    """Raised when the websocket connection could not be made."""
-
-    def __init__(self):
-        super().__init__(
-            "Failed to connect to the server over its websockets API. Either invalid "
-            "credentials were provided or the server is not a valid Consortium "
-            "server instance.",
-        )
+    """Base class of errors about connecting, or about not being connected."""
 
 
 class WebsocketsAPIFailedToObtainTicketError(WebsocketsAPIConnectionError):
@@ -222,6 +171,38 @@ class WebsocketsAPITicketRejectedError(WebsocketsAPIConnectionError):
         )
 
 
+class WebsocketsAPIFailedToConnectError(WebsocketsAPIConnectionError):
+    """Raised when the websocket connection could not be made."""
+
+    def __init__(self):
+        super().__init__(
+            "Failed to connect to the server over its websockets API. Either invalid "
+            "credentials were provided or the server is not a valid Consortium "
+            "server instance.",
+        )
+
+
+class WebsocketsAPIAlreadyConnectedError(WebsocketsAPIConnectionError):
+    """Raised when `connect()` is called on a client that is already connected."""
+
+    def __init__(self):
+        super().__init__(
+            "Failed to connect to the server's websockets API. Client is already "
+            "connected to the server over its websockets API (Disconnect from the "
+            "server before attempting to reconnect).",
+        )
+
+
+class WebsocketsAPINotConnectedError(WebsocketsAPIConnectionError):
+    """Raised when an operation needs a connection and the client is not connected."""
+
+    def __init__(self):
+        super().__init__(
+            "Failed to perform the requested operation over the server's websockets API. "
+            "Client is not connected to the server over its websockets API.",
+        )
+
+
 class InvalidServerWebsocketAPIResponseError(WebsocketsAPIError):
     """Raised when a frame from the server does not validate or lacks expected data."""
 
@@ -233,7 +214,34 @@ class InvalidServerWebsocketAPIResponseError(WebsocketsAPIError):
         )
 
 
-class ServerWebsocketsAPIErrorResponseError(WebsocketsAPIError):
+class WebsocketsEventsAPIError(WebsocketsAPIError):
+    """Base class of errors only the events client raises."""
+
+
+class WebsocketsEventsReceiverError(WebsocketsEventsAPIError):
+    """Raised when the events connection fails: the socket dropped or the receiver stopped."""
+
+    def __init__(self, message: str):
+        super().__init__(f"The websocket receiver stopped: {message}")
+
+
+class WebsocketsEventsConnectionLostError(WebsocketsEventsReceiverError):
+    """Raised when the connection to the server drops or the server closes it."""
+
+    def __init__(self):
+        super().__init__("The connection to the server was lost.")
+
+
+class WebsocketsEventsAccessRevokedError(WebsocketsEventsReceiverError):
+    """Raised when the server closes the connection because access was revoked."""
+
+    def __init__(self):
+        super().__init__(
+            "The server closed the connection because the session's access was revoked."
+        )
+
+
+class WebsocketsEventsErrorResponseError(WebsocketsEventsAPIError):
     """Raised when the server answers a websocket request with an error response."""
 
     def __init__(self, error_message: str):
@@ -243,7 +251,7 @@ class ServerWebsocketsAPIErrorResponseError(WebsocketsAPIError):
         )
 
 
-class InvalidEventTypeError(WebsocketsAPIError):
+class InvalidEventTypeError(WebsocketsEventsAPIError):
     """Raised when event handlers are requested for an event type that has none."""
 
     def __init__(self, event_type: str):
@@ -253,7 +261,7 @@ class InvalidEventTypeError(WebsocketsAPIError):
         )
 
 
-class EventHandlerNotSubscribedError(WebsocketsAPIError):
+class EventHandlerNotSubscribedError(WebsocketsEventsAPIError):
     """Raised when unsubscribing a handler that is not registered for the event type."""
 
     def __init__(self, event_type: str):
@@ -263,7 +271,7 @@ class EventHandlerNotSubscribedError(WebsocketsAPIError):
         )
 
 
-class EventTypeNotSubscribedError(WebsocketsAPIError):
+class EventTypeNotSubscribedError(WebsocketsEventsAPIError):
     """Raised when unsubscribing from an event type that has no handlers."""
 
     def __init__(self, event_type: str):
@@ -271,3 +279,63 @@ class EventTypeNotSubscribedError(WebsocketsAPIError):
             "Failed to unsubscribe from the requested event. The provided event type "
             f"'{event_type}' is not subscribed to by any event handlers at all.",
         )
+
+
+class WebsocketsChannelAPIError(WebsocketsAPIError):
+    """Base class of errors only the channel client raises."""
+
+
+_CHANNEL_CLOSE_REASONS = {
+    1000: "the server ended its direction",
+    1003: (
+        "the server refused a message (it was not a valid control message, or the "
+        "channel does not carry that direction)"
+    ),
+    1006: "the connection was lost",
+    1008: "the session ended or no longer holds the USE_CHANNELS_WEBSOCKET permission",
+    1009: (
+        "a message was larger than the channel's capacity, than the credit left or "
+        "than 16 MiB"
+    ),
+    1011: "the server failed",
+    1012: "the server is shutting down",
+    4404: "no open channel has this ID",
+    4409: "another peer is already attached",
+    4410: (
+        "the channel was disposed, nothing on the server reads its input any more, or "
+        "its input was already ended"
+    ),
+}
+
+
+class WebsocketsChannelClosedError(WebsocketsChannelAPIError):
+    """Raised when a channel connection is closed abnormally, or when sending after it closed.
+
+    Attributes:
+        channel_id: The ID of the channel.
+        close_code: The websocket close code, `1006` if the connection was lost without
+            one.
+    """
+
+    def __init__(self, channel_id: str, close_code: int):
+        self.channel_id = channel_id
+        self.close_code = close_code
+        reason = _CHANNEL_CLOSE_REASONS.get(close_code, "no reason is known for it")
+        super().__init__(
+            f"The connection to channel '{channel_id}' closed with code {close_code}: "
+            f"{reason}."
+        )
+
+
+class WebsocketsChannelInputNotAcceptedError(WebsocketsChannelAPIError):
+    """Raised when sending on a channel that takes no input from this client: its
+    direction is `OUTPUT`, nothing on the server reads its input any more, or the input
+    was already ended.
+
+    Attributes:
+        channel_id: The ID of the channel.
+    """
+
+    def __init__(self, channel_id: str):
+        self.channel_id = channel_id
+        super().__init__(f"Channel '{channel_id}' does not take input.")

@@ -67,7 +67,7 @@ and create a session that attaches the token to every request:
 ```py title="authorized_client.py"
 import requests
 
-USERNAME = "admin"  # (1)
+USERNAME = "admin"  # (1)!
 PASSWORD = "admin"
 BASE_URL = "http://localhost:9999"
 
@@ -90,7 +90,7 @@ def make_authorized_session(
 def main() -> None:
     session = make_authorized_session(USERNAME, PASSWORD, BASE_URL)
 
-    agents = session.get(f"{BASE_URL}/api/agents/all").json()  # (2)
+    agents = session.get(f"{BASE_URL}/api/agents/all").json()  # (2)!
     print(agents)
 
 

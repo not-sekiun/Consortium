@@ -201,7 +201,7 @@ class TcpListener(Provider):
     async def run(self) -> None:
         try:
             await super().run()
-        finally:  # (1)
+        finally:  # (1)!
             for run_id in list(self.listeners):
                 self.end_listener(run_id)
 
@@ -232,7 +232,7 @@ class TcpListener(Provider):
                 on_connect, host, port
             )
             ack.accepted, ack.endpoint = True, f"tcp://{host}:{port}"
-        except OSError as exc:  # (2)
+        except OSError as exc:  # (2)!
             ack.error_message = str(exc)
         await self.send(start_listener_ack=ack)
 
@@ -245,7 +245,7 @@ class TcpListener(Provider):
         try:
             registration = json.loads(await reader.readline())
             remote_ip = writer.get_extra_info("peername")[0]
-            registration.setdefault("endpoint", remote_ip)  # (3)
+            registration.setdefault("endpoint", remote_ip)  # (3)!
             registration.setdefault("remote_ip", remote_ip)
             response = await self.bridge.RegisterAgent(
                 pb2.RegisterAgentRequest(
@@ -261,7 +261,7 @@ class TcpListener(Provider):
                     await self.bridge.SubmitTaskOutput(
                         self.task_output(run_id, agent_id, line)
                     )
-                sending.cancel()  # (4)
+                sending.cancel()  # (4)!
         except* (grpc.aio.AioRpcError, OSError, ValueError) as errors:
             print("agent dropped:", *errors.exceptions)
         finally:
@@ -273,7 +273,7 @@ class TcpListener(Provider):
                 run_id=run_id, agent_id=agent_id, timeout_seconds=POLL_SECONDS
             )
             message, payload = None, b""
-            async for part in self.bridge.GetNextTaskMessage(request):  # (5)
+            async for part in self.bridge.GetNextTaskMessage(request):  # (5)!
                 if part.WhichOneof("part") == "header":
                     message = json.loads(part.header.message_json)
                 else:

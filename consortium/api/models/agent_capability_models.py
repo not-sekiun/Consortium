@@ -1,5 +1,6 @@
 from pydantic import BaseModel
 
+from consortium.api.models.channel_models import ChannelSpecModel
 from consortium.api.models.enums import OpSecLevel
 from consortium.api.models.option_models import OptionModel
 
@@ -24,7 +25,7 @@ class OpSecLevelModel(BaseModel):
 
 
 class AgentCapabilityModel(BaseModel):
-    """Capability metadata and option definitions keyed by option name."""
+    """Capability metadata, with its options and channels keyed by name."""
 
     name: str
     description: str
@@ -34,4 +35,5 @@ class AgentCapabilityModel(BaseModel):
     mitre_attack_techniques: list[MitreAttackTechniqueModel]
     opsec_level: OpSecLevelModel | None
     options: dict[str, OptionModel]
+    channels: dict[str, ChannelSpecModel]
     validating_function: str | None

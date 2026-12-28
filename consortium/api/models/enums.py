@@ -133,6 +133,9 @@ class UserPermissions(StrEnum):
     # Permissions for the /api/ws/events endpoint
     USE_EVENTS_WEBSOCKET = "USE_EVENTS_WEBSOCKET"
 
+    # Permissions for the /api/ws/channels endpoints
+    USE_CHANNELS_WEBSOCKET = "USE_CHANNELS_WEBSOCKET"
+
     # Permissions for the /api/assets endpoint
     UPLOAD_ASSETS = "UPLOAD_ASSETS"
     DOWNLOAD_ASSETS = "DOWNLOAD_ASSETS"
@@ -190,6 +193,8 @@ class EventType(StrEnum):
         AGENT_TASKED: A task is assigned to an agent.
         AGENT_TASK_COMPLETED: An agent completes a task.
         TASK_DELETED: A retained task record is deleted.
+        CHANNEL_OPENED: A channel is opened.
+        CHANNEL_DISPOSED: A channel is disposed.
         USER_LOGGED_IN: A user signs in.
         USER_LOGGED_OUT: A user signs out.
         PAYLOAD_CREATED: A payload is created.
@@ -236,6 +241,9 @@ class EventType(StrEnum):
     AGENT_TASKED = "AGENT_TASKED"
     AGENT_TASK_COMPLETED = "AGENT_TASK_COMPLETED"
     TASK_DELETED = "TASK_DELETED"
+
+    CHANNEL_OPENED = "CHANNEL_OPENED"
+    CHANNEL_DISPOSED = "CHANNEL_DISPOSED"
 
     USER_LOGGED_IN = "USER_LOGGED_IN"
     USER_LOGGED_OUT = "USER_LOGGED_OUT"
@@ -317,3 +325,76 @@ class AgentStatus(StrEnum):
     # listener of an agent, the framework manages these states.
     ORPHANED = "ORPHANED"  # Attached listener temporarily not running but not deleted. For example, ERRORED or STOPPED
     UNREACHABLE = "UNREACHABLE"  # Attached listener was explicitly deleted, even if a new listener is created with the same parameters it will not recognize that agent
+
+
+class ChannelDirection(StrEnum):
+    """Which way messages travel on a channel.
+
+    OUTPUT carries messages the server sends to the client. INPUT carries messages the
+    client sends to the server. BIDIRECTIONAL carries both, on one socket.
+    """
+
+    OUTPUT = "OUTPUT"
+    INPUT = "INPUT"
+    BIDIRECTIONAL = "BIDIRECTIONAL"
+
+    @property
+    def has_outbound(self) -> bool:
+        """Whether the server sends messages to the client in this direction."""
+        return self in (ChannelDirection.OUTPUT, ChannelDirection.BIDIRECTIONAL)
+
+    @property
+    def has_inbound(self) -> bool:
+        """Whether the client sends messages to the server in this direction."""
+        return self in (ChannelDirection.INPUT, ChannelDirection.BIDIRECTIONAL)
+
+
+class ChannelContentType(StrEnum):
+    """What the messages of a channel hold, which tells a client how to show them.
+
+    TEXT is UTF-8 text. TERMINAL is what a terminal program and its terminal send each
+    other as UTF-8, control sequences included: its output, or the keys pressed. The
+    messages of both are pieces to join, and one may end anywhere.
+    JSON is one complete JSON value per message. BINARY is any other bytes.
+    """
+
+    TEXT = "TEXT"
+    TERMINAL = "TERMINAL"
+    JSON = "JSON"
+    BINARY = "BINARY"
+
+
+class ChannelDelivery(StrEnum):
+    """How a channel behaves when its buffer is full.
+
+    RELIABLE blocks the sender until there is space, so no message is dropped while a
+    peer is attached.
+    """
+
+    RELIABLE = "RELIABLE"
+
+
+class ChannelOutboundState(StrEnum):
+    """The state of the direction a channel carries from the server to the client.
+
+    OPEN accepts messages. CLOSED accepts no more, and the peer drains what is
+    buffered. DRAINED is closed with nothing left to drain.
+    """
+
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"
+    DRAINED = "DRAINED"
+
+
+class ChannelInboundState(StrEnum):
+    """The state of the direction a channel carries from the client to the server.
+
+    OPEN accepts messages. CLOSED accepts no more: the client ended its direction, and
+    the server drains what is buffered. RECEIVER_GONE means nothing on the server reads
+    the direction any more, so buffered messages were discarded and the peer may not
+    send.
+    """
+
+    OPEN = "OPEN"
+    CLOSED = "CLOSED"
+    RECEIVER_GONE = "RECEIVER_GONE"

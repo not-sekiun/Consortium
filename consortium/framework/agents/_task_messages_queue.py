@@ -6,6 +6,7 @@ from typing import Any
 
 import orjson
 
+from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
     Payload,
     TaskInputMessageModel,
@@ -31,17 +32,6 @@ _QueueEntry = tuple[bytes, Payload | None, type[TaskMessage]]
 # so they move between interpreter versions: re-derive this with
 # tools/message_sizing_benchmark.py after a Python upgrade rather than assuming it holds.
 _MESSAGE_ENTRY_OVERHEAD = 105
-
-# END_OF_STREAM is the marker `get` returns once a queue has been shut down and fully
-# drained: no further messages will ever be produced. It lets readers distinguish an
-# exhausted stream from a timeout (which raises TimeoutError) and from a still-open but
-# momentarily empty queue. Callers compare against it by identity (`result is
-# END_OF_STREAM`).
-#
-# Defined with the object() trick: a bare, unique object whose only meaningful property
-# is its identity. This is a deliberate placeholder for first class sentinel support
-# (PEP 661, targeted for Python 3.15), at which point this becomes a proper Sentinel.
-END_OF_STREAM = object()
 
 
 def _encode_task_message(task_message: TaskMessage) -> bytes:

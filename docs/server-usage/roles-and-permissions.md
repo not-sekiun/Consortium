@@ -3,7 +3,7 @@
 Access to the server is governed by **roles**. Every user account is assigned a role (see
 [User Accounts](user-accounts.md)), and each role grants a set of fine grained
 **permissions**, where every permission authorizes a single action against the server's
-REST API or Events WebSocket API.
+REST API, Events WebSocket API, or Channels WebSocket API.
 
 Roles are stored in the server's SQL database alongside the user accounts. Each role has:
 
@@ -72,7 +72,7 @@ first. Users logged in without an account whose role is deleted lose every permi
 ## Permission catalog
 
 The permissions below are the complete set the server recognizes. They are grouped by the
-REST API endpoint (or Events WebSocket API) they authorize.
+REST API endpoint or WebSocket API they authorize.
 
 ### User account and session management
 
@@ -165,6 +165,14 @@ particular agent; there are no separate permissions for these agent filters.
 | Permission             | Grants                                          |
 |------------------------|-------------------------------------------------|
 | `USE_EVENTS_WEBSOCKET` | Connect to and use the Events WebSocket API.   |
+
+### Channels WebSocket API
+
+| Permission               | Grants                                                           |
+|--------------------------|------------------------------------------------------------------|
+| `USE_CHANNELS_WEBSOCKET` | List open channels and attach to any of them over a WebSocket.   |
+
+`ADMIN` and `OPERATOR` include `USE_CHANNELS_WEBSOCKET` by default; `SPECTATOR` does not.
 
 ### Assets
 

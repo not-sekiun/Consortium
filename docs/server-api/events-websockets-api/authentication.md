@@ -35,9 +35,9 @@ In the example below, we use the `requests` library to authenticate with the RES
 and receive a JSON Web Token.
 
 ```py title="print_jwt.py"
-import requests  # (1)
+import requests  # (1)!
 
-USERNAME = "admin"  # (2)
+USERNAME = "admin"  # (2)!
 PASSWORD = "admin"
 AUTHORIZATION_URL = "http://localhost:9999/api/login"
 
@@ -115,9 +115,9 @@ can be derived from it. Three properties govern how you use one:
   that session, whether or not it has expired.
 
 !!! note
-    Issuing a ticket requires the `USE_EVENTS_WEBSOCKET` permission, the same permission
-    the WebSocket endpoint itself checks. Obtaining a ticket is therefore never a way
-    around that check. See
+    Issuing a ticket requires the `USE_EVENTS_WEBSOCKET` or the `USE_CHANNELS_WEBSOCKET`
+    permission, and each WebSocket endpoint checks its own permission again at the
+    handshake. Obtaining a ticket is therefore never a way around that check. See
     [Roles and Permissions](../../server-usage/roles-and-permissions.md).
 
 Two failures are worth handling on this endpoint:
@@ -149,7 +149,7 @@ With a ticket in hand you can connect to the WebSocket endpoint at
 import asyncio
 import websockets
 
-TICKET = "YOUR_TICKET"  # (1)
+TICKET = "YOUR_TICKET"  # (1)!
 EVENTS_API_URL = "ws://localhost:9999/api/ws/events"
 
 
@@ -237,7 +237,7 @@ def get_jwt(username: str, password: str, authorization_url: str) -> str:
     return response.json()["access_token"]
 
 
-def get_ticket(jwt: str, ticket_url: str) -> str:  # (1)
+def get_ticket(jwt: str, ticket_url: str) -> str:  # (1)!
     response = requests.post(ticket_url, headers={"Authorization": f"Bearer {jwt}"})
     response.raise_for_status()
     return response.json()["ticket"]

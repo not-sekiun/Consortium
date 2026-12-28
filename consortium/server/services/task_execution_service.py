@@ -32,6 +32,7 @@ from consortium.server.objects.task_outcome import (
     outcome_of_cancellation,
     outcome_of_server_shutdown,
 )
+from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.tasks_service import TasksService
 from consortium.server.utils.background_task_utils import run_async_background_task
@@ -132,11 +133,16 @@ class TaskExecutionService:
         self,
         events_service: EventsService,
         tasks_service: TasksService,
+        channels_service: ChannelsService,
     ) -> None:
         self._events_service = events_service
         self._tasks_service = tasks_service
+        self._channels_service = channels_service
         self._executions: dict[uuid.UUID, TaskExecution] = {}
         self._outboxes: dict[uuid.UUID, AgentOutboxes] = {}
+        # The channels that the finished tasks of each agent left readable. They go with
+        # the agent, unless their task is deleted first.
+        self._finished_channel_ids: dict[uuid.UUID, list[uuid.UUID]] = {}
         # The event loop only holds its tasks weakly. Kept apart from the server's
         # background tasks, which shutdown waits for: an execution can last for days, so
         # shutdown stops it instead.
@@ -184,6 +190,7 @@ class TaskExecutionService:
             outbox_activity=outboxes.activity,
             events_service=self._events_service,
             tasks_service=self._tasks_service,
+            channels_service=self._channels_service,
         )
         # Registered before anything is awaited: whoever looked the agent up just now is
         # guaranteed that removing it afterwards finds and stops this execution.
@@ -219,6 +226,7 @@ class TaskExecutionService:
             outboxes = self._outboxes.get(execution.agent.agent_id)
             if outboxes is not None:
                 outboxes.remove(task_id=execution.task_id)
+            execution.dispose_channels()
             run_async_background_task(
                 coroutine=execution.close_queues(discard_outbox=True)
             )
@@ -235,10 +243,19 @@ class TaskExecutionService:
             )
         finally:
             self._executions.pop(execution.task_id, None)
-            if execution.outbox.is_at_end_of_stream():
-                outboxes = self._outboxes.get(execution.agent.agent_id)
-                if outboxes is not None:
+            agent_id = execution.agent.agent_id
+            outboxes = self._outboxes.get(agent_id)
+            if outboxes is None:
+                # The agent was removed while the task was still running.
+                execution.dispose_channels()
+            else:
+                if execution.outbox.is_at_end_of_stream():
                     outboxes.remove(task_id=execution.task_id)
+                self._finished_channel_ids.setdefault(agent_id, []).extend(
+                    channel.channel_id
+                    for channel in execution.channels.values()
+                    if not channel.is_disposed
+                )
 
     async def cancel_task(self, task_id: str | uuid.UUID) -> None:
         """Cancels a queued or running task so it ends as CANCELLED.
@@ -324,6 +341,9 @@ class TaskExecutionService:
                 )
         # Nothing can collect these once the agent is gone.
         outboxes = self._outboxes.pop(agent_id, None)
+        for channel_id in self._finished_channel_ids.pop(agent_id, []):
+            if self._channels_service.find_channel(channel_id=channel_id) is not None:
+                self._channels_service.dispose(channel_id=channel_id)
         if outboxes is not None:
             await outboxes.close()
 

@@ -589,6 +589,15 @@ def construct_agent_capability_command(
                 f"({context.agent.agent_id}) with task "
                 f"'{task.command}' ({task.task_id}).",
             )
+            if task.channels:
+                channels = ", ".join(
+                    f"'{name}' ({channel.direction})"
+                    for name, channel in sorted(task.channels.items())
+                )
+                print_info(
+                    f"Opened channels: {channels}. Attach to them with: "
+                    f"task attach {task.task_id}"
+                )
 
             return ContinueSignal()
 

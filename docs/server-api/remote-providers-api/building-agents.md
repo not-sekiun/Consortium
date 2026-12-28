@@ -180,13 +180,13 @@ class NoteGenerator(Provider):
         match kind:
             case "start_generator":
                 ack = pb2.StartGeneratorAck(run_id=command.run_id, accepted=True)
-                await self.send(start_generator_ack=ack)  # (1)
+                await self.send(start_generator_ack=ack)  # (1)!
                 self.runs[command.run_id] = tasks.create_task(self.build(command))
             case "stop_generator":
                 self.end_run(command.run_id)
                 ack = pb2.StopGeneratorAck(run_id=command.run_id, accepted=True)
                 await self.send(stop_generator_ack=ack)
-            case "cancel_generator":  # (2)
+            case "cancel_generator":  # (2)!
                 self.end_run(command.run_id)
 
     def end_run(self, run_id: str) -> None:
@@ -203,7 +203,7 @@ class NoteGenerator(Provider):
             await self.report(start, "render", pb2.BUILD_STEP_STATE_COMPLETED)
 
             await self.report(start, "upload", pb2.BUILD_STEP_STATE_RUNNING)
-            await self.bridge.UploadPayload(self.upload(start, content))  # (3)
+            await self.bridge.UploadPayload(self.upload(start, content))  # (3)!
             await self.report(start, "upload", pb2.BUILD_STEP_STATE_COMPLETED)
         except Exception as exc:
             finished.success = False

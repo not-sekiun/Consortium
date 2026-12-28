@@ -2,6 +2,7 @@ from datetime import datetime
 
 from pydantic import UUID4, BaseModel, JsonValue
 
+from consortium.api.models.channel_models import TaskChannelModel
 from consortium.api.models.enums import TaskState
 from consortium.api.models.error_models import ErrorModel
 from consortium.api.models.event_log_models import EventLogModel
@@ -19,6 +20,10 @@ class TaskModel(BaseModel):
 
     A task can reach a terminal state without starting, so `datetime_started`
     can be `None` even when `datetime_completed` is set.
+
+    `channels` holds the channels opened for the task's capability, by name. Once the task
+    ends, a channel lasts only until its output has been read, the task is deleted, its
+    agent is removed or the server stops.
     """
 
     task_id: UUID4
@@ -26,6 +31,7 @@ class TaskModel(BaseModel):
     command: str
     arguments: dict[str, JsonValue]
     status: TaskStatusModel
+    channels: dict[str, TaskChannelModel]
     event_log: EventLogModel
     datetime_created: datetime
     datetime_started: datetime | None
