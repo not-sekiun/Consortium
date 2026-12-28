@@ -67,7 +67,7 @@ class EventHooksService(EventHooksServiceProtocol):
         event_types = list(EventType)
         self._logger.debug(
             "Retrieved all event types ({} event type(s) retrieved)",
-            event_types,
+            len(event_types),
         )
         return event_types
 
