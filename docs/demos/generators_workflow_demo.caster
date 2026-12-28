@@ -1,0 +1,81 @@
+# Record with: uv run tools/docs_demos/record.py generators_workflow
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.04
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 0.6
+
+Type "generators"
+Sleep 0.5
+Enter
+Wait "Agent Templates"
+Sleep 1.1
+
+# The Python agent is the second template.
+Type "template info "
+Tab
+Sleep 0.4
+Tab
+Sleep 0.7
+Enter
+Sleep 2.2
+
+Type clear
+Sleep 0.5
+Enter
+Sleep 0.3
+
+Type "use "
+Tab
+Sleep 0.3
+Tab
+Sleep 0.7
+Enter
+Wait "Using agent template"
+Sleep 0.6
+
+Type "set remote_host c2.example.com"
+Sleep 0.5
+Enter
+Sleep 0.7
+
+Type "set remote_port 8080"
+Sleep 0.5
+Enter
+Sleep 0.7
+
+Type 'create -n "Web server build"'
+Sleep 0.5
+Enter
+Wait "Completed agent generator"
+Sleep 1.7
+
+Type clear
+Sleep 0.5
+Enter
+Sleep 0.3
+
+Type "generators"
+Sleep 0.5
+Enter
+Sleep 1.4
+
+Type "payload list"
+Sleep 0.5
+Enter
+Sleep 1.4
+
+Type "payload download "
+Tab
+Sleep 0.7
+Enter
+Wait "Finished downloading"
+Sleep 1
+Hide

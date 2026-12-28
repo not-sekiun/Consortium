@@ -1,0 +1,18 @@
+# The client configuration of the lab. The accounts are the ones an in-memory server creates.
+servers:
+  local:
+    remote_host: 127.0.0.1
+    remote_port: 9999
+    username: admin
+    password: admin
+  staging:
+    remote_host: staging
+    remote_port: 9999
+    username: admin
+    password: admin
+
+aliases:
+  local:
+    "?": help
+    "!": exec
+  global: {}

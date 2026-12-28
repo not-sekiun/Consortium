@@ -93,6 +93,8 @@ operating against the server.
 [+] Logged in to server at 127.0.0.1:9999 as 'admin'.
 ```
 
+<div data-asciinema-cast="demos/first_login_demo.cast"></div>
+
 If the client cannot reach the server at startup, it opens in **disconnected mode**, where
 you can connect manually with the `session connect` command. See
 [Managing Client Sessions](../client-usage/client-sessions/managing-client-sessions.md).

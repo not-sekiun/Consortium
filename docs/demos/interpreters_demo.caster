@@ -1,0 +1,44 @@
+# Record with: uv run tools/docs_demos/record.py interpreters
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.04
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 0.6
+
+Type "listeners"
+Sleep 0.5
+Enter
+Wait "Listener Templates"
+Sleep 1.4
+
+Type "generators"
+Sleep 0.5
+Enter
+Wait "Agent Templates"
+Sleep 1.4
+
+Type "agents"
+Sleep 0.5
+Enter
+Wait "web-01"
+Sleep 1.4
+
+Type "interact "
+Tab
+Sleep 0.7
+Enter
+Wait "Interacting with agent"
+Sleep 1.4
+
+Type "home"
+Sleep 0.5
+Enter
+Sleep 1
+Hide

@@ -75,6 +75,8 @@ as it is in every connected interpreter, covered in
    a target. See
    [Managing Payloads](../resource-management/managing-payloads.md).
 
+<div data-asciinema-cast="demos/generators_workflow_demo.cast"></div>
+
 When a delivered payload runs and connects back through its compatible listener, the
 agent checks in and appears in the [Agents interpreter](../agents/tasking-agents.md).
 

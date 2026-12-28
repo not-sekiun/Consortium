@@ -1,0 +1,34 @@
+# Record with: uv run tools/docs_demos/record.py aliases
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.04
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 0.6
+
+Type 'alias set ll "session list"'
+Sleep 0.5
+Enter
+Sleep 0.8
+
+Type "ll"
+Sleep 0.5
+Enter
+Sleep 1.4
+
+Type 'alias set -g tpl "template list"'
+Sleep 0.5
+Enter
+Sleep 0.8
+
+Type "alias list"
+Sleep 0.5
+Enter
+Sleep 1
+Hide

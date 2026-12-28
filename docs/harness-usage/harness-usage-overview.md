@@ -70,6 +70,11 @@ Start the interactive UI from the project root:
 uv run consortium.py harness
 ```
 
+Ask in plain words. The model calls the tools it needs, and the harness asks you before a
+risky one runs. The model's replies in this recording are scripted; the rest is real:
+
+<div data-asciinema-cast="demos/harness_approval_demo.cast"></div>
+
 Pass `-c`/`--harness-config` to load a different YAML configuration file, or
 `-p`/`--prompt` to send a single prompt, print the model's reply, and exit without
 opening the interactive UI:

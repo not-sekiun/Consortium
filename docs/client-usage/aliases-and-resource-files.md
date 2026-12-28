@@ -28,6 +28,8 @@ alias set -g admin_login "session connect -u admin -p admin -rh 127.0.0.1 -rp 99
 alias unset ll
 ```
 
+<div data-asciinema-cast="demos/aliases_demo.cast"></div>
+
 There are two kinds of alias:
 
 - A **local alias** (without `-g`) only expands when it is the first token of a line. It
@@ -128,6 +130,8 @@ use e5f6a7b8-...
 set callback_port 8443
 create
 ```
+
+<div data-asciinema-cast="demos/resource_files_demo.cast"></div>
 
 Commands run from a resource file execute in the current interpreter context, and their
 prompt is prefixed with `[RC]` so you can tell replayed commands apart from ones you

@@ -1,0 +1,44 @@
+# Record with: uv run tools/docs_demos/record.py assets
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.04
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 0.6
+
+# Typed in parts to show that local paths complete.
+Type "asset upload tools/p"
+Tab
+Sleep 0.4
+Type ' -d "Installs updates"'
+Sleep 0.5
+Enter
+Wait "Uploaded asset"
+Sleep 1.1
+
+Type "asset list"
+Sleep 0.5
+Enter
+Sleep 1.4
+
+Type "asset rename "
+Tab
+Sleep 0.4
+Type " install_updates.sh"
+Sleep 0.5
+Enter
+Sleep 1.1
+
+Type "asset info "
+Tab
+Sleep 0.7
+Enter
+Sleep 1
+
+Hide
