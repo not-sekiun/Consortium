@@ -33,7 +33,7 @@ from consortium.api.models.channel_models import ChannelCreditMessageModel
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 from consortium.client.client import Client
-from consortium.client.models.client_models import ClientConfig, ConnectionConfig
+from consortium.client.models.client_models import ClientConfig, ServerConfig
 from consortium.client.models.context_models import AnyContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -228,7 +228,7 @@ def alias_file(config_file, tmp_path, monkeypatch):
     return path
 
 
-CONNECTION_DETAILS = {
+SERVER_DETAILS = {
     "username": "user",
     "password": "secret",
     "remote_host": "localhost",
@@ -238,21 +238,22 @@ CONNECTION_DETAILS = {
 
 def write_client_config(path: Path, **sections) -> None:
     path.write_text(
-        yaml.safe_dump({"connection": CONNECTION_DETAILS} | sections), encoding="utf-8"
+        yaml.safe_dump({"servers": {"lab": SERVER_DETAILS}} | sections),
+        encoding="utf-8",
     )
 
 
 def build_client(username: str, password: str) -> Client:
+    server = ServerConfig(
+        username=username,
+        password=password,
+        remote_host="localhost",
+        remote_port=9999,
+    )
     return Client(
-        config=ClientConfig(
-            connection=ConnectionConfig(
-                username=username,
-                password=password,
-                remote_host="localhost",
-                remote_port=9999,
-            )
-        ),
+        config=ClientConfig(servers={"lab": server}),
         config_path=client_config.CLIENT_CONFIG_YAML_FILE,
+        startup_server=("lab", server),
     )
 
 
@@ -630,6 +631,7 @@ async def client_sessions(fake_server):
     try:
         yield service
     finally:
+        service.servers = {}
         for session in service.get_all_client_sessions():
             with contextlib.suppress(Exception):
                 await service.remove_client_session_by_client_session_id(

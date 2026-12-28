@@ -29,19 +29,20 @@ progress with ASCII characters. The [`symbols` setting](#launching-the-client) c
 it draws with. If its output goes to a file or a pipe with an encoding that
 lacks a character, that character is written out, for example as `\u4f60`.
 
-At startup the client reads `data/client/client_config.yaml` and attempts to connect. The
-client never writes to this file; restart it to apply changes. The shipped file contains the
-following settings. The installer may have replaced the credentials when it created your
-account.
+At startup the client reads `data/client/client_config.yaml` and logs in to the first server
+in it, or to the one named with `--server`. The client never writes to this file; restart it
+to apply changes. The shipped file contains the following settings. The installer may have
+replaced the credentials when it created your account.
 
-```yaml hl_lines="4 5" title="data/client/client_config.yaml"
-connection:
-  username: admin
-  password: admin
-  remote_host: 127.0.0.1
-  remote_port: 9999
-  use_tls: false
-  tls_ca_file: null
+```yaml hl_lines="5 6" title="data/client/client_config.yaml"
+servers:
+  local:
+    remote_host: 127.0.0.1
+    remote_port: 9999
+    username: admin
+    password: admin
+    use_tls: false
+    tls_ca_file: null
 
 terminal:
   color: auto
@@ -63,11 +64,34 @@ aliases:
 
 The client validates the selected file before applying
 [command line overrides](../server-usage/server-configuration.md#configuration-precedence).
-All four required connection settings must be in the file even if you pass them on the
+Every server in the file must have its four required settings, even if you pass them on the
 command line. An unknown setting is an error. Quote text that YAML would read as something
 else: a password of only digits has to be written `"123456"`.
 
-| `connection` setting | Description                                                                 | If omitted |
+`servers` holds any number of servers, each under a name you choose. Start a name with an
+ASCII letter or digit. The remaining characters can be ASCII letters, digits, `_`, `.` or
+`-`. The [harness](../harness-usage/configuration.md#servers-section-optional) has a list of
+its own in the same format.
+
+```yaml title="data/client/client_config.yaml"
+servers:
+  local:                  # logged in to at startup, as it is the first
+    remote_host: 127.0.0.1
+    remote_port: 9999
+    username: admin
+    password: admin
+  production:             # `--server production`, or `session connect production`
+    remote_host: 10.0.0.5
+    remote_port: 9999
+    username: alice
+    password: alice-password
+    use_tls: true
+```
+
+The client logs in to one server at startup and does not try the next one if that fails.
+Without any servers it starts in disconnected mode.
+
+| Setting of a server | Description                                                                 | If omitted |
 |---------------|------------------------------------------------------------------------------------|---------------|
 | `username`    | Account username. | Required |
 | `password`    | Account password. | Required |
@@ -93,11 +117,14 @@ See [Logging](../server-usage/logging.md) for the `logging` section and
     `admin` by default.
 
 Every setting except the aliases can be overridden on the command line without editing the
-file. Relative paths are resolved against the current working directory:
+file. The flags for the details of a server replace those of the one the client logs in to at
+startup, for that login only. If the file has no servers, they have to give all four required
+settings. Relative paths are resolved against the current working directory:
 
 | Flag                      | Description                                                                                                    |
 |---------------------------|----------------------------------------------------------------------------------------------------------------|
 | `-c`, `--client-config`   | Path to a custom client configuration file.                                                                    |
+| `--server <name>`         | Name of the server in the file to log in to at startup, instead of the first one.                              |
 | `--username <username>`   | Username to log in as (overrides `username`).                                                                  |
 | `--password [<password>]` | Password to log in with (overrides `password`). With no value, reads standard input or prompts in a terminal.  |
 | `--host <host>`           | Server address to connect to (overrides `remote_host`).                                                        |
@@ -110,6 +137,7 @@ file. Relative paths are resolved against the current working directory:
 
 ```shell
 uv run consortium.py client -c path/to/custom_client_config.yaml
+uv run consortium.py client --server production
 uv run consortium.py client --host 10.0.0.5 --username alice --password
 ```
 
@@ -138,13 +166,14 @@ For a private certificate authority, point `tls_ca_file` at the CA certificate b
 For a self-signed certificate, use a copy of the server's public certificate.
 
 ```yaml title="data/client/client_config.yaml"
-connection:
-  username: alice
-  password: alice-password
-  remote_host: 10.0.0.5
-  remote_port: 9999
-  use_tls: true
-  tls_ca_file: data/client/server.pem
+servers:
+  production:
+    remote_host: 10.0.0.5
+    remote_port: 9999
+    username: alice
+    password: alice-password
+    use_tls: true
+    tls_ca_file: data/client/server.pem
 ```
 
 ```shell

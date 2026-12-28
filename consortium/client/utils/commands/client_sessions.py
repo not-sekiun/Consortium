@@ -93,6 +93,25 @@ def display_all_client_sessions(full_id: bool) -> None:
     console.print(table, "")
 
 
+def display_all_servers() -> None:
+    table = Table(title="Servers", highlight=True)
+    table.add_column("Name")
+    table.add_column("Username")
+    table.add_column("Remote Host")
+    table.add_column("Remote Port")
+    table.add_column("TLS")
+    for name, server in client_sessions_service.servers.items():
+        add_table_row(
+            table,
+            name,
+            server.username,
+            server.remote_host,
+            str(server.remote_port),
+            str(server.use_tls),
+        )
+    console.print(table, "")
+
+
 async def display_client_session_info(
     client_session_id: str | uuid.UUID,
     show_password: bool,

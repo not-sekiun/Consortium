@@ -11,11 +11,15 @@ from consortium.client.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
     from consortium.client.client_session import ClientSession
+    from consortium.client.models.client_models import ServerConfig
 
 
 class ClientSessionsService:
     def __init__(self):
         self._client_sessions = {}
+        # The servers of the client configuration by name, connected to or not. Set when
+        # the client starts.
+        self.servers: dict[str, ServerConfig] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.CLIENT_SESSIONS_SERVICE
         )
