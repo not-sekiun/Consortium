@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """
-asciinema_cast_trimmer.py - cut a time range out of an asciinema v2 .cast file.
+cast_trimmer.py - cut a time range out of an asciinema v2 .cast file.
 
 Removes all events with timestamp in [start, end), and shifts every
 event after `end` back by (end - start) seconds, so playback timing
 stays correct with no dead gap.
 
 Usage:
-    python asciinema_cast_trimmer.py input.cast start end [output.cast]
+    python cast_trimmer.py input.cast start end [output.cast]
 
 Example:
     # cut out the 0.8s - 5.9s "Connecting to server..." spinner
-    python asciinema_cast_trimmer.py demo.cast 0.8 5.9 demo_trimmed.cast
+    python cast_trimmer.py demo.cast 0.8 5.9 demo_trimmed.cast
 
 If output.cast is omitted, writes to <input>_trimmed.cast
 """
