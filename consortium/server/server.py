@@ -1,6 +1,5 @@
 import asyncio
 import functools
-from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING
 
 import uvicorn
@@ -9,8 +8,11 @@ from fastapi.openapi.utils import get_openapi
 from loguru import logger
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from consortium.api.models.enums import EventType, State
-from consortium.framework._core.runnables import RunnableLifeCycle
+from consortium.api.models.enums import EventType
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.service_exceptions.app_service_exceptions import (
+    AppLifecycleError,
+)
 from consortium.server.api import (
     agent_generators_api,
     agent_templates_api,
@@ -32,10 +34,6 @@ from consortium.server.api.repository_apis import (
     assets_api,
     payloads_api,
 )
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
-    AppLifecycleError,
-)
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.server_objects import ServerStatus
 from consortium.server.server_exception_handlers import (
     register_server_exception_handlers,
@@ -56,6 +54,7 @@ from consortium.server.utils.background_task_utils import (
 )
 from consortium.server.utils.environment_utils import get_container_networking_warnings
 from consortium.server.utils.http_utils import use_route_name_as_operation_id
+from consortium.server.utils.runnable_utils import stop_or_cancel
 
 if TYPE_CHECKING:
     import grpc
@@ -63,17 +62,12 @@ if TYPE_CHECKING:
 # How long shutdown waits for the events already emitted to reach their handlers before
 # it tears down the extensions that handle them.
 _PENDING_EVENTS_TIMEOUT_SECONDS = 5.0
-# How long shutdown waits for a listener or agent generator that is still starting to
-# finish starting, so that it can be stopped. It is also what the extensions service is
-# given for its plugins, for loads and unloads still under way, and for an event hook's
-# running handlers to finish before it tears down.
-_PENDING_START_TIMEOUT_SECONDS = 5.0
 # How long shutdown lets the requests and websockets that are still open finish before it
 # cancels them.
 _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
 # How long shutdown gives the handlers of the server stop event, which is when extensions
-# save their state, and each listener and agent generator to stop, and to end once it is
-# cancelled for not stopping. The unfinished tasks get it once, all together.
+# save their state, and the unfinished tasks, all together. How long a listener, an agent
+# generator or a plugin gets to stop is configured.
 _STOP_TIMEOUT_SECONDS = 10.0
 
 
@@ -154,7 +148,9 @@ class Server:
                     if isinstance(error, dict):
                         detail = error.pop("detail", None)
                         error["detail"] = detail
-            app.openapi_schema = schema
+            # Extensions can still register routes until then.
+            if self._services.app_service.is_frozen:
+                app.openapi_schema = schema
             return schema
 
         app.openapi = customized_openapi
@@ -187,9 +183,10 @@ class Server:
         except Exception as exc:
             self._logger.opt(exception=exc).error("Failed to emit server stop event")
 
+        timeout = self._services.server_config_service.server_config.extensions.timeouts.shutdown
         self._logger.info("Stopping all running listeners...")
         for listener in self._services.listeners_service.get_all_listeners():
-            await self._stop_or_cancel(
+            await stop_or_cancel(
                 runnable=listener,
                 stop=functools.partial(
                     self._services.listeners_service.stop_listener_by_listener_id,
@@ -199,13 +196,15 @@ class Server:
                     self._services.listeners_service.cancel_listener_by_listener_id,
                     listener_id=listener.listener_id,
                 ),
+                timeout=timeout,
+                logger=self._logger,
             )
 
         self._logger.info("Stopping all running agent generators...")
         for (
             agent_generator
         ) in self._services.agent_generators_service.get_all_agent_generators():
-            await self._stop_or_cancel(
+            await stop_or_cancel(
                 runnable=agent_generator,
                 stop=functools.partial(
                     self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id,
@@ -215,6 +214,8 @@ class Server:
                     self._services.agent_generators_service.cancel_agent_generator_by_agent_generator_id,
                     agent_generator_id=agent_generator.agent_generator_id,
                 ),
+                timeout=timeout,
+                logger=self._logger,
             )
 
         # Only now, because stopping a remote listener or build needs its provider.
@@ -237,7 +238,6 @@ class Server:
         # before each extension is torn down the events already emitted are waited for.
         abandoned_event_tasks: set[asyncio.Task] = set()
         await self._services.extensions_service.shutdown_framework_extensions(
-            timeout=_PENDING_START_TIMEOUT_SECONDS,
             before_teardown=lambda: self._wait_for_pending_events(
                 abandoned_event_tasks
             ),
@@ -260,104 +260,6 @@ class Server:
             self._logger.opt(exception=exc).error("Failed to stop the database")
 
         self._status = ServerStatus.STOPPED
-
-    # Stops a listener or an agent generator. One that refuses to stop or does not stop in
-    # time is cancelled, as the extensions service does with plugins, so that it does not go
-    # on while the extensions it uses are torn down.
-    async def _stop_or_cancel(
-        self,
-        runnable: RunnableLifeCycle,
-        stop: Callable[[], Awaitable[object]],
-        cancel: Callable[[], Awaitable[object]],
-    ) -> None:
-        await self._wait_for_pending_start(runnable)
-        # One stopped just before shutdown can still be finishing its run.
-        if (
-            runnable.status.state != State.RUNNING
-            and runnable._runtime_loop_task is None
-        ):
-            self._logger.info("- {} is not running, skipped stop procedure.", runnable)
-            return
-
-        async def stop_and_wait() -> None:
-            if runnable.status.state == State.RUNNING:
-                await stop()
-            await runnable.wait_until_stopped()
-
-        async def cancel_and_wait() -> None:
-            if runnable.status.state == State.RUNNING:
-                # Its stop timed out in, or was refused by, `on_stopped`.
-                await cancel()
-                self._logger.warning("- Cancelled: {}.", runnable)
-            elif (
-                runnable.status.state == State.STOPPING
-                and runnable._runtime_loop_task is not None
-            ):
-                # Its `on_stopped` ignored its cancellation, so its stop never ends and
-                # holds the lock that `cancel` needs.
-                runnable._runtime_loop_task.cancel()
-                await runnable.wait_until_stopped()
-                self._logger.warning(
-                    "- Cancelled the run of {}, whose stop did not end.", runnable
-                )
-            elif await runnable._cancel_run_still_draining():
-                # Its stop was committed, or went FATAL, but its run went on.
-                self._logger.warning(
-                    "- Cancelled the run of {}, which went on after it was stopped.",
-                    runnable,
-                )
-
-        try:
-            await run_with_time_limit(
-                coroutine=stop_and_wait(), timeout=_STOP_TIMEOUT_SECONDS
-            )
-            self._logger.success("- Stopped: {}.", runnable)
-            return
-        except TaskInterruptedError:
-            self._logger.warning(
-                "- {} did not stop within {} seconds.", runnable, _STOP_TIMEOUT_SECONDS
-            )
-        except Exception as exc:
-            self._logger.error("- Failed to stop {} due to error: {}", runnable, exc)
-        try:
-            await run_with_time_limit(
-                coroutine=cancel_and_wait(), timeout=_STOP_TIMEOUT_SECONDS
-            )
-        except TaskInterruptedError:
-            self._logger.error(
-                "- {} was still running {} seconds after it was cancelled.",
-                runnable,
-                _STOP_TIMEOUT_SECONDS,
-            )
-        except Exception as exc:
-            self._logger.error("- Failed to cancel {} due to error: {}", runnable, exc)
-
-    async def _wait_for_pending_start(self, runnable: RunnableLifeCycle) -> None:
-        # A runnable that is still starting (its `on_started` is running, or its run
-        # loop has not reached RUNNING yet) cannot be stopped. Wait for the start to
-        # finish, so that it is stopped like any running runnable, but not forever: a
-        # start that hangs is cancelled.
-        if runnable.status.state is not State.STARTED:
-            return
-        try:
-            async with asyncio.timeout(_PENDING_START_TIMEOUT_SECONDS):
-                await runnable.wait_until_started()
-            return
-        except TimeoutError:
-            self._logger.warning(
-                "- {} was still starting after {} seconds. Cancelling its start.",
-                runnable,
-                _PENDING_START_TIMEOUT_SECONDS,
-            )
-        try:
-            async with asyncio.timeout(_PENDING_START_TIMEOUT_SECONDS):
-                await runnable._cancel_pending_start()
-        except TimeoutError:
-            self._logger.error(
-                "- {} was still starting {} seconds after its start was cancelled.",
-                runnable,
-                _PENDING_START_TIMEOUT_SECONDS,
-            )
 
     async def _wait_for_pending_events(
         self, abandoned_event_tasks: set[asyncio.Task]
@@ -451,7 +353,7 @@ class Server:
         # agent templates, event hooks, plugins), so plugins load last and can use the other
         # services, and the extensions they use, during their startup procedures.
         await self._services.extensions_service.load_framework_extensions(
-            disabled_types=server_config.disabled_extension_types
+            disabled_types=server_config.extensions.disabled_types
         )
         # Routes can only be changed while extensions load.
         self._services.app_service.freeze()

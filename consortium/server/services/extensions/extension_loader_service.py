@@ -16,7 +16,7 @@ from consortium.framework._core.extensions import (
     ExtensionMetadata,
     construct_bound,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionEntryPointModuleNotFoundError,
     ExtensionInterfaceError,
     ExtensionManifestFileNotFoundError,

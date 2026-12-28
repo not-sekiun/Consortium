@@ -5,15 +5,10 @@ from collections.abc import Sequence
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionNotFoundError,
 )
 from consortium.server.models.extension_models import ExtensionType
-
-# How long an extension can take to set up. Setting up can be slow for a good reason.
-SETUP_TIMEOUT_SECONDS = 60.0
-# How long an extension can take to tear down.
-TEARDOWN_TIMEOUT_SECONDS = 10.0
 
 
 # What differs between kinds of extension (plugins, event hooks, listener templates, agent
@@ -68,7 +63,7 @@ class ExtensionKind[ExtensionT: ExtensionMetadata](ABC):
     # Tears the extension down when the server shuts down. Unlike `on_unregister` it
     # has no refusals (a plugin's server restart requirement, a teardown error) because
     # shutdown has to finish: it never raises, it logs what fails and goes on. The
-    # context carries `timeout`, the seconds it may wait for the extension to settle
+    # context carries `timeout`, the configured seconds it may wait for the extension to settle
     # (an event hook's running handlers) before tearing it down regardless.
     async def on_shutdown(self, loaded: ExtensionT, context: dict) -> None:
         return None

@@ -6,10 +6,10 @@ from consortium.api.models.error_models import ErrorModel
 from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
 )
-from consortium.server.exceptions.object_exceptions.base_object_exception import (
+from consortium.framework.object_exceptions.base_object_exception import (
     BaseObjectError,
 )
-from consortium.server.exceptions.service_exceptions.base_service_exception import (
+from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
 

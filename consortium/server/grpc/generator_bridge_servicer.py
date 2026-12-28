@@ -5,17 +5,17 @@ import grpc
 from google.protobuf import json_format
 
 from consortium.framework.agents._resource_limits import SPOOL_TO_DISK_ABOVE
-from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
+from consortium.framework.object_exceptions.repository_object_exceptions import (
     InvalidRepositoryDirectoryArchiveFileFormatError,
 )
-from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
+from consortium.framework.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateNotFoundError,
+)
+from consortium.framework.service_exceptions.repository_service_exceptions import (
+    ResourceIDReservationNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
     RemoteGeneratorRunNotFoundError,
-)
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    ResourceIDReservationNotFoundError,
 )
 from consortium.server.grpc.generated import (
     provider_pb2 as pb2,

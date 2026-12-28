@@ -8,14 +8,8 @@ import pytest
 from argon2 import PasswordHasher
 
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
-from consortium.server.database.database_models import RoleDBModel
-from consortium.server.database.engine import create_session_factory
-from consortium.server.database.user_accounts_database import UserAccountsDatabase
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-    DatabaseIntegrityError,
-)
-from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
+from consortium.framework.objects.role_objects import RoleReference
+from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     InvalidUserAccountRoleError,
     InvalidUserAccountUsernameError,
@@ -26,7 +20,13 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     UserAccountUsernameAlreadyExistsError,
     UserAccountUsernameNotFoundError,
 )
-from consortium.server.objects.role_objects import RoleReference
+from consortium.server.database.database_models import RoleDBModel
+from consortium.server.database.engine import create_session_factory
+from consortium.server.database.user_accounts_database import UserAccountsDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+    DatabaseIntegrityError,
+)
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.services.user_accounts_service import UserAccountsService

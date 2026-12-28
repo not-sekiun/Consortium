@@ -54,3 +54,12 @@ def test_server_data_directory_override(tmp_path: pathlib.Path):
 
     assert service.server_data_directory == tmp_path
     assert service.server_config_yaml_file == tmp_path / SERVER_CONFIG_FILE_NAME
+
+
+def test_server_config_file_override(monkeypatch, tmp_path: pathlib.Path):
+    monkeypatch.chdir(tmp_path)
+
+    service = PathsService(server_config_yaml_file=pathlib.Path("other.yaml"))
+
+    assert service.server_config_yaml_file == tmp_path / "other.yaml"
+    assert service.server_data_directory == default_server_data_directory()

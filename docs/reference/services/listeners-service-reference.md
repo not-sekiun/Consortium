@@ -1,3 +1,3 @@
 # Listeners service
 
-::: consortium.server.services.listeners_service
+::: consortium.framework.services.listeners_service

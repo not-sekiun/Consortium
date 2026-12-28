@@ -10,8 +10,8 @@ import prompt_toolkit
 from packaging.version import InvalidVersion, Version
 from pydantic import ValidationError
 
+from consortium.framework.objects.release_objects import ReleaseFileModel
 from consortium.framework.plugins import BasePlugin
-from consortium.server.models.server_models import ReleaseFileModel
 
 # `HEAD` makes GitHub serve the file from the repository's default branch, so the check
 # follows whichever branch the project publishes releases on.

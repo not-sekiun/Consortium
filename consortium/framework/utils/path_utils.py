@@ -2,6 +2,32 @@ import os
 from pathlib import Path
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> int:
+    """Write a file so that an interrupted write never leaves it half-written.
+
+    A reader sees either the old file or the complete new one. The data is written to a
+    temporary file next to the target, which then replaces it. A temporary file left by a
+    crash is overwritten by the next write.
+
+    Args:
+        path: File to write or replace.
+        data: Complete new contents of the file.
+
+    Returns:
+        The number of bytes written.
+
+    Raises:
+        OSError: If the file cannot be written. The old file is left as it was.
+    """
+    temp_path = path.with_name(path.name + ".tmp")
+    with temp_path.open("wb") as temp_file:
+        temp_file.write(data)
+        temp_file.flush()
+        os.fsync(temp_file.fileno())
+    os.replace(temp_path, path)
+    return len(data)
+
+
 def ensure_within_root(
     path: str | os.PathLike[str], root: str | os.PathLike[str]
 ) -> Path:

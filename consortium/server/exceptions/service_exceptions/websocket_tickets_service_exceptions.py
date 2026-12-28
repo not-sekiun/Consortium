@@ -1,13 +1,13 @@
 """
 Exception hierarchy:
 
-- [`BaseServiceError`][consortium.server.exceptions.service_exceptions.base_service_exception.BaseServiceError]
+- [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
     - [`WebsocketTicketsServiceError`][consortium.server.exceptions.service_exceptions.websocket_tickets_service_exceptions.WebsocketTicketsServiceError]
         - [`InvalidWebsocketTicketError`][consortium.server.exceptions.service_exceptions.websocket_tickets_service_exceptions.InvalidWebsocketTicketError]
         - [`TooManyOutstandingWebsocketTicketsError`][consortium.server.exceptions.service_exceptions.websocket_tickets_service_exceptions.TooManyOutstandingWebsocketTicketsError]
 """
 
-from consortium.server.exceptions.service_exceptions.base_service_exception import (
+from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
 

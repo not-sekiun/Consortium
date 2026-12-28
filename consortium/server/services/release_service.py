@@ -4,18 +4,21 @@ from functools import cached_property
 
 from pydantic import ValidationError
 
-from consortium.server.exceptions.service_exceptions.release_service_exceptions import (
+from consortium.framework.objects.release_objects import ReleaseFileModel
+from consortium.framework.service_exceptions.release_service_exceptions import (
     ReleaseFileEncodingError,
     ReleaseFileJSONError,
     ReleaseFileSchemaError,
     ReleaseFileSystemError,
 )
-from consortium.server.models.server_models import ReleaseFileModel
+from consortium.framework.services.release_service import (
+    ReleaseServiceProtocol,
+)
 from consortium.server.utils.error_utils import format_validation_error
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 
 
-class ReleaseService:
+class ReleaseService(ReleaseServiceProtocol):
     def __init__(self, release_json_file: pathlib.Path):
         self._release_json_file = release_json_file
 
@@ -27,26 +30,6 @@ class ReleaseService:
 
     @cached_property
     def release(self) -> ReleaseFileModel:
-        """Loads and returns the release information from the release JSON file.
-
-        The result is cached after the first access so the file is only read once.
-        Because the property is cached, a failure here occurs on first access rather
-        than at construction: a caller only sees it at the point the release
-        information is first used.
-
-        Returns:
-            A parsed model containing the release metadata (e.g. version).
-
-        Raises:
-            ReleaseFileSystemError: If the release JSON file cannot be opened or read
-                from disk.
-            ReleaseFileEncodingError: If the release JSON file's content cannot be
-                decoded as UTF-8 text.
-            ReleaseFileJSONError: If the release JSON file does not contain valid
-                JSON.
-            ReleaseFileSchemaError: If the parsed JSON does not match the
-                `ReleaseFileModel` schema.
-        """
         with wrap_filesystem_errors(
             ReleaseFileSystemError,
             operation="read the release JSON file",

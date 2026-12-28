@@ -1,6 +1,7 @@
 # Configuration of the Consortium server. Restart the server to apply changes.
 #
-# Every setting here has a command line flag that overrides it for one run:
+# Every setting here except `extensions.timeouts` has a command line flag that overrides it
+# for one run:
 #   consortium server --help
 #
 # Relative file paths are resolved from the Consortium project root. Quote text that YAML
@@ -18,9 +19,24 @@ server:
   # Limit how often an address can log in and ask for websocket tickets, which slows down
   # the guessing of passwords.
   rate_limiting: true
-  # Types of extension not to load: plugin, event-hook, listener, agent,
-  # agent-handler, or all.
-  disabled_extension_types: []
+
+  extensions:
+    # Types of extension not to load: plugin, event-hook, listener, agent,
+    # agent-handler, or all.
+    disabled_types: []
+    # Seconds that a plugin, event hook, listener or agent generator gets for each step.
+    timeouts:
+      setup: 60
+      start: 30
+      # When an operator stops it, or it is unloaded.
+      stop: 30
+      # To end once an operator cancels it.
+      cancel: 30
+      teardown: 10
+      # To stop when the server shuts down, and again to end once cancelled for not
+      # stopping. They are stopped one after another, and Docker Compose allows 60 seconds
+      # for the whole shutdown (stop_grace_period in docker-compose.yml).
+      shutdown: 10
 
   # Set both files to serve HTTPS and WSS.
   ssl:

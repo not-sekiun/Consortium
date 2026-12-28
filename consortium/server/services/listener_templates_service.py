@@ -2,13 +2,16 @@ import uuid
 
 from loguru import logger
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
-from consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions import (
+from consortium.framework.service_exceptions.listener_templates_service_exceptions import (
     ListenerTemplateIDNotFoundError,
     ListenerTemplateLabelInUseError,
     ListenerTemplateLabelNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
+from consortium.framework.services.listener_templates_service import (
+    ListenerTemplatesServiceProtocol,
+)
 from consortium.server.remote.remote_listener_template import RemoteListenerTemplate
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -23,7 +26,7 @@ from consortium.server.utils.error_utils import (
 
 # The listener templates in the shared extension registry, which the extensions service
 # loads and unloads, and those that remote providers have registered.
-class ListenerTemplatesService:
+class ListenerTemplatesService(ListenerTemplatesServiceProtocol):
     def __init__(
         self,
         extension_registry: ExtensionRegistry,
@@ -105,18 +108,6 @@ class ListenerTemplatesService:
         self,
         listener_template_id: str | uuid.UUID,
     ) -> BaseListenerTemplate | RemoteListenerTemplate:
-        """Returns a listener template by its ID.
-
-        Args:
-            listener_template_id: The ID of the listener template to retrieve.
-
-        Returns:
-            The requested listener template.
-
-        Raises:
-            ListenerTemplateIDNotFoundError: If no listener template with the given ID
-                is found.
-        """
         listener_template = self._remote_listener_templates.get(
             str(listener_template_id)
         )
@@ -136,18 +127,6 @@ class ListenerTemplatesService:
         self,
         label: str,
     ) -> BaseListenerTemplate | RemoteListenerTemplate:
-        """Returns a listener template by its label.
-
-        Args:
-            label: The label of the listener template to retrieve.
-
-        Returns:
-            The requested listener template.
-
-        Raises:
-            ListenerTemplateLabelNotFoundError: If no listener template with the given
-                label is found.
-        """
         for listener_template in self._get_listener_templates():
             if listener_template.label == label:
                 self._logger.debug(
@@ -164,12 +143,6 @@ class ListenerTemplatesService:
     def get_all_listener_templates(
         self,
     ) -> list[BaseListenerTemplate | RemoteListenerTemplate]:
-        """Returns all currently available listener templates, those of remote providers
-        included.
-
-        Returns:
-            A list of all available listener templates. Empty if there are none.
-        """
         all_listener_templates = self._get_listener_templates()
         self._logger.debug(
             "Retrieved all listener templates ({} listener template(s) retrieved)",

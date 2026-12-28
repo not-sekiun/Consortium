@@ -10,12 +10,10 @@ from consortium.framework.agents import (
     TaskLaunchMessageModel,
 )
 from consortium.framework.options import SingleValueOption
+from consortium.framework.service_exceptions import ResourceNotFoundError
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
     AgentCapabilityExecutionError,
     AgentCapabilityLaunchError,
-)
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    ResourceNotFoundError,
 )
 
 # Target uncompressed bytes the server may send before waiting for an agent ACK,

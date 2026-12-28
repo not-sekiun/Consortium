@@ -1,5 +1,4 @@
 import asyncio
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -19,6 +18,7 @@ from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError,
     AgentGeneratorStopError as RefuseStop,
 )
+from tests.extension_services_helpers import make_extension_services
 
 pytestmark = pytest.mark.anyio
 
@@ -124,7 +124,7 @@ def _create_generator(template_class: type[BaseAgentTemplate]) -> BaseAgentGener
     template = template_class()
     # The server binds its services onto a template when it loads it; the generator and
     # its build steps only need them to construct their payload service.
-    template._services = MagicMock()
+    template._services = make_extension_services()
     return template.create_agent_generator(parameters={})
 
 

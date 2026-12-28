@@ -17,11 +17,11 @@ from consortium.framework._core.event_logging.event_log_records import (
     CurrentProgress,
     EventLogEntry,
 )
+from consortium.framework.objects.role_objects import Role, RoleReference
+from consortium.framework.objects.task_objects import Task, TaskErrorRecord
+from consortium.framework.objects.user_account_objects import UserAccount
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import RepositoryResourceRecord
-from consortium.server.objects.role_objects import Role, RoleReference
-from consortium.server.objects.task_objects import Task, TaskErrorRecord
-from consortium.server.objects.user_account_objects import UserAccount
 
 
 class UTCDateTime(TypeDecorator[datetime]):

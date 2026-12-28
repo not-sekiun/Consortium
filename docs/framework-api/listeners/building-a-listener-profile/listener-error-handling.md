@@ -32,7 +32,7 @@ Any unhandled exception that escapes `on_started()`, `on_running()`, `on_stopped
 lifecycle phase the exception came from:
 
 ```python
-from consortium.framework._core.runnables import RunnableLifeCyclePhase
+from consortium.framework.runnables import RunnableLifeCyclePhase
 
 
 async def on_fatal(self, exc: Exception, phase: RunnableLifeCyclePhase) -> None:

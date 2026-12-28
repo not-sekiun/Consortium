@@ -6,13 +6,13 @@ from slowapi import Limiter
 from slowapi.util import get_remote_address
 
 from consortium.api.models.user_models import JSONWebTokenModel
+from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
+    UserAccountAuthenticationError,
+    UserAccountsDatabaseError,
+)
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     BadRequestError,
     InternalServerError,
-)
-from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
-    UserAccountAuthenticationError,
-    UserAccountsDatabaseError,
 )
 from consortium.server.server_dependencies import (
     Services,

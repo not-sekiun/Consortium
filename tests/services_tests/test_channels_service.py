@@ -13,7 +13,7 @@ from consortium.framework.framework_exceptions.channels_framework_exceptions imp
     ChannelClosedError,
     ChannelReceiverGoneError,
 )
-from consortium.server.exceptions.service_exceptions.channels_service_exceptions import (
+from consortium.framework.service_exceptions.channels_service_exceptions import (
     ChannelAlreadyAttachedError,
     ChannelNotFoundError,
 )

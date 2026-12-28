@@ -47,7 +47,7 @@ supplied `payload_id` and uses the recorded type unless `agent_type` is also sup
 `payload_id` is preferred, as it links the registered agent back to the generated payload.
 All other fields are optional system metadata that improve the agent's detail view.
 
-`register_agent` is synchronous. The `Agent` it returns has `agent.agent_id` (a
+`register_agent` is synchronous. The agent it returns has `agent.agent_id` (a
 `uuid.UUID`) which must be sent back to the agent as its identity token.
 
 ## 2. Task delivery

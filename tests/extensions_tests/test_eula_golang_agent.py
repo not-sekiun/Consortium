@@ -29,7 +29,7 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
     AgentTemplateOptionValueValidationError,
     AgentTemplateValidatingFunctionError,
 )
-from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+from consortium.framework.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
 from tests.extension_services_helpers import make_extension_services

@@ -7,6 +7,7 @@ from typing import Any
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework._core.runnables.runnable_status import RunnableStatusError
 from consortium.framework.agents.base_agent_generator import BaseAgentGenerator
@@ -16,13 +17,16 @@ from consortium.framework.framework_exceptions.agent_generators_framework_except
 from consortium.framework.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError,
 )
-from consortium.server.exceptions.service_exceptions.agent_generators_service_exceptions import (
+from consortium.framework.service_exceptions.agent_generators_service_exceptions import (
     AgentGeneratorAlreadyExistsError,
     AgentGeneratorNotFoundError,
     InvalidAgentGeneratorParameterNameError,
     InvalidAgentGeneratorParameterValueError,
 )
-from consortium.server.models.logging_models import LoggerType
+from consortium.framework.services.agent_generators_service import (
+    AgentGeneratorsServiceProtocol,
+)
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.remote.remote_agent_generator import RemoteAgentGenerator
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.events_service import EventsService
@@ -30,17 +34,24 @@ from consortium.server.utils.background_task_utils import run_async_background_t
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
+from consortium.server.utils.runnable_utils import (
+    cancel_within_time_limit,
+    start_within_time_limit,
+    stop_within_time_limit,
+)
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 
-class AgentGeneratorsService:
+class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
     def __init__(
         self,
         agent_templates_service: AgentTemplatesService,
         events_service: EventsService,
+        extension_timeouts: ExtensionTimeoutsConfigModel,
     ):
         self._agent_templates_service = agent_templates_service
         self._events_service = events_service
+        self._extension_timeouts = extension_timeouts
         self._agent_generators = {}
         self._run_ended_callbacks: dict[
             str, Callable[[State, RunnableStatusError | None], None]
@@ -116,18 +127,6 @@ class AgentGeneratorsService:
         self,
         agent_generator_id: str | uuid.UUID,
     ) -> BaseAgentGenerator | RemoteAgentGenerator:
-        """Returns an agent generator by its ID.
-
-        Args:
-            agent_generator_id: The ID of the agent generator to
-                retrieve.
-
-        Returns:
-            The requested agent generator.
-
-        Raises:
-            AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
-        """
         agent_generator_id = normalize_uuid(agent_generator_id)
 
         try:
@@ -147,11 +146,6 @@ class AgentGeneratorsService:
     def get_all_agent_generators(
         self,
     ) -> list[BaseAgentGenerator | RemoteAgentGenerator]:
-        """Returns all agent generators currently held by the service.
-
-        Returns:
-            A list of all agent generators. Empty if none exist.
-        """
         all_agent_generators = list(self._agent_generators.values())
         self._logger.debug(
             "Retrieved all agent_generators ({} retrieved)",
@@ -167,42 +161,6 @@ class AgentGeneratorsService:
         name: str | None = None,
         description: str = "",
     ) -> BaseAgentGenerator | RemoteAgentGenerator:
-        """Creates and registers a new agent generator from the specified agent template.
-
-        Emits an `AGENT_GENERATOR_CREATED` event.
-
-        Args:
-            agent_template_id: The ID of the agent template to create
-                the agent generator from.
-            parameters: Build parameters to pass to the agent template
-                when creating the agent generator.
-            name: An optional display name for the new agent generator.
-                If omitted, a random human-readable name is generated.
-            description: An optional description for the new agent generator.
-
-        Returns:
-            The newly created agent generator instance.
-
-        Raises:
-            AgentTemplateIDNotFoundError: If no agent template with the given ID is found.
-            MissingRequiredAgentTemplateOptionError: If a required template option is
-                absent from parameters.
-            AgentTemplateOptionNotFoundError: If parameters contains an option name the
-                template does not declare.
-            AgentTemplateOptionValueValidationError: If a parameter value fails type or
-                constraint validation.
-            AgentTemplateValidatingFunctionError: If the template's validating function
-                rejects the resolved option set.
-            AgentGeneratorCreationParameterTypeError: If `name` is not a string, or if
-                `description` or the resolved `parameters` fail type validation when the
-                agent generator instance is constructed.
-            AgentGeneratorAlreadyExistsError: If the template produced an ID that is
-                already registered.
-
-        Note that every option validation error above is raised by the template before
-        the agent generator is instantiated, so nothing is registered and no
-        `AGENT_GENERATOR_CREATED` event is emitted when one occurs.
-        """
         agent_template = (
             self._agent_templates_service.get_agent_template_by_agent_template_id(
                 agent_template_id=agent_template_id,
@@ -247,19 +205,6 @@ class AgentGeneratorsService:
     def add_agent_generator(
         self, agent_generator: BaseAgentGenerator | RemoteAgentGenerator
     ) -> None:
-        """Adds an already-instantiated agent generator to the service.
-
-        Unlike `create_agent_generator_from_agent_template_by_agent_template_id`, this
-        method accepts a pre-built agent generator instance rather than creating one from
-        a template. Emits an `AGENT_GENERATOR_ADDED` event.
-
-        Args:
-            agent_generator: The agent generator instance to add.
-
-        Raises:
-            AgentGeneratorAlreadyExistsError: If an agent generator with the same ID is
-                already registered.
-        """
         if str(agent_generator.agent_generator_id) in self._agent_generators:
             raise AgentGeneratorAlreadyExistsError(
                 agent_generator_id=str(agent_generator.agent_generator_id),
@@ -291,20 +236,6 @@ class AgentGeneratorsService:
         self,
         agent_generator_id: str | uuid.UUID,
     ) -> None:
-        """Removes an agent generator from the service.
-
-        Emits an `AGENT_GENERATOR_REMOVED` event. The agent generator must not currently
-        be running; stop it first before removing.
-
-        Args:
-            agent_generator_id: The ID of the agent generator to
-                remove.
-
-        Raises:
-            AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
-            AgentGeneratorAlreadyRunningError: If the agent generator is running,
-                starting or stopping, or its last run goes on after it was stopped.
-        """
         agent_generator = self.get_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
@@ -336,41 +267,6 @@ class AgentGeneratorsService:
         description: str | None = None,
         parameters: dict[str, Any] | None = None,
     ) -> BaseAgentGenerator | RemoteAgentGenerator:
-        """Updates the name, description, and/or parameters of an agent generator.
-
-        Parameter updates are applied atomically: if validation of any parameter fails,
-        no other updates are applied. When `parameters` is provided, missing keys are
-        back-filled from the existing parameter set so only the specified fields change.
-        Emits an `AGENT_GENERATOR_UPDATED` event when at least one field changes.
-
-        Args:
-            agent_generator_id: The ID of the agent generator to
-                update.
-            name: The new display name. When `None`, the name is not
-                changed.
-            description: The new description. When `None`, the description
-                is not changed.
-            parameters: A partial or full mapping of parameter
-                names to new values. When `None`, parameters are not changed.
-
-        Returns:
-            The updated agent generator instance.
-
-        Raises:
-            AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
-            AgentGeneratorAlreadyRunningError: If a parameter update is attempted while
-                the agent generator is starting, running or stopping, or its last run
-                goes on after it was stopped.
-            InvalidAgentGeneratorParameterNameError: If a key in `parameters` is not a
-                valid parameter for the creating agent template.
-            InvalidAgentGeneratorParameterValueError: If a value in `parameters` fails
-                validation against the creating agent template.
-            AgentTemplateValidatingFunctionError: If the creating agent template's
-                validating function rejects the resolved parameter set.
-            AgentGeneratorCreationParameterTypeError: If the resolved parameter set
-                fails type validation while the replacement agent generator is
-                constructed.
-        """
         agent_generator = self.get_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id
         )
@@ -384,10 +280,6 @@ class AgentGeneratorsService:
         # applied, maintaining atomicity. A parameter update never touches the name: the
         # name is display metadata set explicitly (or generated at creation).
         if parameters is not None:
-            # Hold a list of fields that are being updated for logging purposes later
-            # on. This makes a copy of the parameter keys being updated.
-            updated_fields = list(parameters)
-
             # Cannot update running agent generators because the parameters change wont be
             # reflected in the agent generator.
             if agent_generator._is_in_use():
@@ -402,7 +294,11 @@ class AgentGeneratorsService:
             # reference sharing.
             resolved_parameters = dict(parameters)
             for parameter_name, parameter_value in agent_generator.parameters.items():
-                if parameter_name not in resolved_parameters:
+                if (
+                    parameter_name not in resolved_parameters
+                    and parameter_name
+                    in agent_generator.creating_agent_template.options
+                ):
                     resolved_parameters[parameter_name] = copy.deepcopy(parameter_value)
 
             # Perform validation of the resolved parameters if they are being updated.
@@ -463,15 +359,26 @@ class AgentGeneratorsService:
                     "Updated parameters for agent generator {}",
                     agent_generator,
                 )
-                for parameter_name in updated_fields:
-                    self._logger.info(
-                        "- Updated parameter '{}' from {!r} to {!r}",
-                        parameter_name,
-                        # Not there if the template got the option after the
-                        # generator was created, which a remote one can.
-                        old_parameters.get(parameter_name),
-                        agent_generator.parameters[parameter_name],
-                    )
+                for parameter_name in old_parameters:
+                    if parameter_name not in agent_generator.parameters:
+                        self._logger.info(
+                            "- Removed parameter '{}', which the template no longer has",
+                            parameter_name,
+                        )
+                for (
+                    parameter_name,
+                    parameter_value,
+                ) in agent_generator.parameters.items():
+                    # Not there if the template got the option after the agent generator
+                    # was created, which a remote one can.
+                    old_value = old_parameters.get(parameter_name)
+                    if parameter_value != old_value:
+                        self._logger.info(
+                            "- Updated parameter '{}' from {!r} to {!r}",
+                            parameter_name,
+                            old_value,
+                            parameter_value,
+                        )
                 self._logger.debug("- {!r}", agent_generator)
 
         if name is not None and name != agent_generator.name:
@@ -532,32 +439,15 @@ class AgentGeneratorsService:
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
-        """Starts an agent generator by its ID.
-
-        Emits an `AGENT_GENERATOR_STARTED` event after starting. When its run later ends
-        without being stopped or cancelled, an `AGENT_GENERATOR_COMPLETED`,
-        `AGENT_GENERATOR_RUNTIME_ERRORED` or `AGENT_GENERATOR_FATAL` event is emitted.
-
-        Args:
-            agent_generator_id: The ID of the agent generator to
-                start.
-            blocking: If `True`, waits until the agent generator has fully
-                started before returning. Defaults to `False`.
-
-        Raises:
-            AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
-            AgentGeneratorAlreadyRunningError: If the agent generator is already in a
-                running state.
-            AgentGeneratorStartError: If the agent generator fails to start, or does not
-                start within 30 seconds.
-            AgentGeneratorFatalError: If an unhandled exception escapes the agent
-                generator's `on_started` hook, leaving it in a fatal state.
-        """
         agent_generator = self.get_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator._start_within_time_limit(blocking=blocking)
+        await start_within_time_limit(
+            runnable=agent_generator,
+            blocking=blocking,
+            timeout=self._extension_timeouts.start,
+        )
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -575,30 +465,15 @@ class AgentGeneratorsService:
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
-        """Stops an agent generator by its ID.
-
-        Emits an `AGENT_GENERATOR_STOPPED` event after stopping.
-
-        Args:
-            agent_generator_id: The ID of the agent generator to
-                stop.
-            blocking: If `True`, waits until the agent generator has fully
-                stopped before returning. Defaults to `False`.
-
-        Raises:
-            AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
-            AgentGeneratorNotRunningError: If the agent generator is not currently
-                running.
-            AgentGeneratorStopError: If the agent generator fails to stop cleanly, or does not
-                stop within 30 seconds.
-            AgentGeneratorFatalError: If an unhandled exception escapes the agent
-                generator's `on_stopped` hook, leaving it in a fatal state.
-        """
         agent_generator = self.get_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator._stop_within_time_limit(blocking=blocking)
+        await stop_within_time_limit(
+            runnable=agent_generator,
+            blocking=blocking,
+            timeout=self._extension_timeouts.stop,
+        )
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -616,31 +491,15 @@ class AgentGeneratorsService:
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,
     ) -> None:
-        """Cancels an agent generator by its ID, forcibly aborting it.
-
-        Unlike stopping, cancellation does not wait for the agent generator to finish
-        its current operation cleanly. Emits an `AGENT_GENERATOR_CANCELLED` event.
-
-        Args:
-            agent_generator_id: The ID of the agent generator to
-                cancel.
-            blocking: If `True`, waits until the agent generator has fully
-                stopped before returning. Defaults to `False`.
-
-        Raises:
-            AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
-            AgentGeneratorNotRunningError: If the agent generator is not currently
-                running.
-            AgentGeneratorStopError: If the agent generator does not end within 30
-                seconds of being cancelled.
-            AgentGeneratorFatalError: If an unhandled exception escapes the agent
-                generator's `on_cancelled` hook, leaving it in a fatal state.
-        """
         agent_generator = self.get_agent_generator_by_agent_generator_id(
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator._cancel_within_time_limit(blocking=blocking)
+        await cancel_within_time_limit(
+            runnable=agent_generator,
+            blocking=blocking,
+            timeout=self._extension_timeouts.cancel,
+        )
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(

@@ -5,7 +5,7 @@ from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.task_models import TaskModel
 from consortium.framework.agents.agent_message_models import RegistrationMessageModel
 from consortium.framework.channels import CHANNEL_BUFFER_MEMORY_LIMIT
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentTypeResolutionError,
 )
 from tests.api_tests.utils import validate_response

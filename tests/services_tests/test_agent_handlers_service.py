@@ -3,17 +3,18 @@ from types import SimpleNamespace
 
 import pytest
 
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+from consortium.framework.service_exceptions.agent_handlers_service_exceptions import (
     AgentHandlerNotFoundError,
     ConflictingAgentCapabilityNameError,
     DuplicateAgentTypeNameError,
     InvalidCapabilityReferenceTargetError,
     ReferencedAgentCapabilityNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyNotFoundError,
     ExtensionHasDependentsError,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -46,7 +47,7 @@ def env(extension_directory):
             agent_handler_kind=kind,
         ),
         extensions=ExtensionsService(
-            kinds=[kind, PluginKind()],
+            kinds=[kind, PluginKind(extension_timeouts=ExtensionTimeoutsConfigModel())],
             registry=registry,
             release_service=ReleaseService(
                 release_json_file=_CONSORTIUM_ROOT / "data" / "release.json"
@@ -57,6 +58,7 @@ def env(extension_directory):
             app_service=make_app_service(),
             get_extension_services=lambda extension_label: make_extension_services(),
             extensions_directory=extension_directory,
+            extension_timeouts=ExtensionTimeoutsConfigModel(),
         ),
         root=extension_directory,
         kind=kind,

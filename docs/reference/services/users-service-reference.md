@@ -1,3 +1,3 @@
 # Users service
 
-::: consortium.server.services.users_service
+::: consortium.framework.services.users_service

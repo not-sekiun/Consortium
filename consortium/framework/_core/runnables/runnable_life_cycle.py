@@ -48,9 +48,12 @@ class RunnableLifeCycleExceptions:
     )
 
 
-# Provide the `on_fatal` handler with the lifecycle phase from which the transition to
-# fatal occurred. Used primarily for logging.
 class RunnableLifeCyclePhase(enum.StrEnum):
+    """The part of the lifecycle in which an unhandled exception reached `on_fatal()`.
+
+    `ERROR` means that `on_errored()` itself failed.
+    """
+
     START = enum.auto()
     RUNNING = enum.auto()
     STOP = enum.auto()
@@ -69,10 +72,6 @@ _PHASE_TO_OPERATION_MAP = {
     RunnableLifeCyclePhase.CANCEL: "cancel",
     RunnableLifeCyclePhase.ERROR: "handle a runtime error within",
 }
-
-
-# How long an operator waits for a runnable to start, to stop or to end once cancelled.
-_TRANSITION_TIMEOUT_SECONDS = 30.0
 
 
 async def _wait_for_task(task: asyncio.Task) -> None:
@@ -139,8 +138,6 @@ class RunnableLifeCycle(abc.ABC):
         self._start_concluded = asyncio.Event()
         # Around the on_started() of the start under way, for _cancel_pending_start().
         self._start_timeout: asyncio.Timeout | None = None
-        # Set by the server on a runnable that it unloads, which refuses every start.
-        self._is_unloaded = False
         # Internal framework observers called when a run ends on its own: COMPLETED,
         # ERRORED or FATAL. Registered by owning services (e.g. ListenersService,
         # AgentGeneratorsService) so server events fire even when a subclass overrides
@@ -180,12 +177,6 @@ class RunnableLifeCycle(abc.ABC):
             if self.status.state in (State.RUNNING, State.STARTED):
                 raise self._runnable_life_cycle_exceptions.already_running(
                     runnable_str=str(self),
-                )
-            if self._is_unloaded:
-                raise self._runnable_life_cycle_exceptions.start(
-                    runnable_str=str(self),
-                    error_message="It is unloaded, or being unloaded.",
-                    detail={},
                 )
 
             self.stop_event.clear()
@@ -248,29 +239,6 @@ class RunnableLifeCycle(abc.ABC):
                 raise
             raise sig_excs.RunnableStartError(
                 "It was cancelled because it did not finish starting in time."
-            ) from None
-
-    async def _start_within_time_limit(self, blocking: bool) -> None:
-        """Framework hook: `start()` as an operator asks for it, refused if it takes too long.
-
-        One whose on_started() does not return is INITIALIZED again afterwards.
-        """
-        try:
-            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
-                await self.start()
-                if blocking:
-                    await self.wait_until_started()
-        except TimeoutError:
-            error_message = (
-                f"It did not start within {_TRANSITION_TIMEOUT_SECONDS:g} seconds."
-            )
-            if self._is_in_use():
-                # The start never began: it waited for the last run to end.
-                error_message += " Its last run is still going: cancel it first."
-            raise self._runnable_life_cycle_exceptions.start(
-                runnable_str=str(self),
-                error_message=error_message,
-                detail={},
             ) from None
 
     async def _cancel_pending_start(self) -> None:
@@ -379,27 +347,6 @@ class RunnableLifeCycle(abc.ABC):
                 self.status._transition_to_stopped()
             await self._on_stop_committed()
 
-    async def _stop_within_time_limit(self, blocking: bool) -> None:
-        """Framework hook: `stop()` as an operator asks for it, refused if it takes too long.
-
-        One whose on_stopped() does not return is RUNNING again afterwards, and one whose
-        run does not end (which only `blocking` waits for) STOPPED. Both can be cancelled.
-        """
-        try:
-            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
-                await self.stop()
-                if blocking:
-                    await self.wait_until_stopped()
-        except TimeoutError:
-            raise self._runnable_life_cycle_exceptions.stop(
-                runnable_str=str(self),
-                error_message=(
-                    f"It did not stop within {_TRANSITION_TIMEOUT_SECONDS:g} seconds. "
-                    f"Cancel it to end it without waiting."
-                ),
-                detail={},
-            ) from None
-
     def _roll_back_uncommitted_stop(self) -> None:
         # A stop refused or cancelled in on_stopped() was never committed. The run may
         # have ended on its own meanwhile: on_running() raising takes it FATAL, which is
@@ -477,26 +424,6 @@ class RunnableLifeCycle(abc.ABC):
                     phase=RunnableLifeCyclePhase.CANCEL,
                 )
                 raise fatal_error from exc
-
-    async def _cancel_within_time_limit(self, blocking: bool) -> None:
-        """Framework hook: `cancel()` as an operator asks for it, given up on after a while.
-
-        One whose run ignores the cancellation settles on CANCELLED if it ends later.
-        """
-        try:
-            async with asyncio.timeout(_TRANSITION_TIMEOUT_SECONDS):
-                await self.cancel()
-                if blocking:
-                    await self.wait_until_stopped()
-        except TimeoutError:
-            raise self._runnable_life_cycle_exceptions.stop(
-                runnable_str=str(self),
-                error_message=(
-                    f"It was cancelled, but did not end within "
-                    f"{_TRANSITION_TIMEOUT_SECONDS:g} seconds."
-                ),
-                detail={},
-            ) from None
 
     def _settle_abandoned_cancel(self, task: asyncio.Task) -> None:
         # The run a cancel() stopped waiting for has ended. Unless it settled on its own

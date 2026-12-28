@@ -28,7 +28,7 @@ def _format_summary(counts: dict) -> str:
 ## Using services
 
 Event hooks receive the [shared extension services](../../../reference/services/services-overview.md)
-through `self.services` (`ExtensionServices`). Services specific to other objects,
+through `self.services` (`ExtensionServicesProtocol`). Services specific to other objects,
 such as a listener's `connected_agents_service`, are unavailable here.
 
 ```python
@@ -59,7 +59,7 @@ await self.services.listeners_service.start_listener_by_listener_id(
 | `self.event_types`            | `frozenset[EventType]` | Events declared in the class body            |
 | `self.subscribed_event_types` | `frozenset[EventType]` | Events subscribed to right now, read-only    |
 | `self.environment`            | `SimpleNamespace`      | Mutable runtime state namespace              |
-| `self.services`               | `ExtensionServices`    | Framework services                           |
+| `self.services`               | `ExtensionServicesProtocol`    | Framework services                           |
 | `self.logger`                 | `loguru.Logger`        | Hook-scoped logger                           |
 | `self.root_directory`         | `pathlib.Path`         | Path to this hook's source directory         |
 

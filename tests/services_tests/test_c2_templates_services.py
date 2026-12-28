@@ -7,19 +7,20 @@ import pytest
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionConfigurationParameterTypeError,
 )
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+from consortium.framework.service_exceptions.agent_handlers_service_exceptions import (
     UndeclaredAgentHandlerError,
 )
-from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
+from consortium.framework.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateIDNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyNotFoundError,
     ExtensionHasDependentsError,
 )
-from consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions import (
+from consortium.framework.service_exceptions.listener_templates_service_exceptions import (
     ListenerTemplateIDNotFoundError,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -99,6 +100,7 @@ def c2(extension_directory):
         app_service=make_app_service(),
         get_extension_services=lambda extension_label: extension_services,
         extensions_directory=extension_directory,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     agent_templates_service = AgentTemplatesService(
         extension_registry=registry,

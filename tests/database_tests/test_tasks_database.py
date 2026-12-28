@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from consortium.api.models.enums import EventLogEntryType, TaskState
 from consortium.api.models.task_models import TaskModel
 from consortium.framework._core.event_logging.event_log import EventLog
+from consortium.framework.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.database.database_models import (
     Base,
     TaskDBModel,
@@ -30,7 +31,6 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseReferenceNotFoundError,
     DatabaseStateError,
 )
-from consortium.server.objects.task_objects import Task, TaskErrorRecord
 
 pytestmark = pytest.mark.anyio
 

@@ -12,7 +12,7 @@ from mcp.types import ToolAnnotations
 from starlette.types import Receive, Scope, Send
 
 from consortium.framework.plugins import BasePlugin
-from consortium.server.services.extension_app_service import ExtensionAppService
+from consortium.framework.services import ExtensionAppServiceProtocol
 
 
 async def _forward_authorization(request: httpx2.Request) -> None:
@@ -31,7 +31,7 @@ def _annotate_tool(route: HTTPRoute, component: FastMCPComponent) -> None:
 
 
 class _DeferredMCPApp:
-    def __init__(self, app_service: ExtensionAppService) -> None:
+    def __init__(self, app_service: ExtensionAppServiceProtocol) -> None:
         self.app_service = app_service
 
     async def _dispatch_api(self, scope: Scope, receive: Receive, send: Send) -> None:

@@ -6,6 +6,6 @@ asynchronous and must be awaited (for example, `await self.event_logger.info(...
 and `await self.event_logger.get_total_count()`). Only `create_child_logger` and the
 `subject_id` property are synchronous.
 
-::: consortium.framework._core.event_logging.event_logger.EventLogger
+::: consortium.framework.event_logging
     options:
         inherited_members: false

@@ -3,6 +3,7 @@ import asyncio
 import functools
 import io
 import os
+import pathlib
 import signal
 import subprocess
 import sys
@@ -43,12 +44,16 @@ def test_start_server_hands_each_section_to_the_services(monkeypatch, capsys):
         )
     )
 
+    config_path = pathlib.Path("server.yaml")
     load_server.assert_called_once_with(
-        "server.yaml", overrides={"logging.level": "DEBUG"}
+        config_path, overrides={"logging.level": "DEBUG"}
     )
     assert capsys.readouterr().out == ""
     builder.assert_called_once_with(
-        server_config=config.server, logging_config=config.logging, log_color=False
+        server_config=config.server,
+        logging_config=config.logging,
+        log_color=False,
+        server_config_yaml_file=config_path,
     )
     server_factory.assert_called_once_with(services=builder.return_value)
     server.start_server.assert_awaited_once_with()
@@ -175,7 +180,7 @@ def _run_with_database(database, monkeypatch, tmp_path):
         "server:\n"
         "  local_host: 127.0.0.1\n"
         "  local_port: 0\n"
-        "  disabled_extension_types: all\n"
+        "  extensions: {disabled_types: all}\n"
         f"  database: {{url: 'sqlite+aiosqlite:///{database.as_posix()}'}}\n",
         encoding="utf-8",
     )
@@ -294,7 +299,7 @@ def test_start_server_passes_command_line_overrides(monkeypatch, tmp_path):
         "server.remote_host_blacklist": ["10.0.0.3"],
         "server.server_header": "nginx",
         "server.rate_limiting": False,
-        "server.disabled_extension_types": ["plugin", "event-hook"],
+        "server.extensions.disabled_types": ["plugin", "event-hook"],
         "server.ssl.keyfile": str(tmp_path / "key.pem"),
         "server.ssl.certfile": str(tmp_path / "cert.pem"),
         "server.sessions.lifetime_hours": 0.5,
@@ -371,7 +376,9 @@ def test_the_dependency_sync_skips_the_disabled_extension_types(
     monkeypatch, tmp_path, flags, expected
 ):
     path = tmp_path / "server.yaml"
-    path.write_text("server: {disabled_extension_types: [plugin]}", encoding="utf-8")
+    path.write_text(
+        "server: {extensions: {disabled_types: [plugin]}}", encoding="utf-8"
+    )
     sync = AsyncMock()
     monkeypatch.setattr(start_server.server_extension_dependency_syncer, "main", sync)
 

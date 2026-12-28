@@ -14,17 +14,17 @@ from consortium.api.models.enums import (
     ChannelOutboundState,
     UserPermissions,
 )
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.channels import END_OF_STREAM, ChannelPeer
 from consortium.framework.framework_exceptions.channels_framework_exceptions import (
     ChannelClosedError,
     ChannelCreditExceededError,
     ChannelReceiverGoneError,
 )
-from consortium.server.exceptions.service_exceptions.channels_service_exceptions import (
+from consortium.framework.service_exceptions.channels_service_exceptions import (
     ChannelAlreadyAttachedError,
     ChannelNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_objects import User
 from consortium.server.services.channels_service import ChannelsService
 from consortium.server.utils.error_utils import (

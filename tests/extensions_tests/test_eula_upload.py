@@ -16,14 +16,14 @@ from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
     TaskOutputMessageModel,
 )
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+from consortium.framework.objects.task_objects import TaskState
+from consortium.framework.service_exceptions.repository_service_exceptions import (
     ResourceNotFoundError,
 )
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
 )
-from consortium.server.objects.task_objects import TaskState
 from tests.extension_services_helpers import make_extension_services
 from tests.framework_tests.agents_framework_tests.conftest import (
     AgentHarness,

@@ -13,14 +13,14 @@ from consortium.framework.channels import (
     ChannelSpec,
     OpenChannel,
 )
+from consortium.framework.objects.task_objects import Task
+from consortium.framework.service_exceptions.tasks_service_exceptions import (
+    TasksDatabaseError,
+)
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
-from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
-    TasksDatabaseError,
-)
 from consortium.server.objects.agent_objects import Agent
-from consortium.server.objects.task_objects import Task
 from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
 
 pytestmark = pytest.mark.anyio

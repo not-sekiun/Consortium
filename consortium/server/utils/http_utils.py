@@ -10,18 +10,18 @@ from fastapi.security.utils import get_authorization_scheme_param
 from loguru import logger
 from starlette.background import BackgroundTask
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.utils import utc_now
-from consortium.server.exceptions.api_exceptions.repository_api_exceptions import (
-    UnsyncedRepositoryResourceError,
-)
-from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
+from consortium.framework.service_exceptions.users_service_exceptions import (
     UserAccessTokenNotFoundError,
     UserIDNotFoundError,
+)
+from consortium.server.exceptions.api_exceptions.repository_api_exceptions import (
+    UnsyncedRepositoryResourceError,
 )
 from consortium.server.exceptions.service_exceptions.websocket_tickets_service_exceptions import (
     InvalidWebsocketTicketError,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_SECRET_KEY,

@@ -6,12 +6,15 @@ from typing import Any, BinaryIO, Literal, TextIO
 from loguru import logger
 from pydantic import JsonValue
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.event_hooks import EventType
+from consortium.framework.services.payloads_service import (
+    PayloadsServiceProtocol,
+)
 from consortium.server.models.agent_template_models import (
     PersistentAgentTemplateReferenceModel,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.payload_objects import Payload
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
@@ -28,7 +31,7 @@ from consortium.server.utils.error_utils import (
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 
-class PayloadsService:
+class PayloadsService(PayloadsServiceProtocol):
     def __init__(
         self,
         events_service: EventsService,
@@ -132,16 +135,6 @@ class PayloadsService:
 
     @log_and_propagate_error_on_service_method
     def reserve_resource_id(self) -> uuid.UUID:
-        """Generates and reserves a resource ID to be claimed later during payload creation.
-
-        Reservations are required when the caller needs to know the resource ID before
-        the payload file or directory has been created (e.g., to name the file after the
-        ID). The reserved ID must be provided as `resource_id` to `create_payload_file`
-        or `create_payload_directory`.
-
-        Returns:
-            The reserved resource ID.
-        """
         resource_id = self._repository_service.reserve_resource_id()
         self._logger.debug("Reserved resource ID '{}'", str(resource_id))
         return resource_id
@@ -157,47 +150,6 @@ class PayloadsService:
         name: str | None = None,
         description: str = "",
     ) -> Payload:
-        """Creates a file-based payload and associates it with an agent template.
-
-        Build parameters are validated against the agent template before creating the
-        resource. If `resource_id` is provided it must have been previously reserved via
-        `reserve_resource_id`. Emits a `PAYLOAD_CREATED` event.
-
-        Args:
-            agent_template_id: The ID of the agent template to
-                associate with the payload.
-            build_parameters: Parameters used to build the agent
-                generator from the template (validated against the template).
-            content: The file
-                content to write to the repository.
-            payload_data: Arbitrary metadata attached to the
-                payload. When `None`, no extra metadata is stored.
-            resource_id: A previously reserved ID to assign to
-                this payload. When `None`, a new ID is generated automatically.
-            name: A human-readable name for the payload file. When `None`,
-                the resource UUID is used.
-            description: An optional description for the payload.
-
-        Returns:
-            The created payload.
-
-        Raises:
-            AgentTemplateIDNotFoundError: If no agent template with the given ID exists.
-            MissingRequiredAgentTemplateOptionError: If a required option is absent
-                from `build_parameters`.
-            AgentTemplateOptionNotFoundError: If `build_parameters` contains an unknown
-                option name.
-            AgentTemplateOptionValueValidationError: If an option value in
-                `build_parameters` fails type or constraint validation.
-            AgentTemplateValidatingFunctionError: If the agent template's validating
-                function rejects the resolved options.
-            ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
-                corresponding reservation.
-            RepositoryResourceFileSystemError: If the file cannot be written to disk.
-            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
-            UnicodeDecodeError: If `content` is a text stream carrying content that
-                cannot be decoded.
-        """
         return await self._create_payload(
             operation=self._repository_service.create_file,
             message="Created payload file",
@@ -222,51 +174,6 @@ class PayloadsService:
         description: str = "",
         copy: bool = False,
     ) -> Payload:
-        """Registers an existing file on disk as a file-based payload.
-
-        Unlike `create_payload_file`, no new file is written. The file at `path`
-        is moved (or copied when `copy=True`) into the repository. Build parameters
-        are validated against the agent template before registration. If `resource_id`
-        is provided it must have been previously reserved via `reserve_resource_id`.
-        Emits a `PAYLOAD_CREATED` event.
-
-        Args:
-            agent_template_id: The ID of the agent template to
-                associate with the payload.
-            build_parameters: Parameters used to build the agent
-                generator from the template (validated against the template).
-            path: Path to the existing file to register.
-            payload_data: Arbitrary metadata attached to
-                the payload. When `None`, no extra metadata is stored.
-            resource_id: A previously reserved ID to
-                assign to this payload. When `None`, a new ID is generated.
-            name: A human-readable name for the payload file. When
-                `None`, the original filename is used.
-            description: An optional description for the payload.
-            copy: When `False` (default) the source file is moved into the
-                repository. When `True` the source file is copied and the original
-                is left in place.
-
-        Returns:
-            The registered payload.
-
-        Raises:
-            AgentTemplateIDNotFoundError: If no agent template with the given ID
-                exists.
-            MissingRequiredAgentTemplateOptionError: If a required option is absent
-                from `build_parameters`.
-            AgentTemplateOptionNotFoundError: If `build_parameters` contains an unknown
-                option name.
-            AgentTemplateOptionValueValidationError: If an option value in
-                `build_parameters` fails type or constraint validation.
-            AgentTemplateValidatingFunctionError: If the agent template's validating
-                function rejects the resolved options.
-            ResourceIDReservationNotFoundError: If `resource_id` is provided but
-                has no corresponding reservation.
-            RepositoryResourceFileSystemError: If no file exists at `path`, or the file
-                cannot be moved or copied into the repository.
-            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
-        """
         return await self._create_payload(
             operation=self._repository_service.add_file,
             message="Added payload file",
@@ -292,51 +199,6 @@ class PayloadsService:
         name: str | None = None,
         description: str = "",
     ) -> Payload:
-        """Creates a directory-based payload by extracting an archive and associating it with an agent template.
-
-        Build parameters are validated against the agent template before creating the
-        resource. If `resource_id` is provided it must have been previously reserved via
-        `reserve_resource_id`. Emits a `PAYLOAD_CREATED` event.
-
-        Args:
-            agent_template_id: The ID of the agent template to
-                associate with the payload.
-            build_parameters: Parameters used to build the agent
-                generator from the template (validated against the template).
-            content: The archive content to
-                extract into the repository directory.
-            payload_data: Arbitrary metadata attached to the
-                payload. When `None`, no extra metadata is stored.
-            resource_id: A previously reserved ID to assign to
-                this payload. When `None`, a new ID is generated automatically.
-            archive_file_format: The
-                format of the archive to extract. Defaults to `"zip"`.
-            name: A human-readable name for the payload directory. When
-                `None`, the resource UUID is used.
-            description: An optional description for the payload.
-
-        Returns:
-            The created payload.
-
-        Raises:
-            AgentTemplateIDNotFoundError: If no agent template with the given ID exists.
-            MissingRequiredAgentTemplateOptionError: If a required option is absent
-                from `build_parameters`.
-            AgentTemplateOptionNotFoundError: If `build_parameters` contains an unknown
-                option name.
-            AgentTemplateOptionValueValidationError: If an option value in
-                `build_parameters` fails type or constraint validation.
-            AgentTemplateValidatingFunctionError: If the agent template's validating
-                function rejects the resolved options.
-            ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
-                corresponding reservation.
-            InvalidRepositoryDirectoryArchiveFileFormatError: If `content` cannot be
-                unpacked as `archive_file_format`, or if `archive_file_format` is not
-                set.
-            RepositoryResourceFileSystemError: If the directory cannot be created or the
-                archive cannot be unpacked into it.
-            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
-        """
         return await self._create_payload(
             operation=self._repository_service.create_directory,
             message="Created payload directory",
@@ -362,53 +224,6 @@ class PayloadsService:
         description: str = "",
         copy: bool = False,
     ) -> Payload:
-        """Registers an existing directory on disk as a directory-based payload.
-
-        Unlike `create_payload_directory`, no archive is extracted and no new
-        directory is created. The directory at `path` is moved (or copied when
-        `copy=True`) into the repository. Build parameters are validated against
-        the agent template before registration. If `resource_id` is provided it
-        must have been previously reserved via `reserve_resource_id`. Emits a
-        `PAYLOAD_CREATED` event.
-
-        Args:
-            agent_template_id: The ID of the agent template to
-                associate with the payload.
-            build_parameters: Parameters used to build the agent
-                generator from the template (validated against the template).
-            path: Path to the existing directory to register.
-            payload_data: Arbitrary metadata attached to
-                the payload. When `None`, no extra metadata is stored.
-            resource_id: A previously reserved ID to
-                assign to this payload. When `None`, a new ID is generated.
-            name: A human-readable name for the payload directory.
-                When `None`, the original directory name is used.
-            description: An optional description for the payload.
-            copy: When `False` (default) the source directory is moved into
-                the repository. When `True` the source directory is copied and the
-                original is left in place.
-
-        Returns:
-            The registered payload.
-
-        Raises:
-            AgentTemplateIDNotFoundError: If no agent template with the given ID
-                exists.
-            MissingRequiredAgentTemplateOptionError: If a required option is absent
-                from `build_parameters`.
-            AgentTemplateOptionNotFoundError: If `build_parameters` contains an unknown
-                option name.
-            AgentTemplateOptionValueValidationError: If an option value in
-                `build_parameters` fails type or constraint validation.
-            AgentTemplateValidatingFunctionError: If the agent template's validating
-                function rejects the resolved options.
-            ResourceIDReservationNotFoundError: If `resource_id` is provided but
-                has no corresponding reservation.
-            RepositoryResourceFileSystemError: If no directory exists at `path`, or the
-                directory or any file within it cannot be moved or copied into the
-                repository.
-            RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
-        """
         return await self._create_payload(
             operation=self._repository_service.add_directory,
             message="Added payload directory",
@@ -432,47 +247,6 @@ class PayloadsService:
         build_parameters: dict[str, Any] | None = None,
         payload_data: dict[str, Any] | None = None,
     ) -> Payload:
-        """Updates a payload's mutable metadata.
-
-        `name` and `description` are updated in place when provided. The payload's stored
-        `data` is only rebuilt when `agent_template_id` is passed, mirroring the parameters
-        of the payload creation methods: the agent template is resolved and the supplied
-        `build_parameters` are validated against it exactly as they would be on creation
-        before the new metadata is recorded. When `agent_template_id` is omitted the
-        existing `data` is left untouched. Emits a `PAYLOAD_UPDATED` event.
-
-        Args:
-            resource_id: The ID of the payload to update.
-            name: A new human-readable name for the payload. When `None`, the existing
-                name is preserved.
-            description: A new description for the payload. When `None`, the existing
-                description is preserved.
-            agent_template_id: When provided, rebuilds the payload's `data` from this agent
-                template. When omitted, the payload's existing data is left unchanged.
-            build_parameters: Parameters used to build the agent generator from the
-                template (validated against the template). Only used, and defaulted to an
-                empty mapping, when `agent_template_id` is provided.
-            payload_data: Arbitrary metadata attached to the payload. Only used when
-                `agent_template_id` is provided.
-
-        Returns:
-            The updated payload.
-
-        Raises:
-            ResourceNotFoundError: If no payload with the given ID exists.
-            RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
-            AgentTemplateIDNotFoundError: If `agent_template_id` is provided but no
-                agent template with that ID exists.
-            MissingRequiredAgentTemplateOptionError: If `agent_template_id` is provided
-                and a required option is absent from `build_parameters`.
-            AgentTemplateOptionNotFoundError: If `agent_template_id` is provided and
-                `build_parameters` contains an unknown option name.
-            AgentTemplateOptionValueValidationError: If `agent_template_id` is provided
-                and an option value in `build_parameters` fails type or constraint
-                validation.
-            AgentTemplateValidatingFunctionError: If `agent_template_id` is provided and
-                the agent template's validating function rejects the resolved options.
-        """
         resource_id = normalize_uuid(resource_id)
 
         data = None
@@ -515,26 +289,6 @@ class PayloadsService:
 
     @log_and_propagate_error_on_service_method
     async def delete_payload_by_resource_id(self, resource_id: str | uuid.UUID) -> None:
-        """Deletes a payload from disk and the repository.
-
-        A payload is "just" a repository resource whose `data` field carries the payload
-        metadata, so deleting the resource removes the payload in full. The payload's JSON
-        is snapshotted before removal so it can be carried on the emitted `PAYLOAD_DELETED`
-        event, then the resource is deleted from disk and deregistered.
-
-        Args:
-            resource_id: The ID of the payload to delete.
-
-        A payload whose file or directory is already missing from the repository
-        directory is deleted successfully: the record is deregistered and the event is
-        still emitted.
-
-        Raises:
-            ResourceNotFoundError: If no payload with the given ID exists.
-            RepositoryResourceFileSystemError: If the payload's file or directory exists
-                on disk but cannot be deleted.
-            RepositoryDatabaseError: If the metadata cannot be deleted from SQL.
-        """
         resource_id = normalize_uuid(resource_id)
 
         # Snapshot payload JSON before deletion, since to_json() reads file metadata
@@ -562,17 +316,6 @@ class PayloadsService:
 
     @log_and_propagate_error_on_service_method
     def get_payload_by_resource_id(self, resource_id: str | uuid.UUID) -> Payload:
-        """Returns a payload by its ID.
-
-        Args:
-            resource_id: The ID of the payload to retrieve.
-
-        Returns:
-            The requested payload.
-
-        Raises:
-            ResourceNotFoundError: If no payload with the given ID exists.
-        """
         resource_id = normalize_uuid(resource_id)
 
         resource = self._repository_service.get_resource_by_resource_id(
@@ -589,12 +332,6 @@ class PayloadsService:
 
     @log_and_propagate_error_on_service_method
     def get_all_payloads(self) -> list[Payload]:
-        """Returns every payload currently tracked by the payloads service.
-
-        Returns:
-            A list of all payloads, covering both file and directory payloads, each
-                wrapping its repository resource. Empty if no payloads exist.
-        """
         payloads = self._repository_service.get_all_resources()
         self._logger.debug(
             "Retrieved all payloads ({} payload(s) found)",

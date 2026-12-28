@@ -15,7 +15,7 @@ from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 from consortium.cli.ui import widgets
 from consortium.cli.ui.widgets import BrowserItem, BrowserState
-from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+from consortium.framework.service_exceptions.database_service_exceptions import (
     PersistentDatabaseUnavailableError,
 )
 from tests.cli_tests.conftest import write_server_config

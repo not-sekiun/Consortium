@@ -2,7 +2,10 @@ import httpx2
 import pytest
 
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import (
+    ExtensionsConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 
@@ -25,7 +28,8 @@ async def test_logins_and_websocket_tickets_are_limited_unless_turned_off(
     server = Server(
         services=build_server_services(
             server_config=ServerConfigModel(
-                disabled_extension_types="all", rate_limiting=rate_limiting
+                extensions=ExtensionsConfigModel(disabled_types="all"),
+                rate_limiting=rate_limiting,
             ),
             logging_config=LoggingConfigModel(),
             log_color=False,

@@ -11,6 +11,17 @@ from consortium.framework._core.event_logging.event_log_records import (
     EventLogPage,
 )
 from consortium.framework._core.event_logging.event_logger import EventLogger
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.objects.task_objects import Task, TaskErrorRecord
+from consortium.framework.service_exceptions.tasks_service_exceptions import (
+    TaskAlreadyFinishedError,
+    TaskNotDeletableError,
+    TaskNotFoundError,
+    TasksDatabaseError,
+)
+from consortium.framework.services.tasks_service import (
+    TasksServiceProtocol,
+)
 from consortium.server.database.tasks_database import (
     TaskCompletionResult,
     TasksDatabase,
@@ -20,14 +31,6 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseReferenceNotFoundError,
     DatabaseStateError,
 )
-from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
-    TaskAlreadyFinishedError,
-    TaskNotDeletableError,
-    TaskNotFoundError,
-    TasksDatabaseError,
-)
-from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils.background_task_utils import run_async_background_task
@@ -156,7 +159,7 @@ class SqlTaskEventLogStore:
             ) from exc
 
 
-class TasksService:
+class TasksService(TasksServiceProtocol):
     def __init__(
         self,
         events_service: EventsService,
@@ -197,22 +200,6 @@ class TasksService:
         agent_id: str | uuid.UUID | None = None,
         status: TaskState | None = None,
     ) -> list[Task]:
-        """Returns global task records filtered by owner and/or state.
-
-        Args:
-            agent_id: The ID of the agent whose tasks to return. When `None`, tasks
-                are not filtered by owner. A value that is not a valid UUID matches
-                no tasks.
-            status: The task state to filter by. When `None`, tasks are not
-                filtered by state.
-
-        Returns:
-            The matching immutable task snapshots. Empty if none match, or if
-            `agent_id` is not a valid UUID.
-
-        Raises:
-            TasksDatabaseError: If querying the tasks database fails.
-        """
         if agent_id is None:
             parsed_agent_id = None
         else:
@@ -245,18 +232,6 @@ class TasksService:
 
     @log_and_propagate_error_on_service_method
     async def get_task_by_task_id(self, task_id: str | uuid.UUID) -> Task:
-        """Returns a global task snapshot by its ID.
-
-        Args:
-            task_id: The ID of the task to retrieve.
-
-        Returns:
-            The requested task snapshot.
-
-        Raises:
-            TaskNotFoundError: If no task with the given ID exists.
-            TasksDatabaseError: If querying the tasks database fails.
-        """
         task = await self.find_task(task_id=task_id)
         if task is None:
             normalized_task_id = canonicalize_uuid(value=task_id)
@@ -275,7 +250,6 @@ class TasksService:
         offset: int | None = None,
         include_entries: bool = True,
     ) -> tuple[Task, EventLogPage]:
-        """Returns a task snapshot together with a page of its event log entries."""
         parsed_task_id = _parse_uuid(value=task_id)
         if parsed_task_id is None:
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
@@ -308,7 +282,6 @@ class TasksService:
         offset: int | None = None,
         include_entries: bool = True,
     ) -> EventLogPage:
-        """Returns a page of event log entries for a task."""
         parsed_task_id = _parse_uuid(value=task_id)
         if parsed_task_id is None:
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
@@ -330,18 +303,6 @@ class TasksService:
 
     @log_and_propagate_error_on_service_method
     async def delete_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
-        """Deletes a finished task and emits a `TASK_DELETED` event.
-
-        The channels that are still open for the task are disposed.
-
-        Args:
-            task_id: The ID of the task to delete.
-
-        Raises:
-            TaskNotFoundError: If no task with the given ID exists.
-            TaskNotDeletableError: If the task is still QUEUED or RUNNING.
-            TasksDatabaseError: If deleting the task in the database fails.
-        """
         parsed_task_id = _parse_uuid(value=task_id)
         if parsed_task_id is None:
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
@@ -388,23 +349,6 @@ class TasksService:
         agent_id: str | uuid.UUID | None = None,
         status: TaskState | None = None,
     ) -> Task | None:
-        """Find a task by ID, optionally scoped to an owner and state.
-
-        Args:
-            task_id: The ID of the task to find.
-            agent_id: When provided, the task is only returned if it is owned by
-                this agent ID.
-            status: When provided, the task is only returned if it is in this
-                state.
-
-        Returns:
-            The matching task snapshot, or `None` if `task_id` is not a valid UUID,
-            no task with that ID exists, or the task does not match the given
-            `agent_id` or `status`.
-
-        Raises:
-            TasksDatabaseError: If querying the tasks database fails.
-        """
         parsed_task_id = _parse_uuid(value=task_id)
         if parsed_task_id is None:
             return None
@@ -428,7 +372,7 @@ class TasksService:
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def _create_task(
+    async def create_task(
         self,
         agent_id: uuid.UUID,
         command: str,
@@ -456,7 +400,7 @@ class TasksService:
         return task
 
     @log_and_propagate_error_on_service_method
-    async def _mark_task_running(self, task_id: uuid.UUID) -> Task | None:
+    async def mark_task_running(self, task_id: uuid.UUID) -> Task | None:
         try:
             return await self._tasks_database.mark_running(task_id=task_id)
         except BaseDatabaseError as exc:
@@ -466,7 +410,7 @@ class TasksService:
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def _complete_task(
+    async def complete_task(
         self,
         task_id: uuid.UUID,
         state: TaskState,

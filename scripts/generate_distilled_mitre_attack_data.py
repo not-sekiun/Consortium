@@ -62,12 +62,18 @@ async def main():
                 }
 
     script_dir = Path(__file__).resolve().parent
-    target_file = script_dir.parent / "data" / "server" / "mitre_attack_data.json"
+    target_file = (
+        script_dir.parent
+        / "consortium"
+        / "framework"
+        / "agents"
+        / "mitre_attack_data.json"
+    )
     target_file.parent.mkdir(parents=True, exist_ok=True)
     with open(target_file, "w") as f:
         json.dump(distilled, f, indent=4)
     print(
-        f"[+] Done! Created distilled MITRE ATT&CK data JSON file for {len(distilled)} techniques at data/server/mitre_attack_data.json."
+        f"[+] Done! Created distilled MITRE ATT&CK data JSON file for {len(distilled)} techniques at consortium/framework/agents/mitre_attack_data.json."
     )
 
 

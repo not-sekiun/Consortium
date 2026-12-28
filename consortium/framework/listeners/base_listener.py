@@ -1,5 +1,6 @@
 import copy
 import uuid
+from collections.abc import Sequence
 from datetime import datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, get_type_hints
@@ -12,6 +13,7 @@ from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
 )
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import (
     RunnableLifeCycle,
     RunnableLifeCycleExceptions,
@@ -31,17 +33,18 @@ from consortium.framework.framework_exceptions.listeners_framework_exceptions im
     ListenerStartError,
     ListenerStopError,
 )
-from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
     from consortium.framework.listeners.base_listener_template import (
         BaseListenerTemplate,
     )
-    from consortium.server.objects.agent_objects import Agent
+    from consortium.framework.objects.agent_objects import AgentProtocol
 
     # Used by the quoted services type argument in the class bases, which ruff does
     # not read.
-    from consortium.server.server_services import ListenerServices  # noqa: F401
+    from consortium.framework.services.extension_services import (  # noqa: F401
+        ListenerServicesProtocol,
+    )
 
 
 class _BaseListenerParametersModel(BaseModel):
@@ -51,7 +54,9 @@ class _BaseListenerParametersModel(BaseModel):
     parameters: dict[str, JsonValue]
 
 
-class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle):
+class BaseListener(
+    ExtensionServicesMixin["ListenerServicesProtocol"], RunnableLifeCycle
+):
     """Base class for implementing custom listeners in the Consortium framework.
 
     Listeners manage the complete lifecycle of connected agents, including registration,
@@ -179,6 +184,8 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
             store=self._event_log,
             system_logger=self.logger,
         )
+        # Tells one run from another, for the status of the agents.
+        self._start_count = 0
 
         super().__init__()
 
@@ -202,7 +209,7 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
         return self.creating_listener_template.listener_type
 
     @property
-    def connected_agents(self) -> list[Agent]:
+    def connected_agents(self) -> Sequence[AgentProtocol]:
         """All agents currently connected to this listener.
 
         Returns:
@@ -280,6 +287,11 @@ class BaseListener(ExtensionServicesMixin["ListenerServices"], RunnableLifeCycle
             str(self),
             phase_to_str_map[phase],
         )
+
+    # Not in start(), which is also called when the listener is already running.
+    async def _run_start_hook(self) -> None:
+        self._start_count += 1
+        await super()._run_start_hook()
 
     # start(), stop() and cancel() below add no behaviour and exist purely to carry their
     # documentation. The documentation generator infers docstrings statically and does not

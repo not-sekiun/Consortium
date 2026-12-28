@@ -10,15 +10,16 @@ from consortium.api.models.task_models import TaskModel
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
 )
+from consortium.framework.objects.task_objects import TaskErrorRecord
 from consortium.server.database.tasks_database import (
     DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (
     DatabaseConfigModel,
+    ExtensionsConfigModel,
     ServerConfigModel,
 )
-from consortium.server.objects.task_objects import TaskErrorRecord
 from consortium.server.server import Server
 from consortium.server.server_services import ServerServices, build_server_services
 from tests.database_helpers import create_test_accounts
@@ -45,7 +46,7 @@ def _build_server(
             server_header=None,
             database=DatabaseConfigModel(url=database_url),
             # An installed extension would run for real, such as a configured webhook.
-            disabled_extension_types="all",
+            extensions=ExtensionsConfigModel(disabled_types="all"),
         ),
         logging_config=LoggingConfigModel(
             level="WARNING",
@@ -98,13 +99,13 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         tasks_svc = services_1.tasks_service
 
         # 1. Completed SUCCEEDED task with multiple entries and progress snapshot.
-        succeeded = await tasks_svc._create_task(
+        succeeded = await tasks_svc.create_task(
             agent_id=agent_a,
             command="download",
             arguments={"path": "/etc/hosts"},
             channels={},
         )
-        await tasks_svc._mark_task_running(task_id=succeeded.task_id)
+        await tasks_svc.mark_task_running(task_id=succeeded.task_id)
         succeeded_logger = tasks_svc.create_event_logger_for_task(
             task_id=succeeded.task_id
         )
@@ -112,7 +113,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         await succeeded_logger.update_progress(
             message="downloaded", percent_complete=100.0, data={"bytes": 256}
         )
-        await tasks_svc._complete_task(
+        await tasks_svc.complete_task(
             task_id=succeeded.task_id,
             state=TaskState.SUCCEEDED,
             event_type=EventLogEntryType.SUCCESS,
@@ -121,13 +122,13 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         )
 
         # 2. Completed FAILED task with error details.
-        failed = await tasks_svc._create_task(
+        failed = await tasks_svc.create_task(
             agent_id=agent_a,
             command="cat",
             arguments={"path": "/root/secret"},
             channels={},
         )
-        await tasks_svc._mark_task_running(task_id=failed.task_id)
+        await tasks_svc.mark_task_running(task_id=failed.task_id)
         failed_error = TaskErrorRecord.from_framework_error(
             error=AgentCapabilityExecutionError(
                 agent_capability_name="cat",
@@ -135,7 +136,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
                 detail={"errno": 13},
             )
         )
-        await tasks_svc._complete_task(
+        await tasks_svc.complete_task(
             task_id=failed.task_id,
             state=TaskState.FAILED,
             error=failed_error,
@@ -145,7 +146,7 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         )
 
         # 3. Interrupted QUEUED task (never picked up by agent before shutdown).
-        queued = await tasks_svc._create_task(
+        queued = await tasks_svc.create_task(
             agent_id=agent_b,
             command="ping",
             arguments={},
@@ -155,13 +156,13 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         await queued_logger.info("queued before restart")
 
         # 4. Interrupted RUNNING task (in flight when server stopped).
-        running = await tasks_svc._create_task(
+        running = await tasks_svc.create_task(
             agent_id=agent_b,
             command="shell",
             arguments={"cmd": "sleep 60"},
             channels={},
         )
-        await tasks_svc._mark_task_running(task_id=running.task_id)
+        await tasks_svc.mark_task_running(task_id=running.task_id)
         running_logger = tasks_svc.create_event_logger_for_task(task_id=running.task_id)
         await running_logger.info("command started")
         await running_logger.update_progress(message="running", percent_complete=35.0)
@@ -300,7 +301,7 @@ async def test_in_memory_fallback_database_does_not_persist_tasks_across_restart
     await server_1._server_startup_procedure()
     try:
         assert services_1.database_service.is_in_memory
-        task = await services_1.tasks_service._create_task(
+        task = await services_1.tasks_service.create_task(
             agent_id=uuid.uuid4(),
             command="ephemeral",
             arguments={},

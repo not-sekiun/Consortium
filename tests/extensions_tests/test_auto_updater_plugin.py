@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestServer
 
 from consortium.api.models.enums import EventLogEntryType
 from consortium.extensions.plugins.auto_updater import plugin as auto_updater
-from consortium.server.models.server_models import ReleaseFileModel
+from consortium.framework.objects.release_objects import ReleaseFileModel
 from tests.extensions_tests.conftest import reported
 
 pytestmark = pytest.mark.anyio

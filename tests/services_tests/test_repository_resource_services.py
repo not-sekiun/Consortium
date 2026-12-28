@@ -8,15 +8,15 @@ import pytest
 
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.event_hooks import EventType
+from consortium.framework.service_exceptions.agent_templates_service_exceptions import (
+    AgentTemplateLabelNotFoundError,
+)
+from consortium.framework.service_exceptions.repository_service_exceptions import (
+    RepositoryDatabaseError,
+)
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
-)
-from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
-    AgentTemplateLabelNotFoundError,
-)
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    RepositoryDatabaseError,
 )
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.services.agent_templates_service import AgentTemplatesService

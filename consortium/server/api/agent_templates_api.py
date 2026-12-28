@@ -10,6 +10,9 @@ from consortium.api.models.request_body_models import (
 from consortium.framework.framework_exceptions import (
     agent_templates_framework_exceptions,
 )
+from consortium.framework.service_exceptions import (
+    agent_templates_service_exceptions as svc_excs,
+)
 from consortium.server.exceptions.api_exceptions import (
     agent_templates_api_exceptions as api_excs,
 )
@@ -17,9 +20,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
     InternalServerError,
     MethodNotAllowedError,
-)
-from consortium.server.exceptions.service_exceptions import (
-    agent_templates_service_exceptions as svc_excs,
 )
 from consortium.server.models.union_response_models import (
     AgentTemplateOptionsValidationErrorResponse,

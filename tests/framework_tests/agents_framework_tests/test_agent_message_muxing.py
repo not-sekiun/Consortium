@@ -10,19 +10,19 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
     TaskOutputMessageModel,
 )
-from consortium.framework.options import ListValueOption, SingleValueOption
-from consortium.framework.signal_exceptions.options_signal_exceptions import (
-    OptionValueValidationError,
-)
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCapabilityNotFoundError,
     AgentCapabilityOptionValueValidationError,
     AgentCapabilityValidatingFunctionError,
     AgentTaskNotFoundError,
     MissingRequiredAgentCapabilityOptionError,
 )
-from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+from consortium.framework.options import ListValueOption, SingleValueOption
+from consortium.framework.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
+)
+from consortium.framework.signal_exceptions.options_signal_exceptions import (
+    OptionValueValidationError,
 )
 from consortium.server.objects.agent_objects import Agent
 from tests.framework_tests.agents_framework_tests.conftest import (

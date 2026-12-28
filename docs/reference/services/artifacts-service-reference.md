@@ -1,3 +1,3 @@
 # Artifacts service
 
-::: consortium.server.services.artifacts_service
+::: consortium.framework.services.artifacts_service

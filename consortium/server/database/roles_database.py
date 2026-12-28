@@ -4,9 +4,9 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.api.models.enums import UserPermissions
+from consortium.framework.objects.role_objects import Role
 from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.sessions import BaseDatabase
-from consortium.server.objects.role_objects import Role
 
 
 class RolesDatabase(BaseDatabase):

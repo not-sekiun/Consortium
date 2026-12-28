@@ -24,7 +24,9 @@ this is the API you compose against. For a guided walkthrough of building extens
 
 The [Services](services/services-overview.md) section documents the services
 available to extensions through `self.services`. The overview lists which objects
-receive additional services alongside the shared ones.
+receive additional services alongside the shared ones. The services are described as
+protocols in `consortium/framework/services`, and the objects they return in
+`consortium/framework/objects`.
 
 ## Exceptions
 

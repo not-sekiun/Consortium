@@ -7,6 +7,7 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
     AgentCapabilityTaskHandlerError,
     AgentCommunicationEndOfStreamError,
     CustomOSStringAlreadyRegisteredError,
+    DuplicateAgentCapabilityChannelNameError,
     DuplicateAgentCapabilityOptionNameError,
     EmptyAgentCapabilityNameError,
     InvalidAgentCapabilityConfigurationParameterTypeError,
@@ -67,6 +68,19 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
 )
 from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
+)
+from consortium.framework.framework_exceptions.channels_framework_exceptions import (
+    ChannelClosedError,
+    ChannelCreditExceededError,
+    ChannelDirectionError,
+    ChannelMessageTooLargeError,
+    ChannelPeerDetachedError,
+    ChannelReceiverGoneError,
+    ChannelsFrameworkError,
+    ChannelSpecConfigurationError,
+    EmptyChannelSpecNameError,
+    InvalidChannelSpecCapacityError,
+    InvalidChannelSpecParameterTypeError,
 )
 from consortium.framework.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
@@ -148,6 +162,7 @@ __all__ = [
     "MissingAgentCapabilityConfigurationParameterError",
     "EmptyAgentCapabilityNameError",
     "DuplicateAgentCapabilityOptionNameError",
+    "DuplicateAgentCapabilityChannelNameError",
     "CustomOSStringAlreadyRegisteredError",
     "AgentCapabilityLaunchError",
     "AgentCapabilityExecutionError",
@@ -199,6 +214,17 @@ __all__ = [
     "AgentTemplateOptionNotFoundError",
     "AgentTemplateOptionValueValidationError",
     "MissingRequiredAgentTemplateOptionError",
+    "ChannelsFrameworkError",
+    "ChannelSpecConfigurationError",
+    "InvalidChannelSpecParameterTypeError",
+    "EmptyChannelSpecNameError",
+    "InvalidChannelSpecCapacityError",
+    "ChannelMessageTooLargeError",
+    "ChannelCreditExceededError",
+    "ChannelDirectionError",
+    "ChannelClosedError",
+    "ChannelReceiverGoneError",
+    "ChannelPeerDetachedError",
     "EventHooksFrameworkError",
     "ExtensionsFrameworkError",
     "ExtensionConfigurationError",

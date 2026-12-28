@@ -2,16 +2,18 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from consortium.server.server_services import ExtensionServices
+    from consortium.framework.services.extension_services import (
+        ExtensionServicesProtocol,
+    )
 
 
 # Mixin providing access to server services bound at extension load or creation. Server
 # loaders set the `_services` attribute on the object. `S` is the services type the
-# object's kind is bound with (a listener's `ListenerServices`, ...).
-class ExtensionServicesMixin[S: ExtensionServices = ExtensionServices]:
+# object's kind is bound with (a listener's `ListenerServicesProtocol`, ...).
+class ExtensionServicesMixin[S: ExtensionServicesProtocol = ExtensionServicesProtocol]:
     # Untyped class attribute so get_type_hints() on subclasses (e.g.
     # BaseAgentGeneratorBuildStep) does not try to resolve TYPE_CHECKING-only
-    # ExtensionServices.
+    # ExtensionServicesProtocol.
     _services = None
 
     @property

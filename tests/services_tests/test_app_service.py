@@ -19,17 +19,17 @@ from starlette.websockets import WebSocketDisconnect
 
 from consortium.api.models.enums import State, UserPermissions
 from consortium.framework.event_hooks import BaseEventHook
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+from consortium.framework.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppInvalidPathError,
     AppNotPreparedError,
     AppRegistrationConflictError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionLabelNotFoundError,
     ExtensionRequiresServerRestartError,
 )
-from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
+from consortium.framework.service_exceptions.users_service_exceptions import (
     UserAccessTokenNotFoundError,
     UserIDNotFoundError,
 )
@@ -960,7 +960,8 @@ def test_openapi_regeneration_and_mounted_schema_independence(app_service, owner
     child = FastAPI()
     child.include_router(router=make_router(path="/independent", name="independent"))
     app_service.mount(path="/child", app=child, extension_label=owner.label)
-    assert "/ui/hello" not in app.openapi()["paths"]
+    # A schema read while extensions still register does not hide a later route.
+    assert "/ui/hello" in app.openapi()["paths"]
     app_service.freeze()
     routes_after_freeze = list(app.routes)
     app_service.freeze()

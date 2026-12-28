@@ -1,3 +1,3 @@
 # Paths service
 
-::: consortium.server.services.paths_service
+::: consortium.framework.services.paths_service

@@ -20,7 +20,7 @@ from consortium.cli.context import CLIContext
 from consortium.cli.main import run
 from consortium.cli.operations import repositories
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+from consortium.framework.service_exceptions.repository_service_exceptions import (
     RepositoryDatabaseError,
 )
 from consortium.server.models.repository_models import RepositoryName
@@ -697,12 +697,19 @@ def test_service_builder_and_engine_disposal(
     real_builder = server_services.build_server_services
     built_services = []
 
-    def build(server_config, logging_config, log_color, server_data_directory=None):
+    def build(
+        server_config,
+        logging_config,
+        log_color,
+        server_data_directory=None,
+        server_config_yaml_file=None,
+    ):
         services = real_builder(
             server_config=server_config,
             logging_config=logging_config,
             log_color=log_color,
             server_data_directory=server_data_directory,
+            server_config_yaml_file=server_config_yaml_file,
         )
         built_services.append(services)
         return services

@@ -14,18 +14,18 @@ from consortium.cli.context import CLIContext
 from consortium.cli.operations import roles
 from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.exceptions.service_exceptions.base_service_exception import (
+from consortium.framework.objects.role_objects import Role
+from consortium.framework.objects.user_account_objects import UserAccount
+from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
-from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
+from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     InvalidUserAccountRoleError,
     InvalidUserAccountUsernameError,
     UserAccountNotFoundError,
     UserAccountPasswordTooLongError,
 )
-from consortium.server.objects.role_objects import Role
-from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.services.user_accounts_service import UserAccountsService
 
 MINIMUM_PREFIX_LENGTH = 4

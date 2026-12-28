@@ -10,20 +10,20 @@ from consortium.api.models.enums import EventLogEntryType, EventType, TaskState
 from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import TaskLaunchMessageModel
 from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.service_exceptions.agents_service_exceptions import (
+    AgentNotFoundError,
+)
+from consortium.framework.service_exceptions.tasks_service_exceptions import (
+    TaskNotCancellableError,
+    TaskNotFoundError,
+    TasksDatabaseError,
+)
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
     AgentCapabilityExecutionError,
     AgentCapabilityLaunchError,
 )
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
-)
-from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
-    AgentNotFoundError,
-)
-from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
-    TaskNotCancellableError,
-    TaskNotFoundError,
-    TasksDatabaseError,
 )
 from consortium.server.objects import task_execution
 from consortium.server.utils.background_task_utils import wait_for_background_tasks
@@ -507,7 +507,7 @@ async def test_cancelling_ends_a_task_as_cancelled(harness, agent, launched):
     if launched:
         await harness.launch(agent, task, capability)
 
-    await harness.task_execution_service.cancel_task(task_id=task.task_id)
+    await harness.agents_service.cancel_task_by_task_id(task_id=task.task_id)
     cancelled = await harness.wait_for_terminal(task.task_id)
 
     assert cancelled.state == TaskState.CANCELLED
@@ -554,7 +554,7 @@ async def test_cancelling_during_a_delivery_keeps_the_launch_from_the_agent(
 
 async def test_cancelling_an_unknown_task_is_not_found(harness):
     with pytest.raises(TaskNotFoundError):
-        await harness.task_execution_service.cancel_task(task_id=uuid.uuid4())
+        await harness.agents_service.cancel_task_by_task_id(task_id=uuid.uuid4())
 
 
 async def test_cancelling_a_finished_task_is_refused(harness, agent):
@@ -564,7 +564,7 @@ async def test_cancelling_a_finished_task_is_refused(harness, agent):
     await harness.wait_for_terminal(task.task_id)
 
     with pytest.raises(TaskNotCancellableError):
-        await harness.task_execution_service.cancel_task(task_id=task.task_id)
+        await harness.agents_service.cancel_task_by_task_id(task_id=task.task_id)
 
 
 # A result the capability produced before the cancellation request stands.
