@@ -58,19 +58,19 @@ listeners are multiplexed on the same control stream and correlated by identifie
 
 ## Bridge messages
 
-| Message                     | Fields |
-|-----------------------------|--------|
-| `UploadPayloadRequest`      | One of 1 `header`, 2 `chunk` |
+| Message                     | Fields                                                                                      |
+|-----------------------------|---------------------------------------------------------------------------------------------|
+| `UploadPayloadRequest`      | One of 1 `header`, 2 `chunk`                                                                |
 | `UploadPayloadHeader`       | 1 `run_id`, 2 `name`, 3 `description`, 4 `archive_format`, 5 `sha256_hex`, 6 `payload_data` |
-| `UploadPayloadResponse`     | 1 `bytes_received` |
-| `RegisterAgentRequest`      | 1 `run_id`, 2 `message_json` |
-| `RegisterAgentResponse`     | 1 `agent_id` |
-| `GetNextTaskMessageRequest` | 1 `run_id`, 2 `agent_id`, 3 `timeout_seconds` |
-| `TaskMessagePart`           | One of 1 `header` (1 `message_json`, 2 `payload`), 2 `chunk` |
-| `SubmitTaskOutputRequest`   | One of 1 `header`, 2 `chunk` |
-| `SubmitTaskOutputHeader`    | 1 `run_id`, 2 `agent_id`, 3 `message_json`, 4 `payload` |
-| `AgentPayload`              | 1 `filename`, 2 `content_type` |
-| `SubmitTaskOutputResponse`  | 1 `delivered` |
+| `UploadPayloadResponse`     | 1 `bytes_received`                                                                          |
+| `RegisterAgentRequest`      | 1 `run_id`, 2 `message_json`                                                                |
+| `RegisterAgentResponse`     | 1 `agent_id`                                                                                |
+| `GetNextTaskMessageRequest` | 1 `run_id`, 2 `agent_id`, 3 `timeout_seconds`                                               |
+| `TaskMessagePart`           | One of 1 `header` (1 `message_json`, 2 `payload`), 2 `chunk`                                |
+| `SubmitTaskMessageRequest`  | One of 1 `header`, 2 `chunk`                                                                |
+| `SubmitTaskMessageHeader`   | 1 `run_id`, 2 `agent_id`, 3 `message_json`, 4 `payload`                                     |
+| `AgentPayload`              | 1 `filename`, 2 `content_type`                                                              |
+| `SubmitTaskMessageResponse` | 1 `delivered`                                                                               |
 
 ## Options and values
 
@@ -141,13 +141,13 @@ Invalid template registrations do not terminate `Connect`; inspect
 
 ### `ListenerBridge`
 
-| Status               | Cause |
-|----------------------|-------|
-| `PERMISSION_DENIED`  | No active listener run matches `run_id`, or the run ended while the RPC was in flight. |
-| `INVALID_ARGUMENT`   | `message_json` failed validation, `timeout_seconds` is negative or NaN, or `SubmitTaskOutput` sent messages out of order (including chunks without `payload` in the header). |
-| `NOT_FOUND`          | The listener has no agent with `agent_id`. |
-| `RESOURCE_EXHAUSTED` | Task output binary payload exceeds `max_payload_bytes`, or a single gRPC message exceeds 4 MiB. |
-| `DEADLINE_EXCEEDED`  | Pause between incoming `SubmitTaskOutput` messages exceeded `heartbeat_timeout_seconds`. |
+| Status               | Cause                                                                                                                                                                         |
+|----------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `PERMISSION_DENIED`  | No active listener run matches `run_id`, or the run ended while the RPC was in flight.                                                                                        |
+| `INVALID_ARGUMENT`   | `message_json` failed validation, `timeout_seconds` is negative or NaN, or `SubmitTaskMessage` sent messages out of order (including chunks without `payload` in the header). |
+| `NOT_FOUND`          | The listener has no agent with `agent_id`.                                                                                                                                    |
+| `RESOURCE_EXHAUSTED` | Task output binary payload exceeds `max_payload_bytes`, or a single gRPC message exceeds 4 MiB.                                                                               |
+| `DEADLINE_EXCEEDED`  | Pause between incoming `SubmitTaskMessage` messages exceeded `heartbeat_timeout_seconds`.                                                                                     |
 
 ## Limits and timeouts
 

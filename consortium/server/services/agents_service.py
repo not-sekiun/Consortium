@@ -375,7 +375,7 @@ class AgentsService(AgentsServiceProtocol):
             yield task_message
 
     @log_and_propagate_error_on_service_method
-    async def dispatch_task_output_message(
+    async def submit_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_output_message: TaskOutputMessageModel | None = None,
@@ -391,7 +391,7 @@ class AgentsService(AgentsServiceProtocol):
         if task_output_message is None:
             if task_id is None or success is None:
                 raise ValueError(
-                    "dispatch_task_output_message requires either a "
+                    "submit_task_message requires either a "
                     "'task_output_message', or both a 'task_id' and a 'success'."
                 )
             task_output_message = TaskOutputMessageModel.from_json(
@@ -405,7 +405,7 @@ class AgentsService(AgentsServiceProtocol):
             )
 
         agent = self.get(agent_id=agent_id)
-        delivered = await self._task_execution_service.dispatch_task_output_message(
+        delivered = await self._task_execution_service.submit_task_message(
             agent_id=agent.agent_id,
             task_output_message=task_output_message,
         )

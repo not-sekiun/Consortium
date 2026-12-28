@@ -66,7 +66,7 @@ package `consortium.provider.v1` and exposes three services:
 | `AgentGeneratorBridge.UploadPayload` | Client-streaming        | Generator | Uploads the payload produced by a running build.                                                     |
 | `ListenerBridge.RegisterAgent`       | Unary                   | Listener  | Registers an agent that connected to a running listener.                                             |
 | `ListenerBridge.GetNextTaskMessage`  | Server-streaming        | Listener  | Fetches the next queued task message and optional binary payload for an agent.                       |
-| `ListenerBridge.SubmitTaskOutput`    | Client-streaming        | Listener  | Submits task output and optional binary payload from an agent.                                       |
+| `ListenerBridge.SubmitTaskMessage`   | Client-streaming        | Listener  | Submits task output and optional binary payload from an agent.                                       |
 
 `ProviderControl.Connect` remains open for the lifetime of the provider session. Calls to
 `AgentGeneratorBridge` and `ListenerBridge` are short-lived and are accepted only while the

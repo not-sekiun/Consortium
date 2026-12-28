@@ -76,7 +76,7 @@ class _Download:
                 success, message = True, ""
             else:
                 success, message, data, payload = item
-            await agents_service.dispatch_task_output_message(
+            await agents_service.submit_task_message(
                 agent_id=agent_id,
                 task_output_message=TaskOutputMessageModel(
                     task_id=task.task_id,

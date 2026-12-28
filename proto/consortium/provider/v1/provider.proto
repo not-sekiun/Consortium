@@ -46,7 +46,7 @@ service ListenerBridge {
   rpc GetNextTaskMessage(GetNextTaskMessageRequest) returns (stream TaskMessagePart);
   // The first message is the header, and every later one a chunk of the payload. Counts as a
   // check-in of the agent.
-  rpc SubmitTaskOutput(stream SubmitTaskOutputRequest) returns (SubmitTaskOutputResponse);
+  rpc SubmitTaskMessage(stream SubmitTaskMessageRequest) returns (SubmitTaskMessageResponse);
 }
 
 // ---- The control stream ----
@@ -471,15 +471,15 @@ message TaskMessageHeader {
   AgentPayload payload = 2;
 }
 
-message SubmitTaskOutputRequest {
+message SubmitTaskMessageRequest {
   oneof part {
-    SubmitTaskOutputHeader header = 1;
+    SubmitTaskMessageHeader header = 1;
     // The server refuses a message of more than 4 MiB, so keep chunks smaller.
     bytes chunk = 2;
   }
 }
 
-message SubmitTaskOutputHeader {
+message SubmitTaskMessageHeader {
   string run_id = 1;
   string agent_id = 2;
   // A TaskOutputMessageModel.
@@ -494,7 +494,7 @@ message AgentPayload {
   optional string content_type = 2;
 }
 
-message SubmitTaskOutputResponse {
+message SubmitTaskMessageResponse {
   // False if the output was dropped because the agent has no such task running: it has
   // finished, was cancelled or never existed. The agent itself is fine.
   bool delivered = 1;

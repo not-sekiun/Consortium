@@ -344,12 +344,12 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
                     agent_id=agent_uuid
                 ).get_next_task_message_sequential(timeout=timeout)
 
-            async def dispatch_task_output_message(self, agent_id, task_output_message):
+            async def submit_task_message(self, agent_id, task_output_message):
                 try:
                     agent_uuid = uuid.UUID(str(agent_id))
                 except ValueError as exc:
                     raise AgentNotFoundError(agent_id=agent_id) from exc
-                await harness.agents_service.dispatch_task_output_message(
+                await harness.agents_service.submit_task_message(
                     agent_id=agent_uuid,
                     task_output_message=task_output_message,
                 )

@@ -96,7 +96,7 @@ obligations via `self.services.connected_agents`:
    that matches the wire protocol, such as
    `connected_agents.get_next_task_message_sequential()`.
 3. **Result submission**: accept agent task results and forward them via
-   `connected_agents.dispatch_task_output_message()`.
+   `connected_agents.submit_task_message()`.
 
 Beyond these three, the rest of the protocol (framing, authentication, transport
 encoding) is entirely up to the listener implementation.
