@@ -82,12 +82,12 @@ class ChannelsService(ChannelsServiceProtocol):
     @log_and_propagate_error_on_service_method
     def detach(self, peer: ChannelPeer) -> None:
         peer._detach()
-        self._dispose_if_finished(channel=peer.channel)
+        self.dispose_if_finished(channel=peer.channel)
 
     # Only once the server is done with both directions: a channel must not go while the
     # code that opened it still uses it. Not while a peer is attached either, which would
     # see the channel vanish instead of ending normally.
-    def _dispose_if_finished(self, channel: OpenChannel) -> None:
+    def dispose_if_finished(self, channel: OpenChannel) -> None:
         if (
             not channel.is_disposed
             and not channel.is_attached

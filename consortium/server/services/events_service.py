@@ -53,7 +53,7 @@ class EventsService(EventsServiceProtocol):
         # Set, and dropped, whenever an invocation of the handler finishes, to wake its
         # waiters.
         self._in_flight_finished: dict[Callable[..., Any], asyncio.Event] = {}
-        # The invocations `_cancel_in_flight_invocations` cancelled. They end quietly
+        # The invocations `cancel_in_flight_invocations` cancelled. They end quietly
         # instead of being reported as failed: the event's sender did nothing wrong.
         # Counted, because a task can be cancelled again before it has finished.
         self._cancelled_invocations: dict[asyncio.Task[Any], int] = {}
@@ -186,7 +186,7 @@ class EventsService(EventsServiceProtocol):
         return removed, True
 
     @log_and_propagate_error_on_service_method
-    async def _cancel_in_flight_invocations(
+    async def cancel_in_flight_invocations(
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
         timeout: float | None = 5,
@@ -298,7 +298,7 @@ class EventsService(EventsServiceProtocol):
             if inspect.isawaitable(result):
                 await result
         except asyncio.CancelledError as exc:
-            # Cancelled by `_cancel_in_flight_invocations`, and by nothing else (the
+            # Cancelled by `cancel_in_flight_invocations`, and by nothing else (the
             # caller of `trigger_event` being cancelled too, say): end quietly.
             ours = self._cancelled_invocations.pop(current_task, 0)
             remaining = current_task.cancelling()

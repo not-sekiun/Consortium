@@ -126,7 +126,7 @@ class TaskExecution:
 
     async def run(self) -> None:
         try:
-            task = await self._tasks_service._create_task(
+            task = await self._tasks_service.create_task(
                 agent_id=self.agent.agent_id,
                 command=self.capability_name,
                 arguments=self._arguments,
@@ -353,7 +353,7 @@ class TaskExecution:
             await channel.close()
             if channel.spec.direction is ChannelDirection.BIDIRECTIONAL:
                 await channel._release_receiver()
-            self._channels_service._dispose_if_finished(channel=channel)
+            self._channels_service.dispose_if_finished(channel=channel)
 
     def dispose_channels(self) -> None:
         for channel in self.channels.values():
@@ -445,7 +445,7 @@ class TaskExecution:
                 self.outbox.is_discarded and not self.outbox.launch_delivered
             )
             try:
-                return await self._tasks_service._complete_task(
+                return await self._tasks_service.complete_task(
                     task_id=self.task_id,
                     state=current_outcome.state,
                     error=current_outcome.error,

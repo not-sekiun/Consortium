@@ -372,7 +372,7 @@ class TasksService(TasksServiceProtocol):
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def _create_task(
+    async def create_task(
         self,
         agent_id: uuid.UUID,
         command: str,
@@ -400,7 +400,7 @@ class TasksService(TasksServiceProtocol):
         return task
 
     @log_and_propagate_error_on_service_method
-    async def _mark_task_running(self, task_id: uuid.UUID) -> Task | None:
+    async def mark_task_running(self, task_id: uuid.UUID) -> Task | None:
         try:
             return await self._tasks_database.mark_running(task_id=task_id)
         except BaseDatabaseError as exc:
@@ -410,7 +410,7 @@ class TasksService(TasksServiceProtocol):
             ) from exc
 
     @log_and_propagate_error_on_service_method
-    async def _complete_task(
+    async def complete_task(
         self,
         task_id: uuid.UUID,
         state: TaskState,

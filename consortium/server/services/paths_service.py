@@ -92,7 +92,7 @@ class PathsService(PathsServiceProtocol):
         )
 
         # Construction is deliberately side-effect free beyond resolving paths.
-        # `_run_preflight_path_validations` is called during server bootstrap instead
+        # `run_preflight_path_validations` is called during server bootstrap instead
         # (see `build_server_services`), not here, so constructing `PathsService()`
         # never aborts the process before startup checks run.
         self._logger.debug("Started {}", self)
@@ -103,7 +103,7 @@ class PathsService(PathsServiceProtocol):
     def __repr__(self):
         return "PathsService()"
 
-    def _run_preflight_path_validations(self) -> None:
+    def run_preflight_path_validations(self) -> None:
         # Consolidates startup path validation into a single call site so the server
         # checks required files before reading release metadata.
         self._validate_required_files_exist()
