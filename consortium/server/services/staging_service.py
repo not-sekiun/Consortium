@@ -1,25 +1,23 @@
 import asyncio
 import copy
-import pathlib
 import uuid
 from collections.abc import Iterable
 from typing import Any
 
 from loguru import logger
 from pydantic import JsonValue
+from pydantic_core import PydanticSerializationError, to_json
 
 from consortium.api.models.enums import EventType, StageSourceType
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.utils import utc_now
-from consortium.framework.object_exceptions.repository_object_exceptions import (
-    RepositoryResourceFileSystemError,
-)
 from consortium.framework.service_exceptions.repository_service_exceptions import (
     ResourceNotFoundError,
 )
 from consortium.framework.service_exceptions.staging_service_exceptions import (
     DuplicateStageKeyError,
     InvalidStageAllowedListenersError,
+    InvalidStageDataError,
     InvalidStageKeyError,
     InvalidStageMaxDownloadsError,
     StageDisabledError,
@@ -36,6 +34,7 @@ from consortium.server.objects.stage_objects import (
     StageDelivery,
     pack_directory_to_spool,
     sanitize_stage_filename,
+    stat_stage_file_size,
 )
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.events_service import EventsService
@@ -54,7 +53,21 @@ _UNSET: Any = object()
 _RESOURCE_MISSING_ERRORS = (FileNotFoundError, NotADirectoryError)
 
 
+def _require_json_encodable(value: Any, field_name: str) -> None:
+    try:
+        to_json(value, inf_nan_mode="null")
+    except PydanticSerializationError, TypeError, ValueError:
+        raise InvalidStageDataError(field_name=field_name) from None
+
+
 def _normalize_and_validate_key(key: str) -> str:
+    try:
+        key.encode("utf-8")
+    except UnicodeEncodeError:
+        raise InvalidStageKeyError(
+            key=repr(key),
+            reason="Key must be valid UTF-8.",
+        ) from None
     if any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
         raise InvalidStageKeyError(
             key=key,
@@ -98,10 +111,6 @@ def _validate_max_downloads(max_downloads: int) -> int:
     ):
         raise InvalidStageMaxDownloadsError(max_downloads=max_downloads)
     return max_downloads
-
-
-def _stat_file_size(path: pathlib.Path) -> int:
-    return path.stat().st_size
 
 
 class StagingService(StagingServiceProtocol):
@@ -192,6 +201,12 @@ class StagingService(StagingServiceProtocol):
             resource_id=resource_id,
         )
 
+        if name is not None:
+            _require_json_encodable(value=name, field_name="name")
+        _require_json_encodable(value=description, field_name="description")
+        if stage_data is not None:
+            _require_json_encodable(value=stage_data, field_name="stage_data")
+
         normalized_key: str | None = None
         if key is not None:
             normalized_key = _normalize_and_validate_key(key=key)
@@ -274,6 +289,13 @@ class StagingService(StagingServiceProtocol):
 
         # Validate every requested change before mutating the stage so a rejected
         # update leaves the stage completely unchanged.
+        if name is not None:
+            _require_json_encodable(value=name, field_name="name")
+        if description is not None:
+            _require_json_encodable(value=description, field_name="description")
+        if stage_data is not None:
+            _require_json_encodable(value=stage_data, field_name="stage_data")
+
         new_key: str | None = stage.key
         key_changed = False
         if key is not _UNSET:
@@ -330,9 +352,13 @@ class StagingService(StagingServiceProtocol):
         if enabled is not None and enabled != stage.enabled:
             stage.enabled = enabled
             updated = True
-        if reset_download_count and stage.download_count != 0:
-            stage.download_count = 0
-            updated = True
+        if reset_download_count:
+            # Bump generation whenever reset is requested so any in-flight delivery
+            # reserved before the reset reconciles cleanly on completion or rollback.
+            stage._reset_generation += 1
+            if stage.download_count != 0:
+                stage.download_count = 0
+                updated = True
         if stage_data is not None:
             copied_data = copy.deepcopy(stage_data)
             if copied_data != stage.stage_data:
@@ -376,6 +402,16 @@ class StagingService(StagingServiceProtocol):
         listener_id: str | uuid.UUID | None = None,
         metadata: dict[str, JsonValue] | None = None,
     ) -> StageDelivery:
+        # Validate and copy caller metadata before reserving any download slot.
+        if metadata is not None:
+            _require_json_encodable(value=metadata, field_name="metadata")
+            try:
+                copied_metadata = copy.deepcopy(metadata)
+            except Exception:
+                raise InvalidStageDataError(field_name="metadata") from None
+        else:
+            copied_metadata = {}
+
         stage = self._resolve_stage_by_identifier(identifier=identifier)
 
         if not stage.enabled:
@@ -427,12 +463,50 @@ class StagingService(StagingServiceProtocol):
 
         # Reserve the download slot synchronously before awaiting any I/O so concurrent
         # callers cannot overshoot `max_downloads` while a directory archive is packing.
+        generation = stage._reset_generation
         stage.download_count += 1
         try:
             delivery = await self._build_delivery(stage=stage, resource=resource)
         except BaseException:
-            stage.download_count -= 1
+            if stage._reset_generation == generation:
+                stage.download_count -= 1
             raise
+
+        # Re-check stage state after async packing in case an operator deleted,
+        # disabled, narrowed listeners, or reset the count while packing was in flight.
+        if self._stages.get(str(stage.stage_id)) is not stage:
+            delivery.close()
+            raise StageNotFoundError(identifier=identifier)
+
+        if not stage.enabled:
+            delivery.close()
+            if stage._reset_generation == generation:
+                stage.download_count -= 1
+            raise StageDisabledError(stage_id=stage.stage_id)
+
+        if stage.allowed_listener_ids is not None and (
+            canonical_listener_id is None
+            or uuid.UUID(canonical_listener_id) not in stage.allowed_listener_ids
+        ):
+            delivery.close()
+            if stage._reset_generation == generation:
+                stage.download_count -= 1
+            raise StageListenerNotAllowedError(
+                stage_id=stage.stage_id,
+                listener_id=listener_id,
+            )
+
+        if stage._reset_generation != generation:
+            if (
+                stage.max_downloads is not None
+                and stage.download_count >= stage.max_downloads
+            ):
+                delivery.close()
+                raise StageExhaustedError(
+                    stage_id=stage.stage_id,
+                    max_downloads=stage.max_downloads,
+                )
+            stage.download_count += 1
 
         stage.datetime_last_served = utc_now()
         run_async_background_task(
@@ -442,7 +516,7 @@ class StagingService(StagingServiceProtocol):
                 data={
                     "stage": stage.to_json(),
                     "listener_id": canonical_listener_id,
-                    "metadata": copy.deepcopy(metadata) if metadata is not None else {},
+                    "metadata": copied_metadata,
                 },
             )
         )
@@ -474,12 +548,6 @@ class StagingService(StagingServiceProtocol):
                     source_type=str(stage.source_type),
                     resource_id=stage.resource_id,
                 ) from None
-            except OSError as exc:
-                raise RepositoryResourceFileSystemError(
-                    operation="archive the staged directory",
-                    path=str(resource.path),
-                    underlying_error=f"{type(exc).__name__}: {exc}",
-                ) from exc
             return StageDelivery(
                 stage_id=stage.stage_id,
                 key=stage.key,
@@ -493,19 +561,13 @@ class StagingService(StagingServiceProtocol):
             )
 
         try:
-            size = await asyncio.to_thread(_stat_file_size, resource.path)
+            size = await asyncio.to_thread(stat_stage_file_size, resource.path)
         except _RESOURCE_MISSING_ERRORS:
             raise StageResourceMissingError(
                 stage_id=stage.stage_id,
                 source_type=str(stage.source_type),
                 resource_id=stage.resource_id,
             ) from None
-        except OSError as exc:
-            raise RepositoryResourceFileSystemError(
-                operation="stat the staged file",
-                path=str(resource.path),
-                underlying_error=f"{type(exc).__name__}: {exc}",
-            ) from exc
 
         return StageDelivery(
             stage_id=stage.stage_id,

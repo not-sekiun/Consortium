@@ -64,6 +64,8 @@ class StagingServiceProtocol(Protocol):
             DuplicateStageKeyError: If another stage already uses `key`.
             InvalidStageMaxDownloadsError: If `max_downloads` is not a positive integer.
             InvalidStageAllowedListenersError: If `allowed_listener_ids` is empty.
+            InvalidStageDataError: If `name`, `description`, or `stage_data` cannot be
+                encoded as JSON/UTF-8.
         """
 
     @abstractmethod
@@ -141,6 +143,8 @@ class StagingServiceProtocol(Protocol):
             DuplicateStageKeyError: If another stage already uses `key`.
             InvalidStageMaxDownloadsError: If `max_downloads` is not a positive integer.
             InvalidStageAllowedListenersError: If `allowed_listener_ids` is empty.
+            InvalidStageDataError: If `name`, `description`, or `stage_data` cannot be
+                encoded as JSON/UTF-8.
         """
 
     @abstractmethod
@@ -187,6 +191,8 @@ class StagingServiceProtocol(Protocol):
                 `listener_id` is absent or not permitted.
             StageResourceMissingError: If the backing payload or asset was deleted or
                 is missing on disk.
+            InvalidStageDataError: If `metadata` cannot be copied or encoded as
+                JSON/UTF-8.
             RepositoryResourceFileSystemError: If reading or archiving the backing
                 resource fails due to a filesystem error.
         """

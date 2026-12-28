@@ -86,7 +86,7 @@ class Listener(BaseListener):
             except AgentRegistrationDeniedError as exc:
                 return reject(
                     request,
-                    "registration was denied: {}.",
+                    "registration was denied: {}",
                     exc.message,
                 )
             self.logger.info(

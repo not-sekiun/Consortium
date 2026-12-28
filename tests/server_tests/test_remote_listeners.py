@@ -8,6 +8,12 @@ import pytest
 from consortium.api.models.enums import AgentStatus, State, TaskState
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
+from consortium.framework.agents import (
+    AgentLifecycleEvent,
+    AgentRegistrationDeniedError as SignalAgentRegistrationDeniedError,
+    BaseAgentHandler,
+    BaseAgentHook,
+)
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     MissingRequiredListenerTemplateOptionError,
 )
@@ -694,3 +700,40 @@ async def test_a_listener_can_be_updated_after_a_template_changes_options(
         )
     )
     await starting
+
+
+async def test_a_registration_denied_by_a_hook_fails_with_failed_precondition(
+    provider, server_services, agents, run_id
+):
+    class _DenyRegistrationHook(BaseAgentHook):
+        name = "grpc-deny"
+        execution_triggers = {AgentLifecycleEvent.ON_REGISTERED}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            raise SignalAgentRegistrationDeniedError(message="Denied by gate.")
+
+    class _DeniedHandler(BaseAgentHandler):
+        label = "tests.remote_listeners.denied_handler"
+        name = "Denied Remote Handler"
+        description = "Handler whose ON_REGISTERED hook denies registration."
+        version = "0.1.0"
+        compatible_framework_version = ">=0.1.0a1"
+        authors = {"Test"}
+        agent_type = "remote_denied_type"
+        hooks = [_DenyRegistrationHook]
+
+    handler = _DeniedHandler()
+    await server_services.extensions_service.load(
+        loaded=handler,
+        kind=server_services.agent_handler_kind,
+    )
+    try:
+        await _assert_refused(
+            provider.register(run_id, agent_type="remote_denied_type"),
+            grpc.StatusCode.FAILED_PRECONDITION,
+        )
+        assert agents.get_all() == []
+    finally:
+        await server_services.extensions_service.unload(
+            label=handler.label,
+        )

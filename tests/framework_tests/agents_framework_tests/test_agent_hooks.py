@@ -37,6 +37,7 @@ from consortium.framework.object_exceptions import (
 from consortium.framework.options import SingleValueOption
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.repository_database import RepositoryDatabase
+from consortium.server.database.tasks_database import TasksDatabase
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.agent_templates_service import AgentTemplatesService
@@ -178,6 +179,18 @@ def test_agent_handler_validates_ordered_hooks_and_rejects_duplicates():
             authors = {"Test"}
             agent_type = "hook_invalid"
             hooks = ["not-a-hook"]  # type: ignore[list-item]
+
+    with pytest.raises(InvalidExtensionConfigurationParameterTypeError):
+
+        class _SetHooksHandler(BaseAgentHandler):
+            label = "tests.hooks.set"
+            name = "Set Hooks Handler"
+            description = "Unordered set of hooks must be rejected."
+            version = "0.1.0"
+            compatible_framework_version = ">=0.1.0a1"
+            authors = {"Test"}
+            agent_type = "hook_set"
+            hooks = {_FirstHook, _SecondHook}  # type: ignore[assignment]
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +395,209 @@ async def test_checked_in_deregistered_and_deleted_hooks(harness: AgentHarness):
     ]
 
 
+async def test_hanging_and_self_cancelling_hooks_are_bounded_and_isolated(
+    harness: AgentHarness,
+):
+    ran: list[str] = []
+
+    class _HangingHook(BaseAgentHook):
+        name = "hanging"
+        execution_triggers = {
+            AgentLifecycleEvent.ON_REGISTERED,
+            AgentLifecycleEvent.ON_DEREGISTERED,
+        }
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            ran.append(f"hanging:{event}")
+            await asyncio.Event().wait()
+
+    class _SelfCancellingHook(BaseAgentHook):
+        name = "self-cancelling"
+        execution_triggers = {AgentLifecycleEvent.ON_DEREGISTERED}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            ran.append("self-cancelling")
+            inner = asyncio.create_task(asyncio.Event().wait())
+            inner.cancel()
+            await inner
+
+    class _AfterHook(BaseAgentHook):
+        name = "after"
+        execution_triggers = {
+            AgentLifecycleEvent.ON_REGISTERED,
+            AgentLifecycleEvent.ON_DEREGISTERED,
+        }
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            ran.append(f"after:{event}")
+
+    harness.agents_service._hook_timeout_seconds = 0.05
+    harness.agent_handler.hooks = (_HangingHook, _SelfCancellingHook, _AfterHook)
+    harness.agent_handler._services = make_extension_services(
+        agents_service=harness.agents_service,
+    )
+
+    agent = await harness.register_agent()
+    await flush_background_tasks()
+    assert len(harness.events.events_of_type(EventType.AGENT_REGISTERED)) == 1
+
+    await harness.agents_service.deregister(agent_id=agent.agent_id)
+    await flush_background_tasks()
+    assert len(harness.events.events_of_type(EventType.AGENT_DEREGISTERED)) == 1
+    assert ran == [
+        "hanging:ON_REGISTERED",
+        "after:ON_REGISTERED",
+        "hanging:ON_DEREGISTERED",
+        "self-cancelling",
+        "after:ON_DEREGISTERED",
+    ]
+
+
+async def test_caller_cancellation_during_on_registered_rolls_back(
+    harness: AgentHarness,
+):
+    hook_entered = asyncio.Event()
+
+    class _NoopCapability(BaseAgentCapability):
+        name = "noop"
+        description = "Noop."
+
+    class _QueueThenWaitHook(BaseAgentHook):
+        name = "queue-then-wait"
+        execution_triggers = {AgentLifecycleEvent.ON_REGISTERED}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            await self.services.agents.task(
+                agent_id=self.agent.agent_id,
+                command="noop",
+                arguments={},
+            )
+            hook_entered.set()
+            await asyncio.Event().wait()
+
+    harness.offer(_NoopCapability)
+    harness.agent_handler.hooks = (_QueueThenWaitHook,)
+    harness.agent_handler._services = make_extension_services(
+        agents_service=harness.agents_service,
+    )
+
+    reg_task = asyncio.create_task(harness.register_agent())
+    await asyncio.wait_for(hook_entered.wait(), timeout=5)
+    reg_task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await reg_task
+
+    assert harness.agents_service.get_all() == []
+    tasks = await harness.tasks_service.get_all()
+    assert len(tasks) == 1
+    finished = await harness.wait_for_terminal(tasks[0].task_id)
+    assert finished.state is TaskState.ERRORED
+    await flush_background_tasks()
+    assert harness.events.events_of_type(EventType.AGENT_REGISTERED) == []
+
+
+async def test_agent_removed_during_on_registered_is_not_announced(
+    harness: AgentHarness,
+):
+    ran: list[str] = []
+
+    class _SelfDeletingHook(BaseAgentHook):
+        name = "self-delete"
+        execution_triggers = {AgentLifecycleEvent.ON_REGISTERED}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            ran.append("self-delete")
+            await self.services.agents.delete(
+                agent_id=self.agent.agent_id
+            )
+
+    class _ShouldNotRunHook(BaseAgentHook):
+        name = "after-delete"
+        execution_triggers = {AgentLifecycleEvent.ON_REGISTERED}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            ran.append("after-delete")
+
+    harness.agent_handler.hooks = (_SelfDeletingHook, _ShouldNotRunHook)
+    harness.agent_handler._services = make_extension_services(
+        agents_service=harness.agents_service,
+    )
+
+    with pytest.raises(AgentRegistrationDeniedError):
+        await harness.register_agent()
+
+    await flush_background_tasks()
+    assert ran == ["self-delete"]
+    assert harness.agents_service.get_all() == []
+    assert harness.events.events_of_type(EventType.AGENT_REGISTERED) == []
+
+
+async def test_object_registration_denied_error_also_denies_registration(
+    harness: AgentHarness,
+):
+    class _ObjectDenialHook(BaseAgentHook):
+        name = "object-denial"
+        execution_triggers = {AgentLifecycleEvent.ON_REGISTERED}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            raise AgentRegistrationDeniedError(
+                agent_type=self.agent.agent_type,
+                hook_name=self.name,
+                reason="Wrong import still denies.",
+            )
+
+    harness.agent_handler.hooks = (_ObjectDenialHook,)
+    harness.agent_handler._services = make_extension_services(
+        agents_service=harness.agents_service,
+    )
+
+    with pytest.raises(AgentRegistrationDeniedError, match="Wrong import still denies"):
+        await harness.register_agent()
+
+    assert harness.agents_service.get_all() == []
+
+
+async def test_on_checked_in_hooks_coalesce_and_cancel_on_removal(
+    harness: AgentHarness,
+):
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    run_count = 0
+
+    class _SlowCheckInHook(BaseAgentHook):
+        name = "slow-checkin"
+        execution_triggers = {AgentLifecycleEvent.ON_CHECKED_IN}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            nonlocal run_count
+            run_count += 1
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+    harness.agent_handler.hooks = (_SlowCheckInHook,)
+    harness.agent_handler._services = make_extension_services(
+        agents_service=harness.agents_service,
+    )
+
+    agent = await harness.register_agent()
+
+    # Rapid check-ins while one run is in flight do not pile up.
+    for _ in range(10):
+        harness.agents_service.check_in(agent_id=agent.agent_id)
+    await asyncio.wait_for(started.wait(), timeout=5)
+    await asyncio.sleep(0.02)
+    assert run_count == 1
+
+    # Deregistering the agent cancels the in-flight check-in hook.
+    await harness.agents_service.deregister(agent_id=agent.agent_id)
+    await asyncio.wait_for(cancelled.wait(), timeout=5)
+
+
 # ---------------------------------------------------------------------------
 # End-to-end session-level staging (BaseAgentHook + StagingService + Capability)
 # ---------------------------------------------------------------------------
@@ -474,8 +690,6 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
             assets_service=assets_service,
             listeners_service=listeners_service,
         )
-
-        from consortium.server.database.tasks_database import TasksDatabase
 
         channels_service = ChannelsService(events_service=events)
         tasks_service = TasksService(

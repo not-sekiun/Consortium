@@ -37,8 +37,8 @@ service AgentGeneratorBridge {
 // doubles.
 //
 // Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
-// INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-// agent.
+// INVALID_ARGUMENT if a message is not valid, with FAILED_PRECONDITION if an agent hook
+// denies registration, and with NOT_FOUND if the listener has no such agent.
 service ListenerBridge {
   rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
   // Returns the next message for an agent, and nothing if there is none. Counts as a

@@ -23,7 +23,7 @@ An agent connecting for the first time supplies identifying information. The lis
 calls `register` to create the agent's record in the framework:
 
 ```python
-agent = self.services.connected_agents.register(
+agent = await self.services.connected_agents.register(
     payload_id="<uuid of the payload this agent was generated from>",
     # OR: agent_type="my_type_name"   -- fallback when no payload_id is available
     endpoint=remote_address,
@@ -47,8 +47,11 @@ supplied `payload_id` and uses the recorded type unless `agent_type` is also sup
 `payload_id` is preferred, as it links the registered agent back to the generated payload.
 All other fields are optional system metadata that improve the agent's detail view.
 
-`register` is synchronous. The agent it returns has `agent.agent_id` (a
-`uuid.UUID`) which must be sent back to the agent as its identity token.
+`register` is asynchronous (it awaits any `ON_REGISTERED` hooks declared on the
+agent's handler before returning). If a hook denies registration, `register` raises
+`AgentRegistrationDeniedError` and the listener should reject the agent. On success, the
+returned agent carries `agent.agent_id` (a `uuid.UUID`) which must be sent back to the
+agent as its identity token.
 
 ## 2. Task delivery
 

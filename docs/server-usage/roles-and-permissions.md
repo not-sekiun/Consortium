@@ -255,3 +255,16 @@ particular agent; there are no separate permissions for these agent filters.
 | `READ_PAYLOAD`      | Read a payload by its payload ID.   |
 | `UPDATE_PAYLOAD`    | Update a payload by its payload ID. |
 | `DELETE_PAYLOAD`    | Delete a payload by its payload ID. |
+
+### Stages
+
+| Permission        | Grants                                 |
+|-------------------|----------------------------------------|
+| `CREATE_STAGE`    | Create a hosted stage.                 |
+| `READ_ALL_STAGES` | Read all hosted stages.                |
+| `READ_STAGE`      | Read a hosted stage by its stage ID.   |
+| `UPDATE_STAGE`    | Update a hosted stage by its stage ID. |
+| `DELETE_STAGE`    | Delete a hosted stage by its stage ID. |
+
+`ADMIN` and `OPERATOR` include all stage permissions by default; `SPECTATOR` includes
+`READ_ALL_STAGES` and `READ_STAGE`.

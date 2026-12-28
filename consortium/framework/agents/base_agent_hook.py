@@ -48,11 +48,25 @@ class BaseAgentHook(ExtensionServicesMixin):
     with agents through `self.services` (for example by submitting a task via
     `self.services.agents.task`).
 
-    `ON_REGISTERED`, `ON_DEREGISTERED`, and `ON_DELETED` hooks are awaited inline in
-    declared order. Raising `AgentRegistrationDeniedError` (from
-    `consortium.framework.signal_exceptions`) during `ON_REGISTERED` rolls back the
-    registration and rejects the agent. `ON_CHECKED_IN` hooks run in the background so
-    agent check-ins do not block listener polling.
+    Execution and error semantics:
+
+    - `ON_REGISTERED`, `ON_DEREGISTERED`, and `ON_DELETED` hooks are awaited inline in
+      declared order under a per-hook time limit.
+    - Hook failures are **fail-open**: unexpected exceptions, timeouts, and
+      self-cancellation are logged and isolated so remaining hooks still run and the
+      lifecycle transition completes. To deliberately reject an agent during
+      `ON_REGISTERED`, raise `AgentRegistrationDeniedError` (exported from
+      `consortium.framework.agents` and `consortium.framework.signal_exceptions`);
+      registration is rolled back, any tasks queued by earlier hooks are stopped, and
+      no `AGENT_REGISTERED` event is emitted.
+    - Because `ON_REGISTERED` hooks run before `AGENT_REGISTERED` is emitted, a task
+      submitted by an `ON_REGISTERED` hook emits `AGENT_TASKED` before
+      `AGENT_REGISTERED` (or without `AGENT_REGISTERED` if a later hook denies
+      registration).
+    - `ON_CHECKED_IN` hooks run in the background so check-ins do not block listener
+      polling. At most one `ON_CHECKED_IN` hook run executes at a time per agent
+      (additional check-ins while a run is in flight are skipped), and any in-flight
+      check-in run is cancelled when the agent is deregistered or deleted.
 
     Attributes:
         name: Unique identifier for this hook within its agent handler. Required and
@@ -79,13 +93,6 @@ class BaseAgentHook(ExtensionServicesMixin):
                     agent_hook_filepath=filepath,
                     parameter_name=required_attr,
                 )
-
-        # Restore inherited frozenset to set so subclassing an existing hook validates
-        # against the declared type cleanly.
-        if "execution_triggers" not in vars(cls) and isinstance(
-            cls.execution_triggers, frozenset
-        ):
-            cls.execution_triggers = set(cls.execution_triggers)
 
         try:
             validated = _BaseAgentHookModel(
