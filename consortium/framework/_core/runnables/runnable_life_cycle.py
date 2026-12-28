@@ -129,8 +129,6 @@ class RunnableLifeCycle(abc.ABC):
         self.status = Status()
         self.stop_event = asyncio.Event()
         self._runtime_loop_task = None
-        # How many starts were attempted. Tells one run from another.
-        self._start_count = 0
         # Serializes start()/stop()/cancel() so overlapping calls cannot both pass
         # their precondition guard: the precondition is re-checked under the lock so
         # exactly one wins and the loser gets a clean framework error.
@@ -196,7 +194,6 @@ class RunnableLifeCycle(abc.ABC):
             self._start_concluded.clear()
 
             self.status._transition_to_started()
-            self._start_count += 1
 
             try:
                 await self._run_start_hook()
