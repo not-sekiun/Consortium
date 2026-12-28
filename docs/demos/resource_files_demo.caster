@@ -1,0 +1,23 @@
+# Record with: uv run tools/docs_demos/record.py resource_files
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.05
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 1
+
+Type "exec cat setup.txt"
+Enter
+Sleep 3
+
+Type "rc setup.txt"
+Enter
+Wait "Started listener"
+Sleep 5
+Hide

@@ -1,0 +1,62 @@
+# Record with: uv run tools/docs_demos/record.py template_options
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.05
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 1
+
+Type "listeners"
+Enter
+Wait "Listener Templates"
+Sleep 1
+
+Type "use "
+Tab
+Sleep 0.7
+Enter
+Wait "Using listener template"
+Sleep 1
+
+Type clear
+Enter
+Sleep 0.5
+
+Type "option info local_port"
+Enter
+Sleep 3.5
+
+Type "set local_port 8443"
+Enter
+Sleep 1.5
+
+Type "set tasks_url_paths /news /weather"
+Enter
+Sleep 2
+
+Type "option info tasks_url_paths"
+Enter
+Sleep 3.5
+
+Type clear
+Enter
+Sleep 0.5
+
+Type "reset tasks_url_paths"
+Enter
+Sleep 1.5
+
+Type 'create --no-start -n "Backup listener"'
+Enter
+Sleep 2.5
+
+Type "listeners"
+Enter
+Sleep 4
+Hide

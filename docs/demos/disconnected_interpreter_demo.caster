@@ -1,30 +1,36 @@
-# caster tape - records to a .cast via asciinema
-Output disconnected_interpreter_demo.cast
-Set TypingSpeed 0
+# Record with: uv run tools/docs_demos/record.py disconnected_interpreter
+Set Shell bash
+Set TypingSpeed 0.05
+Set Cols 100
+Set Rows 30
 
-Type "uv run consortium.py client"
-Enter
-Sleep 12
-
-Type@0.1 connect
-Sleep 3
-Enter
-Sleep 2
-
-Type@0.1 list
-Enter
-Sleep 2
-
-Type@0.1 interact
-Space
-Tab
+# Nothing listens on this port, so the client cannot log in.
 Sleep 0.5
+Type "uv run consortium.py client --port 9000"
 Enter
-Sleep 2
+Wait "DISCONNECTED"
+Sleep 3
 
-Type@0.1 info
+Type "session connect local"
 Enter
-Sleep 2
+Wait "New client session created"
+Sleep 2.5
 
-Type@0.1 exit
+Type "session list"
 Enter
+Sleep 2.5
+
+Type "session interact "
+Tab
+Sleep 0.7
+Enter
+Sleep 2.5
+
+Type "session info"
+Enter
+Sleep 4
+Hide
+# The caster leaves the shell itself, but not the client in it.
+Type exit
+Enter
+Sleep 1

@@ -1,0 +1,47 @@
+# Record with: uv run tools/docs_demos/record.py switching_sessions
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.05
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 1
+
+Type "session servers"
+Enter
+Sleep 2.5
+
+Type "session connect staging"
+Enter
+Wait "staging"
+Sleep 2
+
+Type "session list"
+Enter
+Sleep 2.5
+
+Type "session interact "
+Tab
+Sleep 0.6
+Tab
+Sleep 0.7
+Enter
+Sleep 3
+
+Type clear
+Enter
+Sleep 0.5
+
+Type 'session describe "Used to test new extensions"'
+Enter
+Sleep 1.5
+
+Type "session info"
+Enter
+Sleep 4
+Hide
