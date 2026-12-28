@@ -143,6 +143,17 @@ class UserPermissions(StrEnum):
     UPDATE_PAYLOAD = "UPDATE_PAYLOAD"
     DELETE_PAYLOAD = "DELETE_PAYLOAD"
 
+    # Permissions for the /api/credentials endpoint. Reading a credential's metadata and
+    # revealing its raw secret are separate permissions. The secret permission uses the
+    # REVEAL_ verb, not READ_, so it is grouped under its own action and the broad `read`
+    # group never grants plaintext secret access (mirroring READ_ vs DOWNLOAD_ elsewhere).
+    CREATE_CREDENTIAL = "CREATE_CREDENTIAL"
+    READ_ALL_CREDENTIALS = "READ_ALL_CREDENTIALS"
+    READ_CREDENTIAL = "READ_CREDENTIAL"
+    REVEAL_CREDENTIAL_SECRET = "REVEAL_CREDENTIAL_SECRET"
+    UPDATE_CREDENTIAL = "UPDATE_CREDENTIAL"
+    DELETE_CREDENTIAL = "DELETE_CREDENTIAL"
+
 
 class EventType(StrEnum):
     """Event identifiers shared by WebSocket subscriptions and framework event hooks.

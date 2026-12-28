@@ -17,6 +17,7 @@ from consortium.server.api import (
     agent_generators_api,
     agent_templates_api,
     agents_api,
+    credentials_api,
     listener_templates_api,
     listeners_api,
     login_api,
@@ -100,6 +101,7 @@ class Server:
         app.include_router(remote_providers_api.router)
         app.include_router(agents_api.router)
         app.include_router(tasks_api.router)
+        app.include_router(credentials_api.router)
         app.include_router(websockets_api.router)
         app.include_router(assets_api.router)
         app.include_router(artifacts_api.router)

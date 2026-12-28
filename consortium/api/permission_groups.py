@@ -117,6 +117,16 @@ _DOMAINS: dict[str, frozenset[UserPermissions]] = {
             UserPermissions.DELETE_PAYLOAD,
         }
     ),
+    "credentials": frozenset(
+        {
+            UserPermissions.CREATE_CREDENTIAL,
+            UserPermissions.READ_ALL_CREDENTIALS,
+            UserPermissions.READ_CREDENTIAL,
+            UserPermissions.REVEAL_CREDENTIAL_SECRET,
+            UserPermissions.UPDATE_CREDENTIAL,
+            UserPermissions.DELETE_CREDENTIAL,
+        }
+    ),
 }
 
 

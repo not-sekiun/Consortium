@@ -40,6 +40,8 @@ _SPECTATOR_PERMISSIONS = frozenset(
         UserPermissions.READ_ARTIFACT,
         UserPermissions.READ_ALL_PAYLOADS,
         UserPermissions.READ_PAYLOAD,
+        UserPermissions.READ_ALL_CREDENTIALS,
+        UserPermissions.READ_CREDENTIAL,
     }
 )
 _OPERATOR_PERMISSIONS = _SPECTATOR_PERMISSIONS | frozenset(
@@ -73,6 +75,10 @@ _OPERATOR_PERMISSIONS = _SPECTATOR_PERMISSIONS | frozenset(
         UserPermissions.DOWNLOAD_PAYLOAD,
         UserPermissions.UPDATE_PAYLOAD,
         UserPermissions.DELETE_PAYLOAD,
+        UserPermissions.CREATE_CREDENTIAL,
+        UserPermissions.REVEAL_CREDENTIAL_SECRET,
+        UserPermissions.UPDATE_CREDENTIAL,
+        UserPermissions.DELETE_CREDENTIAL,
     }
 )
 

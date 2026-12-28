@@ -36,6 +36,24 @@ def test_groups_mix_with_permissions_without_duplicates():
     ) == ["ALL", "CREATE_ROLE", "READ_SERVER_CONFIG", "READ_SERVER_RELEASE"]
 
 
+def test_revealing_a_credential_secret_is_not_in_the_read_group():
+    # The secret-reveal permission uses the REVEAL_ verb, not READ_, so neither the broad
+    # `read` group nor `credentials:read` grants plaintext secret access. A read-only
+    # auditor role built with `-p read` must not be able to reveal secrets.
+    assert UserPermissions.REVEAL_CREDENTIAL_SECRET not in expand_permissions(
+        names=["read"]
+    )
+    assert UserPermissions.REVEAL_CREDENTIAL_SECRET not in expand_permissions(
+        names=["credentials:read"]
+    )
+    assert UserPermissions.READ_CREDENTIAL in expand_permissions(
+        names=["credentials:read"]
+    )
+    assert UserPermissions.REVEAL_CREDENTIAL_SECRET in expand_permissions(
+        names=["credentials"]
+    )
+
+
 @pytest.mark.parametrize("name", ["FLY", "", "all", "LISTENERS", "server:delete"])
 def test_an_unknown_name_is_refused(name):
     with pytest.raises(ValueError, match="Unknown permission"):

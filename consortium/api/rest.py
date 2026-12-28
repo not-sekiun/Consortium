@@ -35,6 +35,14 @@ from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.channel_models import ChannelModel
+from consortium.api.models.credential_models import (
+    CredentialBulkIngestResultModel,
+    CredentialIngestResultModel,
+    CredentialModel,
+    CredentialSecretModel,
+    CredentialSightingModel,
+)
+from consortium.api.models.enums import CredentialStatus, CredentialType
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.models.remote_provider_models import (
@@ -63,6 +71,8 @@ _AGENT_GENERATOR_LIST = TypeAdapter(list[AgentGeneratorModel])
 _REMOTE_PROVIDER_LIST = TypeAdapter(list[RemoteProviderSummaryModel])
 _AGENT_LIST = TypeAdapter(list[AgentModel])
 _TASK_LIST = TypeAdapter(list[TaskModel])
+_CREDENTIAL_LIST = TypeAdapter(list[CredentialModel])
+_CREDENTIAL_SIGHTING_LIST = TypeAdapter(list[CredentialSightingModel])
 _CHANNEL_LIST = TypeAdapter(list[ChannelModel])
 _USER_LIST = TypeAdapter(list[UserModel])
 _USER_ACCOUNT_LIST = TypeAdapter(list[UserAccountModel])
@@ -1199,6 +1209,263 @@ class RestAPI:
                 `QUEUED` or `RUNNING`.
         """
         await self._delete(f"/tasks/{_path_segment(task_id, 'task_id')}")
+
+    async def ingest_credential(
+        self,
+        secret: str,
+        secret_type: CredentialType,
+        username: str | None = None,
+        realm: str | None = None,
+        status: CredentialStatus = CredentialStatus.UNVERIFIED,
+        description: str = "",
+        tags: list[str] | None = None,
+        credential_data: dict[str, JsonValue] | None = None,
+        agent_id: str | None = None,
+        task_id: str | None = None,
+        artifact_id: str | None = None,
+        host: str | None = None,
+        origin: str = "",
+    ) -> CredentialIngestResultModel:
+        """Ingest a single harvested credential, deduplicating by identity.
+
+        Requires the `CREATE_CREDENTIAL` permission. A credential whose identity
+        (`realm`, `username`, `secret_type`, secret) already exists is merged into the
+        existing record rather than duplicated; the result's `created` says which
+        happened.
+
+        Args:
+            secret: The plaintext secret. Never empty.
+            secret_type: The kind of secret, e.g. `CredentialType.PASSWORD`.
+            username: The account the secret is for, or `None`.
+            realm: The scope the secret is valid in, such as a domain, or `None`.
+            status: The verification status; defaults to `UNVERIFIED`.
+            description: Free-form note, merged across sightings.
+            tags: Labels, merged across sightings.
+            credential_data: Extra structured, JSON-serializable fields.
+            agent_id: The agent that harvested the secret; attributed as a sighting.
+            task_id: The task the secret was harvested by.
+            artifact_id: The artifact the secret was harvested from.
+            host: The host the secret was harvested from.
+            origin: A free-form label for where the secret came from.
+
+        Returns:
+            The stored credential and whether it was newly created.
+
+        Raises:
+            RestAPIOperationError: 422 `EMPTY_CREDENTIAL_SECRET_ERROR` if `secret` is
+                empty.
+            RestAPIOperationError: 422 `INVALID_CREDENTIAL_FIELD_ERROR` if any field
+                fails validation.
+            RestAPIOperationError: 422 `UNKNOWN_CREDENTIAL_AGENT_ERROR` if `agent_id`
+                names no registered agent.
+        """
+        return await self._request_model(
+            "POST",
+            "/credentials",
+            CredentialIngestResultModel,
+            json={
+                "secret": secret,
+                "secret_type": secret_type,
+                "username": username,
+                "realm": realm,
+                "status": status,
+                "description": description,
+                "tags": tags if tags is not None else [],
+                "credential_data": credential_data,
+                "agent_id": agent_id,
+                "task_id": task_id,
+                "artifact_id": artifact_id,
+                "host": host,
+                "origin": origin,
+            },
+        )
+
+    async def ingest_credentials(
+        self,
+        items: list[dict[str, JsonValue]],
+    ) -> CredentialBulkIngestResultModel:
+        """Ingest a batch of harvested credentials in one transaction.
+
+        Requires the `CREATE_CREDENTIAL` permission. Each item takes the same fields as
+        `ingest_credential`. Identities already present are merged; the result reports
+        how many were created and how many merged. The whole batch fails if any item is
+        invalid.
+
+        Args:
+            items: The credentials to ingest, each a mapping of the `ingest_credential`
+                fields (`secret` and `secret_type` are required).
+
+        Returns:
+            The created and merged counts and the resulting credentials.
+
+        Raises:
+            RestAPIOperationError: 422 `EMPTY_CREDENTIAL_SECRET_ERROR`,
+                `INVALID_CREDENTIAL_FIELD_ERROR` or `UNKNOWN_CREDENTIAL_AGENT_ERROR` if
+                any item fails validation.
+        """
+        return await self._request_model(
+            "POST",
+            "/credentials/batch",
+            CredentialBulkIngestResultModel,
+            json={"items": items},
+        )
+
+    async def get_all_credentials(
+        self,
+        realm: str | None = None,
+        username: str | None = None,
+        secret_type: CredentialType | None = None,
+        status: CredentialStatus | None = None,
+        tag: str | None = None,
+        secret_hash: str | None = None,
+        agent_id: str | None = None,
+        artifact_id: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+    ) -> list[CredentialModel]:
+        """List harvested credentials, without their secrets.
+
+        Requires the `READ_ALL_CREDENTIALS` permission. Every argument narrows the
+        result; omitted ones do not filter.
+
+        Args:
+            realm: Only credentials in this realm.
+            username: Only credentials for this username.
+            secret_type: Only credentials of this type.
+            status: Only credentials in this status.
+            tag: Only credentials carrying this tag.
+            secret_hash: Only the credential with this SHA-256 secret hash.
+            agent_id: Only credentials with a sighting attributed to this agent.
+            artifact_id: Only credentials with a sighting from this artifact.
+            limit: Maximum number of credentials to return. Unlimited when `None`.
+            offset: Number of leading credentials to skip.
+
+        Returns:
+            The matching credentials, newest first. Use `get_credential_secret` to read
+            a secret.
+        """
+        params: dict[str, str | int] = {"offset": offset}
+        if realm is not None:
+            params["realm"] = realm
+        if username is not None:
+            params["username"] = username
+        if secret_type is not None:
+            params["secret_type"] = secret_type
+        if status is not None:
+            params["status"] = status
+        if tag is not None:
+            params["tag"] = tag
+        if secret_hash is not None:
+            params["secret_hash"] = secret_hash
+        if agent_id is not None:
+            params["agent_id"] = agent_id
+        if artifact_id is not None:
+            params["artifact_id"] = artifact_id
+        if limit is not None:
+            params["limit"] = limit
+        return await self._request_model(
+            "GET", "/credentials", _CREDENTIAL_LIST, params=params
+        )
+
+    async def get_credential(self, credential_id: str) -> CredentialModel:
+        """Return the specified credential's metadata, without its secret.
+
+        Requires the `READ_CREDENTIAL` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `CREDENTIAL_NOT_FOUND_ERROR` if no credential has
+                the given ID.
+        """
+        return await self._request_model(
+            "GET",
+            f"/credentials/{_path_segment(credential_id, 'credential_id')}",
+            CredentialModel,
+        )
+
+    async def get_credential_secret(self, credential_id: str) -> CredentialSecretModel:
+        """Return the specified credential's plaintext secret.
+
+        Requires the `REVEAL_CREDENTIAL_SECRET` permission, which is distinct from, and
+        more privileged than, `READ_CREDENTIAL`.
+
+        Raises:
+            RestAPIOperationError: 404 `CREDENTIAL_NOT_FOUND_ERROR` if no credential has
+                the given ID.
+        """
+        return await self._request_model(
+            "GET",
+            f"/credentials/{_path_segment(credential_id, 'credential_id')}/secret",
+            CredentialSecretModel,
+        )
+
+    async def get_credential_sightings(
+        self, credential_id: str
+    ) -> list[CredentialSightingModel]:
+        """List every recorded sighting of the specified credential, oldest first.
+
+        Requires the `READ_CREDENTIAL` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `CREDENTIAL_NOT_FOUND_ERROR` if no credential has
+                the given ID.
+        """
+        return await self._request_model(
+            "GET",
+            f"/credentials/{_path_segment(credential_id, 'credential_id')}/sightings",
+            _CREDENTIAL_SIGHTING_LIST,
+        )
+
+    async def update_credential(
+        self,
+        credential_id: str,
+        status: CredentialStatus | None = None,
+        description: str | None = None,
+        tags: list[str] | None = None,
+        credential_data: dict[str, JsonValue] | None = None,
+    ) -> CredentialModel:
+        """Update a credential's status, description, tags or structured data.
+
+        Requires the `UPDATE_CREDENTIAL` permission. Only the arguments that are not
+        `None` are changed; pass an empty `tags` list or `credential_data` mapping to
+        clear it.
+
+        Returns:
+            The updated credential.
+
+        Raises:
+            RestAPIOperationError: 404 `CREDENTIAL_NOT_FOUND_ERROR` if no credential has
+                the given ID.
+            RestAPIOperationError: 422 `INVALID_CREDENTIAL_FIELD_ERROR` if any field
+                fails validation.
+        """
+        body: dict[str, JsonValue] = {}
+        if status is not None:
+            body["status"] = status
+        if description is not None:
+            body["description"] = description
+        if tags is not None:
+            body["tags"] = tags
+        if credential_data is not None:
+            body["credential_data"] = credential_data
+        return await self._request_model(
+            "PATCH",
+            f"/credentials/{_path_segment(credential_id, 'credential_id')}",
+            CredentialModel,
+            json=body,
+        )
+
+    async def delete_credential(self, credential_id: str) -> None:
+        """Delete the specified credential and all of its sightings.
+
+        Requires the `DELETE_CREDENTIAL` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `CREDENTIAL_NOT_FOUND_ERROR` if no credential has
+                the given ID.
+        """
+        await self._delete(
+            f"/credentials/{_path_segment(credential_id, 'credential_id')}"
+        )
 
     async def get_user(self, user_id: str) -> UserModel:
         """Return the specified live user session.
