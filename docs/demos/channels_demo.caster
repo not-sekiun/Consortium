@@ -1,0 +1,40 @@
+# Record with: uv run tools/docs_demos/record.py channels
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.05
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 1
+
+Type "channel list"
+Enter
+Sleep 2.5
+
+Type "channel attach "
+Tab
+Sleep 0.7
+Enter
+Wait "Connected to the console"
+Sleep 2
+
+Type "hostname"
+Enter
+Sleep 1.5
+
+Type "ls data"
+Enter
+Sleep 2.5
+
+Ctrl+C
+Sleep 2
+
+Type "channel list"
+Enter
+Sleep 4
+Hide
