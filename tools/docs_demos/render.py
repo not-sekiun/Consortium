@@ -54,7 +54,7 @@ Set WindowBarSize {WINDOW_BAR}
 Set BorderRadius 10
 Set Width {round(width)}
 Set Height {round(height)}
-Set Framerate 20
+Set Framerate 15
 Set Theme {json.dumps(theme())}
 Hide
 Type@0 "stty -echo -opost; clear; python3 play.py; sleep infinity"

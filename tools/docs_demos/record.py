@@ -12,12 +12,12 @@ import pathlib
 import re
 import subprocess
 import sys
+import threading
 import time
 
 LAB = pathlib.Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 DEMOS_DIRECTORY = ROOT / "docs" / "demos"
-CASTER = ROOT / "tools" / "asciinema_caster.py"
 
 BASE_IMAGE = "consortium-docs-demos:base"
 RECORDER_IMAGE = "consortium-docs-demos:rec"
@@ -25,6 +25,7 @@ RECORDER_IMAGE = "consortium-docs-demos:rec"
 # Every demo records docs/demos/<name>_demo.caster. The steps prepare the server first:
 #   listener   a running listener
 #   agent      a running listener, and an agent on web-01 that has checked in to it
+#   new agent  web-01, which runs the agent that the demo builds as soon as it is built
 #   staging    a second server that the client configuration calls staging
 #   resources  /consortium/setup.txt, commands for the client to replay
 #   console    a plugin that opens a channel to a shell
@@ -39,6 +40,7 @@ DEMOS: dict[str, set[str]] = {
     "generators_workflow": {"listener"},
     "harness_approval": {"agent", "model"},
     "help": set(),
+    "home_client": {"new agent"},
     "interpreters": {"agent"},
     "listeners_workflow": set(),
     "resource_files": {"resources"},
@@ -137,19 +139,19 @@ class Lab:
                     raise
                 time.sleep(0.5)
 
-    def start_agent(self) -> None:
+    def start_agent_host(self) -> None:
         # fmt: off
         self.run(
             "web-01", "--user", "deploy", "--workdir", "/home/deploy",
             "--entrypoint", "sleep", RECORDER_IMAGE, "infinity",
         )
         # fmt: on
-        # One command for both, as the server limits how often an account can log in.
-        self.execute("c2", "python", "/tmp/seed.py", "payload", "/tmp/agent.py")
+
+    def run_agent(self, seed_command: str) -> None:
+        self.execute("c2", "python", "/tmp/seed.py", seed_command, "/tmp/agent.py")
         payload = self.execute("c2", "cat", "/tmp/agent.py")
         self.write("web-01", "/tmp/agent.py", payload)
         self.execute("web-01", "python", "/tmp/agent.py", detach=True)
-        self.execute("c2", "python", "/tmp/seed.py", "agent")
 
 
 def record(demo: str) -> None:
@@ -170,7 +172,13 @@ def record(demo: str) -> None:
         if "listener" in steps:
             lab.execute("c2", "python", "/tmp/seed.py", "listener")
         if "agent" in steps:
-            lab.start_agent()
+            lab.start_agent_host()
+            # Also starts the listener, as the server limits how often an account can log in.
+            lab.run_agent("payload")
+            lab.execute("c2", "python", "/tmp/seed.py", "agent")
+        if "new agent" in steps:
+            lab.start_agent_host()
+            threading.Thread(target=lab.run_agent, args=["built"]).start()
         if "resources" in steps:
             lab.execute("c2", "python", "/tmp/seed.py", "resources")
         if "model" in steps:
@@ -179,7 +187,7 @@ def record(demo: str) -> None:
             lab.write("c2", "/tmp/model.py", (LAB / "model.py").read_bytes())
             lab.execute("c2", "python", "/tmp/model.py", detach=True)
 
-        lab.write("c2", "/tmp/caster.py", CASTER.read_bytes())
+        lab.write("c2", "/tmp/caster.py", (LAB / "caster.py").read_bytes())
         lab.write("c2", "/tmp/demo.caster", tape.read_bytes())
         lab.execute("c2", "python", "/tmp/caster.py", "/tmp/demo.caster")
         # The caster names the recording after the tape.
