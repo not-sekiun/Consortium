@@ -25,12 +25,20 @@ _FILE_DETAILS = {
 }
 
 
+_PROD = {
+    "username": "prod-user",
+    "password": "prod-password",
+    "remote_host": "prod-host",
+    "use_tls": True,
+}
+
+
 # The servers of the configuration that the client was started with.
 @pytest.fixture
 def known_servers(client_sessions):
     client_sessions.servers = {
         "lab": ServerConfig(**_FILE_DETAILS),
-        "prod": ServerConfig(**_FILE_DETAILS | {"remote_host": "prod-host"}),
+        "prod": ServerConfig(**_FILE_DETAILS | _PROD),
     }
     return client_sessions.servers
 
@@ -64,10 +72,10 @@ def _only_session(client_sessions):
         (["-u", "cli-user"], {"username": "cli-user"}),
         (["-p", "cli-password"], {"password": "cli-password"}),
         (["-rp", "0"], {"remote_port": 0}),
-        (["prod"], {"remote_host": "prod-host"}),
+        (["prod"], _PROD),
         (
             ["prod", "-u", "cli-user"],
-            {"remote_host": "prod-host", "username": "cli-user"},
+            _PROD | {"username": "cli-user"},
         ),
     ],
 )
@@ -80,6 +88,7 @@ async def test_a_known_server_fills_missing_details(
 
     session = _only_session(client_sessions)
     assert session.connected
+    assert session.use_tls == expected.get("use_tls", False)
     assert (session.username, session.remote_host, session.remote_port) == (
         expected["username"],
         expected["remote_host"],
@@ -122,6 +131,15 @@ async def test_the_known_servers_are_listed_without_their_passwords(
     output = capsys.readouterr().out
     assert all(text in output for text in ("lab", "prod", "prod-host", "file-user"))
     assert "file-password" not in output
+    assert "prod-password" not in output
+
+
+async def test_an_empty_config_path_does_not_stand_for_the_default_file(
+    client_sessions, fake_server, config_file
+):
+    assert isinstance(await _run_connect("-c", ""), ContinueSignal)
+
+    assert fake_server.logins == []
 
 
 async def test_complete_manual_details_leave_out_the_known_servers(
@@ -220,6 +238,12 @@ async def test_explicit_invalid_config_is_reported_even_with_complete_manual_det
         # An explicitly empty value is a choice, not a gap for the config to fill.
         (["-u", ""], {}, "username"),
         (["-p", ""], {}, "password"),
+        (["--tls-ca-file", ""], {}, "tls_ca_file"),
+        (
+            ["--tls-ca-file", ""],
+            {"use_tls": True, "tls_ca_file": TLS_CERTIFICATE},
+            "tls_ca_file",
+        ),
         ([], {"password": ""}, "password"),
     ],
 )

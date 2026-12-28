@@ -335,6 +335,12 @@ def test_client_release_is_loaded_lazily_and_cached(tmp_path, monkeypatch):
     assert first.codename == "TestRelease"
 
 
+def test_an_empty_config_path_does_not_stand_for_the_default_file(startup):
+    assert run(argv=["client", "-c", ""]) == EXIT_USAGE
+
+    startup.client_factory.assert_not_called()
+
+
 def test_startup_reports_invalid_release_file(startup, tmp_path, monkeypatch, capsys):
     missing_release = tmp_path / "missing_release.json"
     monkeypatch.setattr(client_config_module, "RELEASE_JSON_FILE", missing_release)
@@ -380,28 +386,33 @@ def test_startup_applies_command_line_overrides(startup):
 
 
 @pytest.mark.parametrize(
-    ("options", "name", "username"),
+    ("options", "name", "login"),
     [
-        ((), "first", "user"),
-        (("--server", "second"), "second", "other"),
-        (("--server", "second", "--host", "10.0.0.5"), "", "other"),
+        ((), "first", ("user", "secret", False)),
+        (("--server", "second"), "second", ("other", "other-secret", True)),
+        (
+            ("--server", "second", "--host", "10.0.0.5"),
+            "",
+            ("other", "other-secret", True),
+        ),
     ],
 )
-def test_startup_picks_the_first_server_or_the_one_named(
-    startup, options, name, username
-):
+def test_startup_picks_the_first_server_or_the_one_named(startup, options, name, login):
     write_client_config(
         startup.config_path,
         servers={
             "first": SERVER_DETAILS,
-            "second": SERVER_DETAILS | {"username": "other"},
+            "second": SERVER_DETAILS
+            | {"username": "other", "password": "other-secret", "use_tls": True},
         },
     )
 
     startup.start(*options)
 
     picked_name, server = _startup_server(startup)
-    assert (picked_name, server.username) == (name, username)
+    assert picked_name == name
+    password = server.password.get_secret_value()
+    assert (server.username, password, server.use_tls) == login
 
 
 @pytest.mark.parametrize(

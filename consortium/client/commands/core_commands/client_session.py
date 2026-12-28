@@ -342,11 +342,18 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             name: value if value is not None else config_data.get(name)
             for name, value in connection_details.items()
         }
+        tls_ca_file = (
+            config_data.get("tls_ca_file")
+            if parsed_args.tls_ca_file is None
+            else parsed_args.tls_ca_file
+        )
         missing_fields = [
             name
             for name, value in connection_details.items()
             if value is None or (isinstance(value, (str, SecretStr)) and not value)
         ]
+        if tls_ca_file == "":
+            missing_fields.append("tls_ca_file")
         if missing_fields:
             print_error(f"Missing connection details: {', '.join(missing_fields)}.")
             return ContinueSignal()
@@ -355,7 +362,7 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
             client_session = await self._connect(
                 **connection_details,
                 use_tls=parsed_args.tls or config_data.get("use_tls", False),
-                tls_ca_file=parsed_args.tls_ca_file or config_data.get("tls_ca_file"),
+                tls_ca_file=tls_ca_file,
             )
         except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(
