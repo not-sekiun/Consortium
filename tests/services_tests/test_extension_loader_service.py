@@ -81,18 +81,18 @@ def event_hook_loader(mock_release_service):
 
 
 def test_valid_plugin_loads(plugin_loader):
-    plugin = plugin_loader.discover_extension(_MOCK_PLUGINS / "mock_plugin_valid")
+    plugin = plugin_loader.discover(_MOCK_PLUGINS / "mock_plugin_valid")
     assert plugin is not None
     assert plugin.label == "consortium.tests.services.mock_plugin_valid"
 
 
 def test_disabled_plugin_returns_none(plugin_loader):
-    result = plugin_loader.discover_extension(_MOCK_PLUGINS / "mock_plugin_disabled")
+    result = plugin_loader.discover(_MOCK_PLUGINS / "mock_plugin_disabled")
     assert result is None
 
 
 def test_disabled_plugin_with_ignore_flag_loads(plugin_loader):
-    result = plugin_loader.discover_extension(
+    result = plugin_loader.discover(
         _MOCK_PLUGINS / "mock_plugin_disabled",
         ignore_enabled_extension_flag=True,
     )
@@ -123,7 +123,7 @@ def test_disabled_plugin_with_ignore_flag_loads(plugin_loader):
 )
 def test_a_broken_plugin_is_refused_with_its_error(plugin_loader, mock_plugin, error):
     with pytest.raises(error):
-        plugin_loader.discover_extension(_MOCK_PLUGINS / mock_plugin)
+        plugin_loader.discover(_MOCK_PLUGINS / mock_plugin)
 
 
 def test_a_dependency_that_does_not_apply_to_this_platform_is_not_required(
@@ -147,17 +147,15 @@ def test_a_dependency_that_does_not_apply_to_this_platform_is_not_required(
 def test_an_extensions_init_runs_when_it_is_created_not_when_it_is_discovered(
     plugin_loader,
 ):
-    discovered = plugin_loader.discover_extension(
-        _MOCK_PLUGINS / "mock_plugin_init_error"
-    )
+    discovered = plugin_loader.discover(_MOCK_PLUGINS / "mock_plugin_init_error")
 
     with pytest.raises(InternalExtensionError):
-        plugin_loader.create_extension(discovered)
+        plugin_loader.create(discovered)
 
 
 def test_missing_manifest_raises(plugin_loader, tmp_path):
     with pytest.raises(ExtensionManifestFileNotFoundError):
-        plugin_loader.discover_extension(tmp_path)
+        plugin_loader.discover(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -178,24 +176,20 @@ def test_non_identifier_entry_point_rejected(plugin_loader, tmp_path, entry_poin
         encoding="utf-8",
     )
     with pytest.raises(InvalidExtensionManifestFileSchemaError):
-        plugin_loader.discover_extension(directory=tmp_path)
+        plugin_loader.discover(directory=tmp_path)
 
 
 # --- Event hook loader ---
 
 
 def test_valid_event_hook_loads(event_hook_loader):
-    event_hook = event_hook_loader.discover_extension(
-        _MOCK_EVENT_HOOKS / "mock_event_hook_valid"
-    )
+    event_hook = event_hook_loader.discover(_MOCK_EVENT_HOOKS / "mock_event_hook_valid")
     assert event_hook is not None
     assert event_hook.label == "consortium.tests.services.mock_event_hook_valid"
 
 
 def test_disabled_event_hook_returns_none(event_hook_loader):
-    result = event_hook_loader.discover_extension(
-        _MOCK_EVENT_HOOKS / "mock_event_hook_disabled"
-    )
+    result = event_hook_loader.discover(_MOCK_EVENT_HOOKS / "mock_event_hook_disabled")
     assert result is None
 
 
@@ -231,7 +225,7 @@ def test_an_extension_with_an_invalid_label_is_reported_as_such_not_as_internal(
 ):
     loader = request.getfixturevalue(loader_fixture)
     with pytest.raises(InvalidExtensionLabelError):
-        loader.discover_extension(directory)
+        loader.discover(directory)
 
 
 # --- Services are bound before construction ---
@@ -261,7 +255,7 @@ def test_an_extension_can_use_its_services_in_init(
         get_extension_services=lambda extension_label: extension_services,
     )
 
-    handler = loader.create_extension(loader.discover_extension(directory))
+    handler = loader.create(loader.discover(directory))
 
     assert handler.services_at_init is extension_services
 
@@ -279,6 +273,6 @@ def test_a_failure_to_build_an_extensions_services_is_a_loader_error(
         get_extension_services=failing_services,
     )
 
-    discovered = loader.discover_extension(_MOCK_PLUGINS / "mock_plugin_valid")
+    discovered = loader.discover(_MOCK_PLUGINS / "mock_plugin_valid")
     with pytest.raises(InternalExtensionError):
-        loader.create_extension(discovered)
+        loader.create(discovered)

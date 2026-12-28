@@ -172,7 +172,7 @@ def test_loader_rejects_conflicting_and_invalid_manifest(extension_case, tmp_pat
     ):
         (tmp_path / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         with pytest.raises(schema_error):
-            loader.discover_extension(directory=tmp_path)
+            loader.discover(directory=tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -189,7 +189,7 @@ def test_valid_extension_loads(tmp_path, monkeypatch, category, kind_class, mock
     monkeypatch.syspath_prepend(str(tmp_path))
     loader = _make_loader(kind_class=kind_class, tmp_path=tmp_path)
 
-    extension = loader.discover_extension(directory=extension_dir)
+    extension = loader.discover(directory=extension_dir)
 
     assert extension is not None
     assert extension.label == f"consortium.tests.services.{mock_name}"

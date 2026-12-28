@@ -459,7 +459,7 @@ async def test_shutdown_waits_for_a_running_handler_before_tearing_the_hook_down
     await _load(registry, slow_hook)
     trigger = await _hold_in_on_triggered(events_service, slow_hook)
 
-    shutdown = asyncio.create_task(registry.service.shutdown_framework_extensions())
+    shutdown = asyncio.create_task(registry.service.shutdown_all())
     try:
         await asyncio.sleep(0.01)
         assert not shutdown.done()
@@ -484,7 +484,7 @@ async def test_shutdown_cancels_a_handler_running_past_the_timeout_then_tears_do
     trigger = await _hold_in_on_triggered(events_service, slow_hook)
     try:
         async with asyncio.timeout(1):
-            await registry.service.shutdown_framework_extensions()
+            await registry.service.shutdown_all()
     finally:
         slow_hook.gate.set()
         async with asyncio.timeout(2):
@@ -515,7 +515,7 @@ async def test_shutdown_waits_for_a_refused_load_to_finish_tearing_down(
     slow_hook.on_teardown = on_teardown
     load = asyncio.create_task(_load(registry, slow_hook))
     await _until(lambda: slow_hook.calls)
-    shutdown = asyncio.create_task(registry.service.shutdown_framework_extensions())
+    shutdown = asyncio.create_task(registry.service.shutdown_all())
     await asyncio.sleep(0.01)
     setup_gate.set()
 
@@ -657,7 +657,7 @@ async def test_a_subscription_added_by_teardown_is_removed(
     elif how == "forced_unload_after_error":
         await registry.service.unload(label=hook.label, force=True)
     else:
-        await registry.service.shutdown_framework_extensions()
+        await registry.service.shutdown_all()
 
     assert _loaded(registry) == []
     assert _subscriptions(hook) == set()

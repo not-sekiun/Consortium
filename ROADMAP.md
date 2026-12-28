@@ -88,7 +88,7 @@ Support live unloading, loading, and reloading of HTTP-owning extensions without
 
 **Status:** something to consider, not decided.
 
-**Touches:** `consortium/server` (`Server._server_shutdown_procedure`, `ExtensionsService.shutdown_framework_extensions`); `docker-compose.yml` (`stop_grace_period`).
+**Touches:** `consortium/server` (`Server._server_shutdown_procedure`, `ExtensionsService.shutdown_all`); `docker-compose.yml` (`stop_grace_period`).
 
 #### Current State & Limitations
 

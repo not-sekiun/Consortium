@@ -101,7 +101,7 @@ class ExtensionStoreService:
         _validate_identifier("namespace", extension_label)
         return ExtensionDatabaseService(
             namespace=extension_label,
-            store=self,
+            extension_store_service=self,
             database_service=self._database_service,
         )
 

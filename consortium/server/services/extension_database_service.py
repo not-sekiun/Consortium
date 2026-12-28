@@ -15,11 +15,11 @@ class ExtensionDatabaseService(ExtensionDatabaseServiceProtocol):
     def __init__(
         self,
         namespace: str,
-        store: ExtensionStoreService,
+        extension_store_service: ExtensionStoreService,
         database_service: DatabaseService,
     ) -> None:
         self._namespace = namespace
-        self._store = store
+        self._extension_store_service = extension_store_service
         self._database_service = database_service
 
     def __str__(self) -> str:
@@ -33,24 +33,32 @@ class ExtensionDatabaseService(ExtensionDatabaseServiceProtocol):
         return self._namespace
 
     async def get(self, collection: str, key: str, default: Any = None) -> Any:
-        return await self._store.get(self._namespace, collection, key, default)
+        return await self._extension_store_service.get(
+            self._namespace, collection, key, default
+        )
 
     async def put(self, collection: str, key: str, value: Any) -> None:
-        await self._store.put(self._namespace, collection, key, value)
+        await self._extension_store_service.put(self._namespace, collection, key, value)
 
     async def delete(self, collection: str, key: str) -> bool:
-        return await self._store.delete(self._namespace, collection, key)
+        return await self._extension_store_service.delete(
+            self._namespace, collection, key
+        )
 
     async def get_all(
         self, collection: str, key_prefix: str | None = None
     ) -> dict[str, Any]:
-        return await self._store.get_all(self._namespace, collection, key_prefix)
+        return await self._extension_store_service.get_all(
+            self._namespace, collection, key_prefix
+        )
 
     async def list_collections(self) -> list[str]:
-        return await self._store.list_collections(self._namespace)
+        return await self._extension_store_service.list_collections(self._namespace)
 
     async def clear_collection(self, collection: str) -> int:
-        return await self._store.clear_collection(self._namespace, collection)
+        return await self._extension_store_service.clear_collection(
+            self._namespace, collection
+        )
 
     @property
     def engine(self) -> AsyncEngine:

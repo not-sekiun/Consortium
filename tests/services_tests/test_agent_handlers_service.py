@@ -173,7 +173,7 @@ def _write_reusing_handler(
 # Loads everything written so far as the server does at startup, and returns the handlers
 # that loaded by the name they were written with.
 async def _load_handlers(env) -> dict:
-    await env.extensions.load_framework_extensions()
+    await env.extensions.load_all()
     return {
         handler.label.removeprefix("fake."): handler
         for handler in env.handlers.get_all()

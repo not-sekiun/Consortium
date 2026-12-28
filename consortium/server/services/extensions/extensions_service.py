@@ -236,7 +236,7 @@ class ExtensionsService:
                 if kind.manifest_type in disabled_types:
                     result.disabled.append(extension_directory)
                     continue
-                discovered = self._loaders[kind].discover_extension(
+                discovered = self._loaders[kind].discover(
                     directory=extension_directory,
                     ignore_enabled_extension_flag=ignore_enabled,
                 )
@@ -339,7 +339,7 @@ class ExtensionsService:
             kind = self._find_kind_of_extension(directory=directory)
         loader = self._get_loader(kind)
         # It can have been loaded, or have failed to load, before its files changed.
-        discovered = loader.discover_extension(
+        discovered = loader.discover(
             directory=directory,
             ignore_enabled_extension_flag=ignore_enabled,
             reimport=True,
@@ -349,7 +349,7 @@ class ExtensionsService:
         return await self._register_and_start(
             kind=kind,
             extension=discovered,
-            create=functools.partial(loader.create_extension, discovered=discovered),
+            create=functools.partial(loader.create, discovered=discovered),
             timeout=timeout,
         )
 
@@ -676,7 +676,7 @@ class ExtensionsService:
         )
 
     @log_and_propagate_error_on_service_method
-    async def load_framework_extensions(
+    async def load_all(
         self,
         directory: pathlib.Path | None = None,
         ignore_enabled: bool = False,
@@ -757,7 +757,7 @@ class ExtensionsService:
                     kind=kind,
                     extension=extension,
                     create=functools.partial(
-                        self._loaders[kind].create_extension, discovered=extension
+                        self._loaders[kind].create, discovered=extension
                     ),
                 )
             except ExtensionsServiceShuttingDownError:
@@ -823,7 +823,7 @@ class ExtensionsService:
                 str(exc),
             )
 
-    async def shutdown_framework_extensions(
+    async def shutdown_all(
         self,
         before_teardown: Callable[[], Awaitable[None]] | None = None,
     ) -> None:

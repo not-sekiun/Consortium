@@ -379,9 +379,7 @@ class ExtensionLoaderService[ExtensionT: ExtensionMetadata]:
             )
 
     # Creates a discovered extension, which runs its `__init__`.
-    def create_extension(
-        self, discovered: DiscoveredExtension[ExtensionT]
-    ) -> ExtensionT:
+    def create(self, discovered: DiscoveredExtension[ExtensionT]) -> ExtensionT:
         try:
             return construct_bound(
                 cls=discovered.extension_class,
@@ -405,7 +403,7 @@ class ExtensionLoaderService[ExtensionT: ExtensionMetadata]:
     # to pick up changes to any of its files since they were last imported. Without it,
     # modules another extension has already imported are shared with it: importing them
     # again would leave two copies of their classes.
-    def discover_extension(
+    def discover(
         self,
         directory: pathlib.Path,
         ignore_enabled_extension_flag: bool = False,

@@ -68,20 +68,20 @@ def service(
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata - empty store
+# load_metadata - empty store
 # ---------------------------------------------------------------------------
 
 
 async def test_load_repository_metadata_empty_database_leaves_resources_empty(
     service: RepositoryService, repo_dir: pathlib.Path
 ):
-    await service.load_repository_metadata()
+    await service.load_metadata()
     assert service.get_all() == []
     assert not (repo_dir / ".repository.json").exists()
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata - loads valid files and directories from SQL
+# load_metadata - loads valid files and directories from SQL
 # ---------------------------------------------------------------------------
 
 
@@ -98,7 +98,7 @@ async def test_load_repository_metadata_loads_file_resource(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await svc2.load_repository_metadata()
+    await svc2.load_metadata()
     resources = svc2.get_all()
     assert len(resources) == 1
     assert str(resources[0].resource_id) == resource_id
@@ -117,7 +117,7 @@ async def test_load_repository_metadata_loads_directory_resource(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await svc2.load_repository_metadata()
+    await svc2.load_metadata()
     resources = svc2.get_all()
     assert len(resources) == 1
     assert str(resources[0].resource_id) == resource_id
@@ -386,7 +386,7 @@ async def test_saved_metadata_reloads_after_a_round_trip(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await reloaded.load_repository_metadata()
+    await reloaded.load_metadata()
 
     resource = reloaded.get(resource_id=f.resource_id)
     assert resource.name == "report.tar.gz"
@@ -407,7 +407,7 @@ async def test_load_repository_metadata_falls_back_to_the_resource_id_for_an_unn
         record=_resource_record(resource_id, name=""),
     )
 
-    await service.load_repository_metadata()
+    await service.load_metadata()
 
     assert service.get_all()[0].name == str(resource_id)
 
@@ -424,7 +424,7 @@ async def test_metadata_round_trips_non_ascii_names(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await reloaded.load_repository_metadata()
+    await reloaded.load_metadata()
 
     assert reloaded.get_all()[0].name == _NON_ASCII_NAME
 
@@ -442,12 +442,12 @@ async def test_load_repository_metadata_database_error_is_a_service_error(
     monkeypatch.setattr(repository_database, "get_all", fail_read)
 
     with pytest.raises(RepositoryDatabaseError, match="database unavailable") as raised:
-        await service.load_repository_metadata()
+        await service.load_metadata()
     assert raised.value.__cause__ is database_error
 
 
 # ---------------------------------------------------------------------------
-# load_repository_metadata - missing files, and ServerServices exposure
+# load_metadata - missing files, and ServerServices exposure
 # ---------------------------------------------------------------------------
 
 
@@ -466,7 +466,7 @@ async def test_load_repository_metadata_retains_missing_records(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await inspector.load_repository_metadata()
+    await inspector.load_metadata()
 
     resources_by_id = {str(r.resource_id): r for r in inspector.get_all()}
     assert set(resources_by_id) == {str(present.resource_id), str(missing.resource_id)}
@@ -493,7 +493,7 @@ async def test_delete_preserves_unrelated_missing_record(
         repository_database=repository_database,
         repository_name=RepositoryName.ASSETS,
     )
-    await inspector.load_repository_metadata()
+    await inspector.load_metadata()
     await inspector.delete(resource_id=target.resource_id)
 
     persisted = await repository_database.get_all(service.repository_name)

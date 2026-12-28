@@ -202,7 +202,7 @@ async def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
         repository_database=repository_database,
         repository_name=service.repository_name,
     )
-    await reloaded.load_repository_metadata()
+    await reloaded.load_metadata()
     assert len(reloaded.get_all()) == 1
     assert reloaded.get(survivor.resource_id).path.exists()
     assert orphan.exists()
@@ -285,7 +285,7 @@ async def test_failed_ingest_restores_source_and_reservation(
     assert _contents(source, directory) == b"original"
     assert not (service.repository_directory_path / str(reserved)).exists()
     assert service.get_all() == []
-    await service.load_repository_metadata()
+    await service.load_metadata()
     assert service.get_all() == []
     # The reservation is still held.
     assert (
@@ -405,7 +405,7 @@ async def test_resource_whose_row_delete_failed_can_be_deleted_after_a_reload(
         repository_database=repository_database,
         repository_name=service.repository_name,
     )
-    await reloaded.load_repository_metadata()
+    await reloaded.load_metadata()
     stale = reloaded.get(missing.resource_id)
     assert not stale.exists_on_disk
     await reloaded.delete(missing.resource_id)
@@ -421,7 +421,7 @@ async def test_repeated_load_replaces_previous_index(
     await repository_database.delete(
         repository=service.repository_name, resource_id=old.resource_id
     )
-    await service.load_repository_metadata()
+    await service.load_metadata()
     assert service.get_all() == []
     assert old.path.exists()
     assert await _read_metadata(repository_database) == {}
@@ -433,7 +433,7 @@ async def test_failed_load_preserves_previous_live_index(
     resource = await service.create_file(content="old")
     monkeypatch.setattr(repository_database, "get_all", _fail_db)
     with pytest.raises(RepositoryDatabaseError):
-        await service.load_repository_metadata()
+        await service.load_metadata()
     assert service.get_all() == [resource]
 
 
@@ -453,7 +453,7 @@ async def test_missing_record_with_invalid_data_still_fails_validation(
         data_model=DataModel,
     )
     with pytest.raises(RepositoryResourceDataSchemaError):
-        await typed.load_repository_metadata()
+        await typed.load_metadata()
     assert await _read_metadata(repository_database) == before
 
 
@@ -471,7 +471,7 @@ async def test_unreadable_resource_is_not_loaded_as_missing(
 
     monkeypatch.setattr(pathlib.Path, "stat", deny_resource_stat)
     with pytest.raises(RepositoryResourceFileSystemError):
-        await service.load_repository_metadata()
+        await service.load_metadata()
     assert service.get_all() == [resource]
     assert await _read_metadata(repository_database) == before
 
