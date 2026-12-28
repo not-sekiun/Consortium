@@ -79,7 +79,7 @@ runtime.
 
 ### self.services.agent_templates_payloads
 
-Use `self.services.agent_templates_payloads` to store build artifacts for later retrieval
+Use `self.services.agent_templates_payloads` to store built payloads for later retrieval
 via the REST API:
 
 | Method                                                   | Description                                                                                                                                            |
@@ -89,8 +89,8 @@ via the REST API:
 
 These methods are coroutines: their disk I/O is offloaded to a worker thread so it does
 not block the event loop, so they must be awaited from within the step's `async def
-build`. Both require `build_parameters` (the full parameters dict) to tag the artifact
-with its provenance. Stored artifacts are retrievable via the REST API after the build
+build`. Both require `build_parameters` (the full parameters dict) to tag the payload
+with its provenance. Stored payloads are retrievable via the REST API after the build
 completes.
 
 ### Passing state between steps
@@ -177,17 +177,17 @@ active build step before transitioning to `CANCELLED` and running `on_cancelled(
 
 ### BaseAgentGeneratorBuildStep
 
-| Attribute                      | Type                             | Description                                                                                         |
-|--------------------------------|----------------------------------|-----------------------------------------------------------------------------------------------------|
-| `self.name`                    | `str`                            | Step name (class attribute); unique within the generator                                            |
-| `self.parameters`              | `dict`                           | Generator parameters forwarded from the owning generator                                            |
-| `self.environment`             | `SimpleNamespace`                | Shared namespace across all steps in one run                                                        |
-| `self.root_directory`          | `pathlib.Path`                   | Directory containing this step's source file                                                        |
-| `self.services`                | `AgentGeneratorServicesProtocol` | Services shared with the owning generator, including `agent_templates_payloads` for build artifacts |
-| `self.logger`                  | `loguru.Logger`                  | Step-scoped logger                                                                                  |
-| `self.datetime_started`        | `datetime \| None`               | Set when the step starts                                                                            |
-| `self.datetime_stopped`        | `datetime \| None`               | Set when the step ends                                                                              |
-| `self.time_elapsed_in_seconds` | `float \| None`                  | Property: wall-clock duration of the most recent run                                                |
+| Attribute                      | Type                             | Description                                                                                        |
+|--------------------------------|----------------------------------|----------------------------------------------------------------------------------------------------|
+| `self.name`                    | `str`                            | Step name (class attribute); unique within the generator                                           |
+| `self.parameters`              | `dict`                           | Generator parameters forwarded from the owning generator                                           |
+| `self.environment`             | `SimpleNamespace`                | Shared namespace across all steps in one run                                                       |
+| `self.root_directory`          | `pathlib.Path`                   | Directory containing this step's source file                                                       |
+| `self.services`                | `AgentGeneratorServicesProtocol` | Services shared with the owning generator, including `agent_templates_payloads` for built payloads |
+| `self.logger`                  | `loguru.Logger`                  | Step-scoped logger                                                                                 |
+| `self.datetime_started`        | `datetime \| None`               | Set when the step starts                                                                           |
+| `self.datetime_stopped`        | `datetime \| None`               | Set when the step ends                                                                             |
+| `self.time_elapsed_in_seconds` | `float \| None`                  | Property: wall-clock duration of the most recent run                                               |
 
 ### BaseAgentGenerator
 

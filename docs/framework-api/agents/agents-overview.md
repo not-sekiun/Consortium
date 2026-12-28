@@ -144,7 +144,7 @@ AgentGenerator.on_started()
 AgentGenerator.on_completed()
 ```
 
-Each build step calls `self.services.agent_templates_payloads` to store build artifacts
+Each build step calls `self.services.agent_templates_payloads` to store built payloads
 for later retrieval via the REST API.
 
 For example, one step can render source and leave it in the shared environment, while a
