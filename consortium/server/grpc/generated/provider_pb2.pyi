@@ -614,3 +614,37 @@ class SubmitTaskMessageResponse(_message.Message):
     DELIVERED_FIELD_NUMBER: _ClassVar[int]
     delivered: bool
     def __init__(self, delivered: _Optional[bool] = ...) -> None: ...
+
+class ConsumeStageRequest(_message.Message):
+    __slots__ = ("run_id", "identifier", "metadata_json")
+    RUN_ID_FIELD_NUMBER: _ClassVar[int]
+    IDENTIFIER_FIELD_NUMBER: _ClassVar[int]
+    METADATA_JSON_FIELD_NUMBER: _ClassVar[int]
+    run_id: str
+    identifier: str
+    metadata_json: bytes
+    def __init__(self, run_id: _Optional[str] = ..., identifier: _Optional[str] = ..., metadata_json: _Optional[bytes] = ...) -> None: ...
+
+class StagePart(_message.Message):
+    __slots__ = ("header", "chunk")
+    HEADER_FIELD_NUMBER: _ClassVar[int]
+    CHUNK_FIELD_NUMBER: _ClassVar[int]
+    header: StageHeader
+    chunk: bytes
+    def __init__(self, header: _Optional[_Union[StageHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ...) -> None: ...
+
+class StageHeader(_message.Message):
+    __slots__ = ("stage_id", "size", "filename", "content_type", "is_archive", "key")
+    STAGE_ID_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    FILENAME_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    IS_ARCHIVE_FIELD_NUMBER: _ClassVar[int]
+    KEY_FIELD_NUMBER: _ClassVar[int]
+    stage_id: str
+    size: int
+    filename: str
+    content_type: str
+    is_archive: bool
+    key: str
+    def __init__(self, stage_id: _Optional[str] = ..., size: _Optional[int] = ..., filename: _Optional[str] = ..., content_type: _Optional[str] = ..., is_archive: _Optional[bool] = ..., key: _Optional[str] = ...) -> None: ...

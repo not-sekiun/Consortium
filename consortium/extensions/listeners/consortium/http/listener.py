@@ -9,8 +9,12 @@ from consortium.framework.listeners import (
 from consortium.framework.object_exceptions import (
     AgentRegistrationDeniedError,
     AgentTypeResolutionError,
+    RepositoryResourceFileSystemError,
 )
-from consortium.framework.service_exceptions import AgentNotFoundError
+from consortium.framework.service_exceptions import (
+    AgentNotFoundError,
+    StagingServiceError,
+)
 from consortium.framework.signal_exceptions import ListenerStartError
 
 _MAX_PAYLOAD_SIZE = 100 * 1024 * 1024
@@ -30,6 +34,8 @@ class Listener(BaseListener):
         tasks_url_paths = self.parameters["tasks_url_paths"]
         results_url_paths = self.parameters["results_url_paths"]
         registration_url_paths = self.parameters["registration_url_paths"]
+        enable_staging = self.parameters["enable_staging"]
+        staging_url_path_prefixes = self.parameters["staging_url_path_prefixes"]
 
         # Bound request POST sizes to 16 MiB (much greater than the upload/download
         # chunk defaults of 8Mib). This bounds both JSON and payload binary data
@@ -222,12 +228,61 @@ class Listener(BaseListener):
 
             return web.Response(status=200)
 
+        async def handle_stage_request(request):
+            stage_identifier = request.match_info["stage_identifier"]
+            try:
+                delivery = await self.services.staging.consume(
+                    identifier=stage_identifier,
+                    listener_id=self.listener_id,
+                    metadata={"remote_ip": request.remote},
+                )
+            except StagingServiceError as exc:
+                return reject(
+                    request,
+                    "failed to retrieve stage '{}': {}.",
+                    stage_identifier,
+                    exc.message,
+                )
+            except RepositoryResourceFileSystemError as exc:
+                return reject(
+                    request,
+                    "encountered a filesystem error retrieving stage '{}': {}.",
+                    stage_identifier,
+                    exc.message,
+                )
+
+            async with delivery:
+                response = web.StreamResponse(
+                    status=200,
+                    headers={
+                        "Content-Type": delivery.content_type,
+                        "Content-Length": str(delivery.size),
+                    },
+                )
+                await response.prepare(request)
+                async for chunk in delivery:
+                    await response.write(chunk)
+                await response.write_eof()
+                return response
+
         for url_path in registration_url_paths:
             app.add_routes([web.post(url_path, handle_agent_registration)])
         for url_path in tasks_url_paths:
             app.add_routes([web.get(url_path, handle_agent_getting_task_message)])
         for url_path in results_url_paths:
             app.add_routes([web.post(url_path, handle_agent_posting_task_message)])
+        if enable_staging:
+            # Register staging routes after core endpoints so exact registration,
+            # task, and result paths always take precedence (including when '/' is
+            # configured as a staging prefix).
+            for prefix in staging_url_path_prefixes:
+                normalized_prefix = prefix.rstrip("/") or "/"
+                stage_route = (
+                    "/{stage_identifier:.+}"
+                    if normalized_prefix == "/"
+                    else f"{normalized_prefix}/{{stage_identifier:.+}}"
+                )
+                app.add_routes([web.get(stage_route, handle_stage_request)])
 
         try:
             self.environment.runner = web.AppRunner(app)
