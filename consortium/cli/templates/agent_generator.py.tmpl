@@ -11,7 +11,7 @@ class BuildScript(BaseAgentGeneratorBuildStep):
     description = "Write the configured agent payload."
 
     async def build(self, parameters: dict) -> None:
-        # Store build artifacts via self.services.agent_templates_payloads.
+        # Store built payloads via self.services.agent_templates_payloads.
         await self.services.agent_templates_payloads.create_file(
             build_parameters=parameters,
             content="# generated agent payload\n",
