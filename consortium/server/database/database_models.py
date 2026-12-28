@@ -3,12 +3,26 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, Self
 
-from sqlalchemy import JSON, DateTime, Dialect, Enum, ForeignKey, String, text
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Dialect,
+    Enum,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
 from consortium.api.models.enums import (
+    CredentialStatus,
+    CredentialType,
     EventLogEntryType,
     TaskState,
     UserPermissions,
@@ -16,6 +30,16 @@ from consortium.api.models.enums import (
 from consortium.framework._core.event_logging.event_log_records import (
     CurrentProgress,
     EventLogEntry,
+)
+from consortium.framework.objects.credential_objects import (
+    CREDENTIAL_HOST_MAX_LENGTH,
+    CREDENTIAL_ORIGIN_MAX_LENGTH,
+    CREDENTIAL_REALM_MAX_LENGTH,
+    CREDENTIAL_USERNAME_MAX_LENGTH,
+    Credential,
+    CredentialAgentReference,
+    CredentialSecret,
+    CredentialSighting,
 )
 from consortium.framework.objects.role_objects import Role, RoleReference
 from consortium.framework.objects.task_objects import Task, TaskErrorRecord
@@ -416,4 +440,168 @@ class TaskEventLogEntryDBModel(Base):
             message=self.message,
             data=copy.deepcopy(self.data),
             datetime_reported=self.datetime_reported,
+        )
+
+
+# A UUID in its canonical string form is 36 characters. The companion `*_key` columns
+# store `""` for an absent value so uniqueness works identically on SQLite and
+# PostgreSQL, which both treat `NULL` as distinct from every other `NULL`.
+_UUID_KEY_LENGTH = 36
+
+
+class CredentialDBModel(Base):
+    """A single deduplicated harvested credential and its metadata.
+
+    A credential's identity is `(realm_key, username_key, secret_type, secret_hash)`.
+    The nullable `realm`/`username` columns carry the real values for display, while the
+    non-null `realm_key`/`username_key` companions (`""` when absent) back the unique
+    constraint so deduplication behaves the same on every backend.
+    """
+
+    __tablename__ = "credentials"
+
+    credential_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    realm: Mapped[str | None] = mapped_column(
+        String(CREDENTIAL_REALM_MAX_LENGTH), nullable=True
+    )
+    realm_key: Mapped[str] = mapped_column(String(CREDENTIAL_REALM_MAX_LENGTH))
+    username: Mapped[str | None] = mapped_column(
+        String(CREDENTIAL_USERNAME_MAX_LENGTH), nullable=True
+    )
+    username_key: Mapped[str] = mapped_column(String(CREDENTIAL_USERNAME_MAX_LENGTH))
+    secret_type: Mapped[CredentialType] = mapped_column(
+        Enum(
+            CredentialType,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=lambda members: [member.value for member in members],
+        )
+    )
+    secret_hash: Mapped[str] = mapped_column(String(64))
+    secret: Mapped[str] = mapped_column(Text)
+    secret_length: Mapped[int] = mapped_column(Integer)
+    status: Mapped[CredentialStatus] = mapped_column(
+        Enum(
+            CredentialStatus,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=lambda members: [member.value for member in members],
+        )
+    )
+    description: Mapped[str] = mapped_column(Text)
+    tags: Mapped[list[str]] = mapped_column(JSON)
+    credential_data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    sighting_count: Mapped[int] = mapped_column(Integer, default=0)
+    datetime_first_seen: Mapped[datetime]
+    datetime_last_seen: Mapped[datetime]
+    datetime_updated: Mapped[datetime]
+
+    __table_args__ = (
+        UniqueConstraint(
+            "realm_key",
+            "username_key",
+            "secret_type",
+            "secret_hash",
+            name="uq_credentials_identity",
+        ),
+        Index("ix_credentials_realm_username", "realm_key", "username_key"),
+        Index("ix_credentials_secret_type", "secret_type"),
+        Index("ix_credentials_status", "status"),
+        Index("ix_credentials_secret_hash", "secret_hash"),
+        Index("ix_credentials_first_seen", "datetime_first_seen"),
+    )
+
+    def to_domain_model(self) -> Credential:
+        """Returns a detached, secret-free snapshot of this credential."""
+        return Credential(
+            credential_id=self.credential_id,
+            realm=self.realm,
+            username=self.username,
+            secret_type=self.secret_type,
+            secret_hash=self.secret_hash,
+            secret_length=self.secret_length,
+            status=self.status,
+            description=self.description,
+            tags=tuple(self.tags),
+            credential_data=copy.deepcopy(self.credential_data),
+            sighting_count=self.sighting_count,
+            datetime_first_seen=self.datetime_first_seen,
+            datetime_last_seen=self.datetime_last_seen,
+            datetime_updated=self.datetime_updated,
+        )
+
+    def to_secret(self) -> CredentialSecret:
+        """Returns the detached plaintext secret bundle of this credential."""
+        return CredentialSecret(
+            credential_id=self.credential_id,
+            realm=self.realm,
+            username=self.username,
+            secret_type=self.secret_type,
+            secret=self.secret,
+        )
+
+
+class CredentialSightingDBModel(Base):
+    """A record of one source a credential was observed from.
+
+    A sighting's source is `(credential_id, agent_id, task_id, artifact_id, host,
+    origin)`. As with the credential identity, the non-null `*_key` companions (`""` when
+    absent) back the unique constraint. `agent_id`, `task_id` and `artifact_id` are
+    indexed but carry no foreign key, so deleting the referenced agent, task or artifact
+    never touches the sighting.
+    """
+
+    __tablename__ = "credential_sightings"
+
+    sighting_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    credential_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey(CredentialDBModel.credential_id, ondelete="CASCADE"),
+        index=True,
+    )
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
+    agent: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
+    artifact_id: Mapped[uuid.UUID | None] = mapped_column(nullable=True, index=True)
+    host: Mapped[str | None] = mapped_column(
+        String(CREDENTIAL_HOST_MAX_LENGTH), nullable=True
+    )
+    origin: Mapped[str] = mapped_column(String(CREDENTIAL_ORIGIN_MAX_LENGTH))
+    agent_id_key: Mapped[str] = mapped_column(String(_UUID_KEY_LENGTH))
+    task_id_key: Mapped[str] = mapped_column(String(_UUID_KEY_LENGTH))
+    artifact_id_key: Mapped[str] = mapped_column(String(_UUID_KEY_LENGTH))
+    host_key: Mapped[str] = mapped_column(String(CREDENTIAL_HOST_MAX_LENGTH))
+    datetime_first_seen: Mapped[datetime]
+    datetime_last_seen: Mapped[datetime]
+
+    __table_args__ = (
+        UniqueConstraint(
+            "credential_id",
+            "agent_id_key",
+            "task_id_key",
+            "artifact_id_key",
+            "host_key",
+            "origin",
+            name="uq_credential_sightings_source",
+        ),
+    )
+
+    def to_domain_model(self) -> CredentialSighting:
+        """Returns a detached snapshot of this sighting."""
+        agent = None
+        if self.agent is not None:
+            agent = CredentialAgentReference(
+                agent_id=uuid.UUID(self.agent["agent_id"]),
+                name=self.agent["name"],
+                agent_type=self.agent["agent_type"],
+            )
+        return CredentialSighting(
+            sighting_id=self.sighting_id,
+            credential_id=self.credential_id,
+            agent=agent,
+            task_id=self.task_id,
+            artifact_id=self.artifact_id,
+            host=self.host,
+            origin=self.origin,
+            datetime_first_seen=self.datetime_first_seen,
+            datetime_last_seen=self.datetime_last_seen,
         )
