@@ -168,7 +168,7 @@ async def update_payload(
 
 @router.get(
     "/{resource_id}/download",
-    dependencies=[requires(UserPermissions.DOWNLOAD_PAYLOADS)],
+    dependencies=[requires(UserPermissions.DOWNLOAD_PAYLOAD)],
     response_class=FileResponse,
     responses={
         404: {

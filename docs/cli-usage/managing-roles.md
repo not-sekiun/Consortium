@@ -40,7 +40,7 @@ lists every valid one, and the
 them.
 
 ```shell
-uv run consortium.py role create AUDITOR --description "Reads agents." --permission READ_ALL_AGENTS --permission READ_ALL_AGENT_TASKS
+uv run consortium.py role create AUDITOR --description "Reads agents." --permission READ_ALL_AGENTS --permission READ_ALL_TASKS
 uv run consortium.py role update AUDITOR --name AUDIT
 ```
 

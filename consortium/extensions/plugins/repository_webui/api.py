@@ -79,10 +79,10 @@ _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
         ),
         read_all_permission=UserPermissions.READ_ALL_ASSETS,
         read_one_permission=UserPermissions.READ_ASSET,
-        download_permission=UserPermissions.DOWNLOAD_ASSETS,
+        download_permission=UserPermissions.DOWNLOAD_ASSET,
         update_permission=UserPermissions.UPDATE_ASSET,
         delete_permission=UserPermissions.DELETE_ASSET,
-        upload_permission=UserPermissions.UPLOAD_ASSETS,
+        upload_permission=UserPermissions.UPLOAD_ASSET,
     ),
     "artifacts": _RepoSpec(
         kind="artifacts",
@@ -92,7 +92,7 @@ _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
         ),
         read_all_permission=UserPermissions.READ_ALL_ARTIFACTS,
         read_one_permission=UserPermissions.READ_ARTIFACT,
-        download_permission=UserPermissions.DOWNLOAD_ARTIFACTS,
+        download_permission=UserPermissions.DOWNLOAD_ARTIFACT,
         update_permission=UserPermissions.UPDATE_ARTIFACT,
         delete_permission=UserPermissions.DELETE_ARTIFACT,
     ),
@@ -104,7 +104,7 @@ _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
         ),
         read_all_permission=UserPermissions.READ_ALL_PAYLOADS,
         read_one_permission=UserPermissions.READ_PAYLOAD,
-        download_permission=UserPermissions.DOWNLOAD_PAYLOADS,
+        download_permission=UserPermissions.DOWNLOAD_PAYLOAD,
         update_permission=UserPermissions.UPDATE_PAYLOAD,
         delete_permission=UserPermissions.DELETE_PAYLOAD,
     ),
@@ -554,7 +554,7 @@ def build_api_app(
 
     @app.post(
         "/assets/upload-folder",
-        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSETS)],
+        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSET)],
     )
     async def upload_asset_folder(
         user: CurrentUser,

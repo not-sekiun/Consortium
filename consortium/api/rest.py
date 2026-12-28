@@ -1112,7 +1112,7 @@ class RestAPI:
     ) -> list[TaskModel]:
         """List tasks across all agents, without their event log entries.
 
-        Requires the `READ_ALL_AGENT_TASKS` permission.
+        Requires the `READ_ALL_TASKS` permission.
 
         Args:
             agent_id: Only return tasks of this agent. Unfiltered when `None`.
@@ -1138,7 +1138,7 @@ class RestAPI:
     ) -> TaskModel:
         """Return the specified task with a page of its event log entries.
 
-        Requires the `READ_AGENT_TASK` permission.
+        Requires the `READ_TASK` permission.
 
         Args:
             limit: Maximum number of event log entries to return. The server defaults
@@ -1163,7 +1163,7 @@ class RestAPI:
     async def cancel_task(self, task_id: str) -> None:
         """Cancel the specified queued or running task so it ends as CANCELLED.
 
-        Requires the `CANCEL_AGENT_TASK` permission. The task ends shortly
+        Requires the `CANCEL_TASK` permission. The task ends shortly
         after this returns; a result its capability produced first still wins.
 
         Raises:
@@ -1177,7 +1177,7 @@ class RestAPI:
     async def delete_task(self, task_id: str) -> None:
         """Delete the specified task.
 
-        Requires the `DELETE_AGENT_TASK` permission.
+        Requires the `DELETE_TASK` permission.
 
         Raises:
             RestAPIOperationError: 404 `TASK_NOT_FOUND_ERROR` if no task has the given
@@ -1628,7 +1628,7 @@ class RestAPI:
         surface during `async for`. Files stream unchanged and directories
         stream as ZIP archives.
 
-        Requires the `DOWNLOAD_ASSETS` permission.
+        Requires the `DOWNLOAD_ASSET` permission.
 
         Args:
             maximum_chunk_size: Maximum number of bytes in each yielded chunk.
@@ -1667,7 +1667,7 @@ class RestAPI:
         The transfer is bounded by socket inactivity (30 s to connect, 600 s without
         data), not total duration, so large uploads on slow links can complete.
 
-        Requires the `UPLOAD_ASSETS` permission.
+        Requires the `UPLOAD_ASSET` permission.
 
         Args:
             file_object: Binary file object to upload. Its file name, when it has one,
@@ -1796,7 +1796,7 @@ class RestAPI:
         surface during `async for`. Files stream unchanged and directories
         stream as ZIP archives.
 
-        Requires the `DOWNLOAD_ARTIFACTS` permission.
+        Requires the `DOWNLOAD_ARTIFACT` permission.
 
         Args:
             maximum_chunk_size: Maximum number of bytes in each yielded chunk.
@@ -1896,7 +1896,7 @@ class RestAPI:
         surface during `async for`. Files stream unchanged and directories
         stream as ZIP archives.
 
-        Requires the `DOWNLOAD_PAYLOADS` permission.
+        Requires the `DOWNLOAD_PAYLOAD` permission.
 
         Args:
             maximum_chunk_size: Maximum number of bytes in each yielded chunk.

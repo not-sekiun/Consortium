@@ -3350,7 +3350,7 @@
         : "Upload permission required";
       $("drop-overlay-subtitle").textContent = allowed
         ? "Files and folders will be uploaded into the Assets repository"
-        : "Your role does not have UPLOAD_ASSETS permission";
+        : "Your role does not have UPLOAD_ASSET permission";
       $("global-drop-overlay").classList.remove("hidden");
     });
 

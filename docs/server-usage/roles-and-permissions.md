@@ -148,16 +148,16 @@ REST API endpoint or WebSocket API they authorize.
 | `READ_REMOTE_PROVIDER`      | Read a connected remote provider by its provider ID. |
 | `READ_ALL_AGENTS`           | Read all agents.                                     |
 | `READ_AGENT`                | Read an agent by its agent ID.                       |
-| `READ_ALL_AGENT_TASKS`      | Read all agent tasks.                                |
-| `READ_AGENT_TASK`           | Read an agent task by its task ID.                   |
+| `READ_ALL_TASKS`            | Read all agent tasks.                                |
+| `READ_TASK`                 | Read an agent task by its task ID.                   |
 | `TASK_AGENT`                | Task an agent by its agent ID.                       |
 | `UPDATE_AGENT`              | Update an agent by its agent ID.                     |
 | `DELETE_AGENT`              | Delete an agent by its agent ID.                     |
-| `CANCEL_AGENT_TASK`         | Cancel an agent task by its task ID.                 |
-| `DELETE_AGENT_TASK`         | Delete an agent task by its task ID.                 |
+| `CANCEL_TASK`               | Cancel an agent task by its task ID.                 |
+| `DELETE_TASK`               | Delete an agent task by its task ID.                 |
 
-`READ_ALL_AGENT_TASKS` also permits filtering the task list by agent. Reading one
-task uses `READ_AGENT_TASK`, including when that task belongs to a
+`READ_ALL_TASKS` also permits filtering the task list by agent. Reading one
+task uses `READ_TASK`, including when that task belongs to a
 particular agent; there are no separate permissions for these agent filters.
 
 ### Events WebSocket API
@@ -178,8 +178,8 @@ particular agent; there are no separate permissions for these agent filters.
 
 | Permission        | Grants                           |
 |-------------------|----------------------------------|
-| `UPLOAD_ASSETS`   | Upload assets to the server.     |
-| `DOWNLOAD_ASSETS` | Download assets from the server. |
+| `UPLOAD_ASSET`    | Upload assets to the server.     |
+| `DOWNLOAD_ASSET`  | Download assets from the server. |
 | `READ_ALL_ASSETS` | Read all assets.                 |
 | `READ_ASSET`      | Read an asset by its asset ID.   |
 | `UPDATE_ASSET`    | Update an asset by its asset ID. |
@@ -189,7 +189,7 @@ particular agent; there are no separate permissions for these agent filters.
 
 | Permission           | Grants                                 |
 |----------------------|----------------------------------------|
-| `DOWNLOAD_ARTIFACTS` | Download artifacts from the server.    |
+| `DOWNLOAD_ARTIFACT`  | Download artifacts from the server.    |
 | `READ_ALL_ARTIFACTS` | Read all artifacts.                    |
 | `READ_ARTIFACT`      | Read an artifact by its artifact ID.   |
 | `UPDATE_ARTIFACT`    | Update an artifact by its artifact ID. |
@@ -199,7 +199,7 @@ particular agent; there are no separate permissions for these agent filters.
 
 | Permission          | Grants                              |
 |---------------------|-------------------------------------|
-| `DOWNLOAD_PAYLOADS` | Download payloads from the server.  |
+| `DOWNLOAD_PAYLOAD`  | Download payloads from the server.  |
 | `READ_ALL_PAYLOADS` | Read all payloads.                  |
 | `READ_PAYLOAD`      | Read a payload by its payload ID.   |
 | `UPDATE_PAYLOAD`    | Update a payload by its payload ID. |

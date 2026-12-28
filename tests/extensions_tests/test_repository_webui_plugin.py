@@ -533,7 +533,7 @@ async def test_rbac_permissions_are_enforced(webui_env):
         )
     ).status_code == 200
 
-    # Cannot read/preview bytes without DOWNLOAD_ASSETS
+    # Cannot read/preview bytes without DOWNLOAD_ASSET
     assert (
         await client.get(
             f"{API_MOUNT_PATH}/resources/assets/{asset.resource_id}/preview/text",
@@ -554,7 +554,7 @@ async def test_rbac_permissions_are_enforced(webui_env):
         )
     ).status_code == 403
 
-    # Cannot upload folder without UPLOAD_ASSETS
+    # Cannot upload folder without UPLOAD_ASSET
     assert (
         await client.post(
             f"{API_MOUNT_PATH}/assets/upload-folder",
