@@ -1,5 +1,5 @@
-# Read by the gitleaks pre-commit hook. The rules add to the default ones. The allowlists
-# hold values that look like secrets but protect nothing.
+# Read by the gitleaks pre-commit hook and CI job. The rules add to the default ones. The
+# allowlists hold values that look like secrets but protect nothing.
 
 [extend]
 useDefault = true
@@ -18,4 +18,4 @@ paths = ['''^tests/tls_files/''']
 [[allowlists]]
 description = "Expired JSON Web Token shown as an example"
 targetRules = ["jwt"]
-paths = ['''^docs/server-api/events-websockets-api/authentication\.md$''']
+paths = ['''^docs/(docs|server-api)/events-websockets-api/authentication\.md$''']
