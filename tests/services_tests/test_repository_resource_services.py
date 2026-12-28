@@ -191,7 +191,7 @@ async def test_failed_placement_emits_no_event_and_keeps_source_and_reservation(
     with monkeypatch.context() as patched:
         patched.setattr(
             repository_database,
-            "create_resource",
+            "create",
             AsyncMock(side_effect=BaseDatabaseError(message="injected db failure")),
         )
         with pytest.raises(RepositoryDatabaseError):

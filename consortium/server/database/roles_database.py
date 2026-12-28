@@ -10,19 +10,19 @@ from consortium.server.database.sessions import BaseDatabase
 
 
 class RolesDatabase(BaseDatabase):
-    async def get_all_roles(self) -> list[Role]:
+    async def get_all(self) -> list[Role]:
         async with self._session(action="get all roles") as session:
             result = await session.scalars(
                 select(RoleDBModel).order_by(RoleDBModel.name)
             )
             return [row.to_domain_model() for row in result.all()]
 
-    async def get_role_by_role_id(self, role_id: uuid.UUID) -> Role | None:
+    async def get(self, role_id: uuid.UUID) -> Role | None:
         async with self._session(action="get the role by ID") as session:
             result = await session.get(RoleDBModel, role_id)
             return result.to_domain_model() if result else None
 
-    async def create_role(
+    async def create(
         self, name: str, description: str, permissions: list[UserPermissions]
     ) -> Role:
         async with self._session(action="create the role") as session:
@@ -35,7 +35,7 @@ class RolesDatabase(BaseDatabase):
             await session.flush()
             return role.to_domain_model()
 
-    async def update_role_by_role_id(
+    async def update(
         self,
         role_id: uuid.UUID,
         name: str | None = None,
@@ -58,7 +58,7 @@ class RolesDatabase(BaseDatabase):
         except StaleDataError:
             return None
 
-    async def delete_role_by_role_id(self, role_id: uuid.UUID) -> bool:
+    async def delete(self, role_id: uuid.UUID) -> bool:
         async with self._session(action="delete the role") as session:
             result = await session.execute(
                 delete(RoleDBModel).where(RoleDBModel.role_id == role_id)

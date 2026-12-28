@@ -78,10 +78,8 @@ class UserAccountsService(UserAccountsServiceProtocol):
         user_account_id: str | uuid.UUID,
     ) -> UserAccount:
         try:
-            user_account = (
-                await self._user_accounts_database.get_user_account_by_user_account_id(
-                    user_account_id=user_account_id,
-                )
+            user_account = await self._user_accounts_database.get(
+                user_account_id=user_account_id,
             )
         except BaseDatabaseError as exc:
             raise UserAccountsDatabaseError(
@@ -99,10 +97,8 @@ class UserAccountsService(UserAccountsServiceProtocol):
     @log_and_propagate_error_on_service_method
     async def get_by_username(self, username: str) -> UserAccount:
         try:
-            user_account = (
-                await self._user_accounts_database.get_user_account_by_username(
-                    username=username,
-                )
+            user_account = await self._user_accounts_database.get_by_username(
+                username=username,
             )
         except BaseDatabaseError as exc:
             raise UserAccountsDatabaseError(
@@ -117,9 +113,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
     @log_and_propagate_error_on_service_method
     async def get_all(self) -> list[UserAccount]:
         try:
-            all_user_accounts = (
-                await self._user_accounts_database.get_all_user_accounts()
-            )
+            all_user_accounts = await self._user_accounts_database.get_all()
         except BaseDatabaseError as exc:
             raise UserAccountsDatabaseError(
                 operation="retrieve all user accounts",
@@ -151,7 +145,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         password_hash = await hash_password(password)
         async with self._account_lock:
             try:
-                user_account = await self._user_accounts_database.create_user_account(
+                user_account = await self._user_accounts_database.create(
                     username=username,
                     password_hash=password_hash,
                     role_id=role_id,
@@ -210,8 +204,10 @@ class UserAccountsService(UserAccountsServiceProtocol):
                     )
                 if username != user_account.username:
                     try:
-                        existing_user_account = await self._user_accounts_database.get_user_account_by_username(
-                            username=username,
+                        existing_user_account = (
+                            await self._user_accounts_database.get_by_username(
+                                username=username,
+                            )
                         )
                     except BaseDatabaseError as exc:
                         raise UserAccountsDatabaseError(
@@ -255,7 +251,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
             updated_user_account = user_account
             if username_changed or password_changed or role_changed:
                 try:
-                    updated_user_account = await self._user_accounts_database.update_user_account_by_user_account_id(
+                    updated_user_account = await self._user_accounts_database.update(
                         user_account_id=user_account.user_account_id,
                         username=username if username_changed else None,
                         password_hash=new_password_hash,
@@ -322,7 +318,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
                 user_account_id=user_account_id,
             )
             try:
-                deleted = await self._user_accounts_database.delete_user_account_by_user_account_id(
+                deleted = await self._user_accounts_database.delete(
                     user_account_id=user_account.user_account_id,
                 )
             except BaseDatabaseError as exc:
@@ -394,7 +390,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         """Upgrades a stored hash made with outdated parameters. Call under the lock."""
         new_password_hash = await hash_password(password)
         try:
-            updated_user_account = await self._user_accounts_database.update_user_account_by_user_account_id(
+            updated_user_account = await self._user_accounts_database.update(
                 user_account_id=user_account.user_account_id,
                 password_hash=new_password_hash,
             )

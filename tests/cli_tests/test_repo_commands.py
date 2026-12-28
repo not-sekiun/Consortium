@@ -107,7 +107,7 @@ def metadata(environment, repository: str = "assets"):
         async with environment.make_context() as context:
             services = await context.open_database()
             service = getattr(services, f"{repository}_repository")
-            records = await service._repository_database.get_all_resources(
+            records = await service._repository_database.get_all(
                 service.repository_name
             )
             return {str(record.resource_id): record for record in records}

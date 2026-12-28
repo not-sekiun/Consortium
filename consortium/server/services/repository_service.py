@@ -148,9 +148,7 @@ class RepositoryService:
         async with self._lock:
             records = await _convert_database_errors(
                 operation=f"read the {self.repository_name} repository metadata",
-                coro=self._repository_database.get_all_resources(
-                    repository=self.repository_name
-                ),
+                coro=self._repository_database.get_all(repository=self.repository_name),
             )
 
             # Attribute data-model failures to their resource, even if its bytes are gone.
@@ -249,7 +247,7 @@ class RepositoryService:
             persisted, cancelled = await _await_uninterruptible(
                 _convert_database_errors(
                     operation=f"persist the {self.repository_name} resource metadata",
-                    coro=self._repository_database.create_resource(
+                    coro=self._repository_database.create(
                         repository=self.repository_name,
                         record=resource.to_record(),
                     ),
@@ -268,7 +266,7 @@ class RepositoryService:
                 # so memory, SQL, and disk remain consistent.
                 try:
                     await _await_uninterruptible(
-                        self._repository_database.delete_resource_by_resource_id(
+                        self._repository_database.delete(
                             repository=self.repository_name,
                             resource_id=unique_resource_id,
                         )
@@ -640,7 +638,7 @@ class RepositoryService:
             updated, cancelled = await _await_uninterruptible(
                 _convert_database_errors(
                     operation=f"update the {self.repository_name} resource metadata",
-                    coro=self._repository_database.update_resource_by_resource_id(
+                    coro=self._repository_database.update(
                         repository=self.repository_name,
                         resource_id=uuid.UUID(resource_id_str),
                         name=name,
@@ -715,7 +713,7 @@ class RepositoryService:
                 _, db_cancelled = await _await_uninterruptible(
                     _convert_database_errors(
                         operation=f"delete the {self.repository_name} resource metadata",
-                        coro=self._repository_database.delete_resource_by_resource_id(
+                        coro=self._repository_database.delete(
                             repository=self.repository_name,
                             resource_id=uuid.UUID(resource_id_str),
                         ),

@@ -175,7 +175,7 @@ async def test_a_task_that_cannot_be_recorded_leaves_no_channel_behind(
     async def fail(**_kwargs):
         raise BaseDatabaseError(message="the database is down")
 
-    monkeypatch.setattr(harness.tasks_database, "create_task", fail)
+    monkeypatch.setattr(harness.tasks_database, "create", fail)
 
     with pytest.raises(TasksDatabaseError):
         await harness.task(agent, _ShellCapability)

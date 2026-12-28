@@ -433,12 +433,12 @@ async def test_update_user_account_leaves_sessions_active_and_reflects_live_acco
 
 
 _DATABASE_METHODS = [
-    "create_user_account",
-    "get_all_user_accounts",
-    "get_user_account_by_user_account_id",
-    "get_user_account_by_username",
-    "update_user_account_by_user_account_id",
-    "delete_user_account_by_user_account_id",
+    "create",
+    "get_all",
+    "get",
+    "get_by_username",
+    "update",
+    "delete",
 ]
 
 
@@ -496,11 +496,7 @@ async def test_integrity_errors_are_translated(service, database, operation):
         password="password",
         role_id=OPERATOR.role_id,
     )
-    database_method = (
-        "update_user_account_by_user_account_id"
-        if operation == "update"
-        else "create_user_account"
-    )
+    database_method = "update" if operation == "update" else "create"
     database.overrides[database_method] = AsyncMock(
         side_effect=DatabaseIntegrityError(message="Constraint violated.")
     )
@@ -539,7 +535,7 @@ async def test_concurrent_delete_is_reported_as_not_found(
         role_id=OPERATOR.role_id,
     )
     session = users_service.create(user_account=account)
-    database_method = f"{operation}_user_account_by_user_account_id"
+    database_method = operation
     database.overrides[database_method] = AsyncMock(
         return_value=None if operation == "update" else False
     )
@@ -570,7 +566,7 @@ async def test_concurrent_updates_do_not_restore_stale_privileges_on_live_sessio
     )
     session = users_service.create(user_account=account)
 
-    original_update = database.real.update_user_account_by_user_account_id
+    original_update = database.real.update
     first_update_in_db = asyncio.Event()
     release_first_update = asyncio.Event()
     call_count = 0
@@ -584,7 +580,7 @@ async def test_concurrent_updates_do_not_restore_stale_privileges_on_live_sessio
             await release_first_update.wait()
         return result
 
-    database.overrides["update_user_account_by_user_account_id"] = delayed_update
+    database.overrides["update"] = delayed_update
 
     rename_task = asyncio.create_task(
         service.update(
@@ -625,7 +621,7 @@ async def test_concurrent_login_and_account_delete_leaves_no_active_session(
         role_id=OPERATOR.role_id,
     )
 
-    original_get_by_username = database.real.get_user_account_by_username
+    original_get_by_username = database.real.get_by_username
     login_in_db = asyncio.Event()
     release_login = asyncio.Event()
 
@@ -635,7 +631,7 @@ async def test_concurrent_login_and_account_delete_leaves_no_active_session(
         await release_login.wait()
         return result
 
-    database.overrides["get_user_account_by_username"] = delayed_get_by_username
+    database.overrides["get_by_username"] = delayed_get_by_username
 
     async def login_flow():
         authenticated = await service.authenticate(

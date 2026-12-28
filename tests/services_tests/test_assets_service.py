@@ -113,8 +113,8 @@ async def test_failed_asset_create_or_update_rolls_back_without_emitting_event(
     events_service.clear()
 
     fail_db = AsyncMock(side_effect=BaseDatabaseError(message="injected db failure"))
-    monkeypatch.setattr(repository_database, "create_resource", fail_db)
-    monkeypatch.setattr(repository_database, "update_resource_by_resource_id", fail_db)
+    monkeypatch.setattr(repository_database, "create", fail_db)
+    monkeypatch.setattr(repository_database, "update", fail_db)
 
     with pytest.raises(RepositoryDatabaseError):
         await service.create_file(content="new", name="failed.txt")

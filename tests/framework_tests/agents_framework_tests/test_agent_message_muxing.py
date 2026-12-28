@@ -247,7 +247,7 @@ async def test_a_message_selected_before_its_task_is_deleted_is_not_returned(
     # deletion lands in exactly that window. Reading by ID looks the task up once first.
     message_selected = asyncio.Event()
     resume_reader = asyncio.Event()
-    find_task = harness.tasks_database.get_task_by_task_id
+    find_task = harness.tasks_database.get
     lookups = 0
 
     async def _pausing_find_task(**kwargs):
@@ -258,9 +258,7 @@ async def test_a_message_selected_before_its_task_is_deleted_is_not_returned(
             await resume_reader.wait()
         return await find_task(**kwargs)
 
-    monkeypatch.setattr(
-        harness.tasks_database, "get_task_by_task_id", _pausing_find_task
-    )
+    monkeypatch.setattr(harness.tasks_database, "get", _pausing_find_task)
     reader = asyncio.create_task(_read(harness, agent, mode, task, timeout=None))
     await asyncio.wait_for(message_selected.wait(), timeout=1)
 
