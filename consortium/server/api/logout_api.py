@@ -67,7 +67,7 @@ async def logout_from_server(
 
 @router.post(
     "/user-account/{user_account_id}",
-    dependencies=[requires(UserPermissions.LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
+    dependencies=[requires(UserPermissions.LOGOUT_USER_ACCOUNT)],
     responses={
         204: {},
         404: {"model": _user_account_not_found_error.to_pydantic_model()},
@@ -99,7 +99,7 @@ async def logout_user_account(
 
 @router.post(
     "/user/{user_id}",
-    dependencies=[requires(UserPermissions.LOGOUT_USER_BY_USER_ID)],
+    dependencies=[requires(UserPermissions.LOGOUT_USER)],
     responses={
         204: {},
         404: {"model": _user_not_found_error.to_pydantic_model()},

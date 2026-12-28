@@ -81,7 +81,7 @@ async def get_all_tasks(
 
 @router.get(
     "/{task_id}",
-    dependencies=[requires(UserPermissions.READ_AGENT_TASK_BY_TASK_ID)],
+    dependencies=[requires(UserPermissions.READ_AGENT_TASK)],
     responses={
         200: {"model": TaskModel},
         404: {"model": _task_not_found_error.to_pydantic_model()},
@@ -116,7 +116,7 @@ async def get_task(
 
 @router.post(
     "/{task_id}/cancel",
-    dependencies=[requires(UserPermissions.CANCEL_AGENT_TASK_BY_TASK_ID)],
+    dependencies=[requires(UserPermissions.CANCEL_AGENT_TASK)],
     status_code=202,
     responses={
         202: {},
@@ -147,7 +147,7 @@ async def cancel_task(
 
 @router.delete(
     "/{task_id}",
-    dependencies=[requires(UserPermissions.DELETE_AGENT_TASK_BY_TASK_ID)],
+    dependencies=[requires(UserPermissions.DELETE_AGENT_TASK)],
     status_code=204,
     responses={
         204: {},

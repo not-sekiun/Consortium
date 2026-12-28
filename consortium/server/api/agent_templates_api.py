@@ -62,7 +62,7 @@ async def get_all_agent_templates(
 
 @router.get(
     "/{agent_template_id}",
-    dependencies=[requires(UserPermissions.READ_AGENT_TEMPLATE_BY_AGENT_TEMPLATE_ID)],
+    dependencies=[requires(UserPermissions.READ_AGENT_TEMPLATE)],
     responses={
         200: {"model": AgentTemplateModel},
         404: {"model": _agent_template_not_found_error.to_pydantic_model()},

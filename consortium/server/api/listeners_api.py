@@ -141,7 +141,7 @@ async def create_listener(
 
 @router.get(
     "/{listener_id}",
-    dependencies=[requires(UserPermissions.READ_LISTENER_BY_LISTENER_ID)],
+    dependencies=[requires(UserPermissions.READ_LISTENER)],
     responses={
         200: {"model": ListenerModel},
         404: {
@@ -174,7 +174,7 @@ async def get_listener(
 
 @router.post(
     "/{listener_id}/start",
-    dependencies=[requires(UserPermissions.START_LISTENER_BY_LISTENER_ID)],
+    dependencies=[requires(UserPermissions.START_LISTENER)],
     status_code=202,
     responses={
         202: {"model": ListenerModel},
@@ -218,7 +218,7 @@ async def start_listener(
 
 @router.post(
     "/{listener_id}/stop",
-    dependencies=[requires(UserPermissions.STOP_LISTENER_BY_LISTENER_ID)],
+    dependencies=[requires(UserPermissions.STOP_LISTENER)],
     status_code=202,
     responses={
         202: {"model": ListenerModel},
@@ -262,7 +262,7 @@ async def stop_listener(
 
 @router.post(
     "/{listener_id}/cancel",
-    dependencies=[requires(UserPermissions.CANCEL_LISTENER_BY_LISTENER_ID)],
+    dependencies=[requires(UserPermissions.CANCEL_LISTENER)],
     status_code=202,
     responses={
         202: {"model": ListenerModel},
@@ -306,7 +306,7 @@ async def cancel_listener(
 
 @router.patch(
     "/{listener_id}",
-    dependencies=[requires(UserPermissions.UPDATE_LISTENER_BY_LISTENER_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_LISTENER)],
     responses={
         200: {"model": ListenerModel},
         404: {
@@ -366,7 +366,7 @@ async def update_listener(
 
 @router.delete(
     "/{listener_id}",
-    dependencies=[requires(UserPermissions.DELETE_LISTENER_BY_LISTENER_ID)],
+    dependencies=[requires(UserPermissions.DELETE_LISTENER)],
     status_code=204,
     responses={
         204: {},

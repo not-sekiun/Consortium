@@ -66,7 +66,7 @@ async def get_all_remote_providers(
 
 @router.get(
     "/{provider_id}",
-    dependencies=[requires(UserPermissions.READ_REMOTE_PROVIDER_BY_PROVIDER_ID)],
+    dependencies=[requires(UserPermissions.READ_REMOTE_PROVIDER)],
     responses={
         200: {"model": RemoteProviderModel},
         404: {"model": _remote_provider_not_found_error.to_pydantic_model()},

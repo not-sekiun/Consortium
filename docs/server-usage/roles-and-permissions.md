@@ -76,37 +76,37 @@ REST API endpoint or WebSocket API they authorize.
 
 ### User account and session management
 
-| Permission                               | Grants                                              |
-|------------------------------------------|-----------------------------------------------------|
-| `LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID` | Log out a user account by its user account ID.      |
-| `LOGOUT_USER_BY_USER_ID`                 | Log out a user by its user ID.                      |
-| `CREATE_USER_ACCOUNT`                    | Create a new user account.                          |
-| `READ_USER_ACCOUNT_BY_USER_ACCOUNT_ID`   | Read a user account by its user account ID.         |
-| `READ_ALL_USER_ACCOUNTS`                 | Read all user accounts.                             |
-| `READ_OWN_USER_ACCOUNT`                  | Read the caller's own user account.                 |
-| `UPDATE_OWN_USER_ACCOUNT`                | Update the caller's own user account.               |
-| `UPDATE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` | Update any user account by its user account ID.     |
-| `DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` | Delete a user account by its user account ID.       |
+| Permission                | Grants                                          |
+|---------------------------|-------------------------------------------------|
+| `LOGOUT_USER_ACCOUNT`     | Log out a user account by its user account ID.  |
+| `LOGOUT_USER`             | Log out a user by its user ID.                  |
+| `CREATE_USER_ACCOUNT`     | Create a new user account.                      |
+| `READ_USER_ACCOUNT`       | Read a user account by its user account ID.     |
+| `READ_ALL_USER_ACCOUNTS`  | Read all user accounts.                         |
+| `READ_OWN_USER_ACCOUNT`   | Read the caller's own user account.             |
+| `UPDATE_OWN_USER_ACCOUNT` | Update the caller's own user account.           |
+| `UPDATE_USER_ACCOUNT`     | Update any user account by its user account ID. |
+| `DELETE_USER_ACCOUNT`     | Delete a user account by its user account ID.   |
 
 ### Roles
 
-| Permission               | Grants                       |
-|--------------------------|------------------------------|
-| `CREATE_ROLE`            | Create a new role.           |
-| `READ_ALL_ROLES`         | Read all roles.              |
-| `READ_ROLE_BY_ROLE_ID`   | Read a role by its role ID.  |
-| `UPDATE_ROLE_BY_ROLE_ID` | Update a role by its role ID. |
-| `DELETE_ROLE_BY_ROLE_ID` | Delete a role by its role ID. |
+| Permission       | Grants                        |
+|------------------|-------------------------------|
+| `CREATE_ROLE`    | Create a new role.            |
+| `READ_ALL_ROLES` | Read all roles.               |
+| `READ_ROLE`      | Read a role by its role ID.   |
+| `UPDATE_ROLE`    | Update a role by its role ID. |
+| `DELETE_ROLE`    | Delete a role by its role ID. |
 
 ### Users
 
-| Permission               | Grants                                  |
-|--------------------------|-----------------------------------------|
-| `READ_OWN_USER`          | Read the caller's own user.             |
-| `READ_ALL_USERS`         | Read all connected users.               |
-| `READ_USER_BY_USER_ID`   | Read a user by its user ID.             |
-| `UPDATE_OWN_USER`        | Update the caller's own user.           |
-| `UPDATE_USER_BY_USER_ID` | Update a user by its user ID.           |
+| Permission        | Grants                        |
+|-------------------|-------------------------------|
+| `READ_OWN_USER`   | Read the caller's own user.   |
+| `READ_ALL_USERS`  | Read all connected users.     |
+| `READ_USER`       | Read a user by its user ID.   |
+| `UPDATE_OWN_USER` | Update the caller's own user. |
+| `UPDATE_USER`     | Update a user by its user ID. |
 
 ### Server
 
@@ -117,90 +117,90 @@ REST API endpoint or WebSocket API they authorize.
 
 ### Listeners
 
-| Permission                                       | Grants                                             |
-|--------------------------------------------------|----------------------------------------------------|
-| `CREATE_LISTENER`                                | Create a listener from a listener template.        |
-| `READ_ALL_LISTENER_TEMPLATES`                    | Read all listener templates.                       |
-| `READ_LISTENER_TEMPLATE_BY_LISTENER_TEMPLATE_ID` | Read a listener template by its ID.                |
-| `READ_ALL_LISTENERS`                             | Read all listeners.                                |
-| `READ_LISTENER_BY_LISTENER_ID`                   | Read a listener by its listener ID.                |
-| `START_LISTENER_BY_LISTENER_ID`                  | Start a listener by its listener ID.               |
-| `STOP_LISTENER_BY_LISTENER_ID`                   | Stop a listener by its listener ID.                |
-| `CANCEL_LISTENER_BY_LISTENER_ID`                 | Cancel a listener by its listener ID.              |
-| `UPDATE_LISTENER_BY_LISTENER_ID`                 | Update a listener by its listener ID.              |
-| `DELETE_LISTENER_BY_LISTENER_ID`                 | Delete a listener by its listener ID.              |
+| Permission                    | Grants                                      |
+|-------------------------------|---------------------------------------------|
+| `CREATE_LISTENER`             | Create a listener from a listener template. |
+| `READ_ALL_LISTENER_TEMPLATES` | Read all listener templates.                |
+| `READ_LISTENER_TEMPLATE`      | Read a listener template by its ID.         |
+| `READ_ALL_LISTENERS`          | Read all listeners.                         |
+| `READ_LISTENER`               | Read a listener by its listener ID.         |
+| `START_LISTENER`              | Start a listener by its listener ID.        |
+| `STOP_LISTENER`               | Stop a listener by its listener ID.         |
+| `CANCEL_LISTENER`             | Cancel a listener by its listener ID.       |
+| `UPDATE_LISTENER`             | Update a listener by its listener ID.       |
+| `DELETE_LISTENER`             | Delete a listener by its listener ID.       |
 
 ### Agent generators and agents
 
-| Permission                                     | Grants                                               |
-|------------------------------------------------|------------------------------------------------------|
-| `CREATE_AGENT_GENERATOR`                       | Create an agent generator from an agent template.    |
-| `READ_ALL_AGENT_TEMPLATES`                     | Read all agent templates.                            |
-| `READ_AGENT_TEMPLATE_BY_AGENT_TEMPLATE_ID`     | Read an agent template by its ID.                    |
-| `READ_ALL_AGENT_GENERATORS`                    | Read all agent generators.                           |
-| `READ_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID`   | Read an agent generator by its ID.                   |
-| `START_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID`  | Start an agent generator by its ID.                  |
-| `STOP_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID`   | Stop an agent generator by its ID.                   |
-| `CANCEL_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` | Cancel an agent generator by its ID.                 |
-| `UPDATE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` | Update an agent generator by its ID.                 |
-| `DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` | Delete an agent generator by its ID.                 |
-| `READ_ALL_REMOTE_PROVIDERS`                    | Read all connected remote providers.                 |
-| `READ_REMOTE_PROVIDER_BY_PROVIDER_ID`          | Read a connected remote provider by its provider ID. |
-| `READ_ALL_AGENTS`                              | Read all agents.                                     |
-| `READ_AGENT_BY_AGENT_ID`                       | Read an agent by its agent ID.                       |
-| `READ_ALL_AGENT_TASKS`                         | Read all agent tasks.                                |
-| `READ_AGENT_TASK_BY_TASK_ID`                   | Read an agent task by its task ID.                   |
-| `TASK_AGENT_BY_AGENT_ID`                       | Task an agent by its agent ID.                       |
-| `UPDATE_AGENT_BY_AGENT_ID`                     | Update an agent by its agent ID.                     |
-| `DELETE_AGENT_BY_AGENT_ID`                     | Delete an agent by its agent ID.                     |
-| `CANCEL_AGENT_TASK_BY_TASK_ID`                 | Cancel an agent task by its task ID.                 |
-| `DELETE_AGENT_TASK_BY_TASK_ID`                 | Delete an agent task by its task ID.                 |
+| Permission                  | Grants                                               |
+|-----------------------------|------------------------------------------------------|
+| `CREATE_AGENT_GENERATOR`    | Create an agent generator from an agent template.    |
+| `READ_ALL_AGENT_TEMPLATES`  | Read all agent templates.                            |
+| `READ_AGENT_TEMPLATE`       | Read an agent template by its ID.                    |
+| `READ_ALL_AGENT_GENERATORS` | Read all agent generators.                           |
+| `READ_AGENT_GENERATOR`      | Read an agent generator by its ID.                   |
+| `START_AGENT_GENERATOR`     | Start an agent generator by its ID.                  |
+| `STOP_AGENT_GENERATOR`      | Stop an agent generator by its ID.                   |
+| `CANCEL_AGENT_GENERATOR`    | Cancel an agent generator by its ID.                 |
+| `UPDATE_AGENT_GENERATOR`    | Update an agent generator by its ID.                 |
+| `DELETE_AGENT_GENERATOR`    | Delete an agent generator by its ID.                 |
+| `READ_ALL_REMOTE_PROVIDERS` | Read all connected remote providers.                 |
+| `READ_REMOTE_PROVIDER`      | Read a connected remote provider by its provider ID. |
+| `READ_ALL_AGENTS`           | Read all agents.                                     |
+| `READ_AGENT`                | Read an agent by its agent ID.                       |
+| `READ_ALL_AGENT_TASKS`      | Read all agent tasks.                                |
+| `READ_AGENT_TASK`           | Read an agent task by its task ID.                   |
+| `TASK_AGENT`                | Task an agent by its agent ID.                       |
+| `UPDATE_AGENT`              | Update an agent by its agent ID.                     |
+| `DELETE_AGENT`              | Delete an agent by its agent ID.                     |
+| `CANCEL_AGENT_TASK`         | Cancel an agent task by its task ID.                 |
+| `DELETE_AGENT_TASK`         | Delete an agent task by its task ID.                 |
 
 `READ_ALL_AGENT_TASKS` also permits filtering the task list by agent. Reading one
-task uses `READ_AGENT_TASK_BY_TASK_ID`, including when that task belongs to a
+task uses `READ_AGENT_TASK`, including when that task belongs to a
 particular agent; there are no separate permissions for these agent filters.
 
 ### Events WebSocket API
 
-| Permission             | Grants                                          |
-|------------------------|-------------------------------------------------|
-| `USE_EVENTS_WEBSOCKET` | Connect to and use the Events WebSocket API.   |
+| Permission             | Grants                                       |
+|------------------------|----------------------------------------------|
+| `USE_EVENTS_WEBSOCKET` | Connect to and use the Events WebSocket API. |
 
 ### Channels WebSocket API
 
-| Permission               | Grants                                                           |
-|--------------------------|------------------------------------------------------------------|
-| `USE_CHANNELS_WEBSOCKET` | List open channels and attach to any of them over a WebSocket.   |
+| Permission               | Grants                                                         |
+|--------------------------|----------------------------------------------------------------|
+| `USE_CHANNELS_WEBSOCKET` | List open channels and attach to any of them over a WebSocket. |
 
 `ADMIN` and `OPERATOR` include `USE_CHANNELS_WEBSOCKET` by default; `SPECTATOR` does not.
 
 ### Assets
 
-| Permission                 | Grants                            |
-|----------------------------|-----------------------------------|
-| `UPLOAD_ASSETS`            | Upload assets to the server.      |
-| `DOWNLOAD_ASSETS`          | Download assets from the server.  |
-| `READ_ALL_ASSETS`          | Read all assets.                  |
-| `READ_ASSET_BY_ASSET_ID`   | Read an asset by its asset ID.    |
-| `UPDATE_ASSET_BY_ASSET_ID` | Update an asset by its asset ID.  |
-| `DELETE_ASSET_BY_ASSET_ID` | Delete an asset by its asset ID.  |
+| Permission        | Grants                           |
+|-------------------|----------------------------------|
+| `UPLOAD_ASSETS`   | Upload assets to the server.     |
+| `DOWNLOAD_ASSETS` | Download assets from the server. |
+| `READ_ALL_ASSETS` | Read all assets.                 |
+| `READ_ASSET`      | Read an asset by its asset ID.   |
+| `UPDATE_ASSET`    | Update an asset by its asset ID. |
+| `DELETE_ASSET`    | Delete an asset by its asset ID. |
 
 ### Artifacts
 
-| Permission                       | Grants                                 |
-|----------------------------------|----------------------------------------|
-| `DOWNLOAD_ARTIFACTS`             | Download artifacts from the server.    |
-| `READ_ALL_ARTIFACTS`             | Read all artifacts.                    |
-| `READ_ARTIFACT_BY_ARTIFACT_ID`   | Read an artifact by its artifact ID.   |
-| `UPDATE_ARTIFACT_BY_ARTIFACT_ID` | Update an artifact by its artifact ID. |
-| `DELETE_ARTIFACT_BY_ARTIFACT_ID` | Delete an artifact by its artifact ID. |
+| Permission           | Grants                                 |
+|----------------------|----------------------------------------|
+| `DOWNLOAD_ARTIFACTS` | Download artifacts from the server.    |
+| `READ_ALL_ARTIFACTS` | Read all artifacts.                    |
+| `READ_ARTIFACT`      | Read an artifact by its artifact ID.   |
+| `UPDATE_ARTIFACT`    | Update an artifact by its artifact ID. |
+| `DELETE_ARTIFACT`    | Delete an artifact by its artifact ID. |
 
 ### Payloads
 
-| Permission                     | Grants                               |
-|--------------------------------|--------------------------------------|
-| `DOWNLOAD_PAYLOADS`            | Download payloads from the server.   |
-| `READ_ALL_PAYLOADS`            | Read all payloads.                   |
-| `READ_PAYLOAD_BY_PAYLOAD_ID`   | Read a payload by its payload ID.    |
-| `UPDATE_PAYLOAD_BY_PAYLOAD_ID` | Update a payload by its payload ID.  |
-| `DELETE_PAYLOAD_BY_PAYLOAD_ID` | Delete a payload by its payload ID.  |
+| Permission          | Grants                              |
+|---------------------|-------------------------------------|
+| `DOWNLOAD_PAYLOADS` | Download payloads from the server.  |
+| `READ_ALL_PAYLOADS` | Read all payloads.                  |
+| `READ_PAYLOAD`      | Read a payload by its payload ID.   |
+| `UPDATE_PAYLOAD`    | Update a payload by its payload ID. |
+| `DELETE_PAYLOAD`    | Delete a payload by its payload ID. |

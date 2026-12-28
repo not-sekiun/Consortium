@@ -503,7 +503,7 @@ async def test_rbac_permissions_are_enforced(webui_env):
         description="Can read asset metadata only",
         permissions={
             UserPermissions.READ_ALL_ASSETS,
-            UserPermissions.READ_ASSET_BY_ASSET_ID,
+            UserPermissions.READ_ASSET,
         },
     )
     await services.user_accounts_service.create_user_account(

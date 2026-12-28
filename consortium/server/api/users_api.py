@@ -73,7 +73,7 @@ async def get_all_users(
 
 @router.get(
     "/{user_id}",
-    dependencies=[requires(UserPermissions.READ_USER_BY_USER_ID)],
+    dependencies=[requires(UserPermissions.READ_USER)],
     responses={
         200: {"model": UserModel},
         404: {"model": _user_not_found_error.to_pydantic_model()},
@@ -129,7 +129,7 @@ async def update_own_user_display_name(
 
 @router.patch(
     "/{user_id}",
-    dependencies=[requires(UserPermissions.UPDATE_USER_BY_USER_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_USER)],
     responses={
         200: {"model": UserModel},
         404: {"model": _user_not_found_error.to_pydantic_model()},

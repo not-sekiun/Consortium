@@ -352,7 +352,7 @@ class RestAPI:
     async def logout_user(self, user_id: str) -> None:
         """End the specified user session and invalidate its token.
 
-        Requires the `LOGOUT_USER_BY_USER_ID` permission.
+        Requires the `LOGOUT_USER` permission.
 
         Raises:
             RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if no session has that
@@ -363,7 +363,7 @@ class RestAPI:
     async def logout_user_account(self, user_account_id: str) -> None:
         """End every session of the specified user account.
 
-        Requires the `LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
+        Requires the `LOGOUT_USER_ACCOUNT` permission.
 
         Raises:
             RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
@@ -461,7 +461,7 @@ class RestAPI:
     ) -> ListenerTemplateModel:
         """Get one listener template and its declared options.
 
-        Requires the `READ_LISTENER_TEMPLATE_BY_LISTENER_TEMPLATE_ID` permission.
+        Requires the `READ_LISTENER_TEMPLATE` permission.
 
         Raises:
             RestAPIOperationError: 404 `LISTENER_TEMPLATE_NOT_FOUND_ERROR` if the
@@ -548,7 +548,7 @@ class RestAPI:
     ) -> ListenerModel:
         """Get one listener with a page of its event log entries.
 
-        Requires the `READ_LISTENER_BY_LISTENER_ID` permission.
+        Requires the `READ_LISTENER` permission.
 
         Args:
             limit: Maximum number of event log entries to return. Must be greater
@@ -578,7 +578,7 @@ class RestAPI:
         Parameter changes are validated as a whole and applied atomically. Keys left
         out of `parameters` keep their current values.
 
-        Requires the `UPDATE_LISTENER_BY_LISTENER_ID` permission.
+        Requires the `UPDATE_LISTENER` permission.
 
         Args:
             new_listener_attributes: The fields to change, using the keys of
@@ -609,7 +609,7 @@ class RestAPI:
     async def delete_listener(self, listener_id: str) -> None:
         """Permanently remove a listener from the server.
 
-        Requires the `DELETE_LISTENER_BY_LISTENER_ID` permission.
+        Requires the `DELETE_LISTENER` permission.
 
         Raises:
             RestAPIOperationError: 404 `LISTENER_NOT_FOUND_ERROR` if the listener does
@@ -627,7 +627,7 @@ class RestAPI:
         RUNNING. Poll `get_listener` or subscribe to events to see it reach
         RUNNING.
 
-        Requires the `START_LISTENER_BY_LISTENER_ID` permission.
+        Requires the `START_LISTENER` permission.
 
         Returns:
             The listener as it stands once the start request is accepted.
@@ -655,7 +655,7 @@ class RestAPI:
         listener stays running. Use `cancel_listener` to abort a run immediately
         instead.
 
-        Requires the `STOP_LISTENER_BY_LISTENER_ID` permission.
+        Requires the `STOP_LISTENER` permission.
 
         Returns:
             The listener after the stop was accepted (state STOPPED).
@@ -683,7 +683,7 @@ class RestAPI:
         does not give the listener a chance to refuse. Use
         `stop_listener` for a graceful stop.
 
-        Requires the `CANCEL_LISTENER_BY_LISTENER_ID` permission.
+        Requires the `CANCEL_LISTENER` permission.
 
         Returns:
             The listener after the cancel, normally in the CANCELLED state.
@@ -722,7 +722,7 @@ class RestAPI:
     ) -> AgentTemplateModel:
         """Get one agent template and its declared options.
 
-        Requires the `READ_AGENT_TEMPLATE_BY_AGENT_TEMPLATE_ID` permission.
+        Requires the `READ_AGENT_TEMPLATE` permission.
 
         Raises:
             RestAPIOperationError: 404 `AGENT_TEMPLATE_NOT_FOUND_ERROR` if the template
@@ -811,7 +811,7 @@ class RestAPI:
     ) -> AgentGeneratorModel:
         """Get one agent generator with a page of its event log entries.
 
-        Requires the `READ_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+        Requires the `READ_AGENT_GENERATOR` permission.
 
         Args:
             limit: Maximum number of event log entries to return. Must be greater
@@ -841,7 +841,7 @@ class RestAPI:
         Parameter changes are validated as a whole and applied atomically. Keys left
         out of `parameters` keep their current values.
 
-        Requires the `UPDATE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+        Requires the `UPDATE_AGENT_GENERATOR` permission.
 
         Args:
             new_agent_generator_attributes: The fields to change, using the keys of
@@ -876,7 +876,7 @@ class RestAPI:
     ) -> None:
         """Permanently remove an agent generator from the server.
 
-        Requires the `DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+        Requires the `DELETE_AGENT_GENERATOR` permission.
 
         Raises:
             RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
@@ -899,7 +899,7 @@ class RestAPI:
         `get_agent_generator` or subscribe to events to see it
         reach RUNNING.
 
-        Requires the `START_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+        Requires the `START_AGENT_GENERATOR` permission.
 
         Raises:
             RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
@@ -926,7 +926,7 @@ class RestAPI:
         `cancel_agent_generator` to abort a run immediately
         instead.
 
-        Requires the `STOP_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+        Requires the `STOP_AGENT_GENERATOR` permission.
 
         Raises:
             RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
@@ -952,7 +952,7 @@ class RestAPI:
         does not give it a chance to refuse. Returns no body. Use
         `stop_agent_generator` for a graceful stop.
 
-        Requires the `CANCEL_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
+        Requires the `CANCEL_AGENT_GENERATOR` permission.
 
         Raises:
             RestAPIOperationError: 404 `AGENT_GENERATOR_NOT_FOUND_ERROR` if the agent
@@ -984,7 +984,7 @@ class RestAPI:
     async def get_remote_provider(self, provider_id: str) -> RemoteProviderModel:
         """Return the specified remote provider with its registered templates.
 
-        Requires the `READ_REMOTE_PROVIDER_BY_PROVIDER_ID` permission.
+        Requires the `READ_REMOTE_PROVIDER` permission.
 
         Raises:
             RestAPIOperationError: 404 `REMOTE_PROVIDER_NOT_FOUND_ERROR` if no connected
@@ -1009,7 +1009,7 @@ class RestAPI:
     async def get_agent(self, agent_id: str) -> AgentModel:
         """Return the specified agent.
 
-        Requires the `READ_AGENT_BY_AGENT_ID` permission.
+        Requires the `READ_AGENT` permission.
 
         Raises:
             RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
@@ -1026,7 +1026,7 @@ class RestAPI:
     ) -> AgentModel:
         """Update the name and/or description of the specified agent.
 
-        Requires the `UPDATE_AGENT_BY_AGENT_ID` permission.
+        Requires the `UPDATE_AGENT` permission.
 
         Args:
             new_agent_attributes: The attributes to change, as
@@ -1052,7 +1052,7 @@ class RestAPI:
 
         The agent's queued and running tasks are marked errored.
 
-        Requires the `DELETE_AGENT_BY_AGENT_ID` permission.
+        Requires the `DELETE_AGENT` permission.
 
         Raises:
             RestAPIOperationError: 404 `AGENT_NOT_FOUND_ERROR` if no agent has the
@@ -1071,7 +1071,7 @@ class RestAPI:
         The task is not run when this returns. Poll `get_task` for its status and
         event log. A rejected tasking creates no task.
 
-        Requires the `TASK_AGENT_BY_AGENT_ID` permission.
+        Requires the `TASK_AGENT` permission.
 
         Args:
             command: Name of a command in the agent's `capabilities`.
@@ -1138,7 +1138,7 @@ class RestAPI:
     ) -> TaskModel:
         """Return the specified task with a page of its event log entries.
 
-        Requires the `READ_AGENT_TASK_BY_TASK_ID` permission.
+        Requires the `READ_AGENT_TASK` permission.
 
         Args:
             limit: Maximum number of event log entries to return. The server defaults
@@ -1163,7 +1163,7 @@ class RestAPI:
     async def cancel_task(self, task_id: str) -> None:
         """Cancel the specified queued or running task so it ends as CANCELLED.
 
-        Requires the `CANCEL_AGENT_TASK_BY_TASK_ID` permission. The task ends shortly
+        Requires the `CANCEL_AGENT_TASK` permission. The task ends shortly
         after this returns; a result its capability produced first still wins.
 
         Raises:
@@ -1177,7 +1177,7 @@ class RestAPI:
     async def delete_task(self, task_id: str) -> None:
         """Delete the specified task.
 
-        Requires the `DELETE_AGENT_TASK_BY_TASK_ID` permission.
+        Requires the `DELETE_AGENT_TASK` permission.
 
         Raises:
             RestAPIOperationError: 404 `TASK_NOT_FOUND_ERROR` if no task has the given
@@ -1190,7 +1190,7 @@ class RestAPI:
     async def get_user(self, user_id: str) -> UserModel:
         """Return the specified live user session.
 
-        Requires the `READ_USER_BY_USER_ID` permission.
+        Requires the `READ_USER` permission.
 
         Raises:
             RestAPIOperationError: 404 `USER_NOT_FOUND_ERROR` if no session has that
@@ -1241,7 +1241,7 @@ class RestAPI:
     ) -> UserModel:
         """Set the display name of the specified live user session.
 
-        Requires the `UPDATE_USER_BY_USER_ID` permission.
+        Requires the `UPDATE_USER` permission.
 
         Args:
             display_name: The new display name for that session.
@@ -1278,7 +1278,7 @@ class RestAPI:
     async def get_user_account(self, user_account_id: str) -> UserAccountModel:
         """Return the specified user account.
 
-        Requires the `READ_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
+        Requires the `READ_USER_ACCOUNT` permission.
 
         Raises:
             RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
@@ -1392,7 +1392,7 @@ class RestAPI:
     ) -> UserAccountModel:
         """Update the specified user account's username, password or role.
 
-        Requires the `UPDATE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission. Changing
+        Requires the `UPDATE_USER_ACCOUNT` permission. Changing
         the role logs out all of the account's sessions. Changing the password logs
         out all of them except the caller's own.
 
@@ -1436,7 +1436,7 @@ class RestAPI:
     async def delete_user_account(self, user_account_id: str) -> None:
         """Delete the specified user account.
 
-        Requires the `DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
+        Requires the `DELETE_USER_ACCOUNT` permission.
 
         Raises:
             RestAPIOperationError: 404 `USER_ACCOUNT_NOT_FOUND_ERROR` if no user
@@ -1487,7 +1487,7 @@ class RestAPI:
     async def get_role(self, role_id: str) -> RoleModel:
         """Return the specified role.
 
-        Requires the `READ_ROLE_BY_ROLE_ID` permission.
+        Requires the `READ_ROLE` permission.
 
         Raises:
             RestAPIOperationError: 404 `ROLE_NOT_FOUND_ERROR` if no role has that ID.
@@ -1505,7 +1505,7 @@ class RestAPI:
     ) -> RoleModel:
         """Update the specified role's name, description or permissions.
 
-        Requires the `UPDATE_ROLE_BY_ROLE_ID` permission. Permission changes apply
+        Requires the `UPDATE_ROLE` permission. Permission changes apply
         to every session holding the role from its next request.
 
         Args:
@@ -1541,7 +1541,7 @@ class RestAPI:
     async def delete_role(self, role_id: str) -> None:
         """Delete the specified role.
 
-        Requires the `DELETE_ROLE_BY_ROLE_ID` permission.
+        Requires the `DELETE_ROLE` permission.
 
         Raises:
             RestAPIOperationError: 404 `ROLE_NOT_FOUND_ERROR` if no role has that ID.
@@ -1567,7 +1567,7 @@ class RestAPI:
     ) -> AssetModel:
         """Return metadata for the specified asset.
 
-        Requires the `READ_ASSET_BY_ASSET_ID` permission.
+        Requires the `READ_ASSET` permission.
 
         Raises:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no asset has the
@@ -1584,7 +1584,7 @@ class RestAPI:
     ) -> AssetModel:
         """Rename or re-describe the specified asset.
 
-        Requires the `UPDATE_ASSET_BY_ASSET_ID` permission.
+        Requires the `UPDATE_ASSET` permission.
 
         Args:
             new_asset_attributes: The attributes to change, as
@@ -1608,7 +1608,7 @@ class RestAPI:
     async def delete_asset(self, resource_id: str) -> None:
         """Delete the specified asset from the repository.
 
-        Requires the `DELETE_ASSET_BY_ASSET_ID` permission.
+        Requires the `DELETE_ASSET` permission.
 
         Raises:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no asset has the
@@ -1733,7 +1733,7 @@ class RestAPI:
     ) -> ArtifactModel:
         """Return metadata for the specified artifact.
 
-        Requires the `READ_ARTIFACT_BY_ARTIFACT_ID` permission.
+        Requires the `READ_ARTIFACT` permission.
 
         Raises:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no artifact has the
@@ -1752,7 +1752,7 @@ class RestAPI:
     ) -> ArtifactModel:
         """Rename or re-describe the specified artifact.
 
-        Requires the `UPDATE_ARTIFACT_BY_ARTIFACT_ID` permission.
+        Requires the `UPDATE_ARTIFACT` permission.
 
         Args:
             new_artifact_attributes: The attributes to change, as
@@ -1776,7 +1776,7 @@ class RestAPI:
     async def delete_artifact(self, resource_id: str) -> None:
         """Delete the specified artifact from the repository.
 
-        Requires the `DELETE_ARTIFACT_BY_ARTIFACT_ID` permission.
+        Requires the `DELETE_ARTIFACT` permission.
 
         Raises:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no artifact has the
@@ -1833,7 +1833,7 @@ class RestAPI:
     ) -> PayloadModel:
         """Return metadata for the specified payload.
 
-        Requires the `READ_PAYLOAD_BY_PAYLOAD_ID` permission.
+        Requires the `READ_PAYLOAD` permission.
 
         Raises:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no payload has the
@@ -1852,7 +1852,7 @@ class RestAPI:
     ) -> PayloadModel:
         """Rename or re-describe the specified payload.
 
-        Requires the `UPDATE_PAYLOAD_BY_PAYLOAD_ID` permission.
+        Requires the `UPDATE_PAYLOAD` permission.
 
         Args:
             new_payload_attributes: The attributes to change, as
@@ -1876,7 +1876,7 @@ class RestAPI:
     async def delete_payload(self, resource_id: str) -> None:
         """Delete the specified payload from the repository.
 
-        Requires the `DELETE_PAYLOAD_BY_PAYLOAD_ID` permission.
+        Requires the `DELETE_PAYLOAD` permission.
 
         Raises:
             RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` if no payload has the
