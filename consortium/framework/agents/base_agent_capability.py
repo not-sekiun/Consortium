@@ -83,17 +83,6 @@ SupportedOS.DESKTOP = {SupportedOS.WINDOWS, SupportedOS.LINUX, SupportedOS.MACOS
 SupportedOS.MOBILE = {SupportedOS.ANDROID, SupportedOS.IOS}
 
 
-class AgentLifecycle(StrEnum):
-    """Lifecycle stages at which a capability can be configured to trigger.
-
-    Used to indicate when during an agent's registration and check-in lifecycle
-    a particular action should be performed.
-    """
-
-    ON_REGISTERED = "ON_REGISTERED"
-    ON_CHECKED_IN = "ON_CHECKED_IN"
-
-
 # The stages of `execute()` at which an unexpected exception can escape a capability. The
 # value is embedded verbatim in an `AgentCapabilityFatalError` message ("... during the
 # {phase} phase.") and its `detail`, so `execute()` can tell the task handler which stage
