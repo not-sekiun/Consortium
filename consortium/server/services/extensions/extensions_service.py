@@ -7,7 +7,6 @@ from typing import Any, overload
 
 from loguru import logger
 
-from consortium.api.models.enums import State
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
     ExtensionServicesMixin,
@@ -54,10 +53,6 @@ from consortium.server.services.extensions.kinds.extension_kind import (
 )
 from consortium.server.services.paths_service import PathsService
 from consortium.server.services.release_service import ReleaseService
-from consortium.server.utils.background_task_utils import (
-    TaskInterruptedError,
-    run_with_time_limit,
-)
 from consortium.server.utils.error_utils import (
     is_domain_error,
     log_and_propagate_error_on_service_method,
@@ -65,7 +60,10 @@ from consortium.server.utils.error_utils import (
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 from consortium.server.utils.runnable_utils import (
     TRANSITION_TIMEOUT_SECONDS,
+    cancel_pending_start,
     start_within_time_limit,
+    stop_or_cancel,
+    wait_for_pending_start,
 )
 
 
@@ -612,13 +610,13 @@ class ExtensionsService:
         # leave it running unregistered. Wait for the start first.
         if not isinstance(loaded, RunnableLifeCycle):
             return
-        if not await self._wait_for_pending_start(runnable=loaded, timeout=timeout):
+        if not await wait_for_pending_start(runnable=loaded, timeout=timeout):
             return
         if not force:
             raise ExtensionStillStartingError(
                 extension_str=str(loaded), timeout=timeout
             )
-        if await self._cancel_pending_start(runnable=loaded, timeout=timeout):
+        if await cancel_pending_start(runnable=loaded, timeout=timeout):
             self._logger.warning(
                 "{} was still starting after {} seconds and its start was cancelled.",
                 loaded,
@@ -1028,118 +1026,14 @@ class ExtensionsService:
             )
 
     async def _stop_runnable(self, runnable: RunnableLifeCycle, timeout: float) -> None:
-        if await self._wait_for_pending_start(runnable=runnable, timeout=timeout):
-            if await self._cancel_pending_start(runnable=runnable, timeout=timeout):
-                self._logger.warning(
-                    "  - {} was still starting after {} seconds and its start was "
-                    "cancelled.",
-                    runnable,
-                    timeout,
-                )
-            else:
-                self._logger.error(
-                    "  - {} was still starting {} seconds after its start was cancelled.",
-                    runnable,
-                    timeout,
-                )
-        # One stopped just before shutdown can still be finishing its run.
-        if (
-            runnable.status.state != State.RUNNING
-            and runnable._runtime_loop_task is None
-        ):
-            self._logger.info(
-                "  - {} is not running, skipped stop procedure.",
-                runnable,
-            )
-            return
-
-        async def stop_and_wait() -> None:
-            if runnable.status.state == State.RUNNING:
-                await runnable.stop()
-            await runnable.wait_until_stopped()
-
-        async def cancel_and_wait() -> None:
-            if runnable.status.state == State.RUNNING:
-                # Its stop timed out in, or was refused by, `on_stopped`.
-                self._logger.warning("  - Cancelling {}.", runnable)
-                await runnable.cancel()
-                self._logger.warning("  - Cancelled: {}.", runnable)
-            elif (
-                runnable.status.state == State.STOPPING
-                and runnable._runtime_loop_task is not None
-            ):
-                # Its `on_stopped` ignored its cancellation, so its stop never ends and
-                # holds the lock that `cancel` needs.
-                runnable._runtime_loop_task.cancel()
-                await runnable.wait_until_stopped()
-                self._logger.warning(
-                    "  - Cancelled the run of {}, whose stop did not end.", runnable
-                )
-            elif await runnable._cancel_run_still_draining():
-                # Its stop was committed, or went FATAL, but its run goes on.
-                self._logger.warning(
-                    "  - Cancelled the run of {}, which went on after it was stopped.",
-                    runnable,
-                )
-
-        # Bounded, and a runnable that refuses to stop or does not stop in time is
-        # cancelled, so it is never torn down while it still runs: shutdown kills the
-        # work before reclaiming what it uses, as a forced unload does.
-        try:
-            await run_with_time_limit(coroutine=stop_and_wait(), timeout=timeout)
-            self._logger.success("  - Stopped: {}.", runnable)
-            return
-        except TaskInterruptedError:
-            self._logger.warning(
-                "  - {} did not stop within {} seconds.", runnable, timeout
-            )
-        except Exception as exc:
-            self._logger.error(
-                "  - Failed to stop {} due to error: {}",
-                runnable,
-                exc,
-            )
-        try:
-            await run_with_time_limit(coroutine=cancel_and_wait(), timeout=timeout)
-        except TaskInterruptedError:
-            self._logger.error(
-                "  - {} was still running {} seconds after it was cancelled.",
-                runnable,
-                timeout,
-            )
-        except Exception as exc:
-            self._logger.error(
-                "  - Failed to cancel {} due to error: {}",
-                runnable,
-                exc,
-            )
-
-    async def _wait_for_pending_start(
-        self, runnable: RunnableLifeCycle, timeout: float | None
-    ) -> bool:
-        # A runnable that is still starting (its `on_started` is running, or its run
-        # loop has not reached RUNNING yet) cannot be stopped. Wait for the start to
-        # finish, so that it is stopped like any running runnable, but not forever.
-        # Returns whether it is still starting when the wait gives up.
-        if runnable.status.state is not State.STARTED:
-            return False
-        try:
-            async with asyncio.timeout(timeout):
-                await runnable.wait_until_started()
-        except TimeoutError:
-            return True
-        return False
-
-    # Returns whether the start ended.
-    async def _cancel_pending_start(
-        self, runnable: RunnableLifeCycle, timeout: float | None
-    ) -> bool:
-        try:
-            async with asyncio.timeout(timeout):
-                await runnable._cancel_pending_start()
-        except TimeoutError:
-            return False
-        return True
+        await stop_or_cancel(
+            runnable=runnable,
+            stop=runnable.stop,
+            cancel=runnable.cancel,
+            start_timeout=timeout,
+            stop_timeout=timeout,
+            logger=self._logger,
+        )
 
     @log_and_propagate_error_on_service_method
     def get_extension_by_label(self, label: str) -> Any:

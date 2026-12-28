@@ -1,6 +1,16 @@
 import asyncio
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
+from consortium.api.models.enums import State
 from consortium.framework._core.runnables import RunnableLifeCycle
+from consortium.server.utils.background_task_utils import (
+    TaskInterruptedError,
+    run_with_time_limit,
+)
+
+if TYPE_CHECKING:
+    from loguru import Logger
 
 # How long an operator waits for a runnable to start, to stop or to end once cancelled.
 TRANSITION_TIMEOUT_SECONDS = 30.0
@@ -68,3 +78,109 @@ async def cancel_within_time_limit(
             ),
             detail={},
         ) from None
+
+
+# A runnable that is still starting (its `on_started` is running, or its run loop has not
+# reached RUNNING yet) cannot be stopped. Waits for the start to finish, and returns whether
+# it is still starting when the wait gives up.
+async def wait_for_pending_start(
+    runnable: RunnableLifeCycle, timeout: float | None
+) -> bool:
+    if runnable.status.state is not State.STARTED:
+        return False
+    try:
+        async with asyncio.timeout(timeout):
+            await runnable.wait_until_started()
+    except TimeoutError:
+        return True
+    return False
+
+
+# Returns whether the start ended.
+async def cancel_pending_start(
+    runnable: RunnableLifeCycle, timeout: float | None
+) -> bool:
+    try:
+        async with asyncio.timeout(timeout):
+            await runnable._cancel_pending_start()
+    except TimeoutError:
+        return False
+    return True
+
+
+# Stops a runnable for shutdown. One that refuses to stop or does not stop in time is
+# cancelled, so that it does not go on while the extensions it uses are torn down. `stop` and
+# `cancel` are passed in because a service also announces them. Never raises an `Exception`:
+# what goes wrong is logged.
+async def stop_or_cancel(
+    runnable: RunnableLifeCycle,
+    stop: Callable[[], Awaitable[object]],
+    cancel: Callable[[], Awaitable[object]],
+    start_timeout: float,
+    stop_timeout: float,
+    logger: Logger,
+) -> None:
+    if await wait_for_pending_start(runnable=runnable, timeout=start_timeout):
+        if await cancel_pending_start(runnable=runnable, timeout=start_timeout):
+            logger.warning(
+                "  - {} was still starting after {} seconds and its start was cancelled.",
+                runnable,
+                start_timeout,
+            )
+        else:
+            logger.error(
+                "  - {} was still starting {} seconds after its start was cancelled.",
+                runnable,
+                start_timeout,
+            )
+    # One stopped just before shutdown can still be finishing its run.
+    if runnable.status.state != State.RUNNING and runnable._runtime_loop_task is None:
+        logger.info("  - {} is not running, skipped stop procedure.", runnable)
+        return
+
+    async def stop_and_wait() -> None:
+        if runnable.status.state == State.RUNNING:
+            await stop()
+        await runnable.wait_until_stopped()
+
+    async def cancel_and_wait() -> None:
+        if runnable.status.state == State.RUNNING:
+            # Its stop timed out in, or was refused by, `on_stopped`.
+            await cancel()
+            logger.warning("  - Cancelled: {}.", runnable)
+        elif (
+            runnable.status.state == State.STOPPING
+            and runnable._runtime_loop_task is not None
+        ):
+            # Its `on_stopped` ignored its cancellation, so its stop never ends and holds
+            # the lock that `cancel` needs.
+            runnable._runtime_loop_task.cancel()
+            await runnable.wait_until_stopped()
+            logger.warning(
+                "  - Cancelled the run of {}, whose stop did not end.", runnable
+            )
+        elif await runnable._cancel_run_still_draining():
+            # Its stop was committed, or went FATAL, but its run went on.
+            logger.warning(
+                "  - Cancelled the run of {}, which went on after it was stopped.",
+                runnable,
+            )
+
+    try:
+        await run_with_time_limit(coroutine=stop_and_wait(), timeout=stop_timeout)
+        logger.success("  - Stopped: {}.", runnable)
+        return
+    except TaskInterruptedError:
+        logger.warning("  - {} did not stop within {} seconds.", runnable, stop_timeout)
+    except Exception as exc:
+        logger.error("  - Failed to stop {} due to error: {}", runnable, exc)
+    try:
+        await run_with_time_limit(coroutine=cancel_and_wait(), timeout=stop_timeout)
+    except TaskInterruptedError:
+        logger.error(
+            "  - {} was still running {} seconds after it was cancelled.",
+            runnable,
+            stop_timeout,
+        )
+    except Exception as exc:
+        logger.error("  - Failed to cancel {} due to error: {}", runnable, exc)
