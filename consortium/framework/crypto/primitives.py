@@ -141,13 +141,23 @@ def _build_authority_key_identifier(
     )
 
 
-def _is_ca_certificate(certificate: x509.Certificate) -> bool:
+def _can_sign_certificates(certificate: x509.Certificate) -> bool:
     try:
-        return certificate.extensions.get_extension_for_class(
-            x509.BasicConstraints
-        ).value.ca
+        extensions = certificate.extensions
+    except ValueError as exc:
+        raise InvalidCryptoParameterError(
+            message=f"Invalid extensions in the CA certificate: {exc}",
+        ) from None
+    try:
+        is_ca = extensions.get_extension_for_class(x509.BasicConstraints).value.ca
     except x509.ExtensionNotFound:
         return False
+    # A certificate without a key usage may be used for everything.
+    try:
+        key_usage = extensions.get_extension_for_class(x509.KeyUsage).value
+    except x509.ExtensionNotFound:
+        return is_ca
+    return is_ca and key_usage.key_cert_sign
 
 
 def _build_san_extension(
@@ -787,9 +797,12 @@ def generate_signed_tls_certificate(
         raise InvalidCryptoParameterError(
             message=f"Invalid CA certificate PEM: {exc}",
         ) from None
-    if not _is_ca_certificate(certificate=ca_cert):
+    if not _can_sign_certificates(certificate=ca_cert):
         raise InvalidCryptoParameterError(
-            message="The CA certificate is not marked as a Certificate Authority.",
+            message=(
+                "The CA certificate is not marked as a Certificate Authority that may "
+                "sign certificates."
+            ),
         )
     try:
         ca_private_key = serialization.load_pem_private_key(
