@@ -38,6 +38,9 @@ class OptionType(StrEnum):
 class UserPermissions(StrEnum):
     """Permissions a role can grant for REST operations and the events WebSocket."""
 
+    ALL = "ALL"
+    """Every permission, including those that later releases add."""
+
     # Permissions for the /api/logout endpoint
     LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID = "LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID"
     LOGOUT_USER_BY_USER_ID = "LOGOUT_USER_BY_USER_ID"

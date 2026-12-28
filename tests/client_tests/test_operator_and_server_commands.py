@@ -576,3 +576,28 @@ async def test_role_changes_reach_the_server(session, fake_server, terminal):
     ]
     assert fake_server.calls("DELETE", role_path) == 1
     assert "[-]" in _shown(terminal)
+
+
+async def test_permission_groups_are_expanded_before_they_are_sent(
+    session, fake_server, terminal
+):
+    auditor = _role("AUDITOR", ["READ_SERVER_CONFIG", "READ_SERVER_RELEASE"])
+    role_path = f"/roles/{auditor['role_id']}"
+    fake_server.respond("GET", "/roles/all", body=[auditor])
+    fake_server.respond("POST", "/roles", 201, auditor)
+    fake_server.respond("PATCH", role_path, body={**auditor, "permissions": ["ALL"]})
+
+    await _type(
+        session,
+        "role create AUDITOR -p server:read",
+        "role create AUDITOR -p nonsense",
+        "role update AUDITOR -p ALL",
+        "role update AUDITOR -p nonsense",
+    )
+
+    # The unknown name was refused locally, for both commands.
+    assert [body["permissions"] for body in _sent(fake_server, "POST", "/roles")] == [
+        ["READ_SERVER_CONFIG", "READ_SERVER_RELEASE"]
+    ]
+    assert _sent(fake_server, "PATCH", role_path) == [{"permissions": ["ALL"]}]
+    assert "nonsense" in _shown(terminal)

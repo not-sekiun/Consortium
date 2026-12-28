@@ -3,6 +3,8 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from rich.table import Table
 from rich.text import Text
 
+from consortium.api.models.enums import UserPermissions
+from consortium.api.permission_groups import expand_permissions
 from consortium.api.rest import RestAPI
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -19,6 +21,11 @@ from consortium.client.ui.formatters import (
 from consortium.client.ui.messages import print_error, print_success
 from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
 from consortium.client.utils.commands.arguments import add_full_id_argument
+
+_PERMISSION_HELP = (
+    "A permission the role grants, ALL, or a group: a domain (listeners), an action "
+    "(read) or both (listeners:read); repeat for more."
+)
 
 
 class RoleCommand(BaseConnectedCommand):
@@ -80,7 +87,13 @@ class RoleCommand(BaseConnectedCommand):
                 """
                 Examples:
                   role create AUDITOR -p READ_ALL_AGENTS -p READ_ALL_LISTENERS
+                  role create LISTENER_ADMIN -p listeners -p agents:read
+                  role create ROOT -p ALL
                   role create EMPTY -d "Grants nothing yet"
+
+                Notes:
+                  A group is saved as the permissions it stands for now. ALL is saved as
+                  it is, and also grants the permissions that later releases add.
                 """,
             ),
         )
@@ -95,7 +108,7 @@ class RoleCommand(BaseConnectedCommand):
             "-p",
             "--permission",
             dest="permissions",
-            help="A permission the role grants; repeat for each permission.",
+            help=_PERMISSION_HELP,
             action="append",
             default=[],
         )
@@ -130,7 +143,7 @@ class RoleCommand(BaseConnectedCommand):
             "-p",
             "--permission",
             dest="permissions",
-            help="A permission the role grants; repeat for each permission.",
+            help=_PERMISSION_HELP,
             action="append",
             default=None,
         )
@@ -189,7 +202,9 @@ class RoleCommand(BaseConnectedCommand):
                 table,
                 create_id_cell(resource_id=role.role_id, full_id=parsed_args.full_id),
                 cls._colored_role_name(name=role.name),
-                str(len(role.permissions)),
+                "all"
+                if UserPermissions.ALL in role.permissions
+                else str(len(role.permissions)),
                 role.description,
             )
         console.print(table, "")
@@ -228,15 +243,23 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
+        try:
+            permissions = [
+                str(permission)
+                for permission in expand_permissions(names=parsed_args.permissions)
+            ]
+        except ValueError as exc:
+            print_error(str(exc))
+            return ContinueSignal()
         role = await context.client_session.rest_api.create_role(
             name=parsed_args.name,
             description=parsed_args.description,
-            permissions=parsed_args.permissions,
+            permissions=permissions,
         )
         context.client_session.completion_store.invalidate(Autocomplete.ROLE_ID)
         print_success(
-            f"Created role '{role.name}' ({role.role_id}) with "
-            f"{len(role.permissions)} permission(s)"
+            f"Created role '{role.name}' ({role.role_id}) with permissions: "
+            f"{', '.join(role.permissions) or 'none'}"
         )
 
         return ContinueSignal()
@@ -258,6 +281,15 @@ class RoleCommand(BaseConnectedCommand):
                 "(--name, --description, --permission, or --clear-permissions)."
             )
             return ContinueSignal()
+        if permissions is not None:
+            try:
+                permissions = [
+                    str(permission)
+                    for permission in expand_permissions(names=permissions)
+                ]
+            except ValueError as exc:
+                print_error(str(exc))
+                return ContinueSignal()
         rest_api = context.client_session.rest_api
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
@@ -268,7 +300,10 @@ class RoleCommand(BaseConnectedCommand):
             description=parsed_args.description,
             permissions=permissions,
         )
-        print_success(f"Updated role '{role.name}' ({role.role_id})")
+        message = f"Updated role '{role.name}' ({role.role_id})"
+        if permissions is not None:
+            message += f" with permissions: {', '.join(role.permissions) or 'none'}"
+        print_success(message)
 
         return ContinueSignal()
 
