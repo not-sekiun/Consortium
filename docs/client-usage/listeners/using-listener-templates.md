@@ -35,6 +35,14 @@ lists, dictionaries, choices, inline type annotations, and `-t/--value-type`.
 The `option` and `template` commands group their sub-commands, and each sub-command
 carries its own help, for example `option info --help`.
 
+This recording inspects two options, sets them, resets one, and creates a listener without
+starting it:
+
+<div
+  data-asciinema-cast="demos/template_options_demo.cast"
+  data-poster="npt:20"
+></div>
+
 ## Naming the listener
 
 A listener's name and description are **display metadata**, not template options. They

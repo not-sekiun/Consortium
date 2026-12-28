@@ -100,7 +100,7 @@ that session's Home interpreter.
 
 <div
   data-asciinema-cast="demos/disconnected_interpreter_demo.cast"
-  data-cols="105" data-rows="32" data-theme="gruvbox-dark"
+  data-poster="npt:12"
 ></div>
 
 ## Switching between sessions
@@ -111,6 +111,11 @@ multiple servers open at once: connect several sessions, then `session interact`
 whichever one
 you want to operate against. All interpreter work (listeners, generators, agents) runs
 against the currently interacted session.
+
+<div
+  data-asciinema-cast="demos/switching_sessions_demo.cast"
+  data-poster="npt:14"
+></div>
 
 ## Naming and describing sessions
 
