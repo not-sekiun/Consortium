@@ -17,7 +17,7 @@ Three concepts are involved:
   framework [Agents Overview](../../framework-api/agents/agents-overview.md).
 - An **agent generator** is created from a template with a specific set of option
   values. Starting a generator produces payloads.
-- A **payload** is the concrete artifact a generator produces, which can be downloaded
+- A **payload** is what a generator produces, which can be downloaded
   and delivered to a target. Payloads are covered
   in [Managing Payloads](../resource-management/managing-payloads.md).
 
@@ -36,20 +36,20 @@ you want to print an updated table of generators.
 
 Commands available here:
 
-| Command                                               | Description                                                      |
-|-------------------------------------------------------|------------------------------------------------------------------|
-| `list`                                                | List all agent generators                                        |
-| `template list`                                       | List all agent templates                                         |
-| `template info <template_id>`                         | Show details of an agent template                                |
-| `use <template_id>`                                   | Enter the template's context to configure and create a generator |
-| `info <generator_id>`                                 | Show details of a generator                                      |
-| `start <generator_id>`                                | Start a generator to produce payloads                            |
-| `stop <generator_id>`                                 | Stop a running generator                                         |
-| `cancel <generator_id>`                               | Cancel a generator                                               |
-| `update <generator_id> <param> <value> [<value> ...]` | Update a non-running generator's parameters                      |
-| `rename <generator_id> <name>`                        | Rename an existing generator                                     |
-| `describe <generator_id> <description>`               | Change an existing generator's description                       |
-| `delete <generator_id>`                               | Delete a non-running generator                                   |
+| Command                                                     | Description                                                      |
+|-------------------------------------------------------------|------------------------------------------------------------------|
+| `list`                                                      | List all agent generators                                        |
+| `template list`                                             | List all agent templates                                         |
+| `template info <template_id>`                               | Show details of an agent template                                |
+| `use <template_id>`                                         | Enter the template's context to configure and create a generator |
+| `info <agent_generator_id>`                                 | Show details of a generator                                      |
+| `start <agent_generator_id>`                                | Start a generator to produce payloads                            |
+| `stop <agent_generator_id>`                                 | Stop a running generator                                         |
+| `cancel <agent_generator_id>`                               | Cancel a generator                                               |
+| `update <agent_generator_id> <param> <value> [<value> ...]` | Update a non-running generator's parameters                      |
+| `rename <agent_generator_id> <name>`                        | Rename an existing generator                                     |
+| `describe <agent_generator_id> <description>`               | Change an existing generator's description                       |
+| `delete <agent_generator_id>`                               | Delete a non-running generator                                   |
 
 `rename` and `describe` act on a generator that already exists. To choose the name and
 description a generator is *born* with, pass `-n/--name` and `-d/--description` to the
@@ -83,16 +83,16 @@ agent checks in and appears in the [Agents interpreter](../agents/tasking-agents
 Once a generator exists you control its lifecycle directly:
 
 ```text
-start <generator_id>                               # start a non-running generator
-stop <generator_id>                                # stop a running generator
-update <generator_id> <param> <value> [<value> ...]  # update a non-running generator
-cancel <generator_id>                              # forcefully cancel a running generator
-delete <generator_id>                              # delete a non-running generator
+start <agent_generator_id>                                 # start a non-running generator
+stop <agent_generator_id>                                  # stop a running generator
+update <agent_generator_id> <param> <value> [<value> ...]  # update a non-running generator
+cancel <agent_generator_id>                                # forcefully cancel a running generator
+delete <agent_generator_id>                                # delete a non-running generator
 ```
 
 When a generator completes or fails by itself, the client announces it at any connected
 prompt. Every connected operator sees this for every generator, whoever started it. Run
-`info <generator_id>` for the details.
+`info <agent_generator_id>` for the details.
 
 Stop a generator before updating or deleting it. Parameter values use the same typing
 rules as template options: annotate an individual value (for example `30:int`) or use

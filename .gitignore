@@ -35,7 +35,6 @@ data/harness/logs/**
 
 # Config and resources used by default plugins in the
 # development repo
-consortium/extensions/plugins/persistence/persistence.json
 consortium/extensions/event_hooks/webhook_sender/config.json
 
 # Testing and tooling

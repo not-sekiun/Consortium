@@ -30,7 +30,6 @@ from consortium.harness.tools._consortium_helpers import (
     EventLogLimit,
     EventLogOffset,
     ServerArgument,
-    build_patch_payload,
     classify_id_call,
     error_json,
     format_operation_error,
@@ -131,7 +130,7 @@ async def _wait_via_events(
     def _on_event(msg: EventMessageModel) -> None:
         if not isinstance(msg.data, Mapping):
             return
-        if msg.event_type is EventType.AGENT_TASK_COMPLETED:
+        if msg.event_type is EventType.TASK_COMPLETED:
             task_data = msg.data.get("task")
             if (
                 isinstance(task_data, Mapping)
@@ -252,7 +251,7 @@ def build_agent_tools(
         """Return full details for one agent, including capabilities and agent data."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            agent = await rest_api.get_agent_by_agent_id(agent_id=agent_id)
+            agent = await rest_api.get_agent(agent_id=agent_id)
             if capability_resolver is not None:
                 capability_resolver.prime_from_agent(
                     server=server, agent=agent, expected_agent_id=agent_id
@@ -281,16 +280,16 @@ def build_agent_tools(
         description: str | None = None,
     ) -> str:
         """Update the name or description of a registered agent."""
-        body = build_patch_payload(name=name, description=description)
-        if not body:
+        if name is None and description is None:
             return error_json(
                 "Provide at least one of 'name' or 'description' to update."
             )
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            agent = await rest_api.update_agent_by_agent_id(
+            agent = await rest_api.update_agent(
                 agent_id=agent_id,
-                new_agent_attributes=body,
+                name=name,
+                description=description,
             )
             return agent.model_dump(mode="json")
 
@@ -316,7 +315,7 @@ def build_agent_tools(
         """Remove an agent from the server (marks any queued or running tasks errored)."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            await rest_api.delete_agent_by_agent_id(agent_id=agent_id)
+            await rest_api.delete_agent(agent_id=agent_id)
             return {"deleted": True, "agent_id": agent_id}
 
         return await run_api(
@@ -335,7 +334,7 @@ def build_agent_tools(
         )
     )
     @tool
-    async def list_agent_tasks(
+    async def list_tasks(
         server: ServerArgument,
         agent_id: str | None = None,
         status: TaskStatusFilter | None = None,
@@ -343,7 +342,7 @@ def build_agent_tools(
         """List agent tasks (compact summaries), optionally filtered by agent_id or status."""
 
         async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
-            tasks = await rest_api.get_all_agent_tasks(
+            tasks = await rest_api.get_all_tasks(
                 agent_id=agent_id,
                 status=status,
             )
@@ -373,7 +372,7 @@ def build_agent_tools(
         """Return full details and the most recent event log entries for one task."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            task = await rest_api.get_agent_task_by_task_id(
+            task = await rest_api.get_task(
                 task_id=task_id,
                 limit=limit,
                 offset=offset,
@@ -421,7 +420,7 @@ def build_agent_tools(
             return error_json("'command' must be a non-empty string.")
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            task = await rest_api.task_agent_by_agent_id(
+            task = await rest_api.task_agent(
                 agent_id=agent_id,
                 command=command,
                 arguments=arguments or {},
@@ -481,7 +480,7 @@ def build_agent_tools(
         async def _fetch_task(timeout: float | None = None) -> TaskModel:
             async def _get() -> TaskModel:
                 async with servers.session(name=server).rest_api() as rest_api:
-                    return await rest_api.get_agent_task_by_task_id(
+                    return await rest_api.get_task(
                         task_id=task_id,
                         limit=limit,
                         offset=offset,
@@ -566,7 +565,7 @@ def build_agent_tools(
         """Delete a task from the server (fails if the task is currently RUNNING)."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            await rest_api.delete_task_by_task_id(task_id=task_id)
+            await rest_api.delete_task(task_id=task_id)
             return {"deleted": True, "task_id": task_id}
 
         return await run_api(
@@ -582,7 +581,7 @@ def build_agent_tools(
         update_agent,
         delete_agent,
         task_agent,
-        list_agent_tasks,
+        list_tasks,
         get_task,
         wait_for_task,
         delete_task,

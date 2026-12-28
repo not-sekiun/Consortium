@@ -1,7 +1,7 @@
 # Serving HTTP from a Plugin
 
 A plugin can serve HTTP on the Consortium server's own socket address, next to the REST
-API. It does this through `self.services.extension_app_service`, which offers two ways to
+API. It does this through `self.services.extension_app`, which offers two ways to
 register endpoints:
 
 | Method                                      | Registers                                                                                   |
@@ -59,9 +59,7 @@ class Plugin(BasePlugin):
             return {"plugin": self.name, "state": self.status.state.value}
 
         # Served at GET /status-page/status
-        self.services.extension_app_service.include_router(
-            router, prefix="/status-page"
-        )
+        self.services.extension_app.include_router(router, prefix="/status-page")
 
     async def on_running(self) -> None:
         await self.stop_event.wait()
@@ -93,15 +91,13 @@ registration does not matter:
 
 ```python
 async def on_setup(self) -> None:
-    self.services.extension_app_service.mount(
+    self.services.extension_app.mount(
         "/my-plugin",
         StaticFiles(directory=self.root_directory / "static", html=True),
         auth="public",
     )
     # Answers everything under `/my-plugin/api`, and requires a login.
-    self.services.extension_app_service.mount(
-        "/my-plugin/api", api_app, auth="required"
-    )
+    self.services.extension_app.mount("/my-plugin/api", api_app, auth="required")
 ```
 
 The longest path answers every request under it. If it has no matching route the response is
@@ -127,7 +123,7 @@ policy.
 
 A WebSocket endpoint follows the same rules as an HTTP one. Where a login is required (every
 `include_router()` route, and mounts with `auth="required"`), the client presents a
-single-use ticket from `POST /api/ws/ticket` in the `ticket` query parameter, exactly as for
+single-use ticket from `POST /api/ws/tickets` in the `ticket` query parameter, exactly as for
 the [events WebSocket](../../../server-api/events-websockets-api/authentication.md). A
 refused connection is closed before it is accepted, which clients see as an HTTP `403`
 response to the handshake.
@@ -136,9 +132,9 @@ response to the handshake.
     `"public"` exposes the mount to every client that can reach the server. Use it only for
     content that is safe for anyone to read.
 
-### Resolving users and checking permissions with `self.services.extension_app_service.auth`
+### Resolving users and checking permissions with `self.services.extension_app.auth`
 
-`self.services.extension_app_service.auth` provides Consortium JWT authentication and RBAC helpers
+`self.services.extension_app.auth` provides Consortium JWT authentication and RBAC helpers
 that work on both `include_router()` routes and mounted FastAPI sub-applications. Mounted
 child apps do not need to import internal JWT configuration. `request.app` is never the
 server's own application, so it does not give access to the server's services.
@@ -197,7 +193,7 @@ class Plugin(BasePlugin):
     ...
 
     async def on_setup(self) -> None:
-        self.services.extension_app_service.mount(
+        self.services.extension_app.mount(
             "/status-page/assets",
             StaticFiles(directory=self.root_directory / "static"),
             auth="required",
@@ -215,8 +211,8 @@ mount stops answering: its requests get `503 Service Unavailable`. The bundled
 
 ```python
 async def on_setup(self) -> None:
-    app = _DeferredMCPApp(app_service=self.services.extension_app_service)
-    self.services.extension_app_service.mount(
+    app = _DeferredMCPApp(app_service=self.services.extension_app)
+    self.services.extension_app.mount(
         path="/mcp", app=app, auth="required", lifespan=app.lifespan
     )
 ```
@@ -224,7 +220,7 @@ async def on_setup(self) -> None:
 ## Calling the server's API
 
 An extension can use the server's REST API, and the endpoints of other extensions, without
-going through the network. `self.services.extension_app_service` has two methods for it:
+going through the network. `self.services.extension_app` has two methods for it:
 
 | Method | Gives you |
 |---|---|
@@ -238,12 +234,12 @@ import httpx2
 
 
 async def list_listeners(self, authorization: str) -> list[dict]:
-    transport = httpx2.ASGITransport(app=self.services.extension_app_service.call_api)
+    transport = httpx2.ASGITransport(app=self.services.extension_app.call_api)
     async with httpx2.AsyncClient(
         transport=transport, base_url="http://consortium"
     ) as client:
         response = await client.get(
-            "/api/listeners/all", headers={"Authorization": authorization}
+            "/api/listeners", headers={"Authorization": authorization}
         )
         response.raise_for_status()
         return response.json()
@@ -278,7 +274,7 @@ response, have 5 seconds to finish and are then cancelled.
 
 ## Other extensions
 
-Every extension has `self.services.extension_app_service`. What differs is where it can
+Every extension has `self.services.extension_app`. What differs is where it can
 register endpoints before the routes are frozen, and when they answer:
 
 | Extension | Register in | Endpoints answer |

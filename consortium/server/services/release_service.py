@@ -29,7 +29,7 @@ class ReleaseService(ReleaseServiceProtocol):
         return "ReleaseService()"
 
     @cached_property
-    def release(self) -> ReleaseFileModel:
+    def current(self) -> ReleaseFileModel:
         with wrap_filesystem_errors(
             ReleaseFileSystemError,
             operation="read the release JSON file",

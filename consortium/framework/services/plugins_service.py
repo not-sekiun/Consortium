@@ -10,7 +10,7 @@ class PluginsServiceProtocol(Protocol):
     """Gives access to the loaded plugins, and starts and stops them."""
 
     @abstractmethod
-    async def start_plugin_by_plugin_id(
+    async def start(
         self,
         plugin_id: str | uuid.UUID,
         blocking: bool = False,
@@ -33,7 +33,7 @@ class PluginsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def stop_plugin_by_plugin_id(
+    async def stop(
         self,
         plugin_id: str | uuid.UUID,
         blocking: bool = False,
@@ -55,7 +55,7 @@ class PluginsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def restart_plugin_by_plugin_id(
+    async def restart(
         self,
         plugin_id: str | uuid.UUID,
         blocking: bool = False,
@@ -89,7 +89,7 @@ class PluginsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def cancel_plugin_by_plugin_id(
+    async def cancel(
         self,
         plugin_id: str | uuid.UUID,
         blocking: bool = False,
@@ -112,7 +112,7 @@ class PluginsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_plugin_by_plugin_id(self, plugin_id: str | uuid.UUID) -> BasePlugin:
+    def get(self, plugin_id: str | uuid.UUID) -> BasePlugin:
         """Returns a loaded plugin by its ID.
 
         Args:
@@ -126,7 +126,7 @@ class PluginsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_plugin_by_label(self, label: str) -> BasePlugin:
+    def get_by_label(self, label: str) -> BasePlugin:
         """Returns the loaded plugin with the given label.
 
         Labels are unique across every kind of extension, so at most one plugin has a
@@ -144,7 +144,7 @@ class PluginsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_plugins(self) -> list[BasePlugin]:
+    def get_all(self) -> list[BasePlugin]:
         """Returns a list of all plugins loaded in the service.
 
         Returns:

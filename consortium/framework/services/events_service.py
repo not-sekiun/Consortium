@@ -13,7 +13,7 @@ class EventsServiceProtocol(Protocol):
     """Delivers events to the handlers registered for their type."""
 
     @abstractmethod
-    def register_event_handler_to_event_type(
+    def register_handler(
         self,
         event_type: EventType,
         event_handler: Callable[[Event], Awaitable[None] | None],
@@ -36,7 +36,7 @@ class EventsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def deregister_event_handler_from_event_type(
+    def deregister_handler(
         self,
         event_type: EventType,
         event_handler: Callable[[Event], Awaitable[None] | None],
@@ -53,7 +53,7 @@ class EventsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_registered_event_handlers_from_event_type(
+    def get_handlers(
         self,
         event_type: EventType,
     ) -> list[Callable[[Event], Awaitable[None] | None]]:
@@ -68,7 +68,7 @@ class EventsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_event_types_from_registered_event_handler(
+    def get_event_types_of_handler(
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
     ) -> list[EventType]:
@@ -91,7 +91,7 @@ class EventsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def deregister_event_handler_from_all_event_types(
+    def deregister_handler_from_all(
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
     ) -> list[EventType]:
@@ -108,7 +108,7 @@ class EventsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def deregister_event_handler_from_all_event_types_and_wait(
+    async def deregister_handler_from_all_and_wait(
         self,
         event_handler: Callable[[Event], Awaitable[None] | None],
         timeout: float | None = 5,
@@ -145,7 +145,7 @@ class EventsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def trigger_event(
+    async def trigger(
         self, event_type: EventType, message: str = "", data: JSON | None = None
     ) -> None:
         """Triggers an event, invoking all handlers registered for the given event type.

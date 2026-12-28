@@ -76,7 +76,7 @@ for server-side configuration.
 `server_ca`, `provider_key`, and `provider_certificate` are raw PEM-encoded `bytes`. The
 server certificate must cover the hostname or IP address used to connect.
 
-All three services (`ProviderControl`, `GeneratorBridge`, and `ListenerBridge`) can share a
+All three services (`ProviderControl`, `AgentGeneratorBridge`, and `ListenerBridge`) can share a
 single gRPC channel. HTTP/2 multiplexes each RPC on its own stream over the same connection,
 so payload uploads and task relays do not block control events.
 
@@ -110,14 +110,14 @@ The server responds with a `ServerCommand` containing `Welcome`:
 
 The server terminates the `Connect` stream with `DEADLINE_EXCEEDED` if no `ProviderEvent`
 arrives within `heartbeat_timeout_seconds`. Any event on the `Connect` stream resets the
-timer, whereas RPCs on `GeneratorBridge` and `ListenerBridge` do not. Send a `Heartbeat`
+timer, whereas RPCs on `AgentGeneratorBridge` and `ListenerBridge` do not. Send a `Heartbeat`
 periodically (for example, every `heartbeat_timeout_seconds / 3`) to keep the session alive
 while idle.
 
 Keep the `Connect` read loop non-blocking:
 
 - Run builds, listener accept loops, and bridge RPCs in background tasks or threads so
-  subsequent commands such as `CancelGenerator` or `StopListener` are processed immediately.
+  subsequent commands such as `CancelAgentGenerator` or `StopListener` are processed immediately.
 - Serialize writes to the `Connect` stream (for example, with an `asyncio.Lock`), since gRPC
   streams allow only one in-flight write at a time.
 

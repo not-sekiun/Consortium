@@ -4,7 +4,7 @@
 for example files an agent collects from a target or output it generates while running a
 capability. Unlike [assets](managing-assets.md), artifacts are not uploaded from the
 client: they are created by agents, so there is no upload sub-command, only sub-commands
-to list, inspect, download, rename, describe, and remove them.
+to list, inspect, download, rename, describe, and delete them.
 
 Artifacts are one of the three repository resources managed by the `asset`, `artifact`,
 and `payload` commands, which are available in every connected interpreter under the
@@ -21,7 +21,7 @@ Every artifact operation is a sub-command of `artifact`:
 | `artifact download <resource_id>`               | Download an artifact by its resource ID |
 | `artifact rename <resource_id> <name>`          | Rename an artifact                      |
 | `artifact describe <resource_id> <description>` | Set an artifact's description           |
-| `artifact remove <resource_id>`                 | Remove an artifact                      |
+| `artifact delete <resource_id>`                 | Delete an artifact                      |
 
 Sub-command names and artifact resource IDs tab complete. Each sub-command carries its
 own help:
@@ -67,12 +67,12 @@ the name the download is saved under when `-o` is not given (with `.zip` appende
 artifact directory). The server stores the file itself under the artifact's resource ID, so
 the name is free to be anything: it never has to match what is on disk.
 
-## Renaming, describing, and removing an artifact
+## Renaming, describing, and deleting an artifact
 
 ```text
 artifact rename 123e4567-e89b-12d3-a456-426614174000 "target_hosts.txt"
 artifact describe 123e4567-e89b-12d3-a456-426614174000 "collected from the file server"
-artifact remove 123e4567-e89b-12d3-a456-426614174000
+artifact delete 123e4567-e89b-12d3-a456-426614174000
 ```
 
 Artifacts are the counterpart to assets in the agent workflow: task an agent with a

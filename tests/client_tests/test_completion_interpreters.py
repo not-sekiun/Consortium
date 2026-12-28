@@ -107,13 +107,13 @@ def _fetches(fake_server, path: str) -> int:
 @pytest.mark.parametrize(
     ("interpreter_type", "failing_path", "prompt_prefix"),
     [
-        (HomeInterpreter, "/assets/all", "asset info "),
-        (AgentsInterpreter, "/tasks/all", "task info "),
-        (InteractAgentInterpreter, "/agents/all", "info "),
-        (ListenersInterpreter, "/artifacts/all", "artifact info "),
-        (GeneratorsInterpreter, "/payloads/all", "payload info "),
-        (UseAgentTemplateInterpreter, "/agent-templates/all", "use "),
-        (UseListenerTemplateInterpreter, "/listener-templates/all", "use "),
+        (HomeInterpreter, "/assets", "asset info "),
+        (AgentsInterpreter, "/tasks", "task info "),
+        (InteractAgentInterpreter, "/agents", "info "),
+        (ListenersInterpreter, "/artifacts", "artifact info "),
+        (GeneratorsInterpreter, "/payloads", "payload info "),
+        (UseAgentTemplateInterpreter, "/agent-templates", "use "),
+        (UseListenerTemplateInterpreter, "/listener-templates", "use "),
     ],
 )
 async def test_completion_fetch_failures_do_not_block_entry_or_crash_completion(
@@ -150,7 +150,7 @@ async def test_slow_on_demand_completion_is_cancelled_by_disconnect_not_by_leavi
         finally:
             cancelled.set()
 
-    fake_server.respond("GET", "/assets/all", 200, slow_assets)
+    fake_server.respond("GET", "/assets", 200, slow_assets)
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
     async with running(interpreter):
@@ -161,9 +161,7 @@ async def test_slow_on_demand_completion_is_cancelled_by_disconnect_not_by_leavi
     assert not cancelled.is_set()
 
     await asyncio.wait_for(
-        client_sessions.remove_client_session_by_client_session_id(
-            session.client_session_id
-        ),
+        client_sessions.delete(session.client_session_id),
         5,
     )
     assert cancelled.is_set()
@@ -183,7 +181,7 @@ async def test_agent_completions_follow_registration_deregistration_and_deletion
             ("AGENT_REGISTERED", ["returned"]),
             ("AGENT_DELETED", []),
         ]:
-            fake_server.respond("GET", "/agents/all", body=_agents(*agents))
+            fake_server.respond("GET", "/agents", body=_agents(*agents))
             socket.push_event(event_type, {"agent_id": "changed"})
             expected = set(agents)
 
@@ -196,9 +194,9 @@ async def test_agent_completions_follow_registration_deregistration_and_deletion
 @pytest.mark.parametrize(
     ("interpreter_type", "listed_paths"),
     [
-        (AgentsInterpreter, ("/agents/all",)),
-        (ListenersInterpreter, ("/listeners/all", "/listener-templates/all")),
-        (GeneratorsInterpreter, ("/agent-generators/all", "/agent-templates/all")),
+        (AgentsInterpreter, ("/agents",)),
+        (ListenersInterpreter, ("/listeners", "/listener-templates")),
+        (GeneratorsInterpreter, ("/agent-generators", "/agent-templates")),
     ],
 )
 async def test_initial_lists_are_fetched_fresh_on_every_entry(
@@ -214,13 +212,13 @@ async def test_initial_lists_are_fetched_fresh_on_every_entry(
 
 
 async def test_completions_survive_navigation_and_a_failed_reload(session, fake_server):
-    fake_server.respond("GET", "/assets/all", body=_assets(_OTHER_ASSET_ID))
+    fake_server.respond("GET", "/assets", body=_assets(_OTHER_ASSET_ID))
 
     first = HomeInterpreter(client_session=session, repl_state=ReplState())
     async with running(first):
         assert await completions_for(first, "asset info ") == {_OTHER_ASSET_ID}
 
-    fake_server.fail("GET", "/assets/all", 503, "UNAVAILABLE", "Try later")
+    fake_server.fail("GET", "/assets", 503, "UNAVAILABLE", "Try later")
     fake_server.sockets_of("operator")[0].push_event("ASSET_CREATED")
 
     second = HomeInterpreter(client_session=session, repl_state=ReplState())
@@ -228,15 +226,15 @@ async def test_completions_survive_navigation_and_a_failed_reload(session, fake_
 
         async def reload_attempted():
             completions = await completions_for(second, "asset info ")
-            return completions if _fetches(fake_server, "/assets/all") == 2 else None
+            return completions if _fetches(fake_server, "/assets") == 2 else None
 
         # The failed reload keeps the last good snapshot.
         assert await eventually(reload_attempted) == {_OTHER_ASSET_ID}
 
 
 async def test_switching_interpreters_reuses_cached_completions(session, fake_server):
-    fake_server.respond("GET", "/assets/all", body=_assets(_ASSET_ID))
-    fake_server.respond("GET", "/agents/all", body=[wire_payload(AgentModel, **_AGENT)])
+    fake_server.respond("GET", "/assets", body=_assets(_ASSET_ID))
+    fake_server.respond("GET", "/agents", body=[wire_payload(AgentModel, **_AGENT)])
     socket = fake_server.sockets_of("operator")[0]
     subscribed_before = socket.subscribed_events()
 
@@ -255,16 +253,16 @@ async def test_switching_interpreters_reuses_cached_completions(session, fake_se
         assert await completions_for(agents_second, "interact ") == {"agent-1"}
 
     # Each AgentsInterpreter entry lists agents; completions fetched them only once.
-    assert _fetches(fake_server, "/agents/all") == 3
-    assert _fetches(fake_server, "/assets/all") == 1
+    assert _fetches(fake_server, "/agents") == 3
+    assert _fetches(fake_server, "/assets") == 1
     for path in (
-        "/artifacts/all",
-        "/payloads/all",
-        "/tasks/all",
-        "/listeners/all",
-        "/listener-templates/all",
-        "/agent-generators/all",
-        "/agent-templates/all",
+        "/artifacts",
+        "/payloads",
+        "/tasks",
+        "/listeners",
+        "/listener-templates",
+        "/agent-generators",
+        "/agent-templates",
     ):
         assert _fetches(fake_server, path) == 0
     assert socket.subscribed_events() == subscribed_before
@@ -283,19 +281,19 @@ async def test_command_registered_while_running_resolves_live_completion_data(
         async def run(self, context: ConnectedContext):
             return ContinueSignal()
 
-    fake_server.respond("GET", "/agents/all", body=_agents("agent-1"))
+    fake_server.respond("GET", "/agents", body=_agents("agent-1"))
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
     async with running(interpreter):
         interpreter.register_command(InspectAgentCommand)
-        assert _fetches(fake_server, "/agents/all") == 0
+        assert _fetches(fake_server, "/agents") == 0
 
         assert await completions_for(interpreter, "inspect_agent ") == {"agent-1"}
-        assert _fetches(fake_server, "/agents/all") == 1
+        assert _fetches(fake_server, "/agents") == 1
 
         fake_server.respond(
             "GET",
-            "/agents/all",
+            "/agents",
             body=_agents("agent-1", "agent-2"),
         )
         fake_server.sockets_of("operator")[0].push_event("AGENT_REGISTERED")
@@ -331,7 +329,7 @@ async def test_session_and_template_option_completions_resolve_dynamically(
 async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_demand(
     session, fake_server
 ):
-    fake_server.respond("GET", "/assets/all", body=_assets(_ASSET_ID))
+    fake_server.respond("GET", "/assets", body=_assets(_ASSET_ID))
     agent = _AGENT | {
         "capabilities": {
             "whoami": {
@@ -345,28 +343,28 @@ async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_dem
 
     async with running(interpreter):
         assert "whoami" in await completions_for(interpreter, "")
-        assert _fetches(fake_server, "/assets/all") == 0
+        assert _fetches(fake_server, "/assets") == 0
 
         assert await completions_for(interpreter, "asset info ") == {_ASSET_ID}
-        assert _fetches(fake_server, "/assets/all") == 1
+        assert _fetches(fake_server, "/assets") == 1
 
 
 async def test_home_interpreter_completes_user_and_user_account_ids_on_demand(
     session, fake_server
 ):
     fake_server.respond(
-        "GET", "/users/all", body=[wire_payload(UserModel, user_id=_USER_ID)]
+        "GET", "/users", body=[wire_payload(UserModel, user_id=_USER_ID)]
     )
     fake_server.respond(
         "GET",
-        "/user-accounts/all",
+        "/user-accounts",
         body=[wire_payload(UserAccountModel, user_account_id=_USER_ACCOUNT_ID)],
     )
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
     async with running(interpreter):
-        assert _fetches(fake_server, "/users/all") == 0
-        assert _fetches(fake_server, "/user-accounts/all") == 0
+        assert _fetches(fake_server, "/users") == 0
+        assert _fetches(fake_server, "/user-accounts") == 0
 
         assert await completions_for(interpreter, "user info ") == {_USER_ID}
         assert await completions_for(interpreter, "user_account update ") == {
@@ -381,7 +379,7 @@ async def test_generator_listings_are_shown_only_in_the_generators_interpreter(
 ):
     fake_server.respond(
         "GET",
-        "/agent-generators/all",
+        "/agent-generators",
         body=[
             wire_payload(
                 AgentGeneratorModel,
@@ -396,7 +394,7 @@ async def test_generator_listings_are_shown_only_in_the_generators_interpreter(
     )
     fake_server.respond(
         "GET",
-        "/agent-templates/all",
+        "/agent-templates",
         body=[_AGENT_TEMPLATE_PAYLOAD],
     )
     interpreter = _build_interpreter(
@@ -416,5 +414,5 @@ async def test_generator_listings_are_shown_only_in_the_generators_interpreter(
             _AGENT_TEMPLATE_ID
         ]
 
-    assert _fetches(fake_server, "/agents/all") == 0
-    assert _fetches(fake_server, "/listeners/all") == 0
+    assert _fetches(fake_server, "/agents") == 0
+    assert _fetches(fake_server, "/listeners") == 0

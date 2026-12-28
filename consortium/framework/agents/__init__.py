@@ -5,7 +5,7 @@ An agent's type is a name owned by a
 [`BaseAgentHandler`][consortium.framework.agents.BaseAgentHandler], which holds the
 [`BaseAgentCapability`][consortium.framework.agents.BaseAgentCapability] commands that
 agents of that type support, its own or those of another handler reused through a
-[`CapabilityReference`][consortium.framework.agents.CapabilityReference]. Deployable agent artifacts are produced by a
+[`CapabilityReference`][consortium.framework.agents.CapabilityReference]. Payloads are produced by a
 [`BaseAgentGenerator`][consortium.framework.agents.BaseAgentGenerator], configured and
 created through a [`BaseAgentTemplate`][consortium.framework.agents.BaseAgentTemplate].
 Capabilities communicate with a live agent using the task message models

@@ -38,10 +38,10 @@ class ListenerStartCommand(BaseConnectedCommand):
 
         # If listener does not exist, a RESTAPIError is raised and caught by the
         # outer try-except block
-        listener = await rest_api.get_listener_by_listener_id(
+        listener = await rest_api.get_listener(
             parsed_args.listener_id[0],
         )
-        _ = await rest_api.start_listener_by_listener_id(
+        _ = await rest_api.start_listener(
             listener_id=parsed_args.listener_id[0],
         )
         print_success(

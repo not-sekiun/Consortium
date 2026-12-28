@@ -38,7 +38,7 @@ async def on_triggered(self, event) -> None:
         self.logger.info("Agent disconnected: {}", event.message)
     elif event.event_type == EventType.AGENT_TASKED:
         self.logger.info("Task dispatched: {}", event.message)
-    elif event.event_type == EventType.AGENT_TASK_COMPLETED:
+    elif event.event_type == EventType.TASK_COMPLETED:
         self.logger.success("Task completed: {}", event.message)
     else:
         self.logger.debug("[{}] {}", event.event_type, event.message)

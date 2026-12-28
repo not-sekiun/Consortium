@@ -43,7 +43,7 @@ Services = Annotated[ServerServices, Depends(get_services)]
 # For the `exempt_when` of a rate limit.
 def is_rate_limiting_disabled(request: Request) -> bool:
     services = get_services(conn=request)
-    return not services.server_config_service.server_config.rate_limiting
+    return not services.server_config.current.rate_limiting
 
 
 @dataclass(frozen=True)
@@ -99,7 +99,7 @@ async def get_current_user(
 ) -> User:
     if isinstance(conn, WebSocket):
         return get_websocket_user(websocket=conn)
-    user = get_logged_in_user(conn=conn, users_service=services.users_service)
+    user = get_logged_in_user(conn=conn, users_service=services.users)
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED)
     return user
@@ -118,7 +118,7 @@ class AuthorizeUserRequest:
         services: Services,
     ) -> None:
         if any(
-            services.authorization_service.has_permission(
+            services.authorization.has_permission(
                 role_id=user.role.role_id, permission=user_permission
             )
             for user_permission in self._user_permissions

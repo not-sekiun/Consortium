@@ -46,7 +46,7 @@ _resource_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_ARTIFACTS)],
     responses={
         200: {"model": list[ArtifactModel]},
@@ -57,13 +57,13 @@ _resource_not_found_error = (
 async def get_all_artifacts(services: Services) -> list[ArtifactModel]:
     return [
         ArtifactModel.model_validate(await artifact.to_json())
-        for artifact in services.artifacts_service.get_all_artifacts()
+        for artifact in services.artifacts.get_all()
     ]
 
 
 @router.delete(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.DELETE_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.DELETE_ARTIFACT)],
     status_code=204,
     responses={
         204: {},
@@ -75,14 +75,12 @@ async def get_all_artifacts(services: Services) -> list[ArtifactModel]:
     summary="Delete Artifact By Resource ID",
     description="Delete the specified artifact from the repository.",
 )
-async def delete_artifact_by_resource_id(
+async def delete_artifact(
     resource_id: UUID4,
     services: Services,
 ) -> None:
     try:
-        await services.artifacts_service.delete_artifact_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        await services.artifacts.delete(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -93,7 +91,7 @@ async def delete_artifact_by_resource_id(
 
 @router.get(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.READ_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.READ_ARTIFACT)],
     responses={
         200: {"model": ArtifactModel},
         404: {
@@ -104,14 +102,12 @@ async def delete_artifact_by_resource_id(
     summary="Get Artifact By Resource ID",
     description="Return metadata for the specified artifact.",
 )
-async def get_artifact_by_resource_id(
+async def get_artifact(
     resource_id: UUID4,
     services: Services,
 ) -> ArtifactModel:
     try:
-        artifact = services.artifacts_service.get_artifact_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        artifact = services.artifacts.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -122,7 +118,7 @@ async def get_artifact_by_resource_id(
 
 @router.patch(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.UPDATE_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_ARTIFACT)],
     responses={
         200: {"model": ArtifactModel},
         404: {
@@ -133,13 +129,13 @@ async def get_artifact_by_resource_id(
     summary="Update Artifact By Resource ID",
     description="Update the name or description of the specified artifact.",
 )
-async def update_artifact_by_resource_id(
+async def update_artifact(
     resource_id: UUID4,
     services: Services,
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
 ) -> ArtifactModel:
     try:
-        artifact = await services.artifacts_service.update_artifact_by_resource_id(
+        artifact = await services.artifacts.update(
             resource_id=str(resource_id),
             name=update_repository_resource_request_body.name,
             description=update_repository_resource_request_body.description,
@@ -155,8 +151,8 @@ async def update_artifact_by_resource_id(
 
 
 @router.get(
-    "/download/{resource_id}",
-    dependencies=[requires(UserPermissions.DOWNLOAD_ARTIFACTS)],
+    "/{resource_id}/download",
+    dependencies=[requires(UserPermissions.DOWNLOAD_ARTIFACT)],
     response_class=FileResponse,
     responses={
         404: {
@@ -168,15 +164,13 @@ async def update_artifact_by_resource_id(
     summary="Download Artifact By Resource ID",
     description="Download the specified artifact as a file, or as a ZIP archive for a directory.",
 )
-def download_artifact_by_resource_id(
+def download_artifact(
     resource_id: UUID4,
     services: Services,
 ) -> FileResponse:
     # Not async: packing a directory blocks, so FastAPI must run this in a worker thread.
     try:
-        artifact = services.artifacts_service.get_artifact_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        artifact = services.artifacts.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,

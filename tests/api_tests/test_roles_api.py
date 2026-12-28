@@ -19,19 +19,15 @@ async def delete_custom_roles_after_test(services):
     # Accounts holding a custom role go first, or the role cannot be deleted.
     custom_roles = [
         role
-        for role in await services.authorization_service.get_all_roles()
+        for role in await services.authorization.get_all_roles()
         if role.name not in DEFAULT_ROLE_NAMES
     ]
     custom_role_ids = {role.role_id for role in custom_roles}
-    for account in await services.user_accounts_service.get_all_user_accounts():
+    for account in await services.user_accounts.get_all():
         if account.role.role_id in custom_role_ids:
-            await services.user_accounts_service.delete_user_account_by_user_account_id(
-                user_account_id=account.user_account_id
-            )
+            await services.user_accounts.delete(user_account_id=account.user_account_id)
     for role in custom_roles:
-        await services.authorization_service.delete_role_by_role_id(
-            role_id=role.role_id
-        )
+        await services.authorization.delete_role(role_id=role.role_id)
 
 
 async def _create_role(admin_client, name, permissions) -> dict:
@@ -46,7 +42,7 @@ async def _create_role(admin_client, name, permissions) -> dict:
 async def test_get_all_roles(admin_client, client):
     if client == admin_client:
         validate_response(
-            test_response=await client.get("/api/roles/all"),
+            test_response=await client.get("/api/roles"),
             expected_model=list[RoleModel],
             expected_status_code=200,
             validator_function=lambda r: (
@@ -59,7 +55,7 @@ async def test_get_all_roles(admin_client, client):
         )
     else:
         validate_response(
-            test_response=await client.get("/api/roles/all"),
+            test_response=await client.get("/api/roles"),
             expected_error_code="FORBIDDEN_ERROR",
             expected_status_code=403,
         )
@@ -142,12 +138,14 @@ async def test_create_role_rejects_bad_names_and_permissions(admin_client):
             expected_error_code="EMPTY_ROLE_NAME_ERROR",
             expected_status_code=422,
         )
-    response = await admin_client.post(
-        "/api/roles", json={"name": "BAD", "permissions": ["NOT_A_PERMISSION"]}
-    )
-    assert response.status_code == 422
+    # Groups of permissions are expanded by the clients; the API takes exact names.
+    for unknown in ("NOT_A_PERMISSION", "listeners"):
+        response = await admin_client.post(
+            "/api/roles", json={"name": "BAD", "permissions": [unknown]}
+        )
+        assert response.status_code == 422
     assert "BAD" not in {
-        role["name"] for role in (await admin_client.get("/api/roles/all")).json()
+        role["name"] for role in (await admin_client.get("/api/roles")).json()
     }
 
 

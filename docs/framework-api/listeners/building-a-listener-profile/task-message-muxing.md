@@ -5,14 +5,14 @@ framework to the agent, beginning with a `TaskLaunchMessageModel`; its inbox car
 `TaskOutputMessageModel` values submitted by the agent. This isolation allows several
 capabilities for one agent to make progress at the same time.
 
-A listener reads task messages through `self.services.connected_agents_service`. Choose the reader
+A listener reads task messages through `self.services.connected_agents`. Choose the reader
 that matches the ordering your wire protocol needs.
 
-| Reader | Use when | Ordering |
-|--------|----------|----------|
-| `get_next_task_message_sequential(agent_id, timeout)` | An agent processes one task stream at a time | Fully drains the earliest tasked outbox before reading the next |
-| `get_next_task_message_any(agent_id, timeout)` | A polling or long-polling endpoint serves concurrent task streams | Returns the next available message across all capability outboxes |
-| `get_next_task_message_by_task_id(agent_id, task_id, timeout)` | The agent is continuing a specific task stream | Returns only that task's messages, in order |
+| Reader                                                | Use when                                                          | Ordering                                                          |
+|-------------------------------------------------------|-------------------------------------------------------------------|-------------------------------------------------------------------|
+| `get_next_task_message_sequential(agent_id, timeout)` | An agent processes one task stream at a time                      | Fully drains the earliest tasked outbox before reading the next   |
+| `get_next_task_message_any(agent_id, timeout)`        | A polling or long-polling endpoint serves concurrent task streams | Returns the next available message across all capability outboxes |
+| `get_next_task_message(agent_id, task_id, timeout)`   | The agent is continuing a specific task stream                    | Returns only that task's messages, in order                       |
 
 `get_next_task_message_sequential` and `get_next_task_message_any` return a task message
 or `None` when `timeout` elapses with nothing ready. `timeout=None` waits indefinitely;
@@ -21,7 +21,7 @@ if the agent is removed while they wait. `drain_task_messages_sequential` and
 `drain_task_messages_any` end instead, so a listener that holds a connection open per
 agent can close it when the loop finishes.
 
-`get_next_task_message_by_task_id` distinguishes a transient miss from an exhausted
+`get_next_task_message` distinguishes a transient miss from an exhausted
 stream:
 
 - **Task message**: the next message in that task's outbox.
@@ -42,9 +42,11 @@ long-poll read and send the returned message; the agent polls again after proces
 ```python
 async def _handle_check_in(self, message, writer):
     try:
-        task_message = await self.services.connected_agents_service.get_next_task_message_sequential(
-            agent_id=message["agent_id"],
-            timeout=30.0,
+        task_message = (
+            await self.services.connected_agents.get_next_task_message_sequential(
+                agent_id=message["agent_id"],
+                timeout=30.0,
+            )
         )
     except AgentNotFoundError:
         writer.write(b'{"error": "unauthorized"}\n')
@@ -71,7 +73,7 @@ Muxed delivery is an equally canonical pattern for protocols that should serve w
 capability has a message ready, without waiting for an earlier task to finish:
 
 ```python
-task_message = await self.services.connected_agents_service.get_next_task_message_any(
+task_message = await self.services.connected_agents.get_next_task_message_any(
     agent_id=agent_id,
     timeout=30.0,
 )
@@ -85,9 +87,7 @@ already have a message ready, the service uses a stable task-start order to sele
 Streaming transports can keep a task stream open and drain that task's outbox directly:
 
 ```python
-async for (
-    task_message
-) in self.services.connected_agents_service.drain_task_messages_by_task_id(
+async for task_message in self.services.connected_agents.drain_task_messages(
     agent_id=agent_id,
     task_id=task_id,
 ):
@@ -106,7 +106,7 @@ protocol deliberately coordinates those consumers.
 Every agent result must include the task ID from its launch message:
 
 ```python
-delivered = await self.services.connected_agents_service.dispatch_task_output_message(
+delivered = await self.services.connected_agents.submit_task_message(
     agent_id=agent_id,
     task_id=result["task_id"],
     success=result["success"],

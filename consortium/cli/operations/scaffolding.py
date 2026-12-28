@@ -53,7 +53,7 @@ class ScaffoldResult:
 
 def default_compatible_framework_version(release_json_file: pathlib.Path) -> str:
     try:
-        release = ReleaseService(release_json_file=release_json_file).release
+        release = ReleaseService(release_json_file=release_json_file).current
     except ReleaseServiceError as error:
         raise CLIOperationError(error.message or str(error)) from error
     return f">={release.version}"

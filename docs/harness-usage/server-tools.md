@@ -11,18 +11,18 @@ how the harness handles each risk level.
 | `disconnect_server` | Disconnect from a server. | safe |
 
 These tools read from a connected server, and are all **safe**: `get_server_info`,
-`get_server_config`, `list_agents`, `get_agent`, `list_agent_tasks`, `get_task`,
+`get_server_config`, `list_agents`, `get_agent`, `list_tasks`, `get_task`,
 `wait_for_task`, `list_listeners`, `get_listener`, `list_listener_templates`,
 `get_listener_template`, `list_agent_templates`, `get_agent_template`,
-`list_generators`, `get_generator`, `list_resources` and `get_resource` (the last two
-take `resource: payload | artifact | asset`).
+`list_agent_generators`, `get_agent_generator`, `list_resources` and `get_resource` (the
+last two take `resource: payload | artifact | asset`).
 
 These tools modify state on a connected server, and are all **risky**:
 
 - **Listeners:** `create_listener`, `update_listener`, `delete_listener`,
   `manage_listener` (`action: start | stop | cancel`)
-- **Agent generators:** `create_generator`, `update_generator`, `delete_generator`,
-  `manage_generator` (`action: start | stop | cancel`)
+- **Agent generators:** `create_agent_generator`, `update_agent_generator`,
+  `delete_agent_generator`, `manage_agent_generator` (`action: start | stop | cancel`)
 - **Agents and tasks:** `update_agent`, `delete_agent`, `task_agent`, `delete_task`
 - **Repository metadata:** `update_resource`, `delete_resource`
   (`resource: payload | artifact | asset`)
@@ -66,5 +66,5 @@ permissions:
     `arguments`.
 
 In one-shot mode (`--prompt`) nobody can approve a connection, so with the default
-`ask_risky` mode the agent has only the first server unless a rule like this one allows
-more.
+`ask_risky` mode the agent has only the server connected to at startup unless a rule like
+this one allows more.

@@ -133,7 +133,7 @@ class DatabaseService:
         if self._engine is not None:
             return
         self._engine = await initialize_database(
-            connection_string=self._server_config_service.server_config.database.url,
+            connection_string=self._server_config_service.current.database.url,
             require_persistent=require_persistent,
             show_query_values=self._show_query_values,
         )

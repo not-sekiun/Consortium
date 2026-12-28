@@ -38,7 +38,7 @@ was logged out, 403 `FORBIDDEN_ERROR` for a missing permission) are described on
 from consortium.api.exceptions import RestAPIOperationError
 
 try:
-    await rest_api.start_listener_by_listener_id(listener_id=listener_id)
+    await rest_api.start_listener(listener_id=listener_id)
 except RestAPIOperationError as exc:
     if exc.code != "LISTENER_ALREADY_RUNNING_ERROR":
         raise

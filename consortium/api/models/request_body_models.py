@@ -58,22 +58,24 @@ class CreateRoleRequestBodyModel(RequestModel):
 
 
 class CreateListenerRequestBodyModel(RequestModel):
-    """Listener template options and separate display name and description."""
+    """Listener template to create from, its options, and separate display metadata."""
 
     # NaN and infinity cannot be written back as JSON.
     model_config = ConfigDict(allow_inf_nan=False)
 
+    listener_template_id: UUID4
     options: dict[str, JsonValue]
     name: str | None = None
     description: str = ""
 
 
 class CreateAgentGeneratorRequestBodyModel(RequestModel):
-    """Generator template options and separate display name and description."""
+    """Agent template to create from, its options, and separate display metadata."""
 
     # NaN and infinity cannot be written back as JSON.
     model_config = ConfigDict(allow_inf_nan=False)
 
+    agent_template_id: UUID4
     options: dict[str, JsonValue]
     name: str | None = None
     description: str = ""

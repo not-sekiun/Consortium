@@ -19,7 +19,7 @@ class UpdateOwnUserAccountRequestDataModel(RequestModel):
     password: PasswordUpdateRequestDataModel | None = Field(default=None, repr=False)
 
 
-class UpdateUserAccountByUserAccountIDRequestDataModel(RequestModel):
+class UpdateUserAccountRequestDataModel(RequestModel):
     """Account changes by ID. The `password` field takes the replacement password alone."""
 
     username: str | None = None
@@ -29,7 +29,7 @@ class UpdateUserAccountByUserAccountIDRequestDataModel(RequestModel):
     role_id: UUID4 | None = None
 
 
-class UpdateRoleByRoleIDRequestDataModel(RequestModel):
+class UpdateRoleRequestDataModel(RequestModel):
     """Partial update to a role.
 
     Supplying `permissions` replaces the entire list. An empty list removes all

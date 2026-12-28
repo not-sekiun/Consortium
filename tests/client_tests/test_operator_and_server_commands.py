@@ -70,7 +70,7 @@ def _account(account_id=_OWN_ACCOUNT_ID, username="operator"):
 
 @pytest.fixture
 async def session(client_sessions, fake_server):
-    fake_server.respond("GET", "/roles/all", body=_ROLES)
+    fake_server.respond("GET", "/roles", body=_ROLES)
     return await connect_session(client_sessions)
 
 
@@ -102,11 +102,11 @@ async def test_sub_commands_complete_and_ids_come_from_the_server(session, fake_
         "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c02",
     )
     fake_server.respond(
-        "GET", "/users/all", body=[wire_payload(UserModel, user_id=user_id)]
+        "GET", "/users", body=[wire_payload(UserModel, user_id=user_id)]
     )
     fake_server.respond(
         "GET",
-        "/user-accounts/all",
+        "/user-accounts",
         body=[wire_payload(UserAccountModel, user_account_id=user_account_id)],
     )
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
@@ -169,7 +169,7 @@ async def test_remote_providers_are_listed_and_one_is_shown_with_its_templates(
     provider_id = "44444444-4444-4444-8444-444444444444"
     fake_server.respond(
         "GET",
-        "/remote-providers/all",
+        "/remote-providers",
         body=[
             wire_payload(
                 RemoteProviderSummaryModel,
@@ -219,7 +219,7 @@ async def test_listing_remote_providers_refreshes_the_provider_ids_to_complete(
     def connect(provider_id):
         fake_server.respond(
             "GET",
-            "/remote-providers/all",
+            "/remote-providers",
             body=[wire_payload(RemoteProviderSummaryModel, provider_id=provider_id)],
         )
 
@@ -245,7 +245,7 @@ async def test_user_commands_reach_the_server_and_show_users_literally(
     session, fake_server, terminal
 ):
     user = _user(username=_ADVERSARIAL, display_name="[/]")
-    fake_server.respond("GET", "/users/all", body=[user])
+    fake_server.respond("GET", "/users", body=[user])
     fake_server.respond("GET", "/users/me", body=user)
     fake_server.respond("GET", f"/users/{_USER_ID}", body=user)
     fake_server.respond("PATCH", "/users/me", body=_user(display_name="Alice Cooper"))
@@ -274,14 +274,14 @@ async def test_user_commands_reach_the_server_and_show_users_literally(
     assert _sent(fake_server, "PATCH", f"/users/{_USER_ID}") == [
         {"display_name": "Admin Alias"}
     ]
-    assert fake_server.calls("POST", f"/logout/user/{_USER_ID}") == 1
+    assert fake_server.calls("POST", f"/users/{_USER_ID}/logout") == 1
 
 
 async def test_account_listing_and_info_never_show_passwords(
     session, fake_server, terminal
 ):
     account = _account(username=_ADVERSARIAL)
-    fake_server.respond("GET", "/user-accounts/all", body=[account])
+    fake_server.respond("GET", "/user-accounts", body=[account])
     fake_server.respond("GET", "/user-accounts/me", body=account)
     fake_server.respond("GET", f"/user-accounts/{_OWN_ACCOUNT_ID}", body=account)
 
@@ -296,14 +296,14 @@ async def test_account_listing_and_info_never_show_passwords(
 async def test_account_listing_and_info_no_longer_accept_a_password_flag(
     session, fake_server, terminal, sub_command
 ):
-    fake_server.respond("GET", "/user-accounts/all", body=[_account()])
+    fake_server.respond("GET", "/user-accounts", body=[_account()])
     fake_server.respond("GET", "/user-accounts/me", body=_account())
 
     await _type(session, f"user_account {sub_command} -p")
 
     # The parser rejects the removed flag, so nothing is requested or shown.
     assert "Operator" not in terminal.export_text()
-    assert _sent(fake_server, "GET", "/user-accounts/all") == []
+    assert _sent(fake_server, "GET", "/user-accounts") == []
     assert _sent(fake_server, "GET", "/user-accounts/me") == []
 
 
@@ -336,9 +336,9 @@ async def test_creating_and_removing_accounts_refreshes_account_completions(
         {"username": "bob", "password": "pw", "role_id": _role("SPECTATOR")["role_id"]}
     ]
     assert fake_server.calls("DELETE", f"/user-accounts/{_OTHER_ACCOUNT_ID}") == 1
-    assert fake_server.calls("POST", f"/logout/user-account/{_OTHER_ACCOUNT_ID}") == 1
+    assert fake_server.calls("POST", f"/user-accounts/{_OTHER_ACCOUNT_ID}/logout") == 1
     # Each change made the next completion request fetch the accounts again.
-    assert fake_server.calls("GET", "/user-accounts/all") == 3
+    assert fake_server.calls("GET", "/user-accounts") == 3
     assert "bob" in _shown(terminal)
 
 
@@ -504,7 +504,7 @@ async def test_a_password_change_lost_in_transit_warns_and_keeps_old_credentials
 
 async def test_roles_are_listed_and_shown_by_name(session, fake_server, terminal):
     auditor = _role("AUDITOR", ["READ_ALL_AGENTS", "READ_ALL_LISTENERS"])
-    fake_server.respond("GET", "/roles/all", body=[auditor, _role("ADMIN")])
+    fake_server.respond("GET", "/roles", body=[auditor, _role("ADMIN")])
     fake_server.respond("GET", f"/roles/{auditor['role_id']}", body=auditor)
 
     await _type(session, "role list", "role info AUDITOR", "role info ROOT")
@@ -523,7 +523,7 @@ async def test_role_ids_are_completed_and_follow_changes(session, fake_server):
     interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
 
     def serve(*roles):
-        fake_server.respond("GET", "/roles/all", body=list(roles))
+        fake_server.respond("GET", "/roles", body=list(roles))
         return {role["role_id"] for role in roles}
 
     shown = serve(admin)
@@ -549,7 +549,7 @@ async def test_role_ids_are_completed_and_follow_changes(session, fake_server):
 async def test_role_changes_reach_the_server(session, fake_server, terminal):
     auditor = _role("AUDITOR", ["READ_ALL_AGENTS"])
     role_path = f"/roles/{auditor['role_id']}"
-    fake_server.respond("GET", "/roles/all", body=[auditor])
+    fake_server.respond("GET", "/roles", body=[auditor])
     fake_server.respond("POST", "/roles", 201, auditor)
     fake_server.respond("PATCH", role_path, body={**auditor, "name": "AUDIT"})
 
@@ -576,3 +576,28 @@ async def test_role_changes_reach_the_server(session, fake_server, terminal):
     ]
     assert fake_server.calls("DELETE", role_path) == 1
     assert "[-]" in _shown(terminal)
+
+
+async def test_permission_groups_are_expanded_before_they_are_sent(
+    session, fake_server, terminal
+):
+    auditor = _role("AUDITOR", ["READ_SERVER_CONFIG", "READ_SERVER_RELEASE"])
+    role_path = f"/roles/{auditor['role_id']}"
+    fake_server.respond("GET", "/roles", body=[auditor])
+    fake_server.respond("POST", "/roles", 201, auditor)
+    fake_server.respond("PATCH", role_path, body={**auditor, "permissions": ["ALL"]})
+
+    await _type(
+        session,
+        "role create AUDITOR -p server:read",
+        "role create AUDITOR -p nonsense",
+        "role update AUDITOR -p ALL",
+        "role update AUDITOR -p nonsense",
+    )
+
+    # The unknown name was refused locally, for both commands.
+    assert [body["permissions"] for body in _sent(fake_server, "POST", "/roles")] == [
+        ["READ_SERVER_CONFIG", "READ_SERVER_RELEASE"]
+    ]
+    assert _sent(fake_server, "PATCH", role_path) == [{"permissions": ["ALL"]}]
+    assert "nonsense" in _shown(terminal)

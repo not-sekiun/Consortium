@@ -14,10 +14,10 @@ pytestmark = pytest.mark.anyio
 
 
 async def test_upload_asset_requires_admin_or_operator(spectator_client):
-    """POST /api/assets/upload returns 403 for spectators."""
+    """POST /api/assets returns 403 for spectators."""
     validate_response(
         test_response=await spectator_client.post(
-            "/api/assets/upload",
+            "/api/assets",
             files={"file": ("test.txt", io.BytesIO(b"test"), "text/plain")},
         ),
         expected_error_code="FORBIDDEN_ERROR",
@@ -27,14 +27,14 @@ async def test_upload_asset_requires_admin_or_operator(spectator_client):
 
 async def test_upload_file_asset_returns_200_and_preserves_filename(admin_client):
     response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "false"},
         files={"file": ("report.tar.gz", io.BytesIO(b"hello world"), "text/plain")},
     )
     validate_response(
         test_response=response,
         expected_model=AssetModel,
-        expected_status_code=200,
+        expected_status_code=201,
     )
     body = response.json()
     assert body["name"] == "report.tar.gz"
@@ -43,13 +43,13 @@ async def test_upload_file_asset_returns_200_and_preserves_filename(admin_client
 
 async def test_download_file_asset_is_served_under_its_name(admin_client):
     upload_response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "false"},
         files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
     )
     asset_id = upload_response.json()["resource_id"]
 
-    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    response = await admin_client.get(f"/api/assets/{asset_id}/download")
     assert response.status_code == 200
     assert response.content == b"hello world"
     assert 'filename="report.txt"' in response.headers["content-disposition"]
@@ -59,7 +59,7 @@ async def test_download_file_asset_is_served_under_its_name(admin_client):
 
 async def test_download_directory_asset_is_served_as_a_named_archive(admin_client):
     upload_response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "true", "name": "collection.v2"},
         files={
             "file": (
@@ -71,7 +71,7 @@ async def test_download_directory_asset_is_served_as_a_named_archive(admin_clien
     )
     asset_id = upload_response.json()["resource_id"]
 
-    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    response = await admin_client.get(f"/api/assets/{asset_id}/download")
     assert response.status_code == 200
     assert 'filename="collection.v2.zip"' in response.headers["content-disposition"]
 
@@ -89,13 +89,13 @@ async def test_download_directory_asset_holding_files_dated_before_1980(admin_cl
         file.size = len(b"inner")
         tar_file.addfile(file, io.BytesIO(b"inner"))
     upload_response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "true"},
         files={"file": ("build.tar.gz", archive.getvalue(), "application/gzip")},
     )
     asset_id = upload_response.json()["resource_id"]
 
-    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    response = await admin_client.get(f"/api/assets/{asset_id}/download")
     assert response.status_code == 200
     with zipfile.ZipFile(io.BytesIO(response.content)) as zip_file:
         assert set(zip_file.namelist()) == {"empty/", "nested/", "nested/inner.txt"}
@@ -108,14 +108,14 @@ async def test_download_file_asset_sanitizes_a_name_carrying_path_separators(
     admin_client,
 ):
     upload_response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "false", "name": "../../escaped.txt"},
         files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
     )
     asset_id = upload_response.json()["resource_id"]
     assert upload_response.json()["name"] == "../../escaped.txt"
 
-    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    response = await admin_client.get(f"/api/assets/{asset_id}/download")
     assert response.status_code == 200
     assert 'filename="escaped.txt"' in response.headers["content-disposition"]
 
@@ -126,13 +126,13 @@ async def test_download_file_asset_with_no_usable_name_is_served_under_its_id(
     admin_client,
 ):
     upload_response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "false", "name": ".."},
         files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
     )
     asset_id = upload_response.json()["resource_id"]
 
-    response = await admin_client.get(f"/api/assets/download/{asset_id}")
+    response = await admin_client.get(f"/api/assets/{asset_id}/download")
     assert response.status_code == 200
     assert f'filename="{asset_id}"' in response.headers["content-disposition"]
 
@@ -143,15 +143,15 @@ async def test_download_asset_whose_file_is_missing_from_disk_reports_it_as_unsy
     admin_client, services
 ):
     upload_response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "false"},
         files={"file": ("report.txt", io.BytesIO(b"hello world"), "text/plain")},
     )
     asset_id = upload_response.json()["resource_id"]
-    services.assets_service.get_asset_by_resource_id(resource_id=asset_id).path.unlink()
+    services.assets.get(resource_id=asset_id).path.unlink()
 
     validate_response(
-        test_response=await admin_client.get(f"/api/assets/download/{asset_id}"),
+        test_response=await admin_client.get(f"/api/assets/{asset_id}/download"),
         expected_error_code="UNSYNCED_REPOSITORY_RESOURCE_ERROR",
         expected_status_code=500,
     )
@@ -179,7 +179,7 @@ async def test_upload_directory_asset_rejects_non_archive_filenames_with_415(
 ):
     validate_response(
         test_response=await admin_client.post(
-            "/api/assets/upload",
+            "/api/assets",
             data={"is_directory": "true"},
             files={"file": (filename, io.BytesIO(b"archive content"), content_type)},
         ),
@@ -191,12 +191,12 @@ async def test_upload_directory_asset_rejects_non_archive_filenames_with_415(
 async def test_upload_asset_with_malformed_multipart_returns_400_and_is_documented(
     app, admin_client
 ):
-    responses = app.openapi()["paths"]["/api/assets/upload"]["post"]["responses"]
+    responses = app.openapi()["paths"]["/api/assets"]["post"]["responses"]
     assert "400" in responses
 
     validate_response(
         test_response=await admin_client.post(
-            "/api/assets/upload",
+            "/api/assets",
             headers={"Content-Type": "multipart/form-data"},
             content=b"not-a-valid-multipart-body",
         ),
@@ -211,7 +211,7 @@ async def test_upload_asset_with_an_invalid_form_returns_422(
 ):
     """The rejected form holds a file, which the error body cannot contain."""
     response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         files={
             field: ("test.txt", io.BytesIO(b"file content"), "text/plain")
             for field in ("file", *extra_file_fields)
@@ -229,7 +229,7 @@ async def test_upload_asset_with_an_invalid_form_returns_422(
 
 async def test_upload_asset_whose_file_has_no_filename_returns_422(admin_client):
     response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={"is_directory": "false"},
         files={"file": (None, b"file content")},
     )
@@ -265,7 +265,7 @@ async def test_upload_directory_asset_accepts_explicit_compound_archive_formats(
 ):
     payload = _tar_bytes(tar_mode, {"hello.txt": b"from-tar"})
     response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         data={
             "is_directory": "true",
             "name": f"bundle-{tar_mode.split(':')[1]}",
@@ -279,7 +279,7 @@ async def test_upload_directory_asset_accepts_explicit_compound_archive_formats(
     validate_response(
         test_response=response,
         expected_model=AssetModel,
-        expected_status_code=200,
+        expected_status_code=201,
     )
     body = response.json()
     assert body["is_directory"] is True
@@ -310,11 +310,11 @@ async def test_asset_resolves_its_uploader_after_a_rename_and_username_reuse(
     uploader_id = await create_account(username=username)
     async with login_as(app, username, "password") as uploader:
         response = await uploader.post(
-            "/api/assets/upload",
+            "/api/assets",
             data={"is_directory": "false"},
             files={"file": ("test.txt", io.BytesIO(b"test"), "text/plain")},
         )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 201, response.text
     resource_id = response.json()["resource_id"]
 
     response = await admin_client.patch(
