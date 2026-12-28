@@ -156,6 +156,9 @@ async def test_a_background_restart_that_fails_is_not_reported_by_asyncio(plugin
     plugin = await plugins.extensions.load_extension_from_directory(
         directory=_MOCK_PLUGINS / "mock_plugin_valid", kind=plugins.kind
     )
+    # Tests can share an event loop, and asyncio reports the unfinished tasks of an earlier
+    # one when they are collected.
+    gc.collect()
     reported = []
     asyncio.get_running_loop().set_exception_handler(
         lambda loop, context: reported.append(context)
