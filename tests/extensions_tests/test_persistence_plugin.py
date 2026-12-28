@@ -1,5 +1,8 @@
 import asyncio
 import json
+import pathlib
+import re
+import shutil
 import uuid
 from dataclasses import dataclass
 from types import SimpleNamespace
@@ -9,8 +12,14 @@ import pytest
 
 from consortium.api.models.enums import EventLogEntryType, EventType, State
 from consortium.extensions.plugins.persistence import plugin as persistence
+from consortium.framework.service_exceptions.plugins_service_exceptions import (
+    PluginSetupError,
+)
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import ServerConfigModel
+from consortium.server.models.server_models import (
+    DatabaseConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from tests.extensions_tests.conftest import reported
@@ -95,29 +104,65 @@ def _other(spec):
     return _AGENT_GENERATORS if spec is _LISTENERS else _LISTENERS
 
 
-@pytest.fixture
-def plugin_directory(tmp_path, monkeypatch):
-    # The plugin keeps its file next to its code; point it at a temporary one.
+@pytest.fixture(autouse=True)
+def config_file(tmp_path, monkeypatch):
+    """The shipped config, copied so that a test can change it."""
     directory = tmp_path / "plugin"
     directory.mkdir()
+    shipped = pathlib.Path(persistence.__file__).parent / persistence.CONFIG_FILE_NAME
     monkeypatch.setattr(persistence.Plugin, "root_directory", directory)
-    return directory
+    return pathlib.Path(shutil.copy(shipped, directory))
 
 
 @pytest.fixture
-def file(plugin_directory):
-    return plugin_directory / persistence.PERSISTENCE_FILE_NAME
+async def make_server(tmp_path):
+    """Builds servers that share one database file, as restarts of one server do."""
+    made = []
+
+    async def make():
+        services = build_server_services(
+            server_config=ServerConfigModel(
+                local_host="127.0.0.1",
+                local_port=0,
+                database=DatabaseConfigModel(
+                    url=f"sqlite+aiosqlite:///{(tmp_path / 'consortium.db').as_posix()}"
+                ),
+            ),
+            logging_config=LoggingConfigModel(),
+            log_color=False,
+            server_data_directory=tmp_path / "data",
+        )
+        await services.database.start()
+        made.append(services)
+        return Server(services=services), services
+
+    yield make
+    for services in made:
+        await services.database.stop()
 
 
-def _make_server(data_directory):
-    services = build_server_services(
-        server_config=ServerConfigModel(local_host="127.0.0.1", local_port=0),
-        logging_config=LoggingConfigModel(),
-        log_color=False,
-        server_data_directory=data_directory,
+def _store(services):
+    return services.extension_store.for_extension(
+        extension_label=persistence.Plugin.label
     )
-    server = Server(services=services)
-    return server, services
+
+
+async def _put_saved(services, saved):
+    for key, value in saved.items():
+        await _store(services).put(
+            collection=persistence.SAVED_COLLECTION, key=key, value=value
+        )
+
+
+async def _get_saved(services):
+    return await _store(services).get_all(collection=persistence.SAVED_COLLECTION)
+
+
+def _names(section):
+    return {
+        label: [entry["name"] for entry in entries]
+        for label, entries in section.items()
+    }
 
 
 async def _load(services):
@@ -191,9 +236,9 @@ def _patch_items(monkeypatch, services, spec, created, label="label"):
 
 
 async def test_the_plugin_runs_until_stopped_and_unsubscribes_on_teardown(
-    tmp_path, plugin_directory
+    make_server,
 ):
-    _, services = _make_server(tmp_path / "data")
+    _, services = await make_server()
     plugin = await _load(services)
     events_service = services.events
 
@@ -215,10 +260,10 @@ async def test_the_plugin_runs_until_stopped_and_unsubscribes_on_teardown(
 
 @both_kinds
 async def test_a_plugin_stopped_before_the_start_event_restores_nothing(
-    tmp_path, file, monkeypatch, spec
+    make_server, monkeypatch, spec
 ):
-    file.write_text(json.dumps({spec.key: {"label": [spec.entry("saved")]}}))
-    _, services = _make_server(tmp_path / "data")
+    _, services = await make_server()
+    await _put_saved(services, {spec.key: {"label": [spec.entry("saved")]}})
     plugin = await _load(services)
     await _stop_plugin(services, plugin)
     create_item = _patch_items(monkeypatch, services, spec, [])
@@ -231,33 +276,33 @@ async def test_a_plugin_stopped_before_the_start_event_restores_nothing(
 
 @both_kinds
 async def test_a_plugin_stopped_after_restoring_does_not_save(
-    tmp_path, file, monkeypatch, spec
+    make_server, monkeypatch, spec
 ):
-    file.write_text(json.dumps({spec.key: {"label": [spec.entry("saved")]}}))
-    original = file.read_bytes()
-    _, services = _make_server(tmp_path / "data")
+    _, services = await make_server()
+    original = {spec.key: {"label": [spec.entry("saved")]}}
+    await _put_saved(services, original)
     plugin = await _load(services)
     created = []
     create_item = _patch_items(monkeypatch, services, spec, created)
 
     # The restore finishes while the plugin runs, so only the stopped state can keep
-    # the save from replacing the file.
+    # the save from replacing what was saved.
     await _start(services)
     create_item.assert_called_once()
     created.append(spec.item("made later", "label"))
     await _stop_plugin(services, plugin)
     await _stop(services)
 
-    assert file.read_bytes() == original
+    assert await _get_saved(services) == original
     assert await reported(plugin, EventLogEntryType.WARNING) == []
 
 
 @both_kinds
 async def test_a_plugin_stopped_and_started_again_still_saves(
-    tmp_path, file, monkeypatch, spec
+    make_server, monkeypatch, spec
 ):
-    file.write_text(json.dumps({spec.key: {"label": [spec.entry("saved")]}}))
-    _, services = _make_server(tmp_path / "data")
+    _, services = await make_server()
+    await _put_saved(services, {spec.key: {"label": [spec.entry("saved")]}})
     plugin = await _load(services)
     created = []
     _patch_items(monkeypatch, services, spec, created)
@@ -268,19 +313,16 @@ async def test_a_plugin_stopped_and_started_again_still_saves(
     await services.plugins.start(plugin_id=str(plugin.plugin_id))
     await _stop(services)
 
-    saved = json.loads(file.read_text())
-    assert [entry["name"] for entry in saved[spec.key]["label"]] == [
-        "saved",
-        "made later",
-    ]
+    saved = await _get_saved(services)
+    assert _names(saved[spec.key]) == {"label": ["saved", "made later"]}
 
 
 @both_kinds
 async def test_a_plugin_that_has_not_reached_running_yet_still_restores(
-    tmp_path, file, monkeypatch, spec
+    make_server, monkeypatch, spec
 ):
-    file.write_text(json.dumps({spec.key: {"label": [spec.entry("saved")]}}))
-    _, services = _make_server(tmp_path / "data")
+    _, services = await make_server()
+    await _put_saved(services, {spec.key: {"label": [spec.entry("saved")]}})
     plugin = await _load(services)
     create_item = _patch_items(monkeypatch, services, spec, [])
 
@@ -292,148 +334,71 @@ async def test_a_plugin_that_has_not_reached_running_yet_still_restores(
     create_item.assert_called_once()
 
 
-# --- The file ---
+# --- What is saved ---
 
 
-@pytest.mark.parametrize(
-    "content",
-    [None, "", "  \n", "{}", '{"listeners": {}}'],
-    ids=["missing", "empty", "blank", "no-sections", "empty-section"],
-)
-async def test_a_missing_or_empty_file_restores_nothing(
-    tmp_path, file, monkeypatch, content
-):
-    if content is not None:
-        file.write_text(content)
-    _, services = _make_server(tmp_path / "data")
+async def test_with_nothing_saved_nothing_is_restored(make_server, monkeypatch):
+    _, services = await make_server()
     plugin = await _load(services)
     create_items = [_patch_items(monkeypatch, services, spec, []) for spec in _KINDS]
-
-    def failing_lookup():
-        raise RuntimeError("templates unavailable")
-
-    # With nothing to restore the templates are not looked up, so a failing lookup is
-    # never reported.
-    for spec in _KINDS:
-        monkeypatch.setattr(
-            getattr(services, spec.templates_service),
-            spec.get_all_templates,
-            failing_lookup,
-        )
 
     await _start(services)
 
     for create_item in create_items:
         create_item.assert_not_called()
     assert await reported(plugin, EventLogEntryType.ERROR) == []
-    # Restoring does not create the file.
-    assert file.exists() is (content is not None)
 
 
-_VALID_LISTENERS = json.dumps({"label": [_LISTENERS.entry("valid")]})
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        "not json",
-        "[]",
-        '{"listeners": []}',
-        # A valid listeners section with them, so a partial restore would show.
-        '{"listeners": ' + _VALID_LISTENERS + ', "agent_generators": {"label": {}}}',
-        '{"listeners": ' + _VALID_LISTENERS + ', "agent_generator": {}}',
-        b"\xff\xfe",
-    ],
-    ids=[
-        "invalid",
-        "list",
-        "section-not-object",
-        "no-lists",
-        "unknown-section",
-        "not-utf-8",
-    ],
-)
-async def test_an_unreadable_file_is_left_for_the_user_to_fix(
-    tmp_path, file, monkeypatch, content
+async def test_a_startup_that_fails_before_the_start_event_keeps_what_was_saved(
+    make_server, monkeypatch
 ):
-    if isinstance(content, bytes):
-        file.write_bytes(content)
-    else:
-        file.write_text(content)
-    original = file.read_bytes()
-    _, services = _make_server(tmp_path / "data")
-    plugin = await _load(services)
-    create_items = [
-        _patch_items(monkeypatch, services, spec, [spec.item("live", "label")])
-        for spec in _KINDS
-    ]
-
-    await _start(services)
-    await _stop(services)
-
-    for create_item in create_items:
-        create_item.assert_not_called()
-    assert len(await reported(plugin, EventLogEntryType.ERROR)) == 1
-    assert file.read_bytes() == original
-
-
-async def test_a_startup_that_fails_before_the_start_event_keeps_the_file(
-    tmp_path, file, monkeypatch
-):
-    file.write_text(
-        json.dumps({spec.key: {"label": [spec.entry("saved")]} for spec in _KINDS})
-    )
-    original = file.read_bytes()
-    server, services = _make_server(tmp_path / "data")
+    server, services = await make_server()
+    original = {spec.key: {"label": [spec.entry("saved")]} for spec in _KINDS}
+    await _put_saved(services, original)
 
     # The server shuts down, which emits the stop event, without ever emitting the
     # start event.
     with pytest.raises(RuntimeError):
         await _run_server(monkeypatch, server, services, fail_startup=True)
 
-    assert file.read_bytes() == original
+    _, services = await make_server()
+    assert await _get_saved(services) == original
 
 
-@pytest.mark.parametrize("failure", ["unserialisable", "write-error"])
-async def test_a_failed_save_keeps_the_previous_file(
-    tmp_path, file, monkeypatch, failure
-):
-    previous = '{"listeners": {"previous": []}}'
-    file.write_text(previous)
-    _, services = _make_server(tmp_path / "data")
+async def test_a_kind_that_fails_to_save_keeps_what_was_saved(make_server, monkeypatch):
+    _, services = await make_server()
+    await _put_saved(services, {"listeners": {"previous": []}})
     plugin = await _load(services)
-    parameters = {"value": object()} if failure == "unserialisable" else {}
-    monkeypatch.setattr(
-        services.listeners,
-        "get_all",
-        lambda: [_LISTENERS.item("item", "label", parameters=parameters)],
-    )
-    if failure == "write-error":
-
-        def failing_write(path, data):
-            raise OSError("disk full")
-
-        monkeypatch.setattr(persistence, "atomic_write_bytes", failing_write)
-
     await _start(services)
+    _patch_items(
+        monkeypatch,
+        services,
+        _LISTENERS,
+        [_LISTENERS.item("item", "label", parameters={"value": object()})],
+    )
+    _patch_items(
+        monkeypatch,
+        services,
+        _AGENT_GENERATORS,
+        [_AGENT_GENERATORS.item("saved", "label")],
+    )
     await _stop(services)
 
     assert len(await reported(plugin, EventLogEntryType.ERROR)) == 1
-    assert file.read_text() == previous
+    saved = await _get_saved(services)
+    assert saved["listeners"] == {"previous": []}
+    assert _names(saved["agent_generators"]) == {"label": ["saved"]}
 
 
-async def test_both_kinds_are_restored_from_one_file_listeners_first(
-    tmp_path, file, monkeypatch
-):
-    file.write_text(
-        json.dumps(
-            {
-                "agent_generators": {"label": [_AGENT_GENERATORS.entry("generator")]},
-                "listeners": {"label": [_LISTENERS.entry("listener")]},
-            }
-        )
+async def test_listeners_are_restored_before_agent_generators(make_server, monkeypatch):
+    _, services = await make_server()
+    await _put_saved(
+        services,
+        {
+            "agent_generators": {"label": [_AGENT_GENERATORS.entry("generator")]},
+            "listeners": {"label": [_LISTENERS.entry("listener")]},
+        },
     )
-    _, services = _make_server(tmp_path / "data")
     plugin = await _load(services)
     created = []
     for spec in _KINDS:
@@ -445,31 +410,134 @@ async def test_both_kinds_are_restored_from_one_file_listeners_first(
     assert await reported(plugin, EventLogEntryType.ERROR) == []
 
 
+# --- The config ---
+
+
+@both_kinds
+@pytest.mark.parametrize(
+    ("config", "persisted"),
+    [
+        ({"persist": False}, []),
+        ({"labels": {"one": {"persist": False}}}, ["two"]),
+        ({"persist": False, "labels": {"one": {"persist": True}}}, ["one"]),
+    ],
+    ids=["kind-excluded", "label-excluded", "label-included"],
+)
+async def test_the_config_chooses_what_is_saved_and_restored(
+    make_server, config_file, monkeypatch, spec, config, persisted
+):
+    config_file.write_text(json.dumps({spec.key: config}))
+    _, services = await make_server()
+    # As saved before the config was changed.
+    await _put_saved(
+        services, {spec.key: {label: [spec.entry(label)] for label in ("one", "two")}}
+    )
+    await _load(services)
+    create_item = _patch_items(monkeypatch, services, spec, [])
+    monkeypatch.setattr(
+        getattr(services, spec.templates_service),
+        spec.get_all_templates,
+        lambda: [spec.template(label) for label in ("one", "two")],
+    )
+
+    await _start(services)
+    assert [call.kwargs["name"] for call in create_item.call_args_list] == persisted
+
+    monkeypatch.setattr(
+        getattr(services, spec.items_service),
+        spec.get_all_items,
+        lambda: [spec.item(f"new {label}", label) for label in ("one", "two")],
+    )
+    await _stop(services)
+    saved = await _get_saved(services)
+    assert _names(saved[spec.key]) == {label: [f"new {label}"] for label in persisted}
+
+
+@pytest.mark.parametrize(
+    ("config", "started"),
+    [
+        ({"autostart": False}, []),
+        ({"labels": {"one": {"autostart": False}}}, ["two"]),
+        ({"autostart": False, "labels": {"one": {"autostart": True}}}, ["one"]),
+    ],
+    ids=["kind-excluded", "label-excluded", "label-included"],
+)
+async def test_the_config_chooses_which_listeners_start_again(
+    make_server, config_file, monkeypatch, config, started
+):
+    config_file.write_text(json.dumps({"listeners": config}))
+    _, services = await make_server()
+    await _put_saved(
+        services,
+        {
+            "listeners": {
+                label: [
+                    _LISTENERS.entry(label) | {"previously_running": True},
+                    _LISTENERS.entry(f"stopped {label}"),
+                ]
+                for label in ("one", "two")
+            }
+        },
+    )
+    await _load(services)
+    created = []
+    _patch_items(monkeypatch, services, _LISTENERS, created)
+    monkeypatch.setattr(
+        services.listener_templates,
+        "get_all",
+        lambda: [_LISTENERS.template(label) for label in ("one", "two")],
+    )
+    start_listener = AsyncMock()
+    monkeypatch.setattr(services.listeners, "start", start_listener)
+
+    await _start(services)
+
+    assert len(created) == 4
+    started_ids = [call.kwargs["listener_id"] for call in start_listener.mock_calls]
+    assert [
+        listener.name
+        for listener in created
+        if str(listener.listener_id) in started_ids
+    ] == started
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        '{"listener": {}}',
+        # Agent generators are never started.
+        '{"agent_generators": {"autostart": true}}',
+    ],
+    ids=["invalid", "unknown-key", "autostart-of-agent-generators"],
+)
+async def test_an_invalid_config_stops_the_plugin_from_loading(
+    make_server, config_file, content
+):
+    config_file.write_text(content)
+    _, services = await make_server()
+    with pytest.raises(PluginSetupError, match=re.escape(str(config_file))):
+        await _load(services)
+    assert not services.events.get_handlers(event_type=EventType.SERVER_STOPPING)
+
+
 # --- Entries ---
 
 
 @both_kinds
-async def test_a_bad_entry_is_logged_and_the_rest_are_restored(
-    tmp_path, file, monkeypatch, spec
+async def test_one_that_fails_is_logged_and_the_rest_are_restored(
+    make_server, monkeypatch, spec
 ):
-    broken_entry = spec.entry("missing a field")
-    del broken_entry["parameters"]
-    file.write_text(
-        json.dumps(
-            {
-                spec.key: {
-                    "gone": [spec.entry("orphan")],
-                    "label": [
-                        None,
-                        broken_entry,
-                        spec.entry("fails to be created"),
-                        spec.entry("fine"),
-                    ],
-                }
+    _, services = await make_server()
+    await _put_saved(
+        services,
+        {
+            spec.key: {
+                "gone": [spec.entry("orphan")],
+                "label": [spec.entry("fails to be created"), spec.entry("fine")],
             }
-        )
+        },
     )
-    _, services = _make_server(tmp_path / "data")
     plugin = await _load(services)
     created = []
 
@@ -492,29 +560,25 @@ async def test_a_bad_entry_is_logged_and_the_rest_are_restored(
     await _start(services)
 
     assert created == ["fine"]
-    # The unknown label is reported once, and each of the three bad entries once.
     (warning,) = await reported(plugin, EventLogEntryType.WARNING)
     assert "'gone'" in warning
-    errors = await reported(plugin, EventLogEntryType.ERROR)
-    assert len(errors) == 3
-    assert any("cannot create" in error for error in errors)
+    (error,) = await reported(plugin, EventLogEntryType.ERROR)
+    assert "cannot create" in error
 
 
 @both_kinds
-async def test_a_failing_template_lookup_keeps_its_section_and_restores_the_other(
-    tmp_path, file, monkeypatch, spec
+async def test_a_failing_template_lookup_keeps_what_was_saved_and_restores_the_other(
+    make_server, monkeypatch, spec
 ):
     other = _other(spec)
-    file.write_text(
-        json.dumps(
-            {
-                spec.key: {"label": [spec.entry("kept")]},
-                other.key: {"label": [other.entry("restored")]},
-            }
-        )
+    _, services = await make_server()
+    await _put_saved(
+        services,
+        {
+            spec.key: {"label": [spec.entry("kept")]},
+            other.key: {"label": [other.entry("restored")]},
+        },
     )
-    saved_section = json.loads(file.read_text())[spec.key]
-    _, services = _make_server(tmp_path / "data")
     plugin = await _load(services)
     failing_kind_created = [spec.item("live", "label")]
     create_failing_kind = _patch_items(
@@ -541,45 +605,22 @@ async def test_a_failing_template_lookup_keeps_its_section_and_restores_the_othe
     assert [item.name for item in other_created] == ["restored", "made later"]
     (error,) = await reported(plugin, EventLogEntryType.ERROR)
     assert "templates unavailable" in error
-    saved = json.loads(file.read_text())
-    # The section that could not be restored is written back as it was, not replaced
-    # by what exists now.
-    assert saved[spec.key] == saved_section
-    # The other section is saved from what exists now.
-    assert [entry["name"] for entry in saved[other.key]["label"]] == [
-        "restored",
-        "made later",
-    ]
+    saved = await _get_saved(services)
+    # What could not be restored is not replaced by what exists now.
+    assert _names(saved[spec.key]) == {"label": ["kept"]}
+    # The other kind is saved from what exists now.
+    assert _names(saved[other.key]) == {"label": ["restored", "made later"]}
 
 
 # --- Listeners ---
 
 
-async def test_an_invalid_previously_running_creates_nothing(
-    tmp_path, file, monkeypatch
-):
-    missing = _LISTENERS.entry("missing")
-    del missing["previously_running"]
-    not_a_bool = _LISTENERS.entry("not a bool")
-    not_a_bool["previously_running"] = "false"
-    file.write_text(json.dumps({"listeners": {"label": [missing, not_a_bool]}}))
-    _, services = _make_server(tmp_path / "data")
-    plugin = await _load(services)
-    create_listener = _patch_items(monkeypatch, services, _LISTENERS, [])
-
-    await _start(services)
-
-    create_listener.assert_not_called()
-    # Each bad entry is reported.
-    assert len(await reported(plugin, EventLogEntryType.ERROR)) == 2
-
-
-async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
+async def test_a_restore_cut_short_keeps_what_was_saved(make_server, monkeypatch):
     entries = [_LISTENERS.entry("first"), _LISTENERS.entry("second")]
     entries[0]["previously_running"] = True
-    file.write_text(json.dumps({"listeners": {"label": entries}}))
-    original = file.read_bytes()
-    _, services = _make_server(tmp_path / "data")
+    original = {"listeners": {"label": entries}}
+    _, services = await make_server()
+    await _put_saved(services, original)
     await _load(services)
     created = []
     _patch_items(monkeypatch, services, _LISTENERS, created)
@@ -596,14 +637,14 @@ async def test_a_restore_cut_short_keeps_the_file(tmp_path, file, monkeypatch):
 
     # Only the first listener was restored; saving it alone would lose the second.
     assert len(created) == 1
-    assert file.read_bytes() == original
+    assert await _get_saved(services) == original
 
 
 async def test_running_listeners_are_started_again_after_a_restart(
-    tmp_path, file, monkeypatch
+    make_server, monkeypatch
 ):
     # First run: one running and one stopped listener when the server shuts down.
-    server, services = _make_server(tmp_path / "first")
+    server, services = await make_server()
     running = _LISTENERS.item("running", "http", State.RUNNING)
     stopped = _LISTENERS.item("stopped", "http", State.STOPPED)
 
@@ -622,15 +663,9 @@ async def test_running_listeners_are_started_again_after_a_restart(
 
     await _run_server(monkeypatch, server, services, while_serving)
 
-    saved = json.loads(file.read_text())
-    assert [entry["previously_running"] for entry in saved["listeners"]["http"]] == [
-        True,
-        False,
-    ]
-
     # Second run: both are created again from the template, and only the one that
     # was running is started.
-    server, services = _make_server(tmp_path / "second")
+    _, services = await make_server()
     plugin = await _load(services)
     template = _LISTENERS.template("http")
     created = {}
@@ -665,14 +700,12 @@ async def test_running_listeners_are_started_again_after_a_restart(
     assert await reported(plugin, EventLogEntryType.ERROR) == []
 
 
-async def test_a_listener_that_fails_to_start_stays_created(
-    tmp_path, file, monkeypatch
-):
+async def test_a_listener_that_fails_to_start_stays_created(make_server, monkeypatch):
     entries = [_LISTENERS.entry("fails to start"), _LISTENERS.entry("starts")]
     for entry in entries:
         entry["previously_running"] = True
-    file.write_text(json.dumps({"listeners": {"label": entries}}))
-    _, services = _make_server(tmp_path / "data")
+    _, services = await make_server()
+    await _put_saved(services, {"listeners": {"label": entries}})
     plugin = await _load(services)
     created = []
     _patch_items(monkeypatch, services, _LISTENERS, created)
@@ -697,9 +730,9 @@ async def test_a_listener_that_fails_to_start_stays_created(
 
 
 async def test_agent_generators_are_created_again_after_a_restart(
-    tmp_path, file, monkeypatch
+    make_server, monkeypatch
 ):
-    server, services = _make_server(tmp_path / "first")
+    server, services = await make_server()
     agent_generator = _AGENT_GENERATORS.item(
         "windows-http", "http_agent", parameters={"callback_host": "10.0.0.1"}
     )
@@ -713,7 +746,7 @@ async def test_agent_generators_are_created_again_after_a_restart(
 
     await _run_server(monkeypatch, server, services, while_serving)
 
-    _, services = _make_server(tmp_path / "second")
+    _, services = await make_server()
     plugin = await _load(services)
     template = _AGENT_GENERATORS.template("http_agent")
     create_agent_generator = MagicMock(

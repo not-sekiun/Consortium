@@ -2,7 +2,8 @@
 
 `consortium extension` manages the framework extensions under `consortium/extensions/`:
 plugins, event hooks, listener profiles, agent profiles and agent handlers. It scaffolds new extensions,
-installs existing ones, enables and disables them, shows their details and uninstalls them.
+installs existing ones, enables and disables them, shows their details, uninstalls them and
+clears the data they stored.
 
 ```shell
 uv run consortium.py extension                      # interactive browser
@@ -13,8 +14,9 @@ uv run consortium.py extension list --json          # direct command
 Pass `--type <type>` (`plugin`, `event-hook`, `listener`, `agent` or `agent-handler`) to
 `extension browse` to open the browser pre-filtered to a single extension type.
 
-Extension commands work on files only. They never open the database, and apart from
-`show --load` they never import extension code.
+Extension commands work on files. Only `uninstall`, `list-data` and `clear-data` open the
+database, for [stored data](#clearing-stored-data). Apart from `show --load`, no command
+imports extension code.
 
 ## Identifying extensions
 
@@ -243,10 +245,11 @@ plugin = self.services.plugins.get_by_label(PLUGIN_LABEL)
 ## Uninstalling an extension
 
 ```shell
-uv run consortium.py extension uninstall <extension-or-bundle> [<extension-or-bundle> ...] [--yes] [--dry-run] [--json]
+uv run consortium.py extension uninstall <extension-or-bundle> [<extension-or-bundle> ...] [--keep-data] [--yes] [--dry-run] [-s PATH] [--json]
 ```
 
-`uninstall` removes the selected directories. Selecting every extension in a
+`uninstall` removes the selected directories and the
+[data the extensions stored](#clearing-stored-data). Selecting every extension in a
 [bundle](#extension-bundles) also removes the bundle directory and its other files.
 
 | Command                                        | Removes                                               |
@@ -266,6 +269,43 @@ gone, and logs the reason.
 asks for confirmation first, defaulting to **No**. Pass `--yes` to skip the prompt (or
 `--dry-run` to preview without deleting); without a terminal, `--yes` or `--dry-run` is
 required.
+
+To upgrade an extension, uninstall it with `--keep-data` and install the new version. The new
+version finds the data as long as its label is the same.
+
+## Clearing stored data
+
+```shell
+uv run consortium.py extension list-data [-s PATH] [--json]
+uv run consortium.py extension clear-data <label> [<label> ...] [--yes] [--dry-run] [-s PATH] [--json]
+```
+
+Extensions can [store data](../framework-api/persisting-extension-data.md) in the server's
+database, under their label. `list-data` lists the labels that have stored data, including
+those of extensions that are no longer installed. `clear-data` permanently deletes everything
+stored under the labels you name, and leaves the extensions installed. It asks for
+confirmation first, like `uninstall`.
+
+`uninstall` clears the data of what it removes too, and its confirmation names the labels. It
+keeps the data:
+
+- With `--keep-data`.
+- If another installed extension has the same label.
+- If it cannot read the label of an installed extension, whether or not that is the one you
+  remove: the data may belong to it. This happens when an extension is invalid, or its class
+  does not set `label` once, to a plain string. `uninstall` then tells you which extension it
+  is. Find the label with `list-data` and clear it with `clear-data`.
+
+If the configured database cannot be opened, `uninstall` stops before it removes anything.
+Pass `--keep-data` to uninstall anyway.
+
+The commands use the database in the server configuration file, `data/server/server_config.yaml`
+unless you pass `-s`. The `CONSORTIUM_DATABASE_URL` environment variable overrides both, so
+check it before you clear data. They do not clear tables that an extension created itself through
+[the raw engine](../framework-api/persisting-extension-data.md#the-raw-engine).
+
+Stop the server first. A running server keeps its extensions loaded until it restarts, so they
+can store data again.
 
 ## Related guides
 

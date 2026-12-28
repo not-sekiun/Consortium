@@ -8,6 +8,11 @@ Entries survive extension unloads. They survive server restarts only when the se
 uses a [persistent database](../server-usage/server-configuration.md#database).
 An in-memory database loses its entries when the server exits.
 
+Uninstalling an extension deletes its entries, unless `--keep-data` is passed. Users can also
+delete them with `consortium extension clear-data`. See
+[Clearing stored data](../cli-usage/managing-extensions.md#clearing-stored-data). To make this
+work, set `label` to a plain string in the extension's class.
+
 The objects an extension creates share its namespace, so they all see the same data:
 
 | Extension      | Objects with `self.services.extension_database`                        |
