@@ -314,11 +314,13 @@ nav = [
 
 extra_javascript = [
     "javascripts/asciinema-player.min.js",
-    "javascripts/asciinema-init.js"
+    "javascripts/asciinema-init.js",
+    "javascripts/diagram-zoom.js"
 ]
 extra_css = [
     "stylesheets/asciinema-player.css",
-    "stylesheets/terminal-demos.css"
+    "stylesheets/terminal-demos.css",
+    "stylesheets/diagram-zoom.css"
 ]
 
 [project.theme]
