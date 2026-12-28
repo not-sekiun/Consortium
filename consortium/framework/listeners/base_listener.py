@@ -184,6 +184,8 @@ class BaseListener(
             store=self._event_log,
             system_logger=self.logger,
         )
+        # Tells one run from another, for the status of the agents.
+        self._start_count = 0
 
         super().__init__()
 
@@ -285,6 +287,11 @@ class BaseListener(
             str(self),
             phase_to_str_map[phase],
         )
+
+    # Not in start(), which is also called when the listener is already running.
+    async def _run_start_hook(self) -> None:
+        self._start_count += 1
+        await super()._run_start_hook()
 
     # start(), stop() and cancel() below add no behaviour and exist purely to carry their
     # documentation. The documentation generator infers docstrings statically and does not
