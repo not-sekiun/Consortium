@@ -82,10 +82,10 @@ runtime.
 Use `self.services.agent_templates_payloads` to store build artifacts for later retrieval
 via the REST API:
 
-| Method                                               | Description                                                                                                                                            |
-|------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `await create_file(build_parameters, content, name)` | Create a new text file in the payload store; `content` is a string                                                                                     |
-| `await add_file(build_parameters, path, name)`       | Register an existing file from `path` (a `pathlib.Path`) into the payload store, moving it by default; pass `copy=True` to leave the original in place |
+| Method                                                   | Description                                                                                                                                            |
+|----------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `await create_file(build_parameters, content, name=...)` | Create a new text file in the payload store; `content` is a string                                                                                     |
+| `await add_file(build_parameters, path, name=...)`       | Register an existing file from `path` (a `pathlib.Path`) into the payload store, moving it by default; pass `copy=True` to leave the original in place |
 
 These methods are coroutines: their disk I/O is offloaded to a worker thread so it does
 not block the event loop, so they must be awaited from within the step's `async def
