@@ -377,11 +377,11 @@ Settle a convention for each and apply it across the suite and call sites, rathe
 #### Current State & Limitations
 
 * **One package:** `consortium.framework` is only installable as part of `consortium`, with everything the server depends on.
-* **One extension still imports the server:** The persistence plugin uses `atomic_write_bytes` from `consortium.server.utils.filesystem_utils`.
+* **Nothing stops an extension importing the server:** No bundled extension does, but no test checks it.
 
 #### What It Will Take
 
-1. Move `atomic_write_bytes` into the framework, and add an architecture test that stops extensions importing `consortium.server`.
+1. Add an architecture test that stops extensions importing `consortium.server`.
 2. Build a distribution with `consortium.framework` and `consortium.api`, and only the dependencies they need. FastAPI, Starlette and SQLAlchemy are only needed for type checking.
 
 #### Constraints

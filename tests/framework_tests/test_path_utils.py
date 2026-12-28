@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from consortium.server.utils.filesystem_utils import atomic_write_bytes
+from consortium.framework.utils import atomic_write_bytes
 
 
 def test_atomic_write_bytes_writes_data_and_returns_count(tmp_path):
