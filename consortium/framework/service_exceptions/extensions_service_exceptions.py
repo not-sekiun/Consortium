@@ -8,8 +8,8 @@ Exception hierarchy:
                 - [`InvalidExtensionManifestFileJSONError`][consortium.framework.service_exceptions.extensions_service_exceptions.InvalidExtensionManifestFileJSONError]
                 - [`InvalidExtensionManifestFileSchemaError`][consortium.framework.service_exceptions.extensions_service_exceptions.InvalidExtensionManifestFileSchemaError]
             - [`InvalidExtensionPyProjectFileError`][consortium.framework.service_exceptions.extensions_service_exceptions.InvalidExtensionPyProjectFileError]
-            - [`InvalidExtensionPyProjectFileTOMLError`][consortium.framework.service_exceptions.extensions_service_exceptions.InvalidExtensionPyProjectFileTOMLError]
-            - [`InvalidExtensionPyProjectFileDependencyError`][consortium.framework.service_exceptions.extensions_service_exceptions.InvalidExtensionPyProjectFileDependencyError]
+                - [`InvalidExtensionPyProjectFileTOMLError`][consortium.framework.service_exceptions.extensions_service_exceptions.InvalidExtensionPyProjectFileTOMLError]
+                - [`InvalidExtensionPyProjectFileDependencyError`][consortium.framework.service_exceptions.extensions_service_exceptions.InvalidExtensionPyProjectFileDependencyError]
             - [`InvalidExtensionDirectoryStructureError`][consortium.framework.service_exceptions.extensions_service_exceptions.InvalidExtensionDirectoryStructureError]
                 - [`ExtensionManifestFileNotFoundError`][consortium.framework.service_exceptions.extensions_service_exceptions.ExtensionManifestFileNotFoundError]
                 - [`ExtensionEntryPointModuleNotFoundError`][consortium.framework.service_exceptions.extensions_service_exceptions.ExtensionEntryPointModuleNotFoundError]
@@ -136,7 +136,7 @@ class InvalidExtensionPyProjectFileError(ExtensionLoadingError):
     code = "INVALID_EXTENSION_PYPROJECT_FILE_ERROR"
 
 
-class InvalidExtensionPyProjectFileTOMLError(ExtensionLoadingError):
+class InvalidExtensionPyProjectFileTOMLError(InvalidExtensionPyProjectFileError):
     """Raised when the `pyproject.toml` file is not a valid TOML file during extension loading."""
 
     code = "INVALID_EXTENSION_PYPROJECT_FILE_TOML_ERROR"
@@ -150,7 +150,7 @@ class InvalidExtensionPyProjectFileTOMLError(ExtensionLoadingError):
         super().__init__(extension_directory=extension_directory)
 
 
-class InvalidExtensionPyProjectFileDependencyError(ExtensionLoadingError):
+class InvalidExtensionPyProjectFileDependencyError(InvalidExtensionPyProjectFileError):
     """Raised when the `pyproject.toml` file contains an invalid dependency entry during
     extension loading.
     """
