@@ -297,7 +297,7 @@ def build_server_services(
     )
     # Must run before anything reads a path off `paths_service`, so a missing or
     # invalid framework file aborts startup with a clear typed error naming the file.
-    paths_service._run_preflight_path_validations()
+    paths_service.run_preflight_path_validations()
     # The values are hidden in the errors themselves, so that no log can show them.
     database_service = DatabaseService(
         server_config_service=server_config_service,

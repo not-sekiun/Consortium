@@ -186,7 +186,7 @@ class AgentOutboxes:
             # the task.
             if isinstance(task_message, TaskLaunchMessageModel):
                 if (
-                    await self._tasks_service._mark_task_running(task_id=task_id)
+                    await self._tasks_service.mark_task_running(task_id=task_id)
                     is not None
                 ):
                     return
