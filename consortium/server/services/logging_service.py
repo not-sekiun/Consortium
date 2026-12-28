@@ -27,7 +27,7 @@ from consortium.server.models.logging_models import (
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 from consortium.terminal.text import escape_message
 
-# Sentinel used to distinguish "not passed" from None in modify_sink's sink argument.
+# Sentinel used to distinguish "not passed" from None in update_sink's sink argument.
 # TODO: Transition to using Sentinel() in python 3.15
 _UNSET = object()
 
@@ -115,7 +115,7 @@ class LoggingService(LoggingServiceProtocol):
         label: str,
         operation: str,
     ) -> int:
-        # Shared by add_sink and by modify_sink's rebuild and rollback steps. loguru
+        # Shared by add_sink and by update_sink's rebuild and rollback steps. loguru
         # raises OSError only when `sink` is a file path it cannot open, and raises
         # ValueError or TypeError for every other configuration problem (an invalid
         # level, filter, or format string, or a keyword argument of the wrong type).
@@ -154,7 +154,7 @@ class LoggingService(LoggingServiceProtocol):
         if format is None:
             format = self._log_formatter
 
-        # Consolidate all logger.add() params so modify_sink can reconstruct faithfully.
+        # Consolidate all logger.add() params so update_sink can reconstruct faithfully.
         # Loguru turns `diagnose` on by default, which prints the value of every variable
         # on a traceback's lines, such as a password passed to a service method.
         sink_kwargs = {
@@ -194,10 +194,10 @@ class LoggingService(LoggingServiceProtocol):
         for label in list(self._sinks.keys()):
             self.remove_sink(label)
 
-    def modify_sink(self, label: str, sink: Any = _UNSET, **overrides) -> None:
+    def update_sink(self, label: str, sink: Any = _UNSET, **overrides) -> None:
         # Loguru has no update API so we tear down the existing handler and rebuild it
         # with the merged kwargs. sink_kwargs on SinkInfo is kept up to date so
-        # successive modify_sink calls layer correctly.
+        # successive update_sink calls layer correctly.
         if label not in self._sinks:
             raise SinkNotFoundError._during_modification(label=label)
 
@@ -206,7 +206,7 @@ class LoggingService(LoggingServiceProtocol):
             logger.remove(info.handler_id)
         except ValueError as exc:
             raise StaleSinkHandlerError(
-                operation="modify the sink",
+                operation="update the sink",
                 label=label,
                 handler_id=info.handler_id,
                 underlying_error=f"{type(exc).__name__}: {exc}",
@@ -220,14 +220,14 @@ class LoggingService(LoggingServiceProtocol):
                 sink=new_sink,
                 sink_kwargs=new_kwargs,
                 label=label,
-                operation="modify the sink",
+                operation="update the sink",
             )
         except (SinkConfigurationError, SinkFileSystemError) as exc:
             # The old handler is already gone from loguru at this point, so leaving
             # things as they are would silently stop the sink from emitting logs
             # while it stayed registered here under a stale handler_id. Re-add it
             # with its previous configuration so logging keeps working, then still
-            # raise the original error: the caller asked to modify the sink and needs
+            # raise the original error: the caller asked to update the sink and needs
             # to know that failed, even though the sink itself is fine.
             try:
                 restored_handler_id = self._add_sink_to_loguru(

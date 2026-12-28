@@ -52,8 +52,8 @@ class ExtensionDatabaseService(ExtensionDatabaseServiceProtocol):
             self._namespace, collection, key_prefix
         )
 
-    async def list_collections(self) -> list[str]:
-        return await self._extension_store_service.list_collections(self._namespace)
+    async def get_all_collections(self) -> list[str]:
+        return await self._extension_store_service.get_all_collections(self._namespace)
 
     async def clear_collection(self, collection: str) -> int:
         return await self._extension_store_service.clear_collection(

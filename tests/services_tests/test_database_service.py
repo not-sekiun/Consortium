@@ -146,7 +146,7 @@ async def test_extension_store_collections_prefix_and_clearing(
     await store_service.put("p1", "items", "other_1", {"n": 4})
     await store_service.put("p1", "cache", "k", "v")
 
-    assert await store_service.list_collections("p1") == [
+    assert await store_service.get_all_collections("p1") == [
         "cache",
         "items",
     ]
@@ -166,11 +166,11 @@ async def test_extension_store_collections_prefix_and_clearing(
     deleted = await store_service.clear_collection("p1", "items")
     assert deleted == 4
     assert await store_service.get_all("p1", "items") == {}
-    assert await store_service.list_collections("p1") == ["cache"]
+    assert await store_service.get_all_collections("p1") == ["cache"]
 
     removed = await store_service.delete_namespace("p1")
     assert removed == 1
-    assert await store_service.list_collections("p1") == []
+    assert await store_service.get_all_collections("p1") == []
 
 
 # --- Validation & error wrapping ---
@@ -194,7 +194,7 @@ async def test_extension_store_rejects_invalid_identifiers(
     with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.get_all("ns", bad_ident)
     with pytest.raises(ExtensionStoreInvalidIdentifierError):
-        await store_service.list_collections(bad_ident)
+        await store_service.get_all_collections(bad_ident)
     with pytest.raises(ExtensionStoreInvalidIdentifierError):
         await store_service.clear_collection("ns", bad_ident)
     with pytest.raises(ExtensionStoreInvalidIdentifierError):
@@ -241,7 +241,7 @@ async def test_extension_database_service_isolates_namespaces_and_exposes_engine
         "stop",
         "session_factory",
         "delete_namespace",
-        "list_namespaces",
+        "get_all_namespaces",
     ):
         assert not hasattr(store_a, forbidden)
 
@@ -256,8 +256,8 @@ async def test_extension_database_service_isolates_namespaces_and_exposes_engine
     assert await store_b.get("state", "token") == "secret-b"
 
     await store_a.put("c1", "k", 1)
-    assert await store_a.list_collections() == ["c1"]
-    assert await store_b.list_collections() == ["state"]
+    assert await store_a.get_all_collections() == ["c1"]
+    assert await store_b.get_all_collections() == ["state"]
     assert await store_a.clear_collection("state") == 0
     assert await store_b.get_all("state") == {"token": "secret-b"}
 
@@ -520,12 +520,12 @@ async def test_server_only_operations_and_for_extension_validation(
     b = store_service.for_extension(extension_label="acme.b")
     await a.put("c", "k", 1)
     await b.put("c", "k", 2)
-    assert await store_service.list_namespaces() == ["acme.a", "acme.b"]
+    assert await store_service.get_all_namespaces() == ["acme.a", "acme.b"]
     assert await store_service.delete_namespace("acme.a") == 1
-    assert await store_service.list_namespaces() == ["acme.b"]
+    assert await store_service.get_all_namespaces() == ["acme.b"]
     assert await b.get("c", "k") == 2
 
-    for forbidden in ("delete_namespace", "list_namespaces"):
+    for forbidden in ("delete_namespace", "get_all_namespaces"):
         assert not hasattr(b, forbidden)
 
 

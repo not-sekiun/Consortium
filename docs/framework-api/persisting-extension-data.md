@@ -27,15 +27,15 @@ owns the agent's type.
 Data is stored as JSON-serializable values organized into named **collections** of
 key/value entries:
 
-| Method / Property | Description |
-|---|---|
-| `database.namespace` | Read-only namespace string (the extension's `label`) |
-| `await database.put(collection, key, value)` | Store or replace a JSON-serializable value |
-| `await database.get(collection, key, default=None)` | Return the stored value, or `default` if absent |
-| `await database.delete(collection, key)` | Delete an entry; returns `True` if it existed |
+| Method / Property                                     | Description                                                                            |
+|-------------------------------------------------------|----------------------------------------------------------------------------------------|
+| `database.namespace`                                  | Read-only namespace string (the extension's `label`)                                   |
+| `await database.put(collection, key, value)`          | Store or replace a JSON-serializable value                                             |
+| `await database.get(collection, key, default=None)`   | Return the stored value, or `default` if absent                                        |
+| `await database.delete(collection, key)`              | Delete an entry; returns `True` if it existed                                          |
 | `await database.get_all(collection, key_prefix=None)` | Return all entries in a collection ordered by key, optionally filtered by `key_prefix` |
-| `await database.list_collections()` | Return the names of this extension's non-empty collections |
-| `await database.clear_collection(collection)` | Delete all entries in a collection; returns the count deleted |
+| `await database.get_all_collections()`                | Return the names of this extension's non-empty collections                             |
+| `await database.clear_collection(collection)`         | Delete all entries in a collection; returns the count deleted                          |
 
 ```python
 async def on_started(self) -> None:

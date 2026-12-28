@@ -25,7 +25,7 @@ class SinkInfo:
     label: str
     is_server_default: bool
     # All kwargs passed to logger.add() (including format and level) so the sink can be
-    # fully reconstructed when modify_sink tears it down and rebuilds it.
+    # fully reconstructed when update_sink tears it down and rebuilds it.
     sink_kwargs: dict = field(default_factory=dict)
 
 
@@ -122,8 +122,8 @@ class LoggingServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def modify_sink(self, label: str, sink: Any = ..., **overrides) -> None:
-        """Modifies an existing log sink by rebuilding it with updated parameters.
+    def update_sink(self, label: str, sink: Any = ..., **overrides) -> None:
+        """Updates an existing log sink by rebuilding it with updated parameters.
 
         The sink is removed from loguru and added again with the merged configuration,
         so its handler ID changes. Later calls build on the result of earlier ones.
@@ -134,7 +134,7 @@ class LoggingServiceProtocol(Protocol):
         about the new configuration.
 
         Args:
-            label: The label of the sink to modify.
+            label: The label of the sink to update.
             sink: A replacement sink target. When omitted, the existing sink target is
                 preserved.
             **overrides: Additional loguru `logger.add` keyword arguments to update.

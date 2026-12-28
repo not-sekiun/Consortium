@@ -274,7 +274,7 @@ Have the framework own the rule for labels and the database follow it, so that e
 
 #### Decide at the Same Time
 
-* Whether to keep `delete_namespace` and `list_namespaces` on `ExtensionStoreService`. Only tests call them today, but an administrator could use `delete_namespace` to remove an extension's stored data.
+* Whether to keep `delete_namespace` and `get_all_namespaces` on `ExtensionStoreService`. Only tests call them today, but an administrator could use `delete_namespace` to remove an extension's stored data.
 
 ### Idempotent Subclassing of Normalized Extension Metadata
 
