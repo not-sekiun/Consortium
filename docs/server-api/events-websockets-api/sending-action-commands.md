@@ -177,7 +177,7 @@ async def main() -> None:
             json.dumps(
                 {
                     "action": "subscribe",
-                    "events": ["START_SERVER", "STOP_SERVER"],
+                    "events": ["SERVER_STARTED", "SERVER_STOPPING"],
                 }
             )
         )
@@ -210,7 +210,7 @@ await ws.send(
     json.dumps(
         {
             "action": "unsubscribe",
-            "events": ["START_SERVER"],
+            "events": ["SERVER_STARTED"],
         }
     )
 )
@@ -303,8 +303,8 @@ async def listen_for_event(jwt: str, event_type: str) -> None:
 async def main() -> None:
     jwt = get_jwt(USERNAME, PASSWORD, AUTHORIZATION_URL)
     await asyncio.gather(
-        listen_for_event(jwt, "START_SERVER"),
-        listen_for_event(jwt, "STOP_SERVER"),
+        listen_for_event(jwt, "SERVER_STARTED"),
+        listen_for_event(jwt, "SERVER_STOPPING"),
     )
 
 
@@ -350,11 +350,11 @@ def get_ticket(jwt: str, ticket_url: str) -> str:
     return response.json()["ticket"]
 
 
-def on_start_server(event: dict) -> None:
+def on_server_started(event: dict) -> None:
     print("Server started:", event)
 
 
-def on_stop_server(event: dict) -> None:
+def on_server_stopping(event: dict) -> None:
     print("Server stopped:", event)
 
 
@@ -389,8 +389,8 @@ async def main() -> None:
     await listen(
         jwt,
         {
-            "START_SERVER": on_start_server,
-            "STOP_SERVER": on_stop_server,
+            "SERVER_STARTED": on_server_started,
+            "SERVER_STOPPING": on_server_stopping,
         },
     )
 

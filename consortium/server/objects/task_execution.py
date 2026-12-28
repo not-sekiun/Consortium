@@ -503,7 +503,7 @@ class TaskExecution:
     async def _announce_completion(self, completion: TaskCompletionResult) -> None:
         try:
             await self._events_service.trigger(
-                event_type=EventType.AGENT_TASK_COMPLETED,
+                event_type=EventType.TASK_COMPLETED,
                 message=(
                     f"Agent {self.agent} completed task {completion.task} with status "
                     f"{completion.task.status_text}"

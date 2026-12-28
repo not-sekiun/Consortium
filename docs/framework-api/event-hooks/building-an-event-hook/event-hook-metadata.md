@@ -22,7 +22,7 @@ class EventHook(BaseEventHook):
         EventType.AGENT_REGISTERED,
         EventType.AGENT_CHECKED_IN,
         EventType.AGENT_TASKED,
-        EventType.AGENT_TASK_COMPLETED,
+        EventType.TASK_COMPLETED,
         EventType.AGENT_DEREGISTERED,
     }
 ```

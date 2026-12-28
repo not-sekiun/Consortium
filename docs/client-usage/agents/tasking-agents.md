@@ -135,7 +135,7 @@ change the polling interval. `task info` takes the same `--limit` and `--offset`
 `--raw` to print event messages as plain text for copying or piping.
 
 While you are interacting with an agent, the client also listens for
-`AGENT_TASK_COMPLETED` events and prints a summary of the task's events as they finish,
+`TASK_COMPLETED` events and prints a summary of the task's events as they finish,
 so
 results surface without polling.
 

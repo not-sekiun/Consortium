@@ -185,7 +185,7 @@ class AgentHarness:
                 await asyncio.sleep(0.01)
 
     def completions(self) -> int:
-        return len(self.events.events_of_type(EventType.AGENT_TASK_COMPLETED))
+        return len(self.events.events_of_type(EventType.TASK_COMPLETED))
 
     async def wait_for_completions(self, count: int = 1) -> None:
         for _ in range(200):

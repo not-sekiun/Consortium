@@ -130,7 +130,7 @@ async def _wait_via_events(
     def _on_event(msg: EventMessageModel) -> None:
         if not isinstance(msg.data, Mapping):
             return
-        if msg.event_type is EventType.AGENT_TASK_COMPLETED:
+        if msg.event_type is EventType.TASK_COMPLETED:
             task_data = msg.data.get("task")
             if (
                 isinstance(task_data, Mapping)

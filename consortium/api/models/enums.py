@@ -148,8 +148,8 @@ class EventType(StrEnum):
     """Event identifiers shared by WebSocket subscriptions and framework event hooks.
 
     Attributes:
-        START_SERVER: The server has started and is accepting connections.
-        STOP_SERVER: The server is stopping.
+        SERVER_STARTED: The server has started and is accepting connections.
+        SERVER_STOPPING: The server is stopping.
         LISTENER_CREATED: A listener instance is created.
         LISTENER_UPDATED: A listener's configuration is updated.
         LISTENER_DELETED: A listener is deleted.
@@ -174,7 +174,7 @@ class EventType(StrEnum):
         AGENT_DEREGISTERED: An agent deregisters from the server.
         AGENT_DELETED: An agent is deleted.
         AGENT_TASKED: A task is assigned to an agent.
-        AGENT_TASK_COMPLETED: An agent completes a task.
+        TASK_COMPLETED: An agent completes a task.
         TASK_DELETED: A retained task record is deleted.
         CHANNEL_OPENED: A channel is opened.
         CHANNEL_DISPOSED: A channel is disposed.
@@ -191,8 +191,8 @@ class EventType(StrEnum):
         ARTIFACT_DELETED: An artifact is deleted.
     """
 
-    START_SERVER = "START_SERVER"
-    STOP_SERVER = "STOP_SERVER"
+    SERVER_STARTED = "SERVER_STARTED"
+    SERVER_STOPPING = "SERVER_STOPPING"
 
     LISTENER_CREATED = "LISTENER_CREATED"
     LISTENER_UPDATED = "LISTENER_UPDATED"
@@ -220,7 +220,7 @@ class EventType(StrEnum):
     AGENT_DEREGISTERED = "AGENT_DEREGISTERED"
     AGENT_DELETED = "AGENT_DELETED"
     AGENT_TASKED = "AGENT_TASKED"
-    AGENT_TASK_COMPLETED = "AGENT_TASK_COMPLETED"
+    TASK_COMPLETED = "TASK_COMPLETED"
     TASK_DELETED = "TASK_DELETED"
 
     CHANNEL_OPENED = "CHANNEL_OPENED"

@@ -151,16 +151,16 @@ async def _run_server(
 async def _run_start_handler(services):
     # Calls what the plugin registered for the start event without emitting it:
     # emitting yields long enough for the plugin to reach RUNNING.
-    (handler,) = services.events.get_handlers(event_type=EventType.START_SERVER)
+    (handler,) = services.events.get_handlers(event_type=EventType.SERVER_STARTED)
     await handler(None)
 
 
 async def _start(services):
-    await services.events.trigger(event_type=EventType.START_SERVER)
+    await services.events.trigger(event_type=EventType.SERVER_STARTED)
 
 
 async def _stop(services):
-    await services.events.trigger(event_type=EventType.STOP_SERVER)
+    await services.events.trigger(event_type=EventType.SERVER_STOPPING)
 
 
 async def _stop_plugin(services, plugin):
@@ -200,13 +200,13 @@ async def test_the_plugin_runs_until_stopped_and_unsubscribes_on_teardown(
     def subscriptions():
         return {
             event_type
-            for event_type in (EventType.START_SERVER, EventType.STOP_SERVER)
+            for event_type in (EventType.SERVER_STARTED, EventType.SERVER_STOPPING)
             if events_service.get_handlers(event_type=event_type)
         }
 
     await plugin.wait_until_started()
     assert plugin.status.state == State.RUNNING
-    assert subscriptions() == {EventType.START_SERVER, EventType.STOP_SERVER}
+    assert subscriptions() == {EventType.SERVER_STARTED, EventType.SERVER_STOPPING}
 
     await services.extensions.unload(label=plugin.label)
 

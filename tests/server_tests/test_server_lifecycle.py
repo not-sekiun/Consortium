@@ -229,7 +229,7 @@ async def test_routes_are_frozen_before_the_server_start_event(server, monkeypat
             errors.append(exc)
 
     services.events.register_handler(
-        event_type=EventType.START_SERVER, event_handler=add_route_on_start
+        event_type=EventType.SERVER_STARTED, event_handler=add_route_on_start
     )
 
     await run_server(server, services)
@@ -253,7 +253,7 @@ async def test_a_start_event_handler_that_does_not_end_does_not_block_the_stop(
                 await release.wait()
 
     services.events.register_handler(
-        event_type=EventType.START_SERVER, event_handler=ignores_its_cancellation
+        event_type=EventType.SERVER_STARTED, event_handler=ignores_its_cancellation
     )
     try:
         await asyncio.wait_for(run_server(server, services, entered.wait), 10)
@@ -368,7 +368,7 @@ async def test_the_server_accepts_requests_when_it_announces_its_start(tmp_path,
             connected.append(True)
 
     services.events.register_handler(
-        event_type=EventType.START_SERVER, event_handler=connect_on_start
+        event_type=EventType.SERVER_STARTED, event_handler=connect_on_start
     )
 
     async def while_serving():
@@ -399,7 +399,7 @@ async def test_a_taken_port_is_reported_before_anything_loads(
         steps.append("load")
 
     _load_extensions_with(monkeypatch, services, on_load)
-    for event_type in (EventType.START_SERVER, EventType.STOP_SERVER):
+    for event_type in (EventType.SERVER_STARTED, EventType.SERVER_STOPPING):
         services.events.register_handler(
             event_type=event_type,
             event_handler=lambda event: steps.append(event.event_type),
@@ -443,7 +443,7 @@ async def test_an_unusable_certificate_fails_the_start(tmp_path):
     )
     started = []
     services.events.register_handler(
-        event_type=EventType.START_SERVER, event_handler=started.append
+        event_type=EventType.SERVER_STARTED, event_handler=started.append
     )
 
     with pytest.raises(AppLifecycleError):
@@ -512,7 +512,7 @@ async def test_a_bad_start_event_handler_neither_stops_nor_holds_up_the_server(
         await asyncio.Event().wait()
 
     services.events.register_handler(
-        event_type=EventType.START_SERVER, event_handler=bad_handler
+        event_type=EventType.SERVER_STARTED, event_handler=bad_handler
     )
 
     async def while_serving():
@@ -558,7 +558,7 @@ async def test_a_failure_loading_the_extensions_aborts_startup_and_shuts_down(
     server, services = server
     started = []
     services.events.register_handler(
-        event_type=EventType.START_SERVER, event_handler=started.append
+        event_type=EventType.SERVER_STARTED, event_handler=started.append
     )
 
     async def fail():
@@ -593,7 +593,7 @@ async def test_shutdown_stops_listeners_and_generators_before_the_extensions_and
         listener, generator = await _create_listener_and_generator(services)
         await _start(services, listener, generator)
         services.events.register_handler(
-            event_type=EventType.STOP_SERVER,
+            event_type=EventType.SERVER_STOPPING,
             event_handler=lambda event: steps.append(
                 ("stop event", listener.status.state, generator.status.state)
             ),
@@ -675,7 +675,7 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
         services.events.register_handler(
-            event_type=EventType.AGENT_TASK_COMPLETED,
+            event_type=EventType.TASK_COMPLETED,
             event_handler=_on_task_completed,
         )
         await services.extensions.load(
@@ -753,7 +753,7 @@ async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_do
                 )
         await _start(services, listener, generator)
         services.events.register_handler(
-            event_type=EventType.STOP_SERVER, event_handler=never_returns
+            event_type=EventType.SERVER_STOPPING, event_handler=never_returns
         )
         await services.extensions.load(
             loaded=_ObservingPlugin(steps, listener, generator),
@@ -816,7 +816,7 @@ async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
         await plugin.start()
         await plugin.wait_until_started()
         services.events.register_handler(
-            event_type=EventType.STOP_SERVER,
+            event_type=EventType.SERVER_STOPPING,
             event_handler=ignores_its_cancellation("event"),
         )
 
@@ -938,7 +938,7 @@ def _finish_starting_at_shutdown(services, runnables):
     for runnable in runnables:
         runnable.on_started = on_started
     services.events.register_handler(
-        event_type=EventType.STOP_SERVER, event_handler=on_stop
+        event_type=EventType.SERVER_STOPPING, event_handler=on_stop
     )
     return states
 

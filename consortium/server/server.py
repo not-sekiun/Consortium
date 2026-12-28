@@ -169,7 +169,7 @@ class Server:
         try:
             await run_with_time_limit(
                 coroutine=self._services.events.trigger(
-                    event_type=EventType.STOP_SERVER,
+                    event_type=EventType.SERVER_STOPPING,
                     message="Stopping server",
                 ),
                 timeout=_STOP_TIMEOUT_SECONDS,
@@ -442,7 +442,7 @@ class Server:
                 await asyncio.sleep(0.05)
             try:
                 await self._services.events.trigger(
-                    event_type=EventType.START_SERVER,
+                    event_type=EventType.SERVER_STARTED,
                     message="Started server",
                 )
             except Exception as exc:

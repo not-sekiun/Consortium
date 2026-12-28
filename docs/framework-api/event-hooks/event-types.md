@@ -6,7 +6,7 @@ framework occurrence. Use these values in the `event_types` class attribute of a
 `BaseEventHook` subclass to declare which events the hook subscribes to.
 
 Because `EventType` is a `StrEnum`, its values compare equal to their string
-representations. A set literal of strings like `{"AGENT_REGISTERED", "STOP_SERVER"}`
+representations. A set literal of strings like `{"AGENT_REGISTERED", "SERVER_STOPPING"}`
 works anywhere a `set[EventType]` is expected.
 
 `event_types` is the declaration and nothing more: it is read off the class when the
@@ -16,10 +16,10 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 
 ## Server events
 
-| EventType      | Fires when                                                             |
-|----------------|------------------------------------------------------------------------|
-| `START_SERVER` | The server has started and is accepting connections. A handler that raises is logged and does not stop the server |
-| `STOP_SERVER`  | The server has received a shutdown signal and is beginning to stop     |
+| EventType         | Fires when                                                                                                        |
+|-------------------|-------------------------------------------------------------------------------------------------------------------|
+| `SERVER_STARTED`  | The server has started and is accepting connections. A handler that raises is logged and does not stop the server |
+| `SERVER_STOPPING` | The server has received a shutdown signal and is beginning to stop                                                |
 
 ## Listener events
 
@@ -51,16 +51,16 @@ running, use `subscribed_event_types`, `subscribe_to_event_type()` and
 
 ## Agent events
 
-| EventType              | Fires when                                                         |
-|------------------------|--------------------------------------------------------------------|
-| `AGENT_REGISTERED`     | An agent successfully checks in and is registered in the framework |
-| `AGENT_CHECKED_IN`     | A registered agent submits a check-in (heartbeat or status update) |
-| `AGENT_UPDATED`        | An agent's properties are modified                                 |
-| `AGENT_DEREGISTERED`   | An agent is removed from the framework registry                    |
-| `AGENT_DELETED`        | An agent is deleted from the framework registry                    |
-| `AGENT_TASKED`         | A task is dispatched to an agent                                   |
-| `AGENT_TASK_COMPLETED` | An agent task finishes and reaches a terminal state (whether from an agent result submission or server-side/errored completion without one) |
-| `TASK_DELETED`         | A retained task record is deleted                                  |
+| EventType            | Fires when                                                                                                                                  |
+|----------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
+| `AGENT_REGISTERED`   | An agent successfully checks in and is registered in the framework                                                                          |
+| `AGENT_CHECKED_IN`   | A registered agent submits a check-in (heartbeat or status update)                                                                          |
+| `AGENT_UPDATED`      | An agent's properties are modified                                                                                                          |
+| `AGENT_DEREGISTERED` | An agent is removed from the framework registry                                                                                             |
+| `AGENT_DELETED`      | An agent is deleted from the framework registry                                                                                             |
+| `AGENT_TASKED`       | A task is dispatched to an agent                                                                                                            |
+| `TASK_COMPLETED`     | An agent task finishes and reaches a terminal state (whether from an agent result submission or server-side/errored completion without one) |
+| `TASK_DELETED`       | A retained task record is deleted                                                                                                           |
 
 ## Channel events
 
@@ -115,14 +115,14 @@ event_types = {
     EventType.AGENT_UPDATED,
     EventType.AGENT_DEREGISTERED,
     EventType.AGENT_TASKED,
-    EventType.AGENT_TASK_COMPLETED,
+    EventType.TASK_COMPLETED,
 }
 ```
 
 Subscribe to server lifecycle events only:
 
 ```python
-event_types = {EventType.START_SERVER, EventType.STOP_SERVER}
+event_types = {EventType.SERVER_STARTED, EventType.SERVER_STOPPING}
 ```
 
 Subscribe to all resource creation events:

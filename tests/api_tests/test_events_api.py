@@ -164,7 +164,7 @@ async def test_logout_closes_a_live_events_websocket_and_voids_unused_tickets(
     try:
         ws = ws_factory()
         assert await _open_with_ticket(ws, fresh_client)
-        await _subscribe(ws, EventType.START_SERVER)
+        await _subscribe(ws, EventType.SERVER_STARTED)
         unused_ticket = await _issue_ticket_over_http(fresh_client)
 
         assert (await fresh_client.post("/api/logout")).status_code == 204
@@ -489,7 +489,7 @@ async def test_duplicate_events_in_single_action_rejected_without_closing(
         {"action": "do_something_unknown"},
         {"action": "subscribe"},
         {"action": "unsubscribe"},
-        {"events": [str(EventType.START_SERVER)]},
+        {"events": [str(EventType.SERVER_STARTED)]},
     ],
 )
 async def test_malformed_action_messages_return_format_error(ws, admin_client, payload):

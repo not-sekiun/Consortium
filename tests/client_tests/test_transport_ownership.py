@@ -438,7 +438,7 @@ class _ListeningInterpreter(BaseConnectedInterpreter):
         async def on_custom_event(event):
             self.received.append(event)
 
-        return {"START_SERVER": on_custom_event}
+        return {"SERVER_STARTED": on_custom_event}
 
     async def on_enter(self) -> None:
         if self.enter_error is not None:
@@ -461,7 +461,7 @@ def _failing_command(error: BaseException):
 
 
 def _custom_subscriptions(fake_server) -> int:
-    return fake_server.sockets_of("operator")[0].subscribed_events()["START_SERVER"]
+    return fake_server.sockets_of("operator")[0].subscribed_events()["SERVER_STARTED"]
 
 
 @pytest.mark.parametrize("phase", ["entry", "command", "cancellation"])
@@ -496,7 +496,7 @@ async def test_exit_hook_runs_while_the_interpreter_is_still_subscribed(
 
     class _Recording(_ListeningInterpreter):
         async def on_exit(self) -> None:
-            seen["subscribed"] = socket.subscribed_events()["START_SERVER"]
+            seen["subscribed"] = socket.subscribed_events()["SERVER_STARTED"]
 
     async with running(_Recording(session)):
         assert _custom_subscriptions(fake_server) == 1
@@ -522,7 +522,7 @@ async def test_every_cleanup_failure_is_reported_and_handlers_are_still_dropped(
     assert "hook failed" in output
     assert "Action rejected" in output
     # The server kept the subscription, but the client no longer runs the handler.
-    fake_server.sockets_of("operator")[0].push_event("START_SERVER")
+    fake_server.sockets_of("operator")[0].push_event("SERVER_STARTED")
     await asyncio.sleep(0.05)
     assert interpreter.received == []
 
