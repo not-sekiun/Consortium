@@ -35,7 +35,7 @@ async def _restore_listener(
     if not isinstance(entry["previously_running"], bool):
         raise ValueError("previously_running must be true or false")
     listeners_service = plugin.services.listeners
-    listener = listeners_service.create_from_template(
+    listener = listeners_service.create(
         listener_template_id=str(listener_template.listener_template_id),
         parameters=entry["parameters"],
         name=entry["name"],
@@ -63,7 +63,7 @@ async def _restore_listener(
 async def _restore_agent_generator(
     plugin: Plugin, agent_template: Any, entry: dict[str, Any]
 ) -> None:
-    agent_generator = plugin.services.agent_generators.create_from_template(
+    agent_generator = plugin.services.agent_generators.create(
         agent_template_id=str(agent_template.agent_template_id),
         parameters=entry["parameters"],
         name=entry["name"],

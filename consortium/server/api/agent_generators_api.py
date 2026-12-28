@@ -113,7 +113,7 @@ async def create_agent_generator(
     services: Services,
 ) -> AgentGeneratorModel:
     try:
-        agent_generator = services.agent_generators.create_from_template(
+        agent_generator = services.agent_generators.create(
             agent_template_id=create_agent_generator_request_body.agent_template_id,
             parameters=create_agent_generator_request_body.options,
             name=create_agent_generator_request_body.name,
@@ -376,7 +376,7 @@ async def delete_agent_generator(
     services: Services,
 ) -> None:
     try:
-        services.agent_generators.remove(
+        services.agent_generators.delete(
             agent_generator_id=agent_generator_id,
         )
     except svc_excs.AgentGeneratorNotFoundError as exc:

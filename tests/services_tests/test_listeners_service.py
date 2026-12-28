@@ -176,7 +176,7 @@ async def test_listener_runtime_error_emits_event_with_errored_payload():
     template = _make_template(_ListenerTemplate)
     service, events_service = _make_service(template)
 
-    listener = service.create_from_template(
+    listener = service.create(
         listener_template_id=uuid.uuid4(),
         parameters={},
         name="err-listener",
@@ -206,7 +206,7 @@ async def test_listener_runtime_error_event_fires_when_on_errored_is_overridden(
     template = _make_template(_CustomOnErroredTemplate)
     service, events_service = _make_service(template)
 
-    listener = service.create_from_template(
+    listener = service.create(
         listener_template_id=uuid.uuid4(),
         parameters={},
     )
@@ -225,7 +225,7 @@ async def test_listener_runtime_error_event_fires_with_errored_state_even_if_on_
     template = _make_template(_FailingOnErroredTemplate)
     service, events_service = _make_service(template)
 
-    listener = service.create_from_template(
+    listener = service.create(
         listener_template_id=uuid.uuid4(),
         parameters={},
     )
@@ -242,11 +242,10 @@ async def test_listener_runtime_error_event_fires_with_errored_state_even_if_on_
     assert model.status.error.code == "LISTENER_RUNTIME_ERROR"
 
 
-async def test_added_listener_emits_runtime_error_on_repeated_runs_until_removed():
+async def test_a_listener_emits_runtime_error_on_repeated_runs_until_deleted():
     template = _make_template(_ListenerTemplate)
     service, events_service = _make_service(template)
-    listener = template.create_listener(parameters={})
-    service.add(listener)
+    listener = service.create(listener_template_id=uuid.uuid4(), parameters={})
 
     for expected_count in (1, 2):
         await service.start(listener.listener_id)
@@ -257,7 +256,7 @@ async def test_added_listener_emits_runtime_error_on_repeated_runs_until_removed
             == expected_count
         )
 
-    service.remove(listener.listener_id)
+    service.delete(listener.listener_id)
     await listener.start()
     await asyncio.wait_for(listener.wait_until_stopped(), timeout=5)
     await flush_background_tasks()
@@ -281,7 +280,7 @@ async def test_a_listener_that_crashes_or_completes_emits_its_event(
 ):
     service, events_service = _make_service(_make_template(template_cls))
 
-    listener = service.create_from_template(
+    listener = service.create(
         listener_template_id=uuid.uuid4(),
         parameters={},
     )
@@ -306,21 +305,19 @@ class _IgnoresItsStopTemplate(_CompletingTemplate):
 # Removed, nothing could end its run any more, which may hold a port.
 async def test_a_stopped_listener_whose_run_goes_on_is_not_changed_or_removed():
     service, _ = _make_service(_make_template(_IgnoresItsStopTemplate))
-    listener = service.create_from_template(
-        listener_template_id=uuid.uuid4(), parameters={}
-    )
+    listener = service.create(listener_template_id=uuid.uuid4(), parameters={})
     listener_id = listener.listener_id
     await service.start(listener_id, blocking=True)
     await service.stop(listener_id)
     assert listener.status.state is State.STOPPED
 
     with pytest.raises(ListenerAlreadyRunningError):
-        service.remove(listener_id)
+        service.delete(listener_id)
     with pytest.raises(ListenerAlreadyRunningError):
         service.update(listener_id, parameters={})
 
     await service.cancel(listener_id)
-    service.remove(listener_id)
+    service.delete(listener_id)
 
 
 # Changed or removed while on_started() or on_stopped() works, it would go on with its old
@@ -328,9 +325,7 @@ async def test_a_stopped_listener_whose_run_goes_on_is_not_changed_or_removed():
 @pytest.mark.parametrize("state", [State.STARTED, State.STOPPING])
 async def test_a_listener_that_is_starting_or_stopping_is_not_changed_or_removed(state):
     service, _ = _make_service(_make_template(_SlowHooksTemplate))
-    listener = service.create_from_template(
-        listener_template_id=uuid.uuid4(), parameters={}
-    )
+    listener = service.create(listener_template_id=uuid.uuid4(), parameters={})
     listener_id = listener.listener_id
     if state is State.STOPPING:
         listener.environment.go_on = asyncio.Event()
@@ -346,7 +341,7 @@ async def test_a_listener_that_is_starting_or_stopping_is_not_changed_or_removed
     assert listener.status.state is state
 
     with pytest.raises(ListenerAlreadyRunningError):
-        service.remove(listener_id)
+        service.delete(listener_id)
     with pytest.raises(ListenerAlreadyRunningError):
         service.update(listener_id, parameters={})
 
@@ -355,7 +350,7 @@ async def test_a_listener_that_is_starting_or_stopping_is_not_changed_or_removed
     if state is State.STARTED:
         await listener.wait_until_started()
         await service.stop(listener_id, blocking=True)
-    service.remove(listener_id)
+    service.delete(listener_id)
 
 
 # `state` is the one it is left in: the stop itself did not happen, or only its run goes on.
@@ -365,9 +360,7 @@ async def test_a_listener_that_is_starting_or_stopping_is_not_changed_or_removed
 )
 async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(template, state):
     service, _ = _make_service(_make_template(template), stop=0.1)
-    listener = service.create_from_template(
-        listener_template_id=uuid.uuid4(), parameters={}
-    )
+    listener = service.create(listener_template_id=uuid.uuid4(), parameters={})
     listener_id = listener.listener_id
 
     async with asyncio.timeout(5):
@@ -384,9 +377,7 @@ async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(template, 
 
 async def test_a_listener_that_does_not_start_in_time_can_be_started_again():
     service, _ = _make_service(_make_template(_SlowHooksTemplate), start=0.1)
-    listener = service.create_from_template(
-        listener_template_id=uuid.uuid4(), parameters={}
-    )
+    listener = service.create(listener_template_id=uuid.uuid4(), parameters={})
     listener.environment.go_on = asyncio.Event()
 
     async with asyncio.timeout(5):
@@ -403,9 +394,7 @@ async def test_a_cancel_does_not_wait_forever_for_a_run_that_ignores_it():
     service, _ = _make_service(
         _make_template(_IgnoringItsCancellationTemplate), cancel=0.1
     )
-    listener = service.create_from_template(
-        listener_template_id=uuid.uuid4(), parameters={}
-    )
+    listener = service.create(listener_template_id=uuid.uuid4(), parameters={})
     listener.environment.go_on = asyncio.Event()
 
     async with asyncio.timeout(5):
@@ -432,7 +421,7 @@ async def test_updating_listener_rejects_none_for_optional_option_with_default()
         }
 
     service, _ = _make_service(_make_template(_OptionalDefaultsTemplate))
-    listener = service.create_from_template(
+    listener = service.create(
         listener_template_id=uuid.uuid4(),
         parameters={"without_default": "initial"},
     )

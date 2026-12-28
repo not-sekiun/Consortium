@@ -75,7 +75,7 @@ _LISTENERS = _KindSpec(
     get_all_templates="get_all",
     items_service="listeners",
     get_all_items="get_all",
-    create_item="create_from_template",
+    create_item="create",
 )
 _AGENT_GENERATORS = _KindSpec(
     key="agent_generators",
@@ -83,7 +83,7 @@ _AGENT_GENERATORS = _KindSpec(
     get_all_templates="get_all",
     items_service="agent_generators",
     get_all_items="get_all",
-    create_item="create_from_template",
+    create_item="create",
 )
 _KINDS = (_LISTENERS, _AGENT_GENERATORS)
 both_kinds = pytest.mark.parametrize(
@@ -652,7 +652,7 @@ async def test_running_listeners_are_started_again_after_a_restart(
     )
     monkeypatch.setattr(
         services.listeners,
-        "create_from_template",
+        "create",
         create_listener,
     )
     monkeypatch.setattr(services.listeners, "start", start_listener)
@@ -726,7 +726,7 @@ async def test_agent_generators_are_created_again_after_a_restart(
     )
     monkeypatch.setattr(
         services.agent_generators,
-        "create_from_template",
+        "create",
         create_agent_generator,
     )
     await _start(services)

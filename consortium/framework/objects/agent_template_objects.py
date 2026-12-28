@@ -69,8 +69,7 @@ class AgentTemplateProtocol(Protocol):
     ) -> AgentGeneratorProtocol:
         """Creates an agent generator, without adding it to the server.
 
-        To add it too, use
-        `AgentGeneratorsServiceProtocol.create_from_template`.
+        To add it too, use `agent_generators.create`.
 
         Args:
             name: The display name of the generator. When `None`, a random name is

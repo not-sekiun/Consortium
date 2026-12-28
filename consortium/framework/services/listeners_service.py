@@ -32,7 +32,7 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def create_from_template(
+    def create(
         self,
         listener_template_id: str | uuid.UUID,
         parameters: dict[str, Any],
@@ -74,29 +74,14 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def add(self, listener: BaseListener) -> None:
-        """Adds an already-instantiated listener to the service.
-
-        Unlike `create_from_template`, this
-        method accepts a pre-built listener instance. Emits a `LISTENER_ADDED` event.
-
-        Args:
-            listener: The listener instance to add.
-
-        Raises:
-            ListenerAlreadyExistsError: If a listener with the same ID is already
-                registered.
-        """
-
-    @abstractmethod
-    def remove(self, listener_id: str | uuid.UUID) -> None:
-        """Removes a registered listener from the service.
+    def delete(self, listener_id: str | uuid.UUID) -> None:
+        """Deletes a listener.
 
         The listener must not be running, starting or stopping, and its last run must
-        have ended. Emits a `LISTENER_REMOVED` event.
+        have ended. Emits a `LISTENER_DELETED` event.
 
         Args:
-            listener_id: The ID of the listener to remove.
+            listener_id: The ID of the listener to delete.
 
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
