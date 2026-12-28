@@ -17,7 +17,7 @@ pytestmark = pytest.mark.anyio
 async def connected_agents_service():
     service = MagicMock()
     service.register.return_value = SimpleNamespace(agent_id=uuid.uuid4())
-    service.dispatch_task_output_message = AsyncMock(return_value=True)
+    service.submit_task_message = AsyncMock(return_value=True)
     return service
 
 
@@ -77,7 +77,7 @@ async def test_a_result_with_unencodable_text_is_delivered_readable(
         response = await client.post("/results", json=_OUTPUT, headers={"Cookie": "id"})
 
     assert response.status == 200
-    [call] = connected_agents_service.dispatch_task_output_message.call_args_list
+    [call] = connected_agents_service.submit_task_message.call_args_list
     output = call.kwargs["task_output_message"]
     assert output.data == {"name": "caf?.txt"}
     if with_payload:

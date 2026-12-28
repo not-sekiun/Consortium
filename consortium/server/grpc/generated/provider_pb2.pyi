@@ -581,15 +581,15 @@ class TaskMessageHeader(_message.Message):
     payload: AgentPayload
     def __init__(self, message_json: _Optional[bytes] = ..., payload: _Optional[_Union[AgentPayload, _Mapping]] = ...) -> None: ...
 
-class SubmitTaskOutputRequest(_message.Message):
+class SubmitTaskMessageRequest(_message.Message):
     __slots__ = ("header", "chunk")
     HEADER_FIELD_NUMBER: _ClassVar[int]
     CHUNK_FIELD_NUMBER: _ClassVar[int]
-    header: SubmitTaskOutputHeader
+    header: SubmitTaskMessageHeader
     chunk: bytes
-    def __init__(self, header: _Optional[_Union[SubmitTaskOutputHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ...) -> None: ...
+    def __init__(self, header: _Optional[_Union[SubmitTaskMessageHeader, _Mapping]] = ..., chunk: _Optional[bytes] = ...) -> None: ...
 
-class SubmitTaskOutputHeader(_message.Message):
+class SubmitTaskMessageHeader(_message.Message):
     __slots__ = ("run_id", "agent_id", "message_json", "payload")
     RUN_ID_FIELD_NUMBER: _ClassVar[int]
     AGENT_ID_FIELD_NUMBER: _ClassVar[int]
@@ -609,7 +609,7 @@ class AgentPayload(_message.Message):
     content_type: str
     def __init__(self, filename: _Optional[str] = ..., content_type: _Optional[str] = ...) -> None: ...
 
-class SubmitTaskOutputResponse(_message.Message):
+class SubmitTaskMessageResponse(_message.Message):
     __slots__ = ("delivered",)
     DELIVERED_FIELD_NUMBER: _ClassVar[int]
     delivered: bool

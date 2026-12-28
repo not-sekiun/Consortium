@@ -38,9 +38,9 @@ _SCOPED_METHODS = [
     ),
     ("get_next_task_message_any", {"timeout": 0}, "get_next_task_message_any"),
     (
-        "dispatch_task_output_message",
+        "submit_task_message",
         {"task_output_message": _OUTPUT},
-        "dispatch_task_output_message",
+        "submit_task_message",
     ),
 ]
 
@@ -58,7 +58,7 @@ def agents_service():
         "get_next_task_message",
         "get_next_task_message_sequential",
         "get_next_task_message_any",
-        "dispatch_task_output_message",
+        "submit_task_message",
     ):
         setattr(service, name, AsyncMock(return_value=f"{name} result"))
     return service
@@ -146,7 +146,7 @@ async def test_task_output_can_be_given_as_fields(service, agents_service, liste
     agent = _agent(listener_id)
     agents_service.get.return_value = agent
 
-    await service.dispatch_task_output_message(
+    await service.submit_task_message(
         agent_id=agent.agent_id,
         task_id=_TASK_ID,
         success=True,
@@ -156,9 +156,7 @@ async def test_task_output_can_be_given_as_fields(service, agents_service, liste
 
     # Output checks the agent in.
     agents_service.check_in.assert_called_with(agent_id=agent.agent_id)
-    sent = agents_service.dispatch_task_output_message.call_args.kwargs[
-        "task_output_message"
-    ]
+    sent = agents_service.submit_task_message.call_args.kwargs["task_output_message"]
     assert (sent.task_id, sent.success, sent.message, sent.data) == (
         _TASK_ID,
         True,
@@ -167,24 +165,24 @@ async def test_task_output_can_be_given_as_fields(service, agents_service, liste
     )
 
     with pytest.raises(ValueError):
-        await service.dispatch_task_output_message(agent_id=agent.agent_id)
+        await service.submit_task_message(agent_id=agent.agent_id)
 
 
 @pytest.mark.parametrize("delivered", [True, False])
-async def test_dispatch_task_output_returns_delivery_status_and_checks_in(
+async def test_submit_task_message_returns_delivery_status_and_checks_in(
     service, agents_service, listener_id, delivered
 ):
     agent = _agent(listener_id)
     agents_service.get.return_value = agent
-    agents_service.dispatch_task_output_message.return_value = delivered
+    agents_service.submit_task_message.return_value = delivered
 
-    result = await service.dispatch_task_output_message(
+    result = await service.submit_task_message(
         agent_id=agent.agent_id, task_output_message=_OUTPUT
     )
 
     assert result is delivered
     agents_service.check_in.assert_called_once_with(agent_id=agent.agent_id)
-    agents_service.dispatch_task_output_message.assert_called_once_with(
+    agents_service.submit_task_message.assert_called_once_with(
         agent_id=agent.agent_id, task_output_message=_OUTPUT
     )
 
@@ -194,7 +192,7 @@ async def test_a_result_given_as_fields_is_cleaned_like_a_whole_message(
 ):
     agents_service.get.return_value = _agent(listener_id)
 
-    await service.dispatch_task_output_message(
+    await service.submit_task_message(
         agent_id=uuid.uuid4(),
         task_id=_TASK_ID,
         success=True,
@@ -202,7 +200,7 @@ async def test_a_result_given_as_fields_is_cleaned_like_a_whole_message(
         payload=b"content",
     )
 
-    [call] = agents_service.dispatch_task_output_message.call_args_list
+    [call] = agents_service.submit_task_message.call_args_list
     output = call.kwargs["task_output_message"]
     assert output.task_id == _TASK_ID
     assert output.data == {"name": "caf?.txt"}

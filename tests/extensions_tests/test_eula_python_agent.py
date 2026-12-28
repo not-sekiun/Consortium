@@ -120,7 +120,7 @@ async def _run_capability(harness, capability_cls, agent_fn, **arguments):
         task = await harness.tasks_service.get(task_id=task.task_id)
         if task.state != TaskState.RUNNING:
             break
-        await harness.agents_service.dispatch_task_output_message(
+        await harness.agents_service.submit_task_message(
             agent_id=agent.agent_id,
             task_output_message=TaskOutputMessageModel(
                 task_id=task.task_id,

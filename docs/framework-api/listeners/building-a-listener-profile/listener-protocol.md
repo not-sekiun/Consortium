@@ -96,7 +96,7 @@ For the complete reader choices and their ordering guarantees, see
 When an agent submits a completed task result:
 
 ```python
-delivered = await self.services.connected_agents.dispatch_task_output_message(
+delivered = await self.services.connected_agents.submit_task_message(
     agent_id=agent_id,
     task_id=task_id,  # must match a running task for this agent
     success=True,

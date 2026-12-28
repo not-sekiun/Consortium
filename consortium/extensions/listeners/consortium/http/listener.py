@@ -200,7 +200,7 @@ class Listener(BaseListener):
             # cancelled tasks are logged and dropped by the service and still return 200
             # so a cancelled task never forces the agent to re-register.
             try:
-                await self.services.connected_agents.dispatch_task_output_message(
+                await self.services.connected_agents.submit_task_message(
                     agent_id=agent_id,
                     task_output_message=output,
                 )

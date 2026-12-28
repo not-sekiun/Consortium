@@ -106,7 +106,7 @@ protocol deliberately coordinates those consumers.
 Every agent result must include the task ID from its launch message:
 
 ```python
-delivered = await self.services.connected_agents.dispatch_task_output_message(
+delivered = await self.services.connected_agents.submit_task_message(
     agent_id=agent_id,
     task_id=result["task_id"],
     success=result["success"],

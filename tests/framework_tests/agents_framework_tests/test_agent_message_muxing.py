@@ -193,7 +193,7 @@ async def test_output_only_reaches_a_task_its_own_agent_is_running(harness):
 
     async def _dispatch(agent, task):
         message = TaskOutputMessageModel(task_id=task.task_id, success=True)
-        delivered = await harness.agents_service.dispatch_task_output_message(
+        delivered = await harness.agents_service.submit_task_message(
             agent_id=agent.agent_id, task_output_message=message
         )
         return delivered, message

@@ -41,20 +41,20 @@ initialising.
 The three [protocol obligations](listener-protocol.md) are fulfilled through
 `self.services.connected_agents`. Its full method surface:
 
-| Method                                                        | Sync/Async | Description                                                                                                         |
-|---------------------------------------------------------------|------------|---------------------------------------------------------------------------------------------------------------------|
-| `register(payload_id=..., agent_type=..., ...)`               | sync       | Create an agent record; supply either `payload_id` or `agent_type`                                                  |
-| `get_next_task_message(agent_id, task_id, timeout)`           | async      | Read the next message for one task's outbox (`None` on timeout; `END_OF_STREAM` sentinel once finished and drained) |
-| `get_next_task_message_sequential(agent_id, timeout)`         | async      | Drain one outbox completely before moving to the next                                                               |
-| `get_next_task_message_any(agent_id, timeout)`                | async      | Mux the next available message from any task outbox                                                                 |
-| `drain_task_messages(agent_id, task_id)`                      | async gen  | Yield every remaining message for one task                                                                          |
-| `drain_task_messages_sequential(agent_id)`                    | async gen  | Yield task messages one outbox at a time                                                                            |
-| `drain_task_messages_any(agent_id)`                           | async gen  | Yield muxed messages from all task outboxes                                                                         |
-| `dispatch_task_output_message(agent_id, task_output_message)` | async      | Route a result into its task-specific inbox (returns `bool`); auto check-in                                         |
-| `deregister(agent_id)`                                        | async      | Remove the agent from the framework entirely                                                                        |
-| `check_in(agent_id)`                                          | sync       | Record a manual check-in without reading or submitting task messages                                                |
-| `get_all()`                                                   | sync       | All agents connected to this listener                                                                               |
-| `get(agent_id)`                                               | sync       | Look up a single agent; validates it belongs to this listener                                                       |
+| Method                                                | Sync/Async | Description                                                                                                         |
+|-------------------------------------------------------|------------|---------------------------------------------------------------------------------------------------------------------|
+| `register(payload_id=..., agent_type=..., ...)`       | sync       | Create an agent record; supply either `payload_id` or `agent_type`                                                  |
+| `get_next_task_message(agent_id, task_id, timeout)`   | async      | Read the next message for one task's outbox (`None` on timeout; `END_OF_STREAM` sentinel once finished and drained) |
+| `get_next_task_message_sequential(agent_id, timeout)` | async      | Drain one outbox completely before moving to the next                                                               |
+| `get_next_task_message_any(agent_id, timeout)`        | async      | Mux the next available message from any task outbox                                                                 |
+| `drain_task_messages(agent_id, task_id)`              | async gen  | Yield every remaining message for one task                                                                          |
+| `drain_task_messages_sequential(agent_id)`            | async gen  | Yield task messages one outbox at a time                                                                            |
+| `drain_task_messages_any(agent_id)`                   | async gen  | Yield muxed messages from all task outboxes                                                                         |
+| `submit_task_message(agent_id, task_output_message)`  | async      | Route a result into its task-specific inbox (returns `bool`); auto check-in                                         |
+| `deregister(agent_id)`                                | async      | Remove the agent from the framework entirely                                                                        |
+| `check_in(agent_id)`                                  | sync       | Record a manual check-in without reading or submitting task messages                                                |
+| `get_all()`                                           | sync       | All agents connected to this listener                                                                               |
+| `get(agent_id)`                                       | sync       | Look up a single agent; validates it belongs to this listener                                                       |
 
 Choose the reader that matches the wire protocol. Sequential, muxed, and task-specific
 delivery are all canonical patterns. `timeout=None` waits indefinitely, while

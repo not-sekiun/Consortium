@@ -296,7 +296,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def dispatch_task_output_message(
+    async def submit_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_output_message: TaskOutputMessageModel | None = None,

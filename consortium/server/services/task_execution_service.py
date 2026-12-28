@@ -364,7 +364,7 @@ class TaskExecutionService:
             return None
         return execution
 
-    async def dispatch_task_output_message(
+    async def submit_task_message(
         self,
         agent_id: uuid.UUID,
         task_output_message: TaskOutputMessageModel,

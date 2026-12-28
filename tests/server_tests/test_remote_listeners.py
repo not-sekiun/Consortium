@@ -114,18 +114,18 @@ class _Provider(Provider):
         )
 
     def submit(self, run_id: str, agent_id: str, message: dict, *chunks, **header):
-        return self.bridge.SubmitTaskOutput(
+        return self.bridge.SubmitTaskMessage(
             iter(
                 [
-                    pb2.SubmitTaskOutputRequest(
-                        header=pb2.SubmitTaskOutputHeader(
+                    pb2.SubmitTaskMessageRequest(
+                        header=pb2.SubmitTaskMessageHeader(
                             run_id=run_id,
                             agent_id=agent_id,
                             message_json=json.dumps(message).encode(),
                             **header,
                         )
                     ),
-                    *(pb2.SubmitTaskOutputRequest(chunk=chunk) for chunk in chunks),
+                    *(pb2.SubmitTaskMessageRequest(chunk=chunk) for chunk in chunks),
                 ]
             )
         )

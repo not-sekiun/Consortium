@@ -212,7 +212,7 @@ async def test_every_call_without_the_token_is_refused(start_server, metadata):
             listener_bridge.GetNextTaskMessage(
                 pb2.GetNextTaskMessageRequest(), metadata=metadata
             ),
-            listener_bridge.SubmitTaskOutput(metadata=metadata),
+            listener_bridge.SubmitTaskMessage(metadata=metadata),
         ):
             assert await call.code() == grpc.StatusCode.UNAUTHENTICATED
 

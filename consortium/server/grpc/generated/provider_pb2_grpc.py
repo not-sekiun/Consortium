@@ -206,10 +206,10 @@ class ListenerBridgeStub:
                 request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.GetNextTaskMessageRequest.SerializeToString,
                 response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.TaskMessagePart.FromString,
                 _registered_method=True)
-        self.SubmitTaskOutput = channel.stream_unary(
-                '/consortium.provider.v1.ListenerBridge/SubmitTaskOutput',
-                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputRequest.SerializeToString,
-                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputResponse.FromString,
+        self.SubmitTaskMessage = channel.stream_unary(
+                '/consortium.provider.v1.ListenerBridge/SubmitTaskMessage',
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageResponse.FromString,
                 _registered_method=True)
 
 
@@ -241,7 +241,7 @@ class ListenerBridgeServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
-    def SubmitTaskOutput(self, request_iterator, context):
+    def SubmitTaskMessage(self, request_iterator, context):
         """The first message is the header, and every later one a chunk of the payload. Counts as a
         check-in of the agent.
         """
@@ -262,10 +262,10 @@ def add_ListenerBridgeServicer_to_server(servicer, server):
                     request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.GetNextTaskMessageRequest.FromString,
                     response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.TaskMessagePart.SerializeToString,
             ),
-            'SubmitTaskOutput': grpc.stream_unary_rpc_method_handler(
-                    servicer.SubmitTaskOutput,
-                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputRequest.FromString,
-                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputResponse.SerializeToString,
+            'SubmitTaskMessage': grpc.stream_unary_rpc_method_handler(
+                    servicer.SubmitTaskMessage,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -344,7 +344,7 @@ class ListenerBridge:
             _registered_method=True)
 
     @staticmethod
-    def SubmitTaskOutput(request_iterator,
+    def SubmitTaskMessage(request_iterator,
             target,
             options=(),
             channel_credentials=None,
@@ -357,9 +357,9 @@ class ListenerBridge:
         return grpc.experimental.stream_unary(
             request_iterator,
             target,
-            '/consortium.provider.v1.ListenerBridge/SubmitTaskOutput',
-            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputRequest.SerializeToString,
-            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskOutputResponse.FromString,
+            '/consortium.provider.v1.ListenerBridge/SubmitTaskMessage',
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageResponse.FromString,
             options,
             channel_credentials,
             insecure,
