@@ -48,9 +48,12 @@ class RunnableLifeCycleExceptions:
     )
 
 
-# Provide the `on_fatal` handler with the lifecycle phase from which the transition to
-# fatal occurred. Used primarily for logging.
 class RunnableLifeCyclePhase(enum.StrEnum):
+    """The part of the lifecycle in which an unhandled exception reached `on_fatal()`.
+
+    `ERROR` means that `on_errored()` itself failed.
+    """
+
     START = enum.auto()
     RUNNING = enum.auto()
     STOP = enum.auto()

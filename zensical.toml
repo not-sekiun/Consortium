@@ -223,6 +223,7 @@ nav = [
             "reference/framework/listeners-reference.md",
             "reference/framework/options-reference.md",
             "reference/framework/plugins-reference.md",
+            "reference/framework/runnables-reference.md",
             "reference/framework/utilities-reference.md",
             { "Framework Exceptions" = [
                 "reference/framework/framework-exceptions/base-framework-error.md",
