@@ -4,10 +4,7 @@ div.mermaid {
   animation: diagram-zoom-fade 0.2s ease-out;
 }
 .diagram-zoom {
-  box-sizing: border-box;
-  width: 95vw;
   max-width: none;
-  height: 95vh;
   max-height: none;
   padding: 0;
   overflow: hidden;
@@ -27,11 +24,10 @@ div.mermaid {
   animation: diagram-zoom-fade-out 0.15s ease-in forwards;
 }
 .diagram-zoom__stage {
-  height: 100%;
+  margin: 0 auto;
   overflow: hidden;
   outline: none;
   cursor: grab;
-  text-align: center;
   touch-action: none;
   user-select: none;
 }
@@ -45,11 +41,11 @@ div.mermaid {
   transform-origin: 0 0;
 }
 .diagram-zoom__controls {
-  position: absolute;
-  top: 0.6rem;
-  right: 0.6rem;
   display: flex;
+  justify-content: flex-end;
   gap: 0.3rem;
+  padding: 0.4rem;
+  border-bottom: 0.05rem solid var(--md-default-fg-color--lightest);
 }
 .diagram-zoom__controls button {
   min-width: 1.6rem;
