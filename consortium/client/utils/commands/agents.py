@@ -22,10 +22,10 @@ async def describe_agent(
     agent_id: str,
     description: str,
 ) -> None:
-    agent = await rest_api.get_agent_by_agent_id(
+    agent = await rest_api.get_agent(
         agent_id=agent_id,
     )
-    await rest_api.update_agent_by_agent_id(
+    await rest_api.update_agent(
         agent_id=agent_id,
         new_agent_attributes={"description": description},
     )
@@ -40,10 +40,10 @@ async def rename_agent(
     agent_id: str,
     name: str,
 ) -> None:
-    agent = await rest_api.get_agent_by_agent_id(
+    agent = await rest_api.get_agent(
         agent_id=agent_id,
     )
-    await rest_api.update_agent_by_agent_id(
+    await rest_api.update_agent(
         agent_id=agent_id,
         new_agent_attributes={"name": name},
     )

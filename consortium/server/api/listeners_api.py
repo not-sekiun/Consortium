@@ -100,7 +100,7 @@ async def get_all_listeners(
     summary="Create Listener",
     description="Create a listener from the specified template and supplied options.",
 )
-async def create_listener_through_listener_template_by_listener_template_id(
+async def create_listener(
     create_listener_request_body: CreateListenerRequestBodyModel,
     services: Services,
 ) -> ListenerModel:
@@ -152,7 +152,7 @@ async def create_listener_through_listener_template_by_listener_template_id(
     summary="Get Listener By ID",
     description="Return the specified listener with a page of its event log entries.",
 )
-async def get_listener_by_listener_id(
+async def get_listener(
     listener_id: UUID4,
     services: Services,
     event_log_pagination: EventLogPagination,
@@ -187,7 +187,7 @@ async def get_listener_by_listener_id(
     summary="Start Listener",
     description="Request startup of the specified listener.",
 )
-async def start_listener_by_listener_id(
+async def start_listener(
     listener_id: UUID4,
     services: Services,
 ) -> ListenerModel:
@@ -231,7 +231,7 @@ async def start_listener_by_listener_id(
     summary="Stop Listener",
     description="Request a graceful stop of the specified listener.",
 )
-async def stop_listener_by_listener_id(
+async def stop_listener(
     listener_id: UUID4,
     services: Services,
 ) -> ListenerModel:
@@ -275,7 +275,7 @@ async def stop_listener_by_listener_id(
     summary="Cancel Listener",
     description="Cancel the specified running listener.",
 )
-async def cancel_listener_by_listener_id(
+async def cancel_listener(
     listener_id: UUID4,
     services: Services,
 ) -> ListenerModel:
@@ -318,7 +318,7 @@ async def cancel_listener_by_listener_id(
     summary="Update Listener",
     description="Update the name, description, or parameters of a stopped listener.",
 )
-async def update_listener_by_listener_id(
+async def update_listener(
     listener_id: UUID4,
     services: Services,
     update_listener_request_body: UpdateListenerRequestBodyModel,
@@ -379,7 +379,7 @@ async def update_listener_by_listener_id(
     summary="Delete Listener",
     description="Delete the specified stopped listener.",
 )
-async def delete_listener_by_listener_id(
+async def delete_listener(
     listener_id: UUID4,
     services: Services,
 ) -> None:

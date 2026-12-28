@@ -77,7 +77,7 @@ async def logout_from_server(
     summary="Log Out User Account",
     description="End all sessions associated with the specified user account.",
 )
-async def logout_user_account_by_user_account_id(
+async def logout_user_account(
     user_account_id: UUID4,
     services: Services,
 ) -> None:
@@ -109,7 +109,7 @@ async def logout_user_account_by_user_account_id(
     summary="Log Out User",
     description="End the specified user session and invalidate its token.",
 )
-async def logout_user_by_user_id(
+async def logout_user(
     user_id: UUID4,
     services: Services,
 ) -> None:

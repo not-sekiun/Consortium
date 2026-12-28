@@ -20,7 +20,7 @@ async def main() -> None:
         remote_host="127.0.0.1",
         remote_port=9999,
     ) as rest_api:
-        task = await rest_api.get_agent_task_by_task_id(task_id="<task_id>")
+        task = await rest_api.get_task(task_id="<task_id>")
         stdout = task.channels["stdout"]
         async with WebsocketsChannelAPI(
             rest_api=rest_api, channel_id=stdout.channel_id

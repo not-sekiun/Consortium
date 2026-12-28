@@ -351,7 +351,7 @@ class CapabilityResolver:
         try:
             async with asyncio.timeout(self._fetch_timeout_seconds):
                 async with session.rest_api() as rest_api:
-                    agent = await rest_api.get_agent_by_agent_id(agent_id=agent_id)
+                    agent = await rest_api.get_agent(agent_id=agent_id)
                     login_generation = session.login_generation
         except TimeoutError:
             if force_refresh:

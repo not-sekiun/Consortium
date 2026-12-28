@@ -139,7 +139,7 @@ class UserCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        users = await context.client_session.rest_api.get_all_users_info()
+        users = await context.client_session.rest_api.get_all_users()
 
         table = Table(title="Users", highlight=True)
         add_id_column(table=table)
@@ -178,9 +178,9 @@ class UserCommand(BaseConnectedCommand):
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
         if parsed_args.user_id is None:
-            user = await rest_api.get_own_user_info()
+            user = await rest_api.get_own_user()
         else:
-            user = await rest_api.get_user_info_by_user_id(user_id=parsed_args.user_id)
+            user = await rest_api.get_user(user_id=parsed_args.user_id)
 
         user_account = user.user_account
         table = Table(title="User Information", highlight=True)
@@ -239,7 +239,7 @@ class UserCommand(BaseConnectedCommand):
                 f"({updated_user.user_id}) to '{updated_user.display_name}'"
             )
         else:
-            updated_user = await rest_api.update_user_display_name_by_user_id(
+            updated_user = await rest_api.update_user_display_name(
                 user_id=parsed_args.user_id,
                 display_name=parsed_args.display_name,
             )
@@ -255,7 +255,7 @@ class UserCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        await context.client_session.rest_api.logout_user_by_user_id(
+        await context.client_session.rest_api.logout_user(
             user_id=parsed_args.user_id,
         )
         print_success(f"Logged out user '{parsed_args.user_id}'")

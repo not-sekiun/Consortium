@@ -43,7 +43,7 @@ async def test_subscribed_handlers_receive_event_models(
         assert isinstance(message, EventMessageModel)
         assert message.event_type is EventType.ASSET_CREATED
     finally:
-        await admin_api.delete_asset_by_resource_id(str(asset.resource_id))
+        await admin_api.delete_asset(str(asset.resource_id))
 
     await events_api.unsubscribe_from_event(EventType.ASSET_CREATED, on_asset_created)
     assert await events_api.get_subscribed_events() == []

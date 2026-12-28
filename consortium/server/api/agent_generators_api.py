@@ -108,7 +108,7 @@ async def get_all_agent_generators(
     summary="Create Agent Generator",
     description="Create an agent generator from the specified template and supplied options.",
 )
-async def create_agent_generator_through_agent_template_by_agent_template_id(
+async def create_agent_generator(
     create_agent_generator_request_body: CreateAgentGeneratorRequestBodyModel,
     services: Services,
 ) -> AgentGeneratorModel:
@@ -160,7 +160,7 @@ async def create_agent_generator_through_agent_template_by_agent_template_id(
     summary="Get Agent Generator By ID",
     description="Return the specified agent generator with a page of its event log entries.",
 )
-async def get_agent_generator_by_agent_generator_id(
+async def get_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
     event_log_pagination: EventLogPagination,
@@ -195,7 +195,7 @@ async def get_agent_generator_by_agent_generator_id(
     summary="Start Agent Generator",
     description="Request startup of the specified agent generator.",
 )
-async def start_agent_generator_by_agent_generator_id(
+async def start_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
 ) -> None:
@@ -237,7 +237,7 @@ async def start_agent_generator_by_agent_generator_id(
     summary="Stop Agent Generator",
     description="Request a graceful stop of the specified agent generator.",
 )
-async def stop_agent_generator_by_agent_generator_id(
+async def stop_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
 ) -> None:
@@ -279,7 +279,7 @@ async def stop_agent_generator_by_agent_generator_id(
     summary="Cancel Agent Generator",
     description="Cancel the specified running agent generator.",
 )
-async def cancel_agent_generator_by_agent_generator_id(
+async def cancel_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
 ) -> None:
@@ -320,7 +320,7 @@ async def cancel_agent_generator_by_agent_generator_id(
     summary="Update Agent Generator",
     description="Update the name, description, or parameters of a stopped agent generator.",
 )
-async def update_agent_generator_by_agent_generator_id(
+async def update_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
     update_agent_generator_request_body: UpdateAgentGeneratorRequestBodyModel,
@@ -379,7 +379,7 @@ async def update_agent_generator_by_agent_generator_id(
     summary="Delete Agent Generator",
     description="Delete the specified stopped agent generator.",
 )
-async def delete_agent_generator_by_agent_generator_id(
+async def delete_agent_generator(
     agent_generator_id: UUID4,
     services: Services,
 ) -> None:

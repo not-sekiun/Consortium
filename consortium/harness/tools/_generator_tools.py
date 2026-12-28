@@ -53,7 +53,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         """Return full details and configurable options for one agent template."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            template = await rest_api.get_agent_template_by_agent_template_id(
+            template = await rest_api.get_agent_template(
                 agent_template_id=agent_template_id
             )
             return template.model_dump(mode="json")
@@ -95,7 +95,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         """Return details, build steps, parameters, and recent event log for one generator."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            generator = await rest_api.get_agent_generator_by_agent_generator_id(
+            generator = await rest_api.get_agent_generator(
                 agent_generator_id=agent_generator_id,
                 limit=limit,
                 offset=offset,
@@ -137,7 +137,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         """Create an agent generator from a template in the INITIALIZED state (not started yet)."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            generator = await rest_api.create_agent_generator_through_agent_template_by_agent_template_id(
+            generator = await rest_api.create_agent_generator(
                 agent_template_id=agent_template_id,
                 agent_template_option_values=options or {},
                 name=name,
@@ -185,7 +185,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
             )
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            generator = await rest_api.update_agent_generator_by_agent_generator_id(
+            generator = await rest_api.update_agent_generator(
                 agent_generator_id=agent_generator_id,
                 new_agent_generator_attributes=body,
             )
@@ -212,9 +212,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
         """Permanently delete a stopped agent generator from the server."""
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
-            await rest_api.delete_agent_generator_by_agent_generator_id(
-                agent_generator_id=agent_generator_id
-            )
+            await rest_api.delete_agent_generator(agent_generator_id=agent_generator_id)
             return {"deleted": True, "agent_generator_id": agent_generator_id}
 
         return await run_api(
@@ -244,7 +242,7 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             if action == "start":
-                await rest_api.start_agent_generator_by_agent_generator_id(
+                await rest_api.start_agent_generator(
                     agent_generator_id=agent_generator_id
                 )
                 return {
@@ -252,16 +250,14 @@ def build_generator_tools(servers: Servers) -> list[BaseTool]:
                     "agent_generator_id": agent_generator_id,
                 }
             if action == "stop":
-                await rest_api.stop_agent_generator_by_agent_generator_id(
+                await rest_api.stop_agent_generator(
                     agent_generator_id=agent_generator_id
                 )
                 return {
                     "stop_requested": True,
                     "agent_generator_id": agent_generator_id,
                 }
-            await rest_api.cancel_agent_generator_by_agent_generator_id(
-                agent_generator_id=agent_generator_id
-            )
+            await rest_api.cancel_agent_generator(agent_generator_id=agent_generator_id)
             return {
                 "cancel_requested": True,
                 "agent_generator_id": agent_generator_id,

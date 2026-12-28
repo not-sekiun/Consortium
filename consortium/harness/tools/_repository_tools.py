@@ -145,15 +145,11 @@ def build_repository_tools(
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             if resource == "payload":
-                item = await rest_api.get_payload_by_resource_id(
-                    resource_id=resource_id
-                )
+                item = await rest_api.get_payload(resource_id=resource_id)
             elif resource == "artifact":
-                item = await rest_api.get_artifact_by_resource_id(
-                    resource_id=resource_id
-                )
+                item = await rest_api.get_artifact(resource_id=resource_id)
             else:
-                item = await rest_api.get_asset_by_resource_id(resource_id=resource_id)
+                item = await rest_api.get_asset(resource_id=resource_id)
             return item.model_dump(mode="json")
 
         return await run_api(
@@ -188,15 +184,15 @@ def build_repository_tools(
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             if resource == "payload":
-                item = await rest_api.update_payload_by_resource_id(
+                item = await rest_api.update_payload(
                     resource_id=resource_id, new_payload_attributes=body
                 )
             elif resource == "artifact":
-                item = await rest_api.update_artifact_by_resource_id(
+                item = await rest_api.update_artifact(
                     resource_id=resource_id, new_artifact_attributes=body
                 )
             else:
-                item = await rest_api.update_asset_by_resource_id(
+                item = await rest_api.update_asset(
                     resource_id=resource_id, new_asset_attributes=body
                 )
             return item.model_dump(mode="json")
@@ -226,11 +222,11 @@ def build_repository_tools(
 
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             if resource == "payload":
-                await rest_api.delete_payload_by_resource_id(resource_id=resource_id)
+                await rest_api.delete_payload(resource_id=resource_id)
             elif resource == "artifact":
-                await rest_api.delete_artifact_by_resource_id(resource_id=resource_id)
+                await rest_api.delete_artifact(resource_id=resource_id)
             else:
-                await rest_api.delete_asset_by_resource_id(resource_id=resource_id)
+                await rest_api.delete_asset(resource_id=resource_id)
             return {
                 "deleted": True,
                 "resource": resource,
@@ -294,14 +290,14 @@ def _build_transfer_tools(servers: Servers, workspace: Workspace) -> list[BaseTo
 
         def _open_stream(rest_api: RestAPI, rid: str) -> AsyncGenerator[bytes]:
             if resource == "payload":
-                return rest_api.download_payload_by_resource_id(
+                return rest_api.download_payload(
                     resource_id=rid, maximum_chunk_size=_DOWNLOAD_CHUNK_SIZE
                 )
             if resource == "artifact":
-                return rest_api.download_artifact_by_resource_id(
+                return rest_api.download_artifact(
                     resource_id=rid, maximum_chunk_size=_DOWNLOAD_CHUNK_SIZE
                 )
-            return rest_api.download_asset_by_resource_id(
+            return rest_api.download_asset(
                 resource_id=rid, maximum_chunk_size=_DOWNLOAD_CHUNK_SIZE
             )
 

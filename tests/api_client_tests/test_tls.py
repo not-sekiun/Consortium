@@ -51,7 +51,7 @@ async def test_every_transport_connects_over_tls(app, tls_server_port):
             rest_api=rest_api, channel_id=channel.channel_id
         ) as channel_api,
     ):
-        assert (await rest_api.get_own_user_info()).username == "admin"
+        assert (await rest_api.get_own_user()).username == "admin"
         assert set(await events_api.get_all_events()) == set(EventType)
         await channel_api.send(b"to the server")
         assert await asyncio.wait_for(channel.get(), timeout=5) == b"to the server"

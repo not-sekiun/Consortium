@@ -71,7 +71,7 @@ async def get_all_agent_templates(
     summary="Get Agent Template By ID",
     description="Return the specified agent template and its options.",
 )
-async def get_agent_template_by_agent_template_id(
+async def get_agent_template(
     agent_template_id: UUID4,
     services: Services,
 ) -> AgentTemplateModel:

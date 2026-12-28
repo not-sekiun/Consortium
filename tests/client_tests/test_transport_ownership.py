@@ -243,7 +243,7 @@ async def test_closing_a_download_stream_releases_its_response(fake_server, kind
     api = _rest_api()
     await api.connect()
 
-    stream = getattr(api, f"download_{kind}_by_resource_id")("resource")
+    stream = getattr(api, f"download_{kind}")("resource")
     assert await anext(stream) == b"first"
     await stream.aclose()
 
@@ -286,9 +286,7 @@ async def test_a_failed_file_write_releases_the_stream_and_keeps_the_destination
     monkeypatch.setattr(type(output), "open", open_file)
 
     with pytest.raises(OSError, match="write failed"):
-        await download_resource_stream_to_file(
-            api.download_asset_by_resource_id("resource"), output
-        )
+        await download_resource_stream_to_file(api.download_asset("resource"), output)
 
     assert output.read_bytes() == b"original"
     assert list(tmp_path.glob("*.partial")) == []
@@ -312,9 +310,7 @@ async def test_a_cancelled_file_download_releases_the_stream_and_removes_the_par
     output = tmp_path / "resource"
 
     operation = asyncio.create_task(
-        download_resource_stream_to_file(
-            api.download_asset_by_resource_id("resource"), output
-        )
+        download_resource_stream_to_file(api.download_asset("resource"), output)
     )
     await asyncio.wait_for(waiting.wait(), 5)
     operation.cancel()

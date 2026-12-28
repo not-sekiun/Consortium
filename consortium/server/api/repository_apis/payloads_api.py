@@ -82,7 +82,7 @@ async def get_all_payloads(services: Services) -> list[PayloadModel]:
     summary="Get Payload By Resource ID",
     description="Return metadata for the specified payload.",
 )
-async def get_payload_by_resource_id(
+async def get_payload(
     resource_id: UUID4,
     services: Services,
 ) -> PayloadModel:
@@ -114,7 +114,7 @@ async def get_payload_by_resource_id(
     summary="Delete Payload By Resource ID",
     description="Delete the specified payload from the repository.",
 )
-async def delete_payload_by_resource_id(
+async def delete_payload(
     resource_id: UUID4,
     services: Services,
 ) -> None:
@@ -143,7 +143,7 @@ async def delete_payload_by_resource_id(
     summary="Update Payload By Resource ID",
     description="Update the name or description of the specified payload.",
 )
-async def update_payload_by_resource_id(
+async def update_payload(
     resource_id: UUID4,
     services: Services,
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
@@ -182,7 +182,7 @@ async def update_payload_by_resource_id(
     summary="Download Payload By Resource ID",
     description="Download the specified payload as a file, or as a ZIP archive for a directory.",
 )
-def download_payload_by_resource_id(
+def download_payload(
     resource_id: UUID4,
     services: Services,
 ) -> FileResponse:

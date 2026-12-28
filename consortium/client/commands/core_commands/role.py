@@ -206,7 +206,7 @@ class RoleCommand(BaseConnectedCommand):
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
-        role = await rest_api.get_role_by_role_id(role_id=role_id)
+        role = await rest_api.get_role(role_id=role_id)
 
         table = Table(title="Role Information", highlight=True)
         table.add_column("Information")
@@ -262,7 +262,7 @@ class RoleCommand(BaseConnectedCommand):
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
-        role = await rest_api.update_role_by_role_id(
+        role = await rest_api.update_role(
             role_id=role_id,
             name=parsed_args.name,
             description=parsed_args.description,
@@ -282,7 +282,7 @@ class RoleCommand(BaseConnectedCommand):
         role_id = await cls._resolve_role_id(rest_api=rest_api, role=parsed_args.role)
         if role_id is None:
             return ContinueSignal()
-        await rest_api.delete_role_by_role_id(role_id=role_id)
+        await rest_api.delete_role(role_id=role_id)
         context.client_session.completion_store.invalidate(Autocomplete.ROLE_ID)
         print_success(f"Deleted role '{parsed_args.role}'")
 

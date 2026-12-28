@@ -108,7 +108,7 @@ async def display_client_session_info(
         return
 
     try:
-        own_user_info = await client_session.rest_api.get_own_user_info()
+        own_user_info = await client_session.rest_api.get_own_user()
         server_release = await client_session.rest_api.get_server_release()
     except RestAPIError as exc:
         print_error(

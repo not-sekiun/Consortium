@@ -41,10 +41,10 @@ class GeneratorRenameCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
-        agent_generator = await rest_api.get_agent_generator_by_agent_generator_id(
+        agent_generator = await rest_api.get_agent_generator(
             agent_generator_id=parsed_args.agent_generator_id[0],
         )
-        await rest_api.update_agent_generator_by_agent_generator_id(
+        await rest_api.update_agent_generator(
             agent_generator_id=parsed_args.agent_generator_id[0],
             new_agent_generator_attributes={"name": parsed_args.name[0]},
         )

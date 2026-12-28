@@ -579,7 +579,7 @@ def construct_agent_capability_command(
                     print_error(str(exc))
                     return ContinueSignal()
 
-            task = await client_rest_api_connection.task_agent_by_agent_id(
+            task = await client_rest_api_connection.task_agent(
                 agent_id=context.agent.agent_id,
                 command=capability_name,
                 arguments=arguments,

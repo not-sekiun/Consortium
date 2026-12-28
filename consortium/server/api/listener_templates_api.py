@@ -71,7 +71,7 @@ async def get_all_listener_templates(
     summary="Get Listener Template By ID",
     description="Return the specified listener template and its options.",
 )
-async def get_listener_template_by_listener_template_id(
+async def get_listener_template(
     listener_template_id: UUID4,
     services: Services,
 ):

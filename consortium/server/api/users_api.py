@@ -82,7 +82,7 @@ async def get_all_users(
     summary="Get User By ID",
     description="Return the specified user session.",
 )
-async def get_user_by_user_id(
+async def get_user(
     user_id: UUID4,
     services: Services,
 ) -> UserModel:
@@ -106,7 +106,7 @@ async def get_user_by_user_id(
     summary="Update Own Display Name",
     description="Update the display name of the current user session.",
 )
-async def update_own_display_name(
+async def update_own_user_display_name(
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
@@ -138,7 +138,7 @@ async def update_own_display_name(
     summary="Update User Display Name",
     description="Update the display name of the specified user session.",
 )
-async def update_user_display_name_by_user_id(
+async def update_user_display_name(
     user_id: UUID4,
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
     services: Services,

@@ -42,7 +42,7 @@ class GeneratorCreateCommand(BaseTemplateCreateCommand[UseAgentTemplateContext])
         name: str | None,
         description: str,
     ) -> AgentGeneratorModel:
-        return await rest_api.create_agent_generator_through_agent_template_by_agent_template_id(
+        return await rest_api.create_agent_generator(
             agent_template_id=template_id,
             agent_template_option_values=option_values,
             name=name,
@@ -54,6 +54,6 @@ class GeneratorCreateCommand(BaseTemplateCreateCommand[UseAgentTemplateContext])
         rest_api: RestAPI,
         resource_id: str,
     ) -> None:
-        await rest_api.start_agent_generator_by_agent_generator_id(
+        await rest_api.start_agent_generator(
             agent_generator_id=resource_id,
         )

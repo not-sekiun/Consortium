@@ -221,14 +221,14 @@ def _context(rest_api, parsed_args: Namespace, **extra):
             _agent_template,
             "agent_template",
             _AGENT_TEMPLATE_ID,
-            "get_agent_template_by_agent_template_id",
+            "get_agent_template",
         ),
         (
             UseListenerTemplateCommand,
             _listener_template,
             "listener_template",
             _LISTENER_TEMPLATE_ID,
-            "get_listener_template_by_listener_template_id",
+            "get_listener_template",
         ),
     ],
 )
@@ -285,7 +285,7 @@ async def test_template_list_subcommand_calls_rest_api(capsys):
             _agent_template,
             "agent_template",
             "agent_template_id",
-            "get_agent_template_by_agent_template_id",
+            "get_agent_template",
             SwitchUseAgentTemplateInterpreterSignal,
         ),
         (
@@ -294,7 +294,7 @@ async def test_template_list_subcommand_calls_rest_api(capsys):
             _listener_template,
             "listener_template",
             "listener_template_id",
-            "get_listener_template_by_listener_template_id",
+            "get_listener_template",
             SwitchUseListenerTemplateInterpreterSignal,
         ),
     ],
@@ -549,8 +549,8 @@ async def test_template_reset_option_deep_copies_default(
             GeneratorCreateCommand,
             _agent_template,
             "agent_template",
-            "create_agent_generator_through_agent_template_by_agent_template_id",
-            "start_agent_generator_by_agent_generator_id",
+            "create_agent_generator",
+            "start_agent_generator",
             _model(
                 AgentGeneratorModel, {"agent_generator_id": "gen-1", "name": "GenOne"}
             ),
@@ -560,8 +560,8 @@ async def test_template_reset_option_deep_copies_default(
             ListenerCreateCommand,
             _listener_template,
             "listener_template",
-            "create_listener_through_listener_template_by_listener_template_id",
-            "start_listener_by_listener_id",
+            "create_listener",
+            "start_listener",
             _model(ListenerModel, {"listener_id": "lis-1", "name": "LisOne"}),
             "listener_id",
         ),
@@ -643,9 +643,9 @@ async def test_template_create_command_starts_unless_no_start(
     [
         (
             GeneratorUpdateCommand,
-            "get_agent_generator_by_agent_generator_id",
-            "get_agent_template_by_agent_template_id",
-            "update_agent_generator_by_agent_generator_id",
+            "get_agent_generator",
+            "get_agent_template",
+            "update_agent_generator",
             "agent_generator_id",
             "creating_agent_template",
             "agent_template_id",
@@ -655,9 +655,9 @@ async def test_template_create_command_starts_unless_no_start(
         ),
         (
             ListenerUpdateCommand,
-            "get_listener_by_listener_id",
-            "get_listener_template_by_listener_template_id",
-            "update_listener_by_listener_id",
+            "get_listener",
+            "get_listener_template",
+            "update_listener",
             "listener_id",
             "creating_listener_template",
             "listener_template_id",
@@ -846,7 +846,7 @@ async def test_generator_info_handles_empty_build_steps(monkeypatch):
     )
 
     rest_api = SimpleNamespace(
-        get_agent_generator_by_agent_generator_id=AsyncMock(
+        get_agent_generator=AsyncMock(
             return_value=_make_agent_generator(build_steps=[])
         ),
     )
@@ -862,7 +862,7 @@ async def test_generator_info_handles_empty_build_steps(monkeypatch):
     assert "Agent Generator Event Log" in output
     assert "Agent Generator Build Step Errors" not in output
     assert "0s" in output
-    rest_api.get_agent_generator_by_agent_generator_id.assert_awaited_once_with(
+    rest_api.get_agent_generator.assert_awaited_once_with(
         agent_generator_id="gen-1",
         limit=None,
         offset=None,
@@ -898,7 +898,7 @@ async def test_generator_info_formats_elapsed_time_and_forwards_pagination(
         },
     ]
     rest_api = SimpleNamespace(
-        get_agent_generator_by_agent_generator_id=AsyncMock(
+        get_agent_generator=AsyncMock(
             return_value=_make_agent_generator(
                 build_steps=build_steps,
                 status={"state": "COMPLETED", "error": None},
@@ -918,7 +918,7 @@ async def test_generator_info_formats_elapsed_time_and_forwards_pagination(
     assert "2m" in output
     started = format_datetime_as_human_readable_str("2026-11-25T00:05:00+00:00")
     assert (started in output) is (first_datetime_started is not None)
-    rest_api.get_agent_generator_by_agent_generator_id.assert_awaited_once_with(
+    rest_api.get_agent_generator.assert_awaited_once_with(
         agent_generator_id="gen-1",
         limit=20,
         offset=-5,
@@ -951,7 +951,7 @@ async def test_generator_info_renders_build_step_errors_panel(monkeypatch):
         },
     ]
     rest_api = SimpleNamespace(
-        get_agent_generator_by_agent_generator_id=AsyncMock(
+        get_agent_generator=AsyncMock(
             return_value=_make_agent_generator(
                 build_steps=build_steps,
                 status={"state": "ERRORED", "error": {"message": "Build step failed"}},

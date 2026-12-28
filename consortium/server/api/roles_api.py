@@ -111,7 +111,7 @@ async def get_all_roles(services: Services) -> list[RoleModel]:
     summary="Get Role By ID",
     description="Return the specified role.",
 )
-async def get_role_by_role_id(role_id: UUID4, services: Services) -> RoleModel:
+async def get_role(role_id: UUID4, services: Services) -> RoleModel:
     try:
         role = await services.authorization_service.get_role_by_role_id(role_id=role_id)
     except svc_excs.RolesDatabaseError:
@@ -136,7 +136,7 @@ async def get_role_by_role_id(role_id: UUID4, services: Services) -> RoleModel:
         "to every session holding the role from its next request."
     ),
 )
-async def update_role_by_role_id(
+async def update_role(
     role_id: UUID4,
     request_data: UpdateRoleByRoleIDRequestDataModel,
     services: Services,
@@ -176,7 +176,7 @@ async def update_role_by_role_id(
     summary="Delete Role",
     description="Delete a role. A role that user accounts hold cannot be deleted.",
 )
-async def delete_role_by_role_id(role_id: UUID4, services: Services) -> None:
+async def delete_role(role_id: UUID4, services: Services) -> None:
     try:
         await services.authorization_service.delete_role_by_role_id(role_id=role_id)
     except svc_excs.RolesDatabaseError:

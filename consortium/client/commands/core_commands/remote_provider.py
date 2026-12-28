@@ -120,7 +120,7 @@ class RemoteProviderCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        remote_provider = await rest_api.get_remote_provider_by_provider_id(
+        remote_provider = await rest_api.get_remote_provider(
             provider_id=parsed_args.provider_id
         )
 

@@ -90,7 +90,7 @@ async def get_all_tasks(
     summary="Get Task By ID",
     description="Return the specified task with a page of its event log entries.",
 )
-async def get_task_by_task_id(
+async def get_task(
     task_id: UUID4,
     services: Services,
     event_log_pagination: EventLogPagination,
@@ -127,7 +127,7 @@ async def get_task_by_task_id(
     summary="Cancel Task",
     description="Cancel the specified queued or running task.",
 )
-async def cancel_task_by_task_id(
+async def cancel_task(
     task_id: UUID4,
     services: Services,
 ) -> None:
@@ -158,7 +158,7 @@ async def cancel_task_by_task_id(
     summary="Delete Task",
     description="Delete the specified task if its state permits deletion.",
 )
-async def delete_task_by_task_id(
+async def delete_task(
     task_id: UUID4,
     services: Services,
 ) -> None:

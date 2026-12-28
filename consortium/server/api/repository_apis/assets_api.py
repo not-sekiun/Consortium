@@ -92,7 +92,7 @@ async def get_all_assets(services: Services) -> list[AssetModel]:
     summary="Get Asset By Resource ID",
     description="Return metadata for the specified asset.",
 )
-async def get_asset_by_resource_id(
+async def get_asset(
     resource_id: UUID4,
     services: Services,
 ) -> AssetModel:
@@ -122,7 +122,7 @@ async def get_asset_by_resource_id(
     summary="Delete Asset By Resource ID",
     description="Delete the specified asset from the repository.",
 )
-async def delete_asset_by_resource_id(
+async def delete_asset(
     resource_id: UUID4,
     services: Services,
 ) -> None:
@@ -151,7 +151,7 @@ async def delete_asset_by_resource_id(
     summary="Update Asset By Resource ID",
     description="Update the name or description of the specified asset.",
 )
-async def update_asset_by_resource_id(
+async def update_asset(
     resource_id: UUID4,
     services: Services,
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
@@ -186,7 +186,7 @@ async def update_asset_by_resource_id(
     summary="Download Asset By Resource ID",
     description="Download the specified asset as a file, or as a ZIP archive for a directory.",
 )
-def download_asset_by_resource_id(
+def download_asset(
     resource_id: UUID4,
     services: Services,
 ) -> FileResponse:

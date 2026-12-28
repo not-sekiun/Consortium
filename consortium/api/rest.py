@@ -349,7 +349,7 @@ class RestAPI:
         finally:
             await self._discard_session()
 
-    async def logout_user_by_user_id(self, user_id: str) -> None:
+    async def logout_user(self, user_id: str) -> None:
         """End the specified user session and invalidate its token.
 
         Requires the `LOGOUT_USER_BY_USER_ID` permission.
@@ -360,9 +360,7 @@ class RestAPI:
         """
         await self._post(f"/logout/user/{_path_segment(user_id, 'user_id')}")
 
-    async def logout_user_account_by_user_account_id(
-        self, user_account_id: str
-    ) -> None:
+    async def logout_user_account(self, user_account_id: str) -> None:
         """End every session of the specified user account.
 
         Requires the `LOGOUT_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
@@ -402,7 +400,7 @@ class RestAPI:
         """
         return await self._request_model("GET", "/ws/channels", _CHANNEL_LIST)
 
-    async def get_channel_by_channel_id(self, channel_id: str) -> ChannelModel:
+    async def get_channel(self, channel_id: str) -> ChannelModel:
         """Return the metadata of the specified open channel.
 
         Requires the `USE_CHANNELS_WEBSOCKET` permission.
@@ -457,7 +455,7 @@ class RestAPI:
             "GET", "/listener-templates", _LISTENER_TEMPLATE_LIST
         )
 
-    async def get_listener_template_by_listener_template_id(
+    async def get_listener_template(
         self,
         listener_template_id: str,
     ) -> ListenerTemplateModel:
@@ -475,7 +473,7 @@ class RestAPI:
             ListenerTemplateModel,
         )
 
-    async def create_listener_through_listener_template_by_listener_template_id(
+    async def create_listener(
         self,
         listener_template_id: str,
         listener_template_option_values: dict[str, JsonValue],
@@ -533,7 +531,7 @@ class RestAPI:
         """List all listeners without their event log entries.
 
         The returned listeners carry the event log's total count and progress but an
-        empty entries list. Use `get_listener_by_listener_id` to read entries.
+        empty entries list. Use `get_listener` to read entries.
 
         Requires the `READ_ALL_LISTENERS` permission.
 
@@ -542,7 +540,7 @@ class RestAPI:
         """
         return await self._request_model("GET", "/listeners", _LISTENER_LIST)
 
-    async def get_listener_by_listener_id(
+    async def get_listener(
         self,
         listener_id: str,
         limit: int | None = None,
@@ -570,7 +568,7 @@ class RestAPI:
             params=self._build_event_log_params(limit, offset),
         )
 
-    async def update_listener_by_listener_id(
+    async def update_listener(
         self,
         listener_id: str,
         new_listener_attributes: dict[str, JsonValue],
@@ -608,7 +606,7 @@ class RestAPI:
             json=new_listener_attributes,
         )
 
-    async def delete_listener_by_listener_id(self, listener_id: str) -> None:
+    async def delete_listener(self, listener_id: str) -> None:
         """Permanently remove a listener from the server.
 
         Requires the `DELETE_LISTENER_BY_LISTENER_ID` permission.
@@ -621,13 +619,13 @@ class RestAPI:
         """
         await self._delete(f"/listeners/{_path_segment(listener_id, 'listener_id')}")
 
-    async def start_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
+    async def start_listener(self, listener_id: str) -> ListenerModel:
         """Request startup of a listener.
 
         The server accepts the request (202) without waiting for the listener to
         finish starting, so the returned listener may still be STARTED rather than
-        RUNNING. Poll `get_listener_by_listener_id` or subscribe to events to see it
-        reach RUNNING.
+        RUNNING. Poll `get_listener` or subscribe to events to see it reach
+        RUNNING.
 
         Requires the `START_LISTENER_BY_LISTENER_ID` permission.
 
@@ -650,12 +648,12 @@ class RestAPI:
             ListenerModel,
         )
 
-    async def stop_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
+    async def stop_listener(self, listener_id: str) -> ListenerModel:
         """Request a graceful stop of a running listener.
 
         The listener's stop hook runs and may refuse the stop, in which case the
-        listener stays running. Use `cancel_listener_by_listener_id` to abort a run
-        immediately instead.
+        listener stays running. Use `cancel_listener` to abort a run immediately
+        instead.
 
         Requires the `STOP_LISTENER_BY_LISTENER_ID` permission.
 
@@ -678,12 +676,12 @@ class RestAPI:
             ListenerModel,
         )
 
-    async def cancel_listener_by_listener_id(self, listener_id: str) -> ListenerModel:
+    async def cancel_listener(self, listener_id: str) -> ListenerModel:
         """Abort a running listener immediately.
 
         Unlike a stop, a cancel cancels the listener's running task directly and
         does not give the listener a chance to refuse. Use
-        `stop_listener_by_listener_id` for a graceful stop.
+        `stop_listener` for a graceful stop.
 
         Requires the `CANCEL_LISTENER_BY_LISTENER_ID` permission.
 
@@ -718,7 +716,7 @@ class RestAPI:
             "GET", "/agent-templates", _AGENT_TEMPLATE_LIST
         )
 
-    async def get_agent_template_by_agent_template_id(
+    async def get_agent_template(
         self,
         agent_template_id: str,
     ) -> AgentTemplateModel:
@@ -736,7 +734,7 @@ class RestAPI:
             AgentTemplateModel,
         )
 
-    async def create_agent_generator_through_agent_template_by_agent_template_id(
+    async def create_agent_generator(
         self,
         agent_template_id: str,
         agent_template_option_values: dict[str, JsonValue],
@@ -794,8 +792,7 @@ class RestAPI:
         """List all agent generators without their event log entries.
 
         The returned generators carry the event log's total count and progress but
-        an empty entries list. Use `get_agent_generator_by_agent_generator_id` to
-        read entries.
+        an empty entries list. Use `get_agent_generator` to read entries.
 
         Requires the `READ_ALL_AGENT_GENERATORS` permission.
 
@@ -806,7 +803,7 @@ class RestAPI:
             "GET", "/agent-generators", _AGENT_GENERATOR_LIST
         )
 
-    async def get_agent_generator_by_agent_generator_id(
+    async def get_agent_generator(
         self,
         agent_generator_id: str,
         limit: int | None = None,
@@ -834,7 +831,7 @@ class RestAPI:
             params=self._build_event_log_params(limit, offset),
         )
 
-    async def update_agent_generator_by_agent_generator_id(
+    async def update_agent_generator(
         self,
         agent_generator_id: str,
         new_agent_generator_attributes: dict[str, JsonValue],
@@ -873,7 +870,7 @@ class RestAPI:
             json=new_agent_generator_attributes,
         )
 
-    async def delete_agent_generator_by_agent_generator_id(
+    async def delete_agent_generator(
         self,
         agent_generator_id: str,
     ) -> None:
@@ -891,7 +888,7 @@ class RestAPI:
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}"
         )
 
-    async def start_agent_generator_by_agent_generator_id(
+    async def start_agent_generator(
         self,
         agent_generator_id: str,
     ) -> None:
@@ -899,7 +896,7 @@ class RestAPI:
 
         The server accepts the request (202) without waiting for the generator to
         finish starting and returns no body. Poll
-        `get_agent_generator_by_agent_generator_id` or subscribe to events to see it
+        `get_agent_generator` or subscribe to events to see it
         reach RUNNING.
 
         Requires the `START_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
@@ -918,7 +915,7 @@ class RestAPI:
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}/start"
         )
 
-    async def stop_agent_generator_by_agent_generator_id(
+    async def stop_agent_generator(
         self,
         agent_generator_id: str,
     ) -> None:
@@ -926,7 +923,7 @@ class RestAPI:
 
         The generator's stop hook runs and may refuse the stop, in which case it
         stays running. Returns no body. Use
-        `cancel_agent_generator_by_agent_generator_id` to abort a run immediately
+        `cancel_agent_generator` to abort a run immediately
         instead.
 
         Requires the `STOP_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
@@ -945,7 +942,7 @@ class RestAPI:
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}/stop"
         )
 
-    async def cancel_agent_generator_by_agent_generator_id(
+    async def cancel_agent_generator(
         self,
         agent_generator_id: str,
     ) -> None:
@@ -953,7 +950,7 @@ class RestAPI:
 
         Unlike a stop, a cancel cancels the generator's running task directly and
         does not give it a chance to refuse. Returns no body. Use
-        `stop_agent_generator_by_agent_generator_id` for a graceful stop.
+        `stop_agent_generator` for a graceful stop.
 
         Requires the `CANCEL_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID` permission.
 
@@ -984,9 +981,7 @@ class RestAPI:
             "GET", "/remote-providers", _REMOTE_PROVIDER_LIST
         )
 
-    async def get_remote_provider_by_provider_id(
-        self, provider_id: str
-    ) -> RemoteProviderModel:
+    async def get_remote_provider(self, provider_id: str) -> RemoteProviderModel:
         """Return the specified remote provider with its registered templates.
 
         Requires the `READ_REMOTE_PROVIDER_BY_PROVIDER_ID` permission.
@@ -1011,7 +1006,7 @@ class RestAPI:
         """
         return await self._request_model("GET", "/agents", _AGENT_LIST)
 
-    async def get_agent_by_agent_id(self, agent_id: str) -> AgentModel:
+    async def get_agent(self, agent_id: str) -> AgentModel:
         """Return the specified agent.
 
         Requires the `READ_AGENT_BY_AGENT_ID` permission.
@@ -1024,7 +1019,7 @@ class RestAPI:
             "GET", f"/agents/{_path_segment(agent_id, 'agent_id')}", AgentModel
         )
 
-    async def update_agent_by_agent_id(
+    async def update_agent(
         self,
         agent_id: str,
         new_agent_attributes: dict[str, JsonValue],
@@ -1052,7 +1047,7 @@ class RestAPI:
             json=new_agent_attributes,
         )
 
-    async def delete_agent_by_agent_id(self, agent_id: str) -> None:
+    async def delete_agent(self, agent_id: str) -> None:
         """Remove the specified agent from the server, whether or not it is active.
 
         The agent's queued and running tasks are marked errored.
@@ -1065,7 +1060,7 @@ class RestAPI:
         """
         await self._delete(f"/agents/{_path_segment(agent_id, 'agent_id')}")
 
-    async def task_agent_by_agent_id(
+    async def task_agent(
         self,
         agent_id: str,
         command: str,
@@ -1073,8 +1068,8 @@ class RestAPI:
     ) -> TaskModel:
         """Validate a command and queue it as a task for the specified agent.
 
-        The task is not run when this returns. Poll `get_agent_task_by_task_id` for its
-        status and event log. A rejected tasking creates no task.
+        The task is not run when this returns. Poll `get_task` for its status and
+        event log. A rejected tasking creates no task.
 
         Requires the `TASK_AGENT_BY_AGENT_ID` permission.
 
@@ -1107,7 +1102,7 @@ class RestAPI:
             json={"command": command, "arguments": arguments},
         )
 
-    async def get_all_agent_tasks(
+    async def get_all_tasks(
         self,
         agent_id: str | None = None,
         status: Literal[
@@ -1124,8 +1119,7 @@ class RestAPI:
             status: Only return tasks in this state. Unfiltered when `None`.
 
         Returns:
-            The matching tasks. Use `get_agent_task_by_task_id` to read a task's event
-            log.
+            The matching tasks. Use `get_task` to read a task's event log.
         """
         params: dict[str, str] = {}
         if agent_id is not None:
@@ -1136,7 +1130,7 @@ class RestAPI:
             return await self._request_model("GET", "/tasks", _TASK_LIST, params=params)
         return await self._request_model("GET", "/tasks", _TASK_LIST)
 
-    async def get_agent_task_by_task_id(
+    async def get_task(
         self,
         task_id: str,
         limit: int | None = None,
@@ -1166,7 +1160,7 @@ class RestAPI:
             params=self._build_event_log_params(limit, offset),
         )
 
-    async def cancel_task_by_task_id(self, task_id: str) -> None:
+    async def cancel_task(self, task_id: str) -> None:
         """Cancel the specified queued or running task so it ends as CANCELLED.
 
         Requires the `CANCEL_AGENT_TASK_BY_TASK_ID` permission. The task ends shortly
@@ -1180,7 +1174,7 @@ class RestAPI:
         """
         await self._post(f"/tasks/{_path_segment(task_id, 'task_id')}/cancel")
 
-    async def delete_task_by_task_id(self, task_id: str) -> None:
+    async def delete_task(self, task_id: str) -> None:
         """Delete the specified task.
 
         Requires the `DELETE_AGENT_TASK_BY_TASK_ID` permission.
@@ -1193,7 +1187,7 @@ class RestAPI:
         """
         await self._delete(f"/tasks/{_path_segment(task_id, 'task_id')}")
 
-    async def get_user_info_by_user_id(self, user_id: str) -> UserModel:
+    async def get_user(self, user_id: str) -> UserModel:
         """Return the specified live user session.
 
         Requires the `READ_USER_BY_USER_ID` permission.
@@ -1206,14 +1200,14 @@ class RestAPI:
             "GET", f"/users/{_path_segment(user_id, 'user_id')}", UserModel
         )
 
-    async def get_own_user_info(self) -> UserModel:
+    async def get_own_user(self) -> UserModel:
         """Return the current session as a user.
 
         Requires the `READ_OWN_USER` permission.
         """
         return await self._request_model("GET", "/users/me", UserModel)
 
-    async def get_all_users_info(self) -> list[UserModel]:
+    async def get_all_users(self) -> list[UserModel]:
         """List every live user session.
 
         Requires the `READ_ALL_USERS` permission.
@@ -1240,7 +1234,7 @@ class RestAPI:
             json={"display_name": display_name},
         )
 
-    async def update_user_display_name_by_user_id(
+    async def update_user_display_name(
         self,
         user_id: str,
         display_name: str,
@@ -1281,9 +1275,7 @@ class RestAPI:
         """
         return await self._request_model("GET", "/user-accounts/me", UserAccountModel)
 
-    async def get_user_account_by_user_account_id(
-        self, user_account_id: str
-    ) -> UserAccountModel:
+    async def get_user_account(self, user_account_id: str) -> UserAccountModel:
         """Return the specified user account.
 
         Requires the `READ_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
@@ -1391,7 +1383,7 @@ class RestAPI:
             "PATCH", "/user-accounts/me", UserAccountModel, json=payload
         )
 
-    async def update_user_account_by_user_account_id(
+    async def update_user_account(
         self,
         user_account_id: str,
         username: str | None = None,
@@ -1441,9 +1433,7 @@ class RestAPI:
             json=payload,
         )
 
-    async def delete_user_account_by_user_account_id(
-        self, user_account_id: str
-    ) -> None:
+    async def delete_user_account(self, user_account_id: str) -> None:
         """Delete the specified user account.
 
         Requires the `DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID` permission.
@@ -1494,7 +1484,7 @@ class RestAPI:
             json={"name": name, "description": description, "permissions": permissions},
         )
 
-    async def get_role_by_role_id(self, role_id: str) -> RoleModel:
+    async def get_role(self, role_id: str) -> RoleModel:
         """Return the specified role.
 
         Requires the `READ_ROLE_BY_ROLE_ID` permission.
@@ -1506,7 +1496,7 @@ class RestAPI:
             "GET", f"/roles/{_path_segment(role_id, 'role_id')}", RoleModel
         )
 
-    async def update_role_by_role_id(
+    async def update_role(
         self,
         role_id: str,
         name: str | None = None,
@@ -1548,7 +1538,7 @@ class RestAPI:
             json=payload,
         )
 
-    async def delete_role_by_role_id(self, role_id: str) -> None:
+    async def delete_role(self, role_id: str) -> None:
         """Delete the specified role.
 
         Requires the `DELETE_ROLE_BY_ROLE_ID` permission.
@@ -1567,11 +1557,11 @@ class RestAPI:
 
         Returns:
             The assets' metadata, without content. Use
-            `download_asset_by_resource_id` to fetch content.
+            `download_asset` to fetch content.
         """
         return await self._request_model("GET", "/assets", _ASSET_LIST)
 
-    async def get_asset_by_resource_id(
+    async def get_asset(
         self,
         resource_id: str,
     ) -> AssetModel:
@@ -1587,7 +1577,7 @@ class RestAPI:
             "GET", f"/assets/{_path_segment(resource_id, 'resource_id')}", AssetModel
         )
 
-    async def update_asset_by_resource_id(
+    async def update_asset(
         self,
         resource_id: str,
         new_asset_attributes: dict[str, JsonValue],
@@ -1615,7 +1605,7 @@ class RestAPI:
             json=new_asset_attributes,
         )
 
-    async def delete_asset_by_resource_id(self, resource_id: str) -> None:
+    async def delete_asset(self, resource_id: str) -> None:
         """Delete the specified asset from the repository.
 
         Requires the `DELETE_ASSET_BY_ASSET_ID` permission.
@@ -1626,7 +1616,7 @@ class RestAPI:
         """
         await self._delete(f"/assets/{_path_segment(resource_id, 'resource_id')}")
 
-    def download_asset_by_resource_id(
+    def download_asset(
         self,
         resource_id: str,
         maximum_chunk_size: int = 1024,
@@ -1733,11 +1723,11 @@ class RestAPI:
 
         Returns:
             The artifacts' metadata, without content. Use
-            `download_artifact_by_resource_id` to fetch content.
+            `download_artifact` to fetch content.
         """
         return await self._request_model("GET", "/artifacts", _ARTIFACT_LIST)
 
-    async def get_artifact_by_resource_id(
+    async def get_artifact(
         self,
         resource_id: str,
     ) -> ArtifactModel:
@@ -1755,7 +1745,7 @@ class RestAPI:
             ArtifactModel,
         )
 
-    async def update_artifact_by_resource_id(
+    async def update_artifact(
         self,
         resource_id: str,
         new_artifact_attributes: dict[str, JsonValue],
@@ -1783,7 +1773,7 @@ class RestAPI:
             json=new_artifact_attributes,
         )
 
-    async def delete_artifact_by_resource_id(self, resource_id: str) -> None:
+    async def delete_artifact(self, resource_id: str) -> None:
         """Delete the specified artifact from the repository.
 
         Requires the `DELETE_ARTIFACT_BY_ARTIFACT_ID` permission.
@@ -1794,7 +1784,7 @@ class RestAPI:
         """
         await self._delete(f"/artifacts/{_path_segment(resource_id, 'resource_id')}")
 
-    def download_artifact_by_resource_id(
+    def download_artifact(
         self,
         resource_id: str,
         maximum_chunk_size: int = 1024,
@@ -1833,11 +1823,11 @@ class RestAPI:
 
         Returns:
             The payloads' metadata, without content. Use
-            `download_payload_by_resource_id` to fetch content.
+            `download_payload` to fetch content.
         """
         return await self._request_model("GET", "/payloads", _PAYLOAD_LIST)
 
-    async def get_payload_by_resource_id(
+    async def get_payload(
         self,
         resource_id: str,
     ) -> PayloadModel:
@@ -1855,7 +1845,7 @@ class RestAPI:
             PayloadModel,
         )
 
-    async def update_payload_by_resource_id(
+    async def update_payload(
         self,
         resource_id: str,
         new_payload_attributes: dict[str, JsonValue],
@@ -1883,7 +1873,7 @@ class RestAPI:
             json=new_payload_attributes,
         )
 
-    async def delete_payload_by_resource_id(self, resource_id: str) -> None:
+    async def delete_payload(self, resource_id: str) -> None:
         """Delete the specified payload from the repository.
 
         Requires the `DELETE_PAYLOAD_BY_PAYLOAD_ID` permission.
@@ -1894,7 +1884,7 @@ class RestAPI:
         """
         await self._delete(f"/payloads/{_path_segment(resource_id, 'resource_id')}")
 
-    def download_payload_by_resource_id(
+    def download_payload(
         self,
         resource_id: str,
         maximum_chunk_size: int = 1024,
