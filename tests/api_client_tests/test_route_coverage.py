@@ -86,8 +86,8 @@ ROUTE_METHODS: dict[tuple[str, str], str] = {
     ("GET", "/api/users/me"): "get_own_user",
     ("GET", "/api/users"): "get_all_users",
     ("GET", "/api/users/{user_id}"): "get_user",
-    ("PATCH", "/api/users/me"): "update_own_user_display_name",
-    ("PATCH", "/api/users/{user_id}"): "update_user_display_name",
+    ("PATCH", "/api/users/me"): "update_own_user",
+    ("PATCH", "/api/users/{user_id}"): "update_user",
     ("GET", "/api/user-accounts"): "get_all_user_accounts",
     ("GET", "/api/user-accounts/me"): "get_own_user_account",
     (

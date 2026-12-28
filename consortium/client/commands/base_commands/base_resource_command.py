@@ -8,7 +8,6 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
-from pydantic import JsonValue
 from rich.table import Table
 
 from consortium.api.models.repository_models import RepositoryResourceModel
@@ -233,7 +232,11 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
 
     @abstractmethod
     async def _update_resource_by_id(
-        self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+        name: str | None = None,
+        description: str | None = None,
     ) -> ResourceT: ...
 
     @abstractmethod
@@ -478,7 +481,9 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         resource_id = parsed_args.resource_id[0]
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_name = parsed_args.name[0]
-        await self._update_resource_by_id(rest_api, resource_id, {"name": new_name})
+        await self._update_resource_by_id(
+            rest_api=rest_api, resource_id=resource_id, name=new_name
+        )
         print_success(
             f"Renamed {self.name} '{resource.name}' ({resource.resource_id}) to "
             f"'{new_name}'",
@@ -493,7 +498,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_desc = parsed_args.description[0]
         await self._update_resource_by_id(
-            rest_api, resource_id, {"description": new_desc}
+            rest_api=rest_api, resource_id=resource_id, description=new_desc
         )
         print_success(
             f"Updated description of {self.name} '{resource.name}' "

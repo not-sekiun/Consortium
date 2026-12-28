@@ -3,7 +3,6 @@ from __future__ import annotations
 from argparse import Namespace
 from typing import TYPE_CHECKING
 
-from pydantic import JsonValue
 from rich.table import Table
 
 from consortium.api.models.repository_models import ArtifactModel
@@ -61,10 +60,14 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
         return await rest_api.get_artifact(resource_id=resource_id)
 
     async def _update_resource_by_id(
-        self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+        name: str | None = None,
+        description: str | None = None,
     ) -> ArtifactModel:
         return await rest_api.update_artifact(
-            resource_id=resource_id, new_artifact_attributes=attributes
+            resource_id=resource_id, name=name, description=description
         )
 
     async def _delete_resource_by_id(self, rest_api: RestAPI, resource_id: str) -> None:

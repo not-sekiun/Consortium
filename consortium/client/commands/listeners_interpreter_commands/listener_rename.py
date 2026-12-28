@@ -46,7 +46,7 @@ class ListenerRenameCommand(BaseConnectedCommand):
         )
         await rest_api.update_listener(
             listener_id=parsed_args.listener_id[0],
-            new_listener_attributes={"name": parsed_args.name[0]},
+            name=parsed_args.name[0],
         )
         print_success(
             f"Renamed listener '{listener.name}' ({listener.listener_id}) "

@@ -4,7 +4,7 @@ from pydantic import UUID4
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.request_body_models import CreateRoleRequestBodyModel
 from consortium.api.models.request_data_models import (
-    UpdateRoleByRoleIDRequestDataModel,
+    UpdateRoleRequestDataModel,
 )
 from consortium.api.models.role_models import RoleModel
 from consortium.framework.service_exceptions import (
@@ -138,7 +138,7 @@ async def get_role(role_id: UUID4, services: Services) -> RoleModel:
 )
 async def update_role(
     role_id: UUID4,
-    request_data: UpdateRoleByRoleIDRequestDataModel,
+    request_data: UpdateRoleRequestDataModel,
     services: Services,
 ) -> RoleModel:
     try:

@@ -181,10 +181,6 @@ def error_json(message: str) -> str:
 
 
 # Keep only explicitly supplied (`not None`) fields for a PATCH body.
-def build_patch_payload(**fields: Any) -> dict[str, Any]:
-    return {key: value for key, value in fields.items() if value is not None}
-
-
 def summarize_agent(agent: AgentModel) -> dict[str, Any]:
     return {
         "agent_id": agent.agent_id,

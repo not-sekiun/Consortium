@@ -62,7 +62,7 @@ async def test_own_user_and_account(admin_api: RestAPI):
         update={"datetime_last_active": by_id.datetime_last_active}
     )
 
-    renamed = await admin_api.update_own_user_display_name("contract-admin")
+    renamed = await admin_api.update_own_user("contract-admin")
     assert isinstance(renamed, UserModel)
     assert renamed.display_name == "contract-admin"
 
@@ -120,7 +120,7 @@ async def test_asset_lifecycle(admin_api: RestAPI):
 
     resource_id = str(asset.resource_id)
     assert (await admin_api.get_asset(resource_id)).name == "contract.txt"
-    updated = await admin_api.update_asset(resource_id, {"description": "updated"})
+    updated = await admin_api.update_asset(resource_id, description="updated")
     assert updated.description == "updated"
     downloaded = b"".join(
         [chunk async for chunk in admin_api.download_asset(resource_id)]
@@ -149,7 +149,7 @@ async def test_listener_lifecycle(admin_api: RestAPI, load_mock_listener_profile
         fetched = await admin_api.get_listener(listener.listener_id, limit=5)
         assert fetched.listener_id == listener.listener_id
         updated = await admin_api.update_listener(
-            listener.listener_id, {"description": "updated"}
+            listener.listener_id, description="updated"
         )
         assert updated.description == "updated"
     finally:

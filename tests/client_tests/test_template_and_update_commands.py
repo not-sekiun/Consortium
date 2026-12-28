@@ -636,7 +636,6 @@ async def test_template_create_command_starts_unless_no_start(
         "resource_id_key",
         "template_key",
         "template_id_key",
-        "update_attrs_key",
         "resource_model",
         "template_factory",
     ),
@@ -649,7 +648,6 @@ async def test_template_create_command_starts_unless_no_start(
             "agent_generator_id",
             "creating_agent_template",
             "agent_template_id",
-            "new_agent_generator_attributes",
             AgentGeneratorModel,
             _agent_template,
         ),
@@ -661,7 +659,6 @@ async def test_template_create_command_starts_unless_no_start(
             "listener_id",
             "creating_listener_template",
             "listener_template_id",
-            "new_listener_attributes",
             ListenerModel,
             _listener_template,
         ),
@@ -675,7 +672,6 @@ async def test_parameter_update_commands_update_and_validate(
     resource_id_key,
     template_key,
     template_id_key,
-    update_attrs_key,
     resource_model,
     template_factory,
     capsys,
@@ -702,7 +698,7 @@ async def test_parameter_update_commands_update_and_validate(
     getattr(rest_api, update_method).assert_awaited_once_with(
         **{
             resource_id_key: "res-1",
-            update_attrs_key: {"parameters": {"port": 4444}},
+            "parameters": {"port": 4444},
         }
     )
     assert "Updated" in capsys.readouterr().out

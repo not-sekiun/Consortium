@@ -360,13 +360,13 @@ _RESPONSE_MODELS = {
     ("call", "method", "path", "body"),
     [
         (
-            lambda api: api.update_own_user_display_name("Alice"),
+            lambda api: api.update_own_user("Alice"),
             "PATCH",
             "/users/me",
             {"display_name": "Alice"},
         ),
         (
-            lambda api: api.update_user_display_name("u1", "Bob"),
+            lambda api: api.update_user("u1", "Bob"),
             "PATCH",
             "/users/u1",
             {"display_name": "Bob"},

@@ -30,7 +30,6 @@ from consortium.harness.tools._consortium_helpers import (
     EventLogLimit,
     EventLogOffset,
     ServerArgument,
-    build_patch_payload,
     classify_id_call,
     error_json,
     format_operation_error,
@@ -281,8 +280,7 @@ def build_agent_tools(
         description: str | None = None,
     ) -> str:
         """Update the name or description of a registered agent."""
-        body = build_patch_payload(name=name, description=description)
-        if not body:
+        if name is None and description is None:
             return error_json(
                 "Provide at least one of 'name' or 'description' to update."
             )
@@ -290,7 +288,8 @@ def build_agent_tools(
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             agent = await rest_api.update_agent(
                 agent_id=agent_id,
-                new_agent_attributes=body,
+                name=name,
+                description=description,
             )
             return agent.model_dump(mode="json")
 

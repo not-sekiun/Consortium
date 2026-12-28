@@ -44,7 +44,5 @@ class GeneratorUpdateCommand(BaseParameterUpdateCommand):
     ) -> None:
         await rest_api.update_agent_generator(
             agent_generator_id=resource_id,
-            new_agent_generator_attributes={
-                "parameters": {parameter_name: parameter_value},
-            },
+            parameters={parameter_name: parameter_value},
         )

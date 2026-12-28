@@ -6,7 +6,6 @@ from argparse import Namespace, RawDescriptionHelpFormatter
 from typing import TYPE_CHECKING, Any
 
 from prompt_toolkit.completion import PathCompleter
-from pydantic import JsonValue
 from rich.table import Table
 
 from consortium.api.models.repository_models import AssetModel
@@ -108,10 +107,14 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
         return await rest_api.get_asset(resource_id=resource_id)
 
     async def _update_resource_by_id(
-        self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+        name: str | None = None,
+        description: str | None = None,
     ) -> AssetModel:
         return await rest_api.update_asset(
-            resource_id=resource_id, new_asset_attributes=attributes
+            resource_id=resource_id, name=name, description=description
         )
 
     async def _delete_resource_by_id(self, rest_api: RestAPI, resource_id: str) -> None:

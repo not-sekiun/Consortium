@@ -21,7 +21,6 @@ from consortium.harness.permissions.tagging import risk
 from consortium.harness.servers import Servers
 from consortium.harness.tools._consortium_helpers import (
     ServerArgument,
-    build_patch_payload,
     error_json,
     is_valid_uuid,
     run_api,
@@ -176,8 +175,7 @@ def build_repository_tools(
         """Rename or re-describe a payload, artifact, or asset stored on the server."""
         if resource not in _VALID_RESOURCES:
             return error_json("'resource' must be 'payload', 'artifact', or 'asset'.")
-        body = build_patch_payload(name=name, description=description)
-        if not body:
+        if name is None and description is None:
             return error_json(
                 "Provide at least one of 'name' or 'description' to update."
             )
@@ -185,15 +183,15 @@ def build_repository_tools(
         async def _op(rest_api: RestAPI) -> dict[str, Any]:
             if resource == "payload":
                 item = await rest_api.update_payload(
-                    resource_id=resource_id, new_payload_attributes=body
+                    resource_id=resource_id, name=name, description=description
                 )
             elif resource == "artifact":
                 item = await rest_api.update_artifact(
-                    resource_id=resource_id, new_artifact_attributes=body
+                    resource_id=resource_id, name=name, description=description
                 )
             else:
                 item = await rest_api.update_asset(
-                    resource_id=resource_id, new_asset_attributes=body
+                    resource_id=resource_id, name=name, description=description
                 )
             return item.model_dump(mode="json")
 
