@@ -11,7 +11,6 @@ from consortium.cli.commands.common import (
     read_password_option,
 )
 from consortium.cli.main import format_argparse_epilog
-from consortium.cli.output import EXIT_OK
 
 
 def register_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -119,5 +118,4 @@ def handle(arguments: argparse.Namespace) -> int:
         arguments.password = read_password_option(
             value=arguments.password, confirm_password=False
         )
-    start_client.main(arguments=arguments)
-    return EXIT_OK
+    return start_client.main(arguments=arguments)

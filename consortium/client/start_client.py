@@ -21,7 +21,8 @@ from consortium.terminal.support import export_color, use_color
 from consortium.terminal.text import escape_message
 
 
-async def _start_client(arguments: argparse.Namespace) -> None:
+# Returns the exit code of the process.
+async def _start_client(arguments: argparse.Namespace) -> int:
     config_path = pathlib.Path(arguments.client_config or CLIENT_CONFIG_YAML_FILE)
     # The options that override a setting are stored under the path of that setting,
     # such as `logging.level`, and only when they are given.
@@ -40,7 +41,7 @@ async def _start_client(arguments: argparse.Namespace) -> None:
         get_client_release()
     except ConfigLoadError as exc:
         print_error(f"Failed to start client. {exc}")
-        return
+        return 2
     logging_config = config.logging
 
     color = use_color(setting=config.terminal.color)
@@ -101,8 +102,9 @@ async def _start_client(arguments: argparse.Namespace) -> None:
         print_error("Unhandled exception occurred", exc=exc)
         console.print_exception(show_locals=False)
         print_info("Exiting...")
-        sys.exit(1)
+        return 1
+    return 0
 
 
-def main(arguments: argparse.Namespace) -> None:
-    asyncio.run(_start_client(arguments))
+def main(arguments: argparse.Namespace) -> int:
+    return asyncio.run(_start_client(arguments))
