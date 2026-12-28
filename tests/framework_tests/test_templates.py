@@ -147,11 +147,11 @@ async def test_each_created_generator_stores_payloads_under_its_own_template():
     ):
         generator = template.create_agent_generator()
 
-        await generator.services.agent_templates_payloads.create_payload_file(
+        await generator.services.agent_templates_payloads.create_file(
             build_parameters={}, content=b"payload"
         )
 
-        stored_under = payloads_service.create_payload_file.await_args.kwargs[
+        stored_under = payloads_service.create_file.await_args.kwargs[
             "agent_template_id"
         ]
         assert stored_under == template.agent_template_id
@@ -176,13 +176,11 @@ async def test_a_build_step_stores_payloads_under_its_generators_template():
     template = _bound(_StoringAgentTemplate(), payloads=payloads_service)
     (build_step,) = template.create_agent_generator().agent_generator_build_steps
 
-    await build_step.services.agent_templates_payloads.create_payload_file(
+    await build_step.services.agent_templates_payloads.create_file(
         build_parameters={}, content=b"payload"
     )
 
-    stored_under = payloads_service.create_payload_file.await_args.kwargs[
-        "agent_template_id"
-    ]
+    stored_under = payloads_service.create_file.await_args.kwargs["agent_template_id"]
     assert stored_under == template.agent_template_id
 
 

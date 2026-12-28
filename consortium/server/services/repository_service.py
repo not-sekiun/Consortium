@@ -190,7 +190,7 @@ class RepositoryService:
 
             self._resources = hydrated
 
-    def reserve_resource_id(self) -> uuid.UUID:
+    def reserve_id(self) -> uuid.UUID:
         """Generates and reserves a resource ID to be claimed during resource creation.
 
         The reserved ID must be passed as `resource_id` to `create_file` or
@@ -603,7 +603,7 @@ class RepositoryService:
             move_source=path if not copy else None,
         )
 
-    async def update_resource_by_resource_id(
+    async def update(
         self,
         resource_id: str | uuid.UUID,
         name: str | None = None,
@@ -635,7 +635,7 @@ class RepositoryService:
         """
         async with self._lock:
             resource_id_str = normalize_uuid(resource_id)
-            resource = self.get_resource_by_resource_id(resource_id_str)
+            resource = self.get(resource_id_str)
 
             updated, cancelled = await _await_uninterruptible(
                 _convert_database_errors(
@@ -662,7 +662,7 @@ class RepositoryService:
                 raise cancelled
             return resource
 
-    async def delete_resource_by_resource_id(
+    async def delete(
         self,
         resource_id: str | uuid.UUID,
     ) -> None:
@@ -689,7 +689,7 @@ class RepositoryService:
         """
         async with self._lock:
             resource_id_str = normalize_uuid(resource_id)
-            resource = self.get_resource_by_resource_id(resource_id_str)
+            resource = self.get(resource_id_str)
 
             # Missing bytes already satisfy deletion; remove their stale record too.
             cancelled: asyncio.CancelledError | None = None
@@ -735,7 +735,7 @@ class RepositoryService:
             if cancelled is not None:
                 raise cancelled
 
-    def get_all_resources(
+    def get_all(
         self,
     ) -> list[RepositoryFile | RepositoryDirectory]:
         """Returns all resources currently tracked by the repository service.
@@ -746,7 +746,7 @@ class RepositoryService:
         """
         return list(self._resources.values())
 
-    def get_resource_by_resource_id(
+    def get(
         self,
         resource_id: str | uuid.UUID,
     ) -> RepositoryFile | RepositoryDirectory:

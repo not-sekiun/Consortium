@@ -84,9 +84,7 @@ async def test_the_updated_event_describes_what_changed_and_is_not_sent_otherwis
 )
 async def test_an_agent_that_cannot_be_described_is_not_registered(details, error):
     payloads_service = MagicMock()
-    payloads_service.get_payload_by_resource_id.side_effect = ResourceNotFoundError(
-        resource_id="unknown"
-    )
+    payloads_service.get.side_effect = ResourceNotFoundError(resource_id="unknown")
     agent_handlers_service = MagicMock()
     agent_handlers_service.get_by_agent_type.side_effect = AgentHandlerNotFoundError(
         extension_id="unknown"

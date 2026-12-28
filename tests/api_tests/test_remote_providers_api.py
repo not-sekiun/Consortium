@@ -136,8 +136,8 @@ async def test_reading_remote_providers_needs_the_permission_of_the_route(
     # Every default role has the permission, so it is taken away for the request.
     authorization_service = services.authorization
     role_id = role_ids["SPECTATOR"]
-    role = await authorization_service.get_role_by_role_id(role_id=role_id)
-    await authorization_service.update_role_by_role_id(
+    role = await authorization_service.get_role(role_id=role_id)
+    await authorization_service.update_role(
         role_id=role_id,
         permissions=[held for held in role.permissions if held != permission],
     )
@@ -148,7 +148,7 @@ async def test_reading_remote_providers_needs_the_permission_of_the_route(
             else f"/api/remote-providers/{remote_provider.provider_id}"
         )
     finally:
-        await authorization_service.update_role_by_role_id(
+        await authorization_service.update_role(
             role_id=role_id, permissions=role.permissions
         )
 

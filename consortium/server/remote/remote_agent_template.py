@@ -97,7 +97,7 @@ class RemoteAgentTemplate:
         )
 
     def reserve_payload_id(self) -> uuid.UUID:
-        return self._payloads_service.reserve_resource_id()
+        return self._payloads_service.reserve_id()
 
     def resolve_parameters(self, parameters: dict[str, Any] | None) -> dict[str, Any]:
         return resolve_agent_generator_parameters(

@@ -37,11 +37,11 @@ class _Artifacts:
         self.path = directory / "artifact"
         self.name: str | None = None
 
-    async def add_artifact_file(self, path, name, **kwargs) -> None:
+    async def add_file(self, path, name, **kwargs) -> None:
         self.name = name
         shutil.copyfile(path, self.path)
 
-    async def add_artifact_directory(self, path, name, **kwargs) -> None:
+    async def add_directory(self, path, name, **kwargs) -> None:
         self.name = name
         shutil.copytree(path, self.path)
 

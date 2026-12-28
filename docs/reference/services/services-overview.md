@@ -13,7 +13,7 @@ from consortium.framework.services import ExtensionServicesProtocol
 
 
 def find_asset(services: ExtensionServicesProtocol, name: str) -> AssetProtocol | None:
-    for asset in services.assets.get_all_assets():
+    for asset in services.assets.get_all():
         if asset.name == name:
             return asset
     return None

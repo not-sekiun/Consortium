@@ -63,7 +63,7 @@ _invalid_uuid_error = InvalidUUIDError(
 async def get_all_payloads(services: Services) -> list[PayloadModel]:
     return [
         PayloadModel.model_validate(await payload.to_json())
-        for payload in services.payloads.get_all_payloads()
+        for payload in services.payloads.get_all()
     ]
 
 
@@ -87,9 +87,7 @@ async def get_payload(
     services: Services,
 ) -> PayloadModel:
     try:
-        payload = services.payloads.get_payload_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        payload = services.payloads.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -119,9 +117,7 @@ async def delete_payload(
     services: Services,
 ) -> None:
     try:
-        await services.payloads.delete_payload_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        await services.payloads.delete(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -151,7 +147,7 @@ async def update_payload(
     # Only the name and description can be changed over the REST API. The service can also
     # rebuild the payload's `data`, but that is deliberately not offered here.
     try:
-        payload = await services.payloads.update_payload_by_resource_id(
+        payload = await services.payloads.update(
             resource_id=str(resource_id),
             name=update_repository_resource_request_body.name,
             description=update_repository_resource_request_body.description,
@@ -188,9 +184,7 @@ def download_payload(
 ) -> FileResponse:
     # Not async: packing a directory blocks, so FastAPI must run this in a worker thread.
     try:
-        payload = services.payloads.get_payload_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        payload = services.payloads.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,

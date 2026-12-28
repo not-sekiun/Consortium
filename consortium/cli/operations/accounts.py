@@ -150,7 +150,7 @@ async def require_role(context: CLIContext, role: str | None) -> Role:
 
 async def _all_accounts(service: UserAccountsService) -> list[UserAccount]:
     with _translate_service_errors():
-        accounts = await service.get_all_user_accounts()
+        accounts = await service.get_all()
     return sorted(accounts, key=lambda account: account.username)
 
 
@@ -211,9 +211,7 @@ async def show_account(
     if include_permissions:
         with _translate_service_errors():
             services = await context.open_database()
-            role = await services.authorization.get_role_by_role_id(
-                role_id=account.role.role_id
-            )
+            role = await services.authorization.get_role(role_id=account.role.role_id)
         permissions = sorted(role.permissions)
     return AccountDetails(account=_entry(account), permissions=permissions)
 
@@ -243,7 +241,7 @@ async def create_account(
     with _translate_service_errors():
         if password is None:
             raise CLIUsageError("Password cannot be empty.")
-        account = await service.create_user_account(
+        account = await service.create(
             username=username, password=password, role_id=resolved_role.role_id
         )
     return _entry(account)
@@ -301,7 +299,7 @@ async def update_account(
             dry_run=True,
         )
     with _translate_service_errors():
-        updated = await service.update_user_account_by_user_account_id(
+        updated = await service.update(
             user_account_id=account.user_account_id,
             username=username,
             password=password,
@@ -343,9 +341,7 @@ async def delete_accounts(
     for target in plan.targets:
         try:
             with _translate_service_errors():
-                await service.delete_user_account_by_user_account_id(
-                    user_account_id=target.user_account_id
-                )
+                await service.delete(user_account_id=target.user_account_id)
         except (CLIOperationError, CLIUsageError) as error:
             result.failures.append(
                 ItemFailure(identifier=target.username, error=str(error))

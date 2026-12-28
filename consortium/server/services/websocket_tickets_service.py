@@ -31,8 +31,8 @@ MAX_OUTSTANDING_TICKETS = 10_000
 
 # Short-lived, single-use handshake credentials ("tickets") for authenticating websocket
 # connections. An already-authenticated caller trades its session for an opaque ticket via
-# `issue_ticket`, and the websocket handshake path exchanges that ticket back for the user
-# ID of that session via `redeem_ticket`.
+# `issue`, and the websocket handshake path exchanges that ticket back for the user
+# ID of that session via `redeem`.
 class WebsocketTicketsService:
     def __init__(self):
         # Maps ticket -> (user_id, expiry_monotonic). The expiry is a `time.monotonic()`
@@ -51,13 +51,13 @@ class WebsocketTicketsService:
         return "WebsocketTicketsService()"
 
     @log_and_propagate_error_on_service_method
-    def issue_ticket(self, user_id: str | uuid.UUID) -> str:
+    def issue(self, user_id: str | uuid.UUID) -> str:
         """Issues a fresh single-use ticket bound to the provided user session.
 
         The returned ticket is opaque and randomly generated: it encodes nothing about
         the user, and cannot be derived from the user ID. Present it on a websocket
         handshake, where it can be exchanged for the user ID exactly once via
-        `redeem_ticket` before it expires.
+        `redeem` before it expires.
 
         The user ID is stored as given and is never validated against the users service:
         a ticket for a session that has since ended still redeems, and it is the caller's
@@ -101,7 +101,7 @@ class WebsocketTicketsService:
         return ticket
 
     @log_and_propagate_error_on_service_method
-    def redeem_ticket(self, ticket: str) -> str:
+    def redeem(self, ticket: str) -> str:
         """Redeems a ticket, returning the ID of the user session it was issued for.
 
         A ticket may be redeemed at most once. Redemption removes the ticket from the

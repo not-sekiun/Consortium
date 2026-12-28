@@ -279,7 +279,7 @@ class Server:
     async def _prepare_user_accounts(self) -> None:
         user_accounts_service = self._services.user_accounts
         if not self._services.database.is_in_memory:
-            if not await user_accounts_service.get_all_user_accounts():
+            if not await user_accounts_service.get_all():
                 self._logger.warning(
                     "No user accounts exist, so nobody can log in. Create one with "
                     "`consortium account create <username> --role ADMIN`."
@@ -294,7 +294,7 @@ class Server:
             for role in await self._services.authorization.get_all_roles()
             if role.name == "ADMIN"
         )
-        await user_accounts_service.create_user_account(
+        await user_accounts_service.create(
             username=in_memory_admin.username,
             password=in_memory_admin.password.get_secret_value(),
             role_id=admin_role.role_id,

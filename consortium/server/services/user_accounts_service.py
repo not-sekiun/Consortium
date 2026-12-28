@@ -73,7 +73,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return "UserAccountsService()"
 
     @log_and_propagate_error_on_service_method
-    async def get_user_account_by_user_account_id(
+    async def get(
         self,
         user_account_id: str | uuid.UUID,
     ) -> UserAccount:
@@ -97,7 +97,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def get_user_account_by_username(self, username: str) -> UserAccount:
+    async def get_by_username(self, username: str) -> UserAccount:
         try:
             user_account = (
                 await self._user_accounts_database.get_user_account_by_username(
@@ -115,7 +115,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def get_all_user_accounts(self) -> list[UserAccount]:
+    async def get_all(self) -> list[UserAccount]:
         try:
             all_user_accounts = (
                 await self._user_accounts_database.get_all_user_accounts()
@@ -132,7 +132,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return all_user_accounts
 
     @log_and_propagate_error_on_service_method
-    async def create_user_account(
+    async def create(
         self,
         username: str,
         password: str,
@@ -174,7 +174,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def update_user_account_by_user_account_id(
+    async def update(
         self,
         user_account_id: str | uuid.UUID,
         username: str | None = None,
@@ -183,9 +183,9 @@ class UserAccountsService(UserAccountsServiceProtocol):
         current_password: str | None = None,
     ) -> UserAccount:
         async with self._account_lock:
-            # Calling the `get_user_account_by_user_account_id()` method will implicitly
+            # Calling the `get()` method will implicitly
             # check to see if the user account ID is valid.
-            user_account = await self.get_user_account_by_user_account_id(
+            user_account = await self.get(
                 user_account_id=user_account_id,
             )
 
@@ -285,7 +285,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
                     raise UserAccountIDNotFoundError(
                         user_account_id=normalize_uuid(value=user_account_id),
                     )
-                for active_user in self._users_service.get_users_by_user_account_id(
+                for active_user in self._users_service.get_all_by_user_account_id(
                     user_account_id=updated_user_account.user_account_id,
                 ):
                     active_user.user_account = updated_user_account
@@ -313,12 +313,12 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return updated_user_account
 
     @log_and_propagate_error_on_service_method
-    async def delete_user_account_by_user_account_id(
+    async def delete(
         self,
         user_account_id: str | uuid.UUID,
     ) -> None:
         async with self._account_lock:
-            user_account = await self.get_user_account_by_user_account_id(
+            user_account = await self.get(
                 user_account_id=user_account_id,
             )
             try:
@@ -334,14 +334,14 @@ class UserAccountsService(UserAccountsServiceProtocol):
                 raise UserAccountIDNotFoundError(
                     user_account_id=normalize_uuid(value=user_account_id),
                 )
-            self._users_service.delete_users_by_user_account_id(
+            self._users_service.delete_all_by_user_account_id(
                 user_account_id=user_account.user_account_id,
             )
         self._logger.info("Deleted user account: {}", user_account)
         self._logger.debug("- {!r}", user_account)
 
     @log_and_propagate_error_on_service_method
-    async def authenticate_user_account_credentials(
+    async def authenticate(
         self,
         username: str,
         password: str,
@@ -358,7 +358,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
             # UTF-8 cannot encode with an error of its own.
             if not re.fullmatch(USERNAME_PATTERN, username):
                 raise UserAccountUsernameNotFoundError(username=username)
-            user_account = await self.get_user_account_by_username(username=username)
+            user_account = await self.get_by_username(username=username)
         except UserAccountUsernameNotFoundError:
             # Spend the same time as a real verify so unknown usernames are not
             # distinguishable by response time.
@@ -372,7 +372,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
             # A password change or deletion that ran during the verification wins over
             # this login.
             try:
-                user_account = await self.get_user_account_by_user_account_id(
+                user_account = await self.get(
                     user_account_id=user_account.user_account_id,
                 )
             except UserAccountIDNotFoundError:
@@ -405,7 +405,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
             ) from exc
         if updated_user_account is None:
             raise UserAccountAuthenticationError()
-        for active_user in self._users_service.get_users_by_user_account_id(
+        for active_user in self._users_service.get_all_by_user_account_id(
             user_account_id=updated_user_account.user_account_id,
         ):
             active_user.user_account = updated_user_account

@@ -287,13 +287,13 @@ def test_required_auth_needs_a_ticket_for_a_websocket(app_service, owner, kind):
     services = app_service.get_app().state.services
     live_user_id, ended_user_id = str(uuid.uuid4()), str(uuid.uuid4())
 
-    def get_user_by_user_id(user_id):
+    def get_user(user_id):
         if user_id != live_user_id:
             raise UserIDNotFoundError(user_id=user_id)
         return SimpleNamespace(user_id=user_id)
 
-    services.users.get_user_by_user_id.side_effect = get_user_by_user_id
-    issue_ticket = services.websocket_tickets.issue_ticket
+    services.users.get.side_effect = get_user
+    issue_ticket = services.websocket_tickets.issue
     register_websocket(app_service=app_service, plugin=owner, kind=kind)
 
     assert not websocket_connects(app_service=app_service, url="/plugin/ws")
@@ -1538,7 +1538,7 @@ async def test_extension_app_service_auth_helpers_on_mounted_app_and_router(
             return fake_user
         raise UserAccessTokenNotFoundError(access_token=access_token)
 
-    services.users.get_user_by_access_token.side_effect = lookup_user
+    services.users.get_by_access_token.side_effect = lookup_user
     services.authorization.has_permission.side_effect = lambda *, role_id, permission: (
         permission in allowed_permissions
     )

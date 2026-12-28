@@ -88,10 +88,8 @@ class Asset(AssetProtocol):
         if not user_account_reference:
             return None
         try:
-            return (
-                await self._user_accounts_service.get_user_account_by_user_account_id(
-                    user_account_id=user_account_reference["user_account_id"],
-                )
+            return await self._user_accounts_service.get(
+                user_account_id=user_account_reference["user_account_id"],
             )
         except UserAccountIDNotFoundError:
             return None

@@ -363,7 +363,7 @@ def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected)
             services = await context.open_database()
             service = services.assets_repository
             await service.load_repository_metadata()
-            await service.update_resource_by_resource_id(resource_id=FILE_ID, name=name)
+            await service.update(resource_id=FILE_ID, name=name)
 
     asyncio.run(_rename())
     result = invoke(
@@ -386,9 +386,7 @@ def test_a_name_cannot_control_the_terminal_or_forge_a_line(
             services = await context.open_database()
             service = services.assets_repository
             await service.load_repository_metadata()
-            await service.update_resource_by_resource_id(
-                resource_id=FILE_ID, name=hostile, description=hostile
-            )
+            await service.update(resource_id=FILE_ID, name=hostile, description=hostile)
 
     asyncio.run(_rename())
     if width is not None:

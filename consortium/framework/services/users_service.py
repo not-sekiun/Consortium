@@ -17,7 +17,7 @@ class UsersServiceProtocol(Protocol):
         """Returns whether an active session exists for the given user ID."""
 
     @abstractmethod
-    def get_user_by_user_id(self, user_id: str | uuid.UUID) -> UserProtocol:
+    def get(self, user_id: str | uuid.UUID) -> UserProtocol:
         """Returns a currently logged-in user by their user ID.
 
         Args:
@@ -31,7 +31,7 @@ class UsersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_user_by_access_token(self, access_token: str) -> UserProtocol:
+    def get_by_access_token(self, access_token: str) -> UserProtocol:
         """Returns a currently logged-in user by their access token.
 
         Args:
@@ -46,7 +46,7 @@ class UsersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_users(self) -> Sequence[UserProtocol]:
+    def get_all(self) -> Sequence[UserProtocol]:
         """Returns all currently logged-in users.
 
         Returns:
@@ -54,7 +54,7 @@ class UsersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_users_by_user_account_id(
+    def get_all_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
     ) -> Sequence[UserProtocol]:
@@ -68,16 +68,16 @@ class UsersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def update_user_display_name_by_user_id(
+    def update(
         self,
-        display_name: str,
         user_id: str | uuid.UUID,
+        display_name: str,
     ) -> UserProtocol:
         """Updates the display name of a logged-in user.
 
         Args:
-            display_name: The new display name to set.
             user_id: The ID of the user to update.
+            display_name: The new display name to set.
 
         Returns:
             The updated user.
@@ -87,7 +87,7 @@ class UsersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def create_user(
+    def create(
         self,
         username: str | None = None,
         role: RoleReference | None = None,
@@ -101,7 +101,7 @@ class UsersServiceProtocol(Protocol):
         omit `user_account`). Emits a `USER_LOGGED_IN` event after creating the session.
 
         The session ends by itself when its access token expires, as if deleted with
-        `delete_user_by_user_id`.
+        `delete`.
 
         Args:
             username: The username for an accountless session. Must be non-empty.
@@ -121,7 +121,7 @@ class UsersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def delete_user_by_user_id(self, user_id: str | uuid.UUID) -> None:
+    def delete(self, user_id: str | uuid.UUID) -> None:
         """Ends a user session and removes it from the active users registry.
 
         Emits a `USER_LOGGED_OUT` event after removing the session.
@@ -134,7 +134,7 @@ class UsersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def delete_users_by_user_account_id(
+    def delete_all_by_user_account_id(
         self,
         user_account_id: str | uuid.UUID,
     ) -> Sequence[UserProtocol]:

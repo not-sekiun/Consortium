@@ -36,14 +36,14 @@ class BuildScript(BaseAgentGeneratorBuildStep):
         )
 
         if parameters["format"] == "script":
-            await self.services.agent_templates_payloads.create_payload_file(
+            await self.services.agent_templates_payloads.create_file(
                 build_parameters=parameters,
                 content=source,
                 name="agent.py",
             )
         elif parameters["format"] == "oneliner":
             encoded = base64.b64encode(source.encode()).decode()
-            await self.services.agent_templates_payloads.create_payload_file(
+            await self.services.agent_templates_payloads.create_file(
                 build_parameters=parameters,
                 content=(
                     'python -c "import base64; exec(base64.b64decode('
@@ -82,10 +82,10 @@ runtime.
 Use `self.services.agent_templates_payloads` to store build artifacts for later retrieval
 via the REST API:
 
-| Method                                                       | Description                                                                 |
-|--------------------------------------------------------------|-----------------------------------------------------------------------------|
-| `await create_payload_file(build_parameters, content, name)` | Create a new text file in the payload store; `content` is a string          |
-| `await add_payload_file(build_parameters, path, name)`       | Register an existing file from `path` (a `pathlib.Path`) into the payload store, moving it by default; pass `copy=True` to leave the original in place |
+| Method                                               | Description                                                                                                                                            |
+|------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `await create_file(build_parameters, content, name)` | Create a new text file in the payload store; `content` is a string                                                                                     |
+| `await add_file(build_parameters, path, name)`       | Register an existing file from `path` (a `pathlib.Path`) into the payload store, moving it by default; pass `copy=True` to leave the original in place |
 
 These methods are coroutines: their disk I/O is offloaded to a worker thread so it does
 not block the event loop, so they must be awaited from within the step's `async def
@@ -157,15 +157,15 @@ would cause all steps to fail.
 See the [runnable lifecycle](../../runnable-lifecycle.md) for the shared state
 transitions. The table below covers the generator-specific behaviour.
 
-| Hook                           | When it fires                          | Override for                                                    |
-|--------------------------------|----------------------------------------|-----------------------------------------------------------------|
-| `on_started()`                 | Before build steps begin               | Pre-build validation; fail fast with `AgentGeneratorStartError` |
-| `on_running()`                 | **@final** -- do not override          | Drives the step pipeline automatically                          |
-| `on_completed()`               | After all steps succeed                | Post-build notifications, cleanup                               |
-| `on_stopped()`                 | When stopped before all steps complete | Resource cleanup on early halt; raising `AgentGeneratorStopError` refuses the stop and keeps the pipeline running |
-| `on_cancelled()`               | When cancelled externally              | Resource cleanup on abort (runs after the active build step has been cancelled) |
-| `on_errored(error)`            | `AgentGeneratorRuntimeError` raised    | Custom error handling                                           |
-| `on_fatal(exc, phase)` | Unhandled exception in any hook        | Last-resort alerting                                            |
+| Hook                   | When it fires                          | Override for                                                                                                      |
+|------------------------|----------------------------------------|-------------------------------------------------------------------------------------------------------------------|
+| `on_started()`         | Before build steps begin               | Pre-build validation; fail fast with `AgentGeneratorStartError`                                                   |
+| `on_running()`         | **@final** -- do not override          | Drives the step pipeline automatically                                                                            |
+| `on_completed()`       | After all steps succeed                | Post-build notifications, cleanup                                                                                 |
+| `on_stopped()`         | When stopped before all steps complete | Resource cleanup on early halt; raising `AgentGeneratorStopError` refuses the stop and keeps the pipeline running |
+| `on_cancelled()`       | When cancelled externally              | Resource cleanup on abort (runs after the active build step has been cancelled)                                   |
+| `on_errored(error)`    | `AgentGeneratorRuntimeError` raised    | Custom error handling                                                                                             |
+| `on_fatal(exc, phase)` | Unhandled exception in any hook        | Last-resort alerting                                                                                              |
 
 When a running generator is **stopped** (`stop()`), `on_stopped()` runs first while the
 active build step is still live; once the stop is committed (or if `on_stopped()` fails
@@ -177,31 +177,31 @@ active build step before transitioning to `CANCELLED` and running `on_cancelled(
 
 ### BaseAgentGeneratorBuildStep
 
-| Attribute                              | Type                            | Description                                              |
-|----------------------------------------|---------------------------------|----------------------------------------------------------|
-| `self.name`                            | `str`                           | Step name (class attribute); unique within the generator |
-| `self.parameters`                      | `dict`                          | Generator parameters forwarded from the owning generator |
-| `self.environment`                     | `SimpleNamespace`               | Shared namespace across all steps in one run             |
-| `self.root_directory`                  | `pathlib.Path`                  | Directory containing this step's source file             |
-| `self.services`                       | `AgentGeneratorServicesProtocol`        | Services shared with the owning generator, including `agent_templates_payloads_service` for build artifacts |
-| `self.logger`                          | `loguru.Logger`                 | Step-scoped logger                                       |
-| `self.datetime_started`                | `datetime \| None`              | Set when the step starts                                 |
-| `self.datetime_stopped`                | `datetime \| None`              | Set when the step ends                                   |
-| `self.time_elapsed_in_seconds`         | `float \| None`                 | Property: wall-clock duration of the most recent run     |
+| Attribute                      | Type                             | Description                                                                                                 |
+|--------------------------------|----------------------------------|-------------------------------------------------------------------------------------------------------------|
+| `self.name`                    | `str`                            | Step name (class attribute); unique within the generator                                                    |
+| `self.parameters`              | `dict`                           | Generator parameters forwarded from the owning generator                                                    |
+| `self.environment`             | `SimpleNamespace`                | Shared namespace across all steps in one run                                                                |
+| `self.root_directory`          | `pathlib.Path`                   | Directory containing this step's source file                                                                |
+| `self.services`                | `AgentGeneratorServicesProtocol` | Services shared with the owning generator, including `agent_templates_payloads_service` for build artifacts |
+| `self.logger`                  | `loguru.Logger`                  | Step-scoped logger                                                                                          |
+| `self.datetime_started`        | `datetime \| None`               | Set when the step starts                                                                                    |
+| `self.datetime_stopped`        | `datetime \| None`               | Set when the step ends                                                                                      |
+| `self.time_elapsed_in_seconds` | `float \| None`                  | Property: wall-clock duration of the most recent run                                                        |
 
 ### BaseAgentGenerator
 
-| Attribute                          | Type                | Description                                            |
-|------------------------------------|---------------------|--------------------------------------------------------|
-| `self.agent_generator_id`          | `uuid.UUID`         | Unique identifier for this generator instance          |
-| `self.name`                        | `str`               | Display name set at creation time                      |
-| `self.description`                 | `str`               | Description set at creation time                       |
-| `self.parameters`                  | `dict`              | Resolved option values from the template               |
-| `self.agent_generator_build_steps` | `list`              | Step class list declared at class level                |
-| `self.environment`                 | `SimpleNamespace`   | Shared mutable namespace across all steps              |
-| `self.datetime_created`            | `datetime`          | Creation timestamp                                     |
-| `self.stop_event`                  | `asyncio.Event`     | Set when the framework commits the stop                |
-| `self.status`                      | `Status`            | Lifecycle status                                       |
-| `self.logger`                      | `loguru.Logger`     | Generator-scoped logger                                |
+| Attribute                          | Type                             | Description                                                                                                                                                               |
+|------------------------------------|----------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `self.agent_generator_id`          | `uuid.UUID`                      | Unique identifier for this generator instance                                                                                                                             |
+| `self.name`                        | `str`                            | Display name set at creation time                                                                                                                                         |
+| `self.description`                 | `str`                            | Description set at creation time                                                                                                                                          |
+| `self.parameters`                  | `dict`                           | Resolved option values from the template                                                                                                                                  |
+| `self.agent_generator_build_steps` | `list`                           | Step class list declared at class level                                                                                                                                   |
+| `self.environment`                 | `SimpleNamespace`                | Shared mutable namespace across all steps                                                                                                                                 |
+| `self.datetime_created`            | `datetime`                       | Creation timestamp                                                                                                                                                        |
+| `self.stop_event`                  | `asyncio.Event`                  | Set when the framework commits the stop                                                                                                                                   |
+| `self.status`                      | `Status`                         | Lifecycle status                                                                                                                                                          |
+| `self.logger`                      | `loguru.Logger`                  | Generator-scoped logger                                                                                                                                                   |
 | `self.services`                    | `AgentGeneratorServicesProtocol` | [Shared extension services](../../../reference/services/services-overview.md) plus `agent_templates_payloads_service` (`AgentTemplatesPayloadsService`) for this template |
-| `self.creating_agent_template`     | `BaseAgentTemplate` | Template bound to this instance by `create_agent_generator()` |
+| `self.creating_agent_template`     | `BaseAgentTemplate`              | Template bound to this instance by `create_agent_generator()`                                                                                                             |

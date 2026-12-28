@@ -49,11 +49,11 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
     # mkdocstrings' griffe analyzer only does static analysis when generating
     # documentation
     @log_and_propagate_error_on_service_method
-    def reserve_payload_id(self) -> uuid.UUID:
-        return self._payloads_service.reserve_resource_id()
+    def reserve_id(self) -> uuid.UUID:
+        return self._payloads_service.reserve_id()
 
     @log_and_propagate_error_on_service_method
-    async def create_payload_file(
+    async def create_file(
         self,
         build_parameters: dict[str, Any],
         content: str | bytes | TextIO | BinaryIO,
@@ -62,7 +62,7 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         name: str | None = None,
         description: str = "",
     ) -> Payload:
-        return await self._payloads_service.create_payload_file(
+        return await self._payloads_service.create_file(
             agent_template_id=self._agent_template_id,
             build_parameters=build_parameters,
             content=content,
@@ -73,7 +73,7 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def create_payload_directory(
+    async def create_directory(
         self,
         build_parameters: dict[str, Any],
         content: bytes | BinaryIO,
@@ -83,7 +83,7 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         name: str | None = None,
         description: str = "",
     ) -> Payload:
-        return await self._payloads_service.create_payload_directory(
+        return await self._payloads_service.create_directory(
             agent_template_id=self._agent_template_id,
             build_parameters=build_parameters,
             content=content,
@@ -95,7 +95,7 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def add_payload_file(
+    async def add_file(
         self,
         build_parameters: dict[str, Any],
         path: pathlib.Path | str,
@@ -105,7 +105,7 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         description: str = "",
         copy: bool = False,
     ) -> Payload:
-        return await self._payloads_service.add_payload_file(
+        return await self._payloads_service.add_file(
             agent_template_id=self._agent_template_id,
             build_parameters=build_parameters,
             path=path,
@@ -117,7 +117,7 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def add_payload_directory(
+    async def add_directory(
         self,
         build_parameters: dict[str, Any],
         path: pathlib.Path | str,
@@ -127,7 +127,7 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         description: str = "",
         copy: bool = False,
     ) -> Payload:
-        return await self._payloads_service.add_payload_directory(
+        return await self._payloads_service.add_directory(
             agent_template_id=self._agent_template_id,
             build_parameters=build_parameters,
             path=path,
@@ -139,17 +139,17 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def delete_payload_by_payload_id(self, payload_id: str | uuid.UUID) -> None:
-        await self._payloads_service.delete_payload_by_resource_id(
+    async def delete(self, payload_id: str | uuid.UUID) -> None:
+        await self._payloads_service.delete(
             resource_id=payload_id,
         )
 
     @log_and_propagate_error_on_service_method
-    def get_payload_by_payload_id(self, payload_id: str | uuid.UUID) -> Payload:
-        return self._payloads_service.get_payload_by_resource_id(
+    def get(self, payload_id: str | uuid.UUID) -> Payload:
+        return self._payloads_service.get(
             resource_id=payload_id,
         )
 
     @log_and_propagate_error_on_service_method
-    def get_all_payloads(self) -> list[Payload]:
-        return self._payloads_service.get_all_payloads()
+    def get_all(self) -> list[Payload]:
+        return self._payloads_service.get_all()

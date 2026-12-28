@@ -113,9 +113,7 @@ class AgentsService(AgentsServiceProtocol):
         if payload_id is not None:
             payload_id = normalize_uuid(value=payload_id)
             try:
-                payload = self._payloads_service.get_payload_by_resource_id(
-                    resource_id=payload_id
-                )
+                payload = self._payloads_service.get(resource_id=payload_id)
             except ResourceNotFoundError:
                 raise AgentTypeResolutionError._due_to_payload_not_found_error(
                     payload_id=payload_id,

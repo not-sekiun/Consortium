@@ -35,10 +35,8 @@ async def account(admin_client, role_ids):
 # A second, independent session for an existing account, as another login would make.
 @contextlib.asynccontextmanager
 async def _second_session(app, services, username: str):
-    account = await services.user_accounts.get_user_account_by_username(
-        username=username
-    )
-    token = services.users.create_user(user_account=account).json_web_token
+    account = await services.user_accounts.get_by_username(username=username)
+    token = services.users.create(user_account=account).json_web_token
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app),
         base_url="http://test",

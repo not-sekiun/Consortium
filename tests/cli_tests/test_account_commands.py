@@ -61,9 +61,7 @@ def _invoke_json(capsys, argv: list[str], expected: int = EXIT_OK) -> dict:
 
 def _authenticates(username: str, password: str) -> bool:
     async def authenticate(services):
-        await services.user_accounts.authenticate_user_account_credentials(
-            username=username, password=password
-        )
+        await services.user_accounts.authenticate(username=username, password=password)
 
     _with_services(authenticate)
     return True

@@ -581,7 +581,7 @@ async def test_a_generator_uploads_its_payload(
     )
 
     assert response.bytes_received == len(content)
-    payload = payloads.get_payload_by_resource_id(resource_id=start.payload_id)
+    payload = payloads.get(resource_id=start.payload_id)
     assert payload.path.read_bytes() == content
     assert (payload.name, payload.description) == ("agent.exe", "For the lab.")
     data = payload.data
@@ -614,7 +614,7 @@ async def test_an_archive_becomes_a_directory(
         )
     await provider.upload(start, archive.getvalue(), archive_format="zip")
 
-    payload = payloads.get_payload_by_resource_id(resource_id=start.payload_id)
+    payload = payloads.get(resource_id=start.payload_id)
     assert (payload.path / "bin" / "agent").read_bytes() == b"content"
 
 
@@ -640,7 +640,7 @@ async def test_content_that_is_not_right_is_refused(
         provider.bridge.UploadPayload(iter([pb2.UploadPayloadRequest(chunk=b"a")])),
         grpc.StatusCode.INVALID_ARGUMENT,
     )
-    assert payloads.get_all_payloads() == []
+    assert payloads.get_all() == []
 
     # As large as a payload can be.
     await provider.upload(start, megabyte, megabyte)
@@ -671,7 +671,7 @@ async def test_only_a_running_generator_can_upload(
     await generators.cancel(agent_generator_id=generator.agent_generator_id)
     await upload.done_writing()
     await _assert_refused(upload, grpc.StatusCode.PERMISSION_DENIED)
-    assert payloads.get_all_payloads() == []
+    assert payloads.get_all() == []
 
 
 async def test_a_template_has_to_stay_registered_for_an_upload(

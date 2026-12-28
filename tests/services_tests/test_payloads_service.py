@@ -92,8 +92,8 @@ async def test_payload_create_get_and_delete_lifecycle_emits_events(
         label="test.label"
     )
 
-    reserved_id = service.reserve_resource_id()
-    payload = await service.create_payload_file(
+    reserved_id = service.reserve_id()
+    payload = await service.create_file(
         agent_template_id="ignored-by-mock",
         build_parameters={"foo": "bar"},
         content="payload-bytes",
@@ -111,19 +111,16 @@ async def test_payload_create_get_and_delete_lifecycle_emits_events(
     assert payload.data["build_parameters"] == {"defaulted": True, "foo": "bar"}
     assert payload.data["payload_data"] == {"baz": 1}
     assert len(events_service.events_of_type(EventType.PAYLOAD_CREATED)) == 1
-    assert (
-        service.get_payload_by_resource_id(resource_id=str(reserved_id)).resource_id
-        == reserved_id
-    )
+    assert service.get(resource_id=str(reserved_id)).resource_id == reserved_id
 
     # Deleting an unknown ID raises without touching existing payloads.
     with pytest.raises(ResourceNotFoundError):
-        await service.delete_payload_by_resource_id(resource_id=str(uuid.uuid4()))
-    assert len(service.get_all_payloads()) == 1
+        await service.delete(resource_id=str(uuid.uuid4()))
+    assert len(service.get_all()) == 1
 
-    await service.delete_payload_by_resource_id(resource_id=str(reserved_id))
+    await service.delete(resource_id=str(reserved_id))
     await flush_background_tasks()
-    assert service.get_all_payloads() == []
+    assert service.get_all() == []
     assert len(events_service.events_of_type(EventType.PAYLOAD_DELETED)) == 1
 
 
@@ -142,12 +139,12 @@ async def test_payload_resolves_live_agent_template_or_none_when_missing(
             AgentTemplateLabelNotFoundError(label="test.label")
         )
 
-    await service.create_payload_file(
+    await service.create_file(
         agent_template_id="ignored-by-mock",
         build_parameters={},
         content="payload-bytes",
     )
-    payload = service.get_all_payloads()[0]
+    payload = service.get_all()[0]
     assert payload.resolved_agent_template is (
         sentinel_template if template_exists else None
     )
@@ -163,14 +160,14 @@ async def test_update_payload_with_agent_template_id_defaults_omitted_params_to_
     agent_templates_service: MagicMock,
 ):
     agent_templates_service.get.return_value = _make_agent_template()
-    created = await service.create_payload_file(
+    created = await service.create_file(
         agent_template_id="ignored-by-mock",
         build_parameters={"foo": "bar"},
         content="payload-bytes",
         payload_data={"baz": 1},
     )
 
-    updated = await service.update_payload_by_resource_id(
+    updated = await service.update(
         resource_id=str(created.resource_id),
         agent_template_id="ignored-by-mock",
     )

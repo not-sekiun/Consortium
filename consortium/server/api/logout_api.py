@@ -34,4 +34,4 @@ async def logout_from_server(
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
 ) -> None:
-    services.users.delete_user_by_user_id(user_id=user.user_id)
+    services.users.delete(user_id=user.user_id)

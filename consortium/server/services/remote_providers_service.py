@@ -254,7 +254,7 @@ class RemoteProvidersService:
         payload_data: dict[str, Any],
     ) -> Payload:
         if archive_format is None:
-            payload = await self._payloads_service.create_payload_file(
+            payload = await self._payloads_service.create_file(
                 agent_template_id=run.agent_template.agent_template_id,
                 build_parameters=run.parameters,
                 content=content,
@@ -264,7 +264,7 @@ class RemoteProvidersService:
                 description=description,
             )
         else:
-            payload = await self._payloads_service.create_payload_directory(
+            payload = await self._payloads_service.create_directory(
                 agent_template_id=run.agent_template.agent_template_id,
                 build_parameters=run.parameters,
                 content=content,

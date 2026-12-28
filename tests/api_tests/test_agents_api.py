@@ -142,7 +142,7 @@ async def test_an_agent_whose_type_no_loaded_handler_owns_is_not_registered(
 async def test_an_agent_registered_by_payload_id_gets_the_payloads_agent_type(
     admin_client, services, mock_agent, mock_agent_template_ids
 ):
-    payload = await services.payloads.create_payload_file(
+    payload = await services.payloads.create_file(
         agent_template_id=mock_agent_template_ids[0],
         build_parameters={},
         content=b"payload content",
@@ -162,9 +162,7 @@ async def test_an_agent_registered_by_payload_id_gets_the_payloads_agent_type(
         assert response.status_code == 201, response.text
     finally:
         await services.agents.deregister(agent_id=agent.agent_id)
-        await services.payloads.delete_payload_by_resource_id(
-            resource_id=payload.resource_id
-        )
+        await services.payloads.delete(resource_id=payload.resource_id)
 
 
 async def test_task_agent_returns_task_model(admin_client, mock_agent):

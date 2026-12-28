@@ -110,10 +110,10 @@ async def issue_websocket_ticket(
 ) -> WebsocketTicketModel:
     # The ticket is bound to the ID of the caller's own session, read off the `User` that
     # the authentication dependency resolved. The handshake path redeems the ticket back
-    # into this ID and resolves it through `users.get_user_by_user_id`, so the
+    # into this ID and resolves it through `users.get`, so the
     # socket ends up serving the very session that asked for the ticket.
     try:
-        ticket = services.websocket_tickets.issue_ticket(user_id=user.user_id)
+        ticket = services.websocket_tickets.issue(user_id=user.user_id)
     except TooManyOutstandingWebsocketTicketsError:
         # The cap is a server wide resource limit that a caller can do nothing about
         # except retry, so it is reported as a 503 rather than as a client error. The
