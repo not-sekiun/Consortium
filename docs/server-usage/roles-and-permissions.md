@@ -101,6 +101,7 @@ The action is the first word of a permission's name, in lowercase: `read`, `crea
 | `assets`           | Assets                                                                      |
 | `artifacts`        | Artifacts                                                                   |
 | `payloads`         | Payloads                                                                    |
+| `stages`           | Stages                                                                      |
 
 A group is shorthand for typing its permissions. The role stores the permissions, not the
 group, so a permission added to the group in a later release is not added to the role. The

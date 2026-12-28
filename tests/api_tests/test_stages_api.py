@@ -6,7 +6,7 @@ import pytest
 from consortium.api.models.enums import StageSourceType, StageStatus
 from consortium.api.models.stage_models import StageModel
 from consortium.server.server_services import ServerServices
-from tests.api_tests.utils import validate_response
+from tests.api_tests.utils import create_listener_from_template, validate_response
 
 pytestmark = pytest.mark.anyio
 
@@ -21,11 +21,11 @@ async def delete_stages_after_test(services: ServerServices):
 @pytest.fixture
 async def uploaded_asset_id(admin_client, services: ServerServices) -> str:
     response = await admin_client.post(
-        "/api/assets/upload",
+        "/api/assets",
         files={"file": ("stage.bin", io.BytesIO(b"staged-bytes"))},
         data={"is_directory": "false", "name": "stage.bin", "description": "stage src"},
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == 201, response.text
     asset_id = response.json()["resource_id"]
     yield asset_id
     await services.assets.delete(resource_id=asset_id)
@@ -40,22 +40,12 @@ async def test_stages_crud_and_rbac(
     uploaded_asset_id: str,
     load_mock_listener_profiles,
 ):
-    templates = (await admin_client.get("/api/listener-templates/all")).json()
+    templates = (await admin_client.get("/api/listener-templates")).json()
     template = next(t for t in templates if t["label"] == "consortium.listeners.mock_1")
-    detail = (
-        await admin_client.get(
-            f"/api/listener-templates/{template['listener_template_id']}"
-        )
-    ).json()
     listener = (
-        await admin_client.post(
-            f"/api/listener-templates/{template['listener_template_id']}",
-            json={
-                "options": {
-                    name: opt["default_value"]
-                    for name, opt in detail["options"].items()
-                }
-            },
+        await create_listener_from_template(
+            admin_client=admin_client,
+            listener_template_id=template["listener_template_id"],
         )
     ).json()
     listener_id = listener["listener_id"]

@@ -113,7 +113,7 @@ async def create_stage(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_STAGES)],
     responses={
         200: {"model": list[StageModel]},

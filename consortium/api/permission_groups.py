@@ -117,6 +117,15 @@ _DOMAINS: dict[str, frozenset[UserPermissions]] = {
             UserPermissions.DELETE_PAYLOAD,
         }
     ),
+    "stages": frozenset(
+        {
+            UserPermissions.CREATE_STAGE,
+            UserPermissions.READ_ALL_STAGES,
+            UserPermissions.READ_STAGE,
+            UserPermissions.UPDATE_STAGE,
+            UserPermissions.DELETE_STAGE,
+        }
+    ),
 }
 
 

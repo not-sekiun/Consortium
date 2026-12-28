@@ -118,9 +118,7 @@ def payloads_service(
     )
     agent_templates_service = MagicMock(spec=AgentTemplatesService)
     template = _make_agent_template()
-    agent_templates_service.get.return_value = (
-        template
-    )
+    agent_templates_service.get.return_value = template
     agent_templates_service.get_by_label.return_value = template
     return PayloadsService(
         events_service=events_service,
@@ -232,9 +230,7 @@ async def test_create_lookup_and_list_stages_for_payload_and_asset(
     StageModel.model_validate(asset_stage.to_json())
 
     assert (
-        staging_service.get(
-            stage_id=str(payload_stage.stage_id).upper()
-        )
+        staging_service.get(stage_id=str(payload_stage.stage_id).upper())
         is payload_stage
     )
     assert staging_service.get_by_key(key="updates/app.bin") is payload_stage
@@ -554,9 +550,7 @@ async def test_consume_directory_stage_auto_zips_and_skips_symlinks(
         resource_id=asset.resource_id,
     )
 
-    async with await staging_service.consume(
-        identifier=stage.stage_id
-    ) as delivery:
+    async with await staging_service.consume(identifier=stage.stage_id) as delivery:
         assert delivery.is_archive is True
         assert delivery.filename == "bundle.zip"
         assert delivery.content_type == "application/zip"
@@ -700,9 +694,7 @@ async def test_consume_enforces_disabled_listener_scope_and_missing_resource(
     assert stage.download_count == 1
 
     # Deleting the backing payload record also reports StageResourceMissingError.
-    await payloads_service.delete(
-        resource_id=payload.resource_id
-    )
+    await payloads_service.delete(resource_id=payload.resource_id)
     with pytest.raises(StageResourceMissingError):
         await staging_service.consume(
             identifier=stage.stage_id,
@@ -793,9 +785,7 @@ async def test_reset_download_count_during_inflight_pack_preserves_limit(
 
     monkeypatch.setattr(staging_module, "pack_directory_to_spool", _blocking_fail_pack)
 
-    failing = asyncio.create_task(
-        staging_service.consume(identifier=stage.stage_id)
-    )
+    failing = asyncio.create_task(staging_service.consume(identifier=stage.stage_id))
     await asyncio.to_thread(entered.wait, 5)
     assert stage.download_count == 1
 
@@ -824,9 +814,7 @@ async def test_reset_download_count_during_inflight_pack_preserves_limit(
 
     monkeypatch.setattr(staging_module, "pack_directory_to_spool", _blocking_ok_pack)
 
-    succeeding = asyncio.create_task(
-        staging_service.consume(identifier=stage.stage_id)
-    )
+    succeeding = asyncio.create_task(staging_service.consume(identifier=stage.stage_id))
     await asyncio.to_thread(entered.wait, 5)
     staging_service.update(
         stage_id=stage.stage_id,
