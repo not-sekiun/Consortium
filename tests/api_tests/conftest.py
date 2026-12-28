@@ -206,7 +206,7 @@ async def mock_agent(
     listener_id = create_response.json()["listener_id"]
 
     # Register an agent directly via the service; no listener start is required.
-    agent = services.agents.register(
+    agent = await services.agents.register(
         listener_id=listener_id,
         registration_message=RegistrationMessageModel(agent_type="mock_alpha"),
         name="test-agent",

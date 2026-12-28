@@ -211,3 +211,25 @@ class AgentTypeResolutionError(AgentCreationError):
                 "because no identifier (payload ID or agent type name) was provided."
             ),
         )
+
+
+class AgentRegistrationDeniedError(AgentCreationError):
+    """Raised when an `ON_REGISTERED` agent hook denies a registering agent."""
+
+    code = "AGENT_REGISTRATION_DENIED_ERROR"
+
+    def __init__(
+        self,
+        agent_type: str,
+        hook_name: str,
+        reason: str = "",
+        detail: dict[str, JsonValue] | None = None,
+    ):
+        suffix = f" {reason}" if reason else ""
+        super().__init__(
+            message=(
+                f"Registration for agent of type '{agent_type}' was denied by hook "
+                f"'{hook_name}'.{suffix}"
+            ),
+            detail=detail,
+        )

@@ -84,14 +84,14 @@ class _AssetsService:
 class _Upload:
     """Runs the server's UploadCapability paired with the bundled Python agent."""
 
-    def __init__(self, harness: AgentHarness, tmp_path: pathlib.Path) -> None:
+    def __init__(self, harness: AgentHarness, agent, tmp_path: pathlib.Path) -> None:
         self.assets = _AssetsService(repo_dir=tmp_path / "repo")
         self.harness = harness
         self.harness.agent_handler._services = make_extension_services(
             assets=self.assets
         )
         self.harness.offer(UploadCapability)
-        self.agent = self.harness.register_agent()
+        self.agent = agent
 
     async def run(self, **arguments):
         agent_id = self.agent.agent_id
@@ -159,7 +159,8 @@ def _tree(directory: pathlib.Path) -> dict[str, bytes | None]:
 @pytest.fixture
 async def upload(tmp_path):
     async with running_harness(tmp_path=tmp_path) as harness:
-        yield _Upload(harness=harness, tmp_path=tmp_path)
+        agent = await harness.register_agent()
+        yield _Upload(harness=harness, agent=agent, tmp_path=tmp_path)
 
 
 async def test_single_file_upload_into_existing_directory_uses_asset_name(

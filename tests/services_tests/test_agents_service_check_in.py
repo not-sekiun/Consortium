@@ -37,7 +37,7 @@ def _agents_service(events_service: RecordingEventsService) -> AgentsService:
 async def test_the_checked_in_event_describes_this_check_in():
     events = RecordingEventsService()
     service = _agents_service(events_service=events)
-    agent = service.register(
+    agent = await service.register(
         listener_id=uuid.uuid4(), agent_type="mock_alpha", endpoint="127.0.0.1"
     )
     before = agent.to_json()["datetime_last_checked_in"]
@@ -53,7 +53,7 @@ async def test_the_checked_in_event_describes_this_check_in():
 async def test_the_updated_event_describes_what_changed_and_is_not_sent_otherwise():
     events = RecordingEventsService()
     service = _agents_service(events_service=events)
-    agent = service.register(
+    agent = await service.register(
         listener_id=uuid.uuid4(), agent_type="mock_alpha", name="ALPHA"
     )
 
@@ -98,7 +98,7 @@ async def test_an_agent_that_cannot_be_described_is_not_registered(details, erro
     )
 
     with pytest.raises(error):
-        service.register(listener_id=uuid.uuid4(), **details)
+        await service.register(listener_id=uuid.uuid4(), **details)
 
     assert service.get_all() == []
 
@@ -113,14 +113,16 @@ async def test_an_agent_with_text_that_cannot_be_encoded_is_not_registered(detai
     service = _agents_service(events_service=RecordingEventsService())
 
     with pytest.raises(AgentCreationParameterTypeError):
-        service.register(listener_id=uuid.uuid4(), agent_type="mock_alpha", **details)
+        await service.register(
+            listener_id=uuid.uuid4(), agent_type="mock_alpha", **details
+        )
 
     assert service.get_all() == []
 
 
 async def test_changing_a_serialized_agent_does_not_change_the_agent():
     service = _agents_service(events_service=RecordingEventsService())
-    agent = service.register(
+    agent = await service.register(
         listener_id=uuid.uuid4(),
         agent_type="mock_alpha",
         agent_data={"hosts": ["a"]},

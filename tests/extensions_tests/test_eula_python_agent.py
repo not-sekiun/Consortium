@@ -93,7 +93,7 @@ async def harness(tmp_path):
 
 async def _run_capability(harness, capability_cls, agent_fn, **arguments):
     harness.offer(capability_cls)
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     task = await harness.agents_service.task(
         agent_id=agent.agent_id, command=capability_cls.name, arguments=arguments
     )
@@ -363,7 +363,7 @@ async def test_shell_runs_compound_cd_command_without_intercepting_it(
 @pytest.mark.parametrize("bad_timeout", [0, -5])
 async def test_shell_rejects_non_positive_timeout(harness, bad_timeout):
     harness.offer(ShellCapability)
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
 
     with pytest.raises(AgentCapabilityOptionValueValidationError):
         await harness.agents_service.task(
@@ -745,7 +745,7 @@ async def test_open_capability_reports_success_and_failure(
 async def test_capability_option_nullability_rejects_none_on_concrete_defaults(harness):
     harness.offer(DelayCapability)
     harness.offer(DownloadCapability)
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
 
     # delay.duration has a concrete default (1.0), so explicit None must be rejected.
     with pytest.raises(AgentCapabilityOptionValueValidationError):
@@ -857,7 +857,7 @@ async def test_ps_filters_by_name_handler_side(harness):
 
     # Empty string filter is rejected by option validation.
     harness.offer(PsCapability)
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     with pytest.raises(AgentCapabilityOptionValueValidationError):
         await harness.agents_service.task(
             agent_id=agent.agent_id, command="ps", arguments={"name": ""}
@@ -962,7 +962,7 @@ async def test_pkill_by_name_fails_when_no_processes_match(harness, monkeypatch)
 @pytest.mark.parametrize("bad_pid", [0, -1])
 async def test_pkill_rejects_invalid_options(harness, bad_pid):
     harness.offer(PkillCapability)
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
 
     with pytest.raises(AgentCapabilityOptionValueValidationError):
         await harness.agents_service.task(

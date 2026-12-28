@@ -422,7 +422,7 @@ def test_download_windowed_ack_abort_and_preemption(tmp_path):
 
 async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_harness):
     eula_harness.offer(DownloadCapability)
-    agent = eula_harness.register_agent()
+    agent = await eula_harness.register_agent()
     saved_bytes = []
 
     async def _capture_artifact(path, name, **kwargs):
@@ -492,7 +492,7 @@ async def test_download_capability_sends_windowed_acks_and_saves_artifact(eula_h
 
 async def test_download_ack_window_scales_with_chunk_size(eula_harness):
     eula_harness.offer(DownloadCapability)
-    agent = eula_harness.register_agent()
+    agent = await eula_harness.register_agent()
 
     windows = {}
     for chunk_size in (8 * 1024 * 1024, 1024 * 1024, 1024):
@@ -526,7 +526,7 @@ async def test_download_capability_sends_abort_and_fails_on_bad_chunk(
     eula_harness, bad_payload
 ):
     eula_harness.offer(DownloadCapability)
-    agent = eula_harness.register_agent()
+    agent = await eula_harness.register_agent()
     task = await eula_harness.agents_service.task(
         agent_id=agent.agent_id,
         command="download",
@@ -563,7 +563,7 @@ async def test_upload_capability_reports_agent_failure_and_aborts_on_read_error(
     eula_harness, tmp_path
 ):
     eula_harness.offer(UploadCapability)
-    agent = eula_harness.register_agent()
+    agent = await eula_harness.register_agent()
     asset_file = tmp_path / "asset.bin"
     asset_file.write_bytes(b"hello world")
     asset = SimpleNamespace(
@@ -635,7 +635,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
     eula_harness, tmp_path
 ):
     eula_harness.offer(UploadCapability)
-    agent = eula_harness.register_agent()
+    agent = await eula_harness.register_agent()
     chunk_size = 4 * 1024 * 1024
     # 2 full chunks + 1 trailing byte -> ack_window=2 pauses after chunk 2.
     asset_file = tmp_path / "windowed.bin"
@@ -738,7 +738,7 @@ async def test_upload_capability_waits_for_windowed_acks_and_halts_on_error(
 
 async def test_ping_capability_handles_failed_and_malformed_pongs(eula_harness):
     eula_harness.offer(PingCapability)
-    agent = eula_harness.register_agent()
+    agent = await eula_harness.register_agent()
 
     # Failure on ready handshake finishes FAILED cleanly.
     task_fail = await eula_harness.agents_service.task(

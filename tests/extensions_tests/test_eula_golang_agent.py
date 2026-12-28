@@ -324,8 +324,8 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
         listener_id = uuid.uuid4()
 
         class _ConnectedAgentsBridge:
-            def register(self, registration_message):
-                agent = harness.agents_service.register(
+            async def register(self, registration_message):
+                agent = await harness.agents_service.register(
                     listener_id=listener_id,
                     agent_type=registration_message.agent_type,
                 )

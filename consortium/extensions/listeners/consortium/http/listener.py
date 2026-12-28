@@ -6,7 +6,10 @@ from consortium.framework.listeners import (
     RegistrationMessageModel,
     TaskOutputMessageModel,
 )
-from consortium.framework.object_exceptions import AgentTypeResolutionError
+from consortium.framework.object_exceptions import (
+    AgentRegistrationDeniedError,
+    AgentTypeResolutionError,
+)
 from consortium.framework.service_exceptions import AgentNotFoundError
 from consortium.framework.signal_exceptions import ListenerStartError
 
@@ -65,7 +68,7 @@ class Listener(BaseListener):
 
             # Register the agent and create an agent record
             try:
-                agent = self.services.connected_agents.register(
+                agent = await self.services.connected_agents.register(
                     registration_message=registration,
                 )
             except AgentTypeResolutionError:
@@ -79,6 +82,12 @@ class Listener(BaseListener):
                     request,
                     "registered with an invalid payload ID: {}.",
                     registration.payload_id,
+                )
+            except AgentRegistrationDeniedError as exc:
+                return reject(
+                    request,
+                    "registration was denied: {}.",
+                    exc.message,
                 )
             self.logger.info(
                 "Agent {} checked in from: {}",
