@@ -58,6 +58,7 @@ def test_missing_ok_uses_defaults(path):
                     "stop": 30,
                     "cancel": 30,
                     "teardown": 10,
+                    "agent_hook": 10,
                     "shutdown": 10,
                 },
             },

@@ -14,6 +14,7 @@ from consortium.framework.service_exceptions.agent_handlers_service_exceptions i
 from consortium.framework.service_exceptions.repository_service_exceptions import (
     ResourceNotFoundError,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.agents_service import AgentsService
 from tests.services_tests.conftest import RecordingEventsService, flush_background_tasks
 
@@ -31,6 +32,7 @@ def _agents_service(events_service: RecordingEventsService) -> AgentsService:
         listeners_service=MagicMock(),
         payloads_service=MagicMock(),
         agent_handlers_service=MagicMock(),
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
 
 
@@ -95,6 +97,7 @@ async def test_an_agent_that_cannot_be_described_is_not_registered(details, erro
         listeners_service=MagicMock(),
         payloads_service=payloads_service,
         agent_handlers_service=agent_handlers_service,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
 
     with pytest.raises(error):
