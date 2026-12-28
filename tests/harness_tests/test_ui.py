@@ -233,6 +233,20 @@ async def test_connects_and_disconnects_by_name_and_logs_out_of_the_rest(
     assert "hunter2" not in shown
 
 
+async def test_the_server_given_at_startup_is_connected_to_instead_of_the_first(
+    tmp_path, run_lines
+):
+    lab, prod = FakeConsortiumServer(), FakeConsortiumServer()
+    async with running_server(fake=lab) as first, running_server(fake=prod) as second:
+        servers = _servers_yaml(lab=first.remote_port, prod=second.remote_port)
+        ui = _ui(
+            _config(tmp_path, _LLM + servers), engine_factory=_Engine, server="prod"
+        )
+        await run_lines(ui, "/servers")
+
+    assert (len(lab.logins), len(prod.logins)) == (0, 1)
+
+
 async def test_connecting_to_an_address_asks_for_the_password_without_showing_it(
     tmp_path,
 ):
@@ -504,6 +518,7 @@ def test_the_interactive_harness_needs_a_terminal(tmp_path, monkeypatch, capsys)
     arguments = argparse.Namespace(
         harness_config=str(tmp_path / "x.yaml"),
         prompt=None,
+        server=None,
         dangerously_skip_permissions=False,
     )
 

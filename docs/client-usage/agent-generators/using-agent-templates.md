@@ -65,9 +65,9 @@ name: the two never interact.
 
 Changing the name or description of a generator that already exists is a different
 operation, done from the [Generators interpreter](setting-up-agent-generators.md) with
-`rename <generator_id> <name>` and `describe <generator_id> <description>`. Both remain
-available here, so you can adjust an existing generator without leaving the template's
-context.
+`rename <agent_generator_id> <name>` and `describe <agent_generator_id> <description>`.
+Both remain available here, so you can adjust an existing generator without leaving the
+template's context.
 
 ## Creating the generator
 

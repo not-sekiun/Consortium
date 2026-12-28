@@ -204,19 +204,19 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
             nargs=1,
         )
 
-        # remove sub-command
-        parser_remove = subparsers.add_parser(
-            "remove",
+        # delete sub-command
+        parser_delete = subparsers.add_parser(
+            "delete",
             help=f"Delete {self.resource_article} {self.name} by its resource ID.",
             formatter_class=RawDescriptionHelpFormatter,
             epilog=format_argparse_epilog(
                 f"""
                 Examples:
-                  {self.name} remove 123e4567-e89b-12d3-a456-426614174000
+                  {self.name} delete 123e4567-e89b-12d3-a456-426614174000
                 """,
             ),
         )
-        parser_remove.add_argument(
+        parser_delete.add_argument(
             "resource_id",
             help=f"The {self.name}'s resource ID.",
             nargs=1,
@@ -506,7 +506,7 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         )
         return ContinueSignal()
 
-    async def _handle_remove_sub_command(
+    async def _handle_delete_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
@@ -538,8 +538,8 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
                 return await self._handle_describe_sub_command(
                     parsed_args=parsed_args, context=context
                 )
-            case "remove":
-                return await self._handle_remove_sub_command(
+            case "delete":
+                return await self._handle_delete_sub_command(
                     parsed_args=parsed_args, context=context
                 )
             case _:

@@ -31,19 +31,25 @@ def _tip(arguments: list[str]) -> None:
 def _mutate(context: CLIContext, action: str, targets: list[str]) -> None:
     directory = context.paths_service.extensions_directory
     if action == "uninstall":
-        uninstall_targets = extensions.resolve_uninstall_targets(
-            extensions_directory=directory, selectors=targets
+        plan = command.run_async(
+            context=context,
+            execute=lambda context: extensions.plan_uninstall(
+                context=context, selectors=targets, keep_data=False
+            ),
         )
         if (
             widgets.confirm(
-                message=command.uninstall_prompt(targets=uninstall_targets),
+                message=command.uninstall_prompt(plan=plan),
                 default=False,
                 danger=True,
             )
             is not True
         ):
             return
-        result = extensions.uninstall_targets(targets=uninstall_targets)
+        result = command.run_async(
+            context=context,
+            execute=lambda context: extensions.uninstall(context=context, plan=plan),
+        )
     else:
         result = extensions.set_extensions_enabled(
             extensions_directory=directory,

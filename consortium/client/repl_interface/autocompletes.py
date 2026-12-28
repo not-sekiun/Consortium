@@ -10,6 +10,8 @@ from prompt_toolkit.completion import Completer
 class Autocomplete(Enum):
     COMMANDS = auto()
     CLIENT_SESSION_ID = auto()
+    # A server of the client configuration
+    SERVER_NAME = auto()
     LISTENER_ID = auto()
     # Every listener ID carrying the parameter names of that specific listener
     LISTENER_ID_WITH_PARAMETERS = auto()

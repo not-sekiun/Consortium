@@ -10,7 +10,7 @@ class ListenersServiceProtocol(Protocol):
     """Creates, runs and manages listeners."""
 
     @abstractmethod
-    def get_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> BaseListener:
+    def get(self, listener_id: str | uuid.UUID) -> BaseListener:
         """Returns a registered listener by its ID.
 
         Args:
@@ -24,7 +24,7 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_listeners(self) -> list[BaseListener]:
+    def get_all(self) -> list[BaseListener]:
         """Returns all registered listeners.
 
         Returns:
@@ -32,7 +32,7 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def create_listener_from_listener_template_by_listener_template_id(
+    def create(
         self,
         listener_template_id: str | uuid.UUID,
         parameters: dict[str, Any],
@@ -74,29 +74,14 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def add_listener(self, listener: BaseListener) -> None:
-        """Adds an already-instantiated listener to the service.
-
-        Unlike `create_listener_from_listener_template_by_listener_template_id`, this
-        method accepts a pre-built listener instance. Emits a `LISTENER_ADDED` event.
-
-        Args:
-            listener: The listener instance to add.
-
-        Raises:
-            ListenerAlreadyExistsError: If a listener with the same ID is already
-                registered.
-        """
-
-    @abstractmethod
-    def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
-        """Removes a registered listener from the service.
+    def delete(self, listener_id: str | uuid.UUID) -> None:
+        """Deletes a listener.
 
         The listener must not be running, starting or stopping, and its last run must
-        have ended. Emits a `LISTENER_REMOVED` event.
+        have ended. Emits a `LISTENER_DELETED` event.
 
         Args:
-            listener_id: The ID of the listener to remove.
+            listener_id: The ID of the listener to delete.
 
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
@@ -105,7 +90,7 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def update_listener_by_listener_id(
+    def update(
         self,
         listener_id: str | uuid.UUID,
         name: str | None = None,
@@ -148,7 +133,7 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def start_listener_by_listener_id(
+    async def start(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
         """Starts a registered listener by its ID.
@@ -175,7 +160,7 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def stop_listener_by_listener_id(
+    async def stop(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
         """Stops a registered listener by its ID.
@@ -200,7 +185,7 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def cancel_listener_by_listener_id(
+    async def cancel(
         self, listener_id: str | uuid.UUID, blocking: bool = False
     ) -> BaseListener:
         """Cancels a registered listener by its ID, forcibly aborting it.

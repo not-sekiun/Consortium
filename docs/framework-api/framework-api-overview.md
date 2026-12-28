@@ -318,7 +318,7 @@ together with what depends on it; the others still load. The `__init__()` of an 
 skipped for a dependency or label conflict never runs. Any HTTP routes an extension
 registered before it failed to load are removed.
 
-At shutdown the server first emits `STOP_SERVER` and stops the running listeners and
+At shutdown the server first emits `SERVER_STOPPING` and stops the running listeners and
 agent generators. One that does not stop within 10 seconds, or refuses to, is cancelled.
 Then it shuts the extensions down:
 

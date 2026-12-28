@@ -1,9 +1,9 @@
 # Building Agents
 
 When an operator starts a generator backed by a remote agent template, the server sends
-`StartGenerator` over `ProviderControl.Connect`. The provider builds the agent artifact,
-uploads the payload through `GeneratorBridge.UploadPayload`, and reports completion with
-`GeneratorFinished`.
+`StartAgentGenerator` over `ProviderControl.Connect`. The provider builds the payload,
+uploads it through `AgentGeneratorBridge.UploadPayload`, and reports completion with
+`AgentGeneratorFinished`.
 
 ## Build lifecycle
 
@@ -11,59 +11,59 @@ uploads the payload through `GeneratorBridge.UploadPayload`, and reports complet
 sequenceDiagram
     participant S as Server
     participant P as Provider
-    S->>P: StartGenerator (run_id, template_label, payload_id, parameters)
-    P->>S: StartGeneratorAck (accepted)
+    S->>P: StartAgentGenerator (run_id, template_label, payload_id, parameters)
+    P->>S: StartAgentGeneratorAck (accepted)
     P->>S: BuildStepUpdate (compile, RUNNING)
-    P->>S: GeneratorLogEntry, GeneratorProgress
+    P->>S: AgentGeneratorLogEntry, AgentGeneratorProgress
     P->>S: BuildStepUpdate (compile, COMPLETED)
     rect rgba(128, 128, 128, 0.15)
-        Note over S,P: GeneratorBridge.UploadPayload (separate RPC stream)
+        Note over S,P: AgentGeneratorBridge.UploadPayload (separate RPC stream)
         P->>S: UploadPayloadHeader
         P->>S: chunk, chunk, ...
         S-->>P: UploadPayloadResponse (bytes_received)
     end
-    P->>S: GeneratorFinished (success)
+    P->>S: AgentGeneratorFinished (success)
 ```
 
-1. **Acknowledge `StartGenerator` within 10 seconds.** Send `StartGeneratorAck` before starting the
+1. **Acknowledge `StartAgentGenerator` within 10 seconds.** Send `StartAgentGeneratorAck` before starting the
    actual compilation work. If no acknowledgement arrives within 10 seconds, the server
-   fails the start and sends `CancelGenerator`. To reject a build (for example, due to
+   fails the start and sends `CancelAgentGenerator`. To reject a build (for example, due to
    incompatible parameters or resource limits), set `accepted=False` and populate
    `error_message`.
 2. **Report build status (optional).** While the build runs, the provider may send any of
    the following events for operator visibility:
     - `BuildStepUpdate`: updates the state (`RUNNING`, `COMPLETED`, `ERRORED`) of a step
       declared in the template's `build_steps`.
-    - `GeneratorLogEntry`: appends a log entry to the generator's event log.
-    - `GeneratorProgress`: updates completion progress from `0` to `100` with an optional
+    - `AgentGeneratorLogEntry`: appends a log entry to the generator's event log.
+    - `AgentGeneratorProgress`: updates completion progress from `0` to `100` with an optional
       message.
-3. **Upload the payload.** Stream the build output through `GeneratorBridge.UploadPayload`
+3. **Upload the payload.** Stream the build output through `AgentGeneratorBridge.UploadPayload`
    and wait for `UploadPayloadResponse`. Because gRPC does not guarantee ordering across
    separate HTTP/2 streams, always wait for the upload RPC to return before sending
-   `GeneratorFinished` on `ProviderControl.Connect`.
-4. **Finish the build.** Send `GeneratorFinished` with `success=True` or `success=False` (and
+   `AgentGeneratorFinished` on `ProviderControl.Connect`.
+4. **Finish the build.** Send `AgentGeneratorFinished` with `success=True` or `success=False` (and
    `error_message` on failure). Once sent, `run_id` is invalidated. Any build step still in
    `RUNNING` inherits the build's final outcome.
 
 !!! warning
-    The server does not verify that a payload was uploaded when `GeneratorFinished` reports
+    The server does not verify that a payload was uploaded when `AgentGeneratorFinished` reports
     `success=True`. Completing a build without uploading a payload leaves the generator in
-    `COMPLETED` with no downloadable artifact.
+    `COMPLETED` with no downloadable payload.
 
 ## Uploading payloads
 
-`GeneratorBridge.UploadPayload` is a client-streaming RPC. Send an `UploadPayloadHeader` as
+`AgentGeneratorBridge.UploadPayload` is a client-streaming RPC. Send an `UploadPayloadHeader` as
 the first message, followed by zero or more `chunk` messages containing raw bytes, then
 close the client stream.
 
-| Header field     | Description |
-|------------------|-------------|
-| `run_id`         | Run ID from `StartGenerator`. |
-| `name`           | Filename or directory name shown to operators. |
-| `description`    | Optional payload description shown to operators. |
-| `archive_format` | Optional archive format (`zip`, `tar`, `gztar`, `bztar`, or `xztar`). When set, the server unpacks the uploaded bytes and stores the payload as a directory. |
+| Header field     | Description                                                                                                                                                     |
+|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `run_id`         | Run ID from `StartAgentGenerator`.                                                                                                                              |
+| `name`           | Filename or directory name shown to operators.                                                                                                                  |
+| `description`    | Optional payload description shown to operators.                                                                                                                |
+| `archive_format` | Optional archive format (`zip`, `tar`, `gztar`, `bztar`, or `xztar`). When set, the server unpacks the uploaded bytes and stores the payload as a directory.    |
 | `sha256_hex`     | Optional lowercase or uppercase hex SHA-256 digest of the uploaded bytes. If set and the digest does not match, the server rejects the upload with `DATA_LOSS`. |
-| `payload_data`   | Optional JSON object (`google.protobuf.Struct`) stored as metadata alongside the payload. |
+| `payload_data`   | Optional JSON object (`google.protobuf.Struct`) stored as metadata alongside the payload.                                                                       |
 
 Knowing the `run_id` is what permits an upload, so keep it secret.
 
@@ -74,40 +74,40 @@ A failed upload can be retried while the build is still active. Once an upload s
 second upload for the same build fails with `ALREADY_EXISTS`. See
 [UploadPayload status codes](message-reference.md#uploadpayload) for all failure conditions.
 
-Compile or embed `payload_id` from `StartGenerator` into the generated agent binary so that
+Compile or embed `payload_id` from `StartAgentGenerator` into the generated agent binary so that
 when the agent registers through a listener, the server can associate the agent with this
 payload.
 
 ## Stopping and cancelling builds
 
-Operators can either request a graceful stop (`StopGenerator`) or force immediate cancellation
-(`CancelGenerator`):
+Operators can either request a graceful stop (`StopAgentGenerator`) or force immediate cancellation
+(`CancelAgentGenerator`):
 
-| Behavior           | `StopGenerator` | `CancelGenerator` |
-|--------------------|-------------|---------------|
-| Semantics          | Requests graceful shutdown; the provider may refuse. | Immediate termination; the server has already ended the build. |
-| Response required  | `StopGeneratorAck` within 30 seconds by default | None |
-| If refused or late | If refused, the build continues. If accepted after that timeout, the build ends as `ERRORED`. | Not applicable |
+| Behavior           | `StopAgentGenerator`                                                                          | `CancelAgentGenerator`                                         |
+|--------------------|-----------------------------------------------------------------------------------------------|----------------------------------------------------------------|
+| Semantics          | Requests graceful shutdown; the provider may refuse.                                          | Immediate termination; the server has already ended the build. |
+| Response required  | `StopAgentGeneratorAck` within 30 seconds by default                                          | None                                                           |
+| If refused or late | If refused, the build continues. If accepted after that timeout, the build ends as `ERRORED`. | Not applicable                                                 |
 
-Ignore `CancelGenerator` for unknown run IDs, as the run may have finished while the command
+Ignore `CancelAgentGenerator` for unknown run IDs, as the run may have finished while the command
 was in flight. Similarly, the server ignores late build events received after a build has
 already ended.
 
 ### Resulting generator states
 
-| Outcome                                                        | Generator state |
-|----------------------------------------------------------------|-----------------|
-| `GeneratorFinished` with `success=True`                            | `COMPLETED` |
-| `GeneratorFinished` with `success=False`                           | `ERRORED` (with `error_message`) |
-| `StopGeneratorAck` with `accepted=True` within timeout             | `STOPPED` |
-| `StopGeneratorAck` with `accepted=True` after server stop timeout  | `ERRORED` |
-| Operator cancels the generator                                 | `CANCELLED` |
-| Provider disconnects while build is active                     | `ERRORED` |
+| Outcome                                                                | Generator state                  |
+|------------------------------------------------------------------------|----------------------------------|
+| `AgentGeneratorFinished` with `success=True`                           | `COMPLETED`                      |
+| `AgentGeneratorFinished` with `success=False`                          | `ERRORED` (with `error_message`) |
+| `StopAgentGeneratorAck` with `accepted=True` within timeout            | `STOPPED`                        |
+| `StopAgentGeneratorAck` with `accepted=True` after server stop timeout | `ERRORED`                        |
+| Operator cancels the generator                                         | `CANCELLED`                      |
+| Provider disconnects while build is active                             | `ERRORED`                        |
 
 ## Example generator provider
 
 The example below registers an agent template that generates a text file from two options
-and uploads it through `GeneratorBridge.UploadPayload`. Place
+and uploads it through `AgentGeneratorBridge.UploadPayload`. Place
 [`provider.py`](connecting.md#base-python-provider) in the same directory and ensure the
 built-in `eula_multi` agent handler is loaded on the server.
 
@@ -170,7 +170,7 @@ class NoteGenerator(Provider):
 
     def __init__(self, channel):
         super().__init__(channel)
-        self.bridge = pb2_grpc.GeneratorBridgeStub(channel)
+        self.bridge = pb2_grpc.AgentGeneratorBridgeStub(channel)
         self.runs: dict[str, asyncio.Task] = {}
 
     async def register(self) -> None:
@@ -178,23 +178,23 @@ class NoteGenerator(Provider):
 
     async def handle(self, kind, command, tasks) -> None:
         match kind:
-            case "start_generator":
-                ack = pb2.StartGeneratorAck(run_id=command.run_id, accepted=True)
-                await self.send(start_generator_ack=ack)  # (1)!
+            case "start_agent_generator":
+                ack = pb2.StartAgentGeneratorAck(run_id=command.run_id, accepted=True)
+                await self.send(start_agent_generator_ack=ack)  # (1)!
                 self.runs[command.run_id] = tasks.create_task(self.build(command))
-            case "stop_generator":
+            case "stop_agent_generator":
                 self.end_run(command.run_id)
-                ack = pb2.StopGeneratorAck(run_id=command.run_id, accepted=True)
-                await self.send(stop_generator_ack=ack)
-            case "cancel_generator":  # (2)!
+                ack = pb2.StopAgentGeneratorAck(run_id=command.run_id, accepted=True)
+                await self.send(stop_agent_generator_ack=ack)
+            case "cancel_agent_generator":  # (2)!
                 self.end_run(command.run_id)
 
     def end_run(self, run_id: str) -> None:
         if task := self.runs.pop(run_id, None):
             task.cancel()
 
-    async def build(self, start: pb2.StartGenerator) -> None:
-        finished = pb2.GeneratorFinished(run_id=start.run_id, success=True)
+    async def build(self, start: pb2.StartAgentGenerator) -> None:
+        finished = pb2.AgentGeneratorFinished(run_id=start.run_id, success=True)
         try:
             await self.report(start, "render", pb2.BUILD_STEP_STATE_RUNNING)
             greeting = start.parameters["greeting"].primitive.string_value
@@ -209,7 +209,7 @@ class NoteGenerator(Provider):
             finished.success = False
             finished.error_message = str(exc)
         self.runs.pop(start.run_id, None)
-        await self.send(generator_finished=finished)
+        await self.send(agent_generator_finished=finished)
 
     async def report(self, start, step_name, state) -> None:
         update = pb2.BuildStepUpdate(
@@ -233,9 +233,9 @@ if __name__ == "__main__":
     asyncio.run(serve(NoteGenerator, sys.argv[1]))
 ```
 
-1. Sends `StartGeneratorAck` immediately and runs the build in a background task.
-2. `CancelGenerator` does not take an acknowledgement.
-3. Awaits `UploadPayload` completion before sending `GeneratorFinished`. Raises `AioRpcError`
+1. Sends `StartAgentGeneratorAck` immediately and runs the build in a background task.
+2. `CancelAgentGenerator` does not take an acknowledgement.
+3. Awaits `UploadPayload` completion before sending `AgentGeneratorFinished`. Raises `AioRpcError`
    if the server rejects the upload.
 
 Start the provider against a server running with `--grpc`:

@@ -73,10 +73,8 @@ class _RepoSpec:
 _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
     "assets": _RepoSpec(
         kind="assets",
-        get_all=lambda services: services.assets_service.get_all_assets(),
-        get_one=lambda services, resource_id: (
-            services.assets_service.get_asset_by_resource_id(resource_id)
-        ),
+        get_all=lambda services: services.assets.get_all(),
+        get_one=lambda services, resource_id: services.assets.get(resource_id),
         read_all_permission=UserPermissions.READ_ALL_ASSETS,
         read_one_permission=UserPermissions.READ_ASSET,
         download_permission=UserPermissions.DOWNLOAD_ASSET,
@@ -86,10 +84,8 @@ _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
     ),
     "artifacts": _RepoSpec(
         kind="artifacts",
-        get_all=lambda services: services.artifacts_service.get_all_artifacts(),
-        get_one=lambda services, resource_id: (
-            services.artifacts_service.get_artifact_by_resource_id(resource_id)
-        ),
+        get_all=lambda services: services.artifacts.get_all(),
+        get_one=lambda services, resource_id: services.artifacts.get(resource_id),
         read_all_permission=UserPermissions.READ_ALL_ARTIFACTS,
         read_one_permission=UserPermissions.READ_ARTIFACT,
         download_permission=UserPermissions.DOWNLOAD_ARTIFACT,
@@ -98,10 +94,8 @@ _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
     ),
     "payloads": _RepoSpec(
         kind="payloads",
-        get_all=lambda services: services.payloads_service.get_all_payloads(),
-        get_one=lambda services, resource_id: (
-            services.payloads_service.get_payload_by_resource_id(resource_id)
-        ),
+        get_all=lambda services: services.payloads.get_all(),
+        get_one=lambda services, resource_id: services.payloads.get(resource_id),
         read_all_permission=UserPermissions.READ_ALL_PAYLOADS,
         read_one_permission=UserPermissions.READ_PAYLOAD,
         download_permission=UserPermissions.DOWNLOAD_PAYLOAD,
@@ -292,7 +286,7 @@ def build_api_app(
                 ),
             }
 
-        release = services.release_service.release
+        release = services.release.current
         return {
             "user": {
                 "user_id": str(user.user_id),
@@ -602,7 +596,7 @@ def build_api_app(
                 with dest.open("wb") as out_file:
                     await asyncio.to_thread(shutil.copyfileobj, upload.file, out_file)
 
-            asset = await services.assets_service.create_asset_directory(
+            asset = await services.assets.create_directory(
                 content=staging_root,
                 name=resolved_name,
                 description=description.strip(),

@@ -60,7 +60,7 @@ async def get_all_remote_providers(
 ) -> list[RemoteProviderSummaryModel]:
     return [
         remote_provider_to_summary_model(remote_provider=remote_provider)
-        for remote_provider in services.remote_providers_service.get_all_remote_providers()
+        for remote_provider in services.remote_providers.get_all()
     ]
 
 
@@ -82,11 +82,7 @@ async def get_remote_provider(
     services: Services,
 ) -> RemoteProviderModel:
     try:
-        remote_provider = (
-            services.remote_providers_service.get_remote_provider_by_provider_id(
-                provider_id=provider_id
-            )
-        )
+        remote_provider = services.remote_providers.get(provider_id=provider_id)
     except svc_excs.RemoteProviderNotFoundError as exc:
         raise api_excs.RemoteProviderNotFoundError.from_consortium_exception(
             consortium_exception=exc

@@ -36,6 +36,7 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
             Examples:
                 consortium harness
                 consortium harness -c data/harness/harness_config.yaml -p "Say hello world."
+                consortium harness --server production
                 consortium harness --permission-mode ask_all
                 consortium harness --provider ollama --model qwen3
             """,
@@ -57,6 +58,15 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
         help=(
             "Send this one prompt to the harness agent, print the reply and exit, "
             "instead of opening the interactive UI."
+        ),
+        default=None,
+    )
+    harness_parser.add_argument(
+        "--server",
+        metavar="NAME",
+        help=(
+            "Name of the server in the configuration file to connect to at startup. By "
+            "default the first one."
         ),
         default=None,
     )

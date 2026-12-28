@@ -45,7 +45,7 @@ async def check_if_server_is_shutting_down(
     request: Request,
     call_next,
 ) -> JSONResponse | Response:
-    if request.app.state.services.app_service.is_shutting_down:
+    if request.app.state.services.app.is_shutting_down:
         return JSONResponse(
             status_code=ServiceUnavailableError().status_code,
             content=ServiceUnavailableError().to_json(),
@@ -81,7 +81,7 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
     else:
         user = get_logged_in_user(
             conn=request,
-            users_service=request.app.state.services.users_service,
+            users_service=request.app.state.services.users,
         )
         if user is None:
             return Response(status_code=401)
@@ -126,9 +126,7 @@ class ExtensionDispatcher:
             return
 
         services: ServerServices = scope["app"].state.services
-        registration = services.app_service.get_registration_for_path(
-            path=scope["path"]
-        )
+        registration = services.app.find_registration_for_path(path=scope["path"])
         if registration is None:
             await self._app(scope, receive, send)
             return
@@ -144,8 +142,8 @@ class ExtensionDispatcher:
             )
             await refusal(scope, receive, send)
         elif (
-            services.app_service.is_shutting_down
-            or not services.app_service.is_available(registration=registration)
+            services.app.is_shutting_down
+            or not services.app.is_available(registration=registration)
             or not _is_extension_serving(
                 services=services, extension_label=registration.extension_label
             )
@@ -160,9 +158,7 @@ class ExtensionDispatcher:
             )
             await refusal(scope, receive, send)
         else:
-            lifespan_state = services.app_service.get_lifespan_state(
-                registration=registration
-            )
+            lifespan_state = services.app.get_lifespan_state(registration=registration)
             scope["state"] = {**scope.get("state", {}), **lifespan_state}
             await registration.app(scope, receive, send)
 
@@ -172,7 +168,7 @@ def _is_logged_in(scope: Scope, receive: Receive, send: Send) -> bool:
     if scope["type"] == "http":
         user = get_logged_in_user(
             conn=Request(scope),
-            users_service=scope["app"].state.services.users_service,
+            users_service=scope["app"].state.services.users,
         )
         return user is not None
     try:
@@ -185,9 +181,7 @@ def _is_logged_in(scope: Scope, receive: Receive, send: Send) -> bool:
 # Extensions that are not runnables serve while they are loaded.
 def _is_extension_serving(services: ServerServices, extension_label: str) -> bool:
     try:
-        extension = services.extensions_service.get_extension_by_label(
-            label=extension_label
-        )
+        extension = services.extensions.get_by_label(label=extension_label)
     except ExtensionLabelNotFoundError:
         return False
     return (
@@ -220,9 +214,7 @@ class RemoteHostMiddleware:
     def _is_allowed(connection: HTTPConnection) -> bool:
         # Note: an empty whitelist does not mean that no one is on the whitelist, rather
         # it means that everyone is permitted.
-        server_config = (
-            connection.app.state.services.server_config_service.server_config
-        )
+        server_config = connection.app.state.services.server_config.current
         whitelist = server_config.remote_host_whitelist
         blacklist = server_config.remote_host_blacklist
         host = connection.client.host

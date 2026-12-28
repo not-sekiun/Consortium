@@ -28,7 +28,7 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
           artifact download 123e4567-e89b-12d3-a456-426614174000
           artifact rename 123e4567-e89b-12d3-a456-426614174000 "New name"
           artifact describe 123e4567-e89b-12d3-a456-426614174000 "New description"
-          artifact remove 123e4567-e89b-12d3-a456-426614174000
+          artifact delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
           Every sub-command carries its own help, for example:
@@ -48,7 +48,7 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
         "download": Autocomplete.ARTIFACT_ID,
         "rename": Autocomplete.ARTIFACT_ID,
         "describe": Autocomplete.ARTIFACT_ID,
-        "remove": Autocomplete.ARTIFACT_ID,
+        "delete": Autocomplete.ARTIFACT_ID,
     }
 
     async def _get_all_resources(self, rest_api: RestAPI) -> list[ArtifactModel]:

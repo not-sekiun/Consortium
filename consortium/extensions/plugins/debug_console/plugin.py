@@ -179,14 +179,13 @@ class Plugin(BasePlugin):
             "API methods.",
         )
 
-        # Patch any sinks going to stdout to make them play nice with the plugin's REPL
-        sinks = self.services.logging_service.get_all_sinks()
-        for sink in sinks:
-            if sink.is_server_default and sink.label == "stdout":
-                self.services.logging_service.modify_sink(
-                    label=sink.label,
-                    sink=StdoutProxy(raw=True),
-                )
+        # Patch the server's stdout sink to make it play nice with the plugin's REPL
+        sink = self.services.logging.get_sink(label="stdout")
+        if sink.is_server_default:
+            self.services.logging.update_sink(
+                label=sink.label,
+                sink=StdoutProxy(raw=True),
+            )
 
     async def on_running(self) -> None:
         # Construct completions dict. The keys are the symbols of every service in

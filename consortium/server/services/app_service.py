@@ -49,7 +49,7 @@ class AppService:
     """Manages the server's FastAPI application and extension HTTP registrations.
 
     Extensions interact with this service through the label-bound
-    `ExtensionAppService` facade (`self.services.extension_app_service`).
+    `ExtensionAppService` facade (`self.services.extension_app`).
     Registrations made via `include_router()` and `mount()` are validated, and can be
     added until `freeze()`. Each is served by its own application, which receives every
     request under its prefix that no longer registered prefix contains.
@@ -78,7 +78,7 @@ class AppService:
         return "AppService()"
 
     @log_and_propagate_error_on_service_method
-    def get_app(self) -> FastAPI:
+    def get(self) -> FastAPI:
         """Returns the current prepared FastAPI application instance.
 
         Returns:
@@ -94,8 +94,8 @@ class AppService:
             )
         return self._app
 
-    def _get_configurable_app(self) -> FastAPI:
-        app = self.get_app()
+    def _get_configurable(self) -> FastAPI:
+        app = self.get()
         if self._frozen:
             raise AppConfigurationFrozenError(
                 "HTTP configuration is frozen. A server restart is required to "
@@ -269,7 +269,7 @@ class AppService:
             AppInvalidPathError: If `prefix` is invalid or uses a reserved namespace.
             AppRegistrationConflictError: If `prefix`, routes, or operation IDs conflict.
         """
-        app = self._get_configurable_app()
+        app = self._get_configurable()
         prefix = self._normalize_path(path=prefix)
         extension_app = self._create_extension_app()
         extension_app.include_router(router, prefix=prefix)
@@ -323,7 +323,7 @@ class AppService:
             AppRegistrationConflictError: If `path` conflicts with another registration.
             AppServiceError: If `auth` is not a recognized policy value.
         """
-        parent = self._get_configurable_app()
+        parent = self._get_configurable()
         path = self._normalize_path(path=path)
         if auth not in ("required", "public", "application"):
             raise AppServiceError(f"Unknown mount auth policy {auth!r} for {path!r}.")
@@ -376,7 +376,7 @@ class AppService:
             if registration.extension_label != extension_label
         }
 
-    def get_registration_for_path(self, path: str) -> HttpRegistration | None:
+    def find_registration_for_path(self, path: str) -> HttpRegistration | None:
         """Returns the registration that owns `path`: the longest registered prefix containing it.
 
         Args:
@@ -439,7 +439,7 @@ class AppService:
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.
         """
-        app = self.get_app()
+        app = self.get()
         if self._frozen:
             return
         checked: list[tuple[BaseRoute, str]] = [
@@ -558,7 +558,7 @@ class AppService:
                 self._failed_prefixes.add(registration.prefix)
             entered.set()
 
-    def attach_app(self, app: FastAPI) -> None:
+    def attach(self, app: FastAPI) -> None:
         """Binds a freshly prepared FastAPI application and resets per-run HTTP state.
 
         Args:

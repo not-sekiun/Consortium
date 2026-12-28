@@ -44,7 +44,7 @@ Each channel metadata object contains:
 
 ## Connecting
 
-1. Obtain a single-use ticket from `POST /api/ws/ticket` using the same flow as the
+1. Obtain a single-use ticket from `POST /api/ws/tickets` using the same flow as the
    [Events WebSocket API](../events-websockets-api/authentication.md). Each WebSocket
    connection consumes one ticket (attaching to three channels consumes three tickets),
    and ticket issuance is rate-limited to 20 requests per minute.

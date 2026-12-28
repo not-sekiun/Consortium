@@ -12,18 +12,18 @@ from consortium.framework._core.logger_type import LoggerType
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
     InvalidRemoteAgentTemplateError,
     InvalidRemoteListenerTemplateError,
+    RemoteAgentGeneratorRunNotFoundError,
     RemoteAgentTemplateNotFoundError,
-    RemoteGeneratorRunNotFoundError,
     RemoteListenerRunNotFoundError,
     RemoteProviderNotFoundError,
 )
 from consortium.server.objects.payload_objects import Payload
 from consortium.server.objects.remote_provider_objects import RemoteProvider
+from consortium.server.remote.remote_agent_generator_run import RemoteAgentGeneratorRun
 from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplate,
     RemoteAgentTemplateRegistration,
 )
-from consortium.server.remote.remote_generator_run import RemoteGeneratorRun
 from consortium.server.remote.remote_listener_run import RemoteListenerRun
 from consortium.server.remote.remote_listener_template import (
     RemoteListenerTemplate,
@@ -76,13 +76,11 @@ class RemoteProvidersService:
         return "RemoteProvidersService()"
 
     @log_and_propagate_error_on_service_method
-    def get_all_remote_providers(self) -> list[RemoteProvider]:
+    def get_all(self) -> list[RemoteProvider]:
         return list(self._remote_providers.values())
 
     @log_and_propagate_error_on_service_method
-    def get_remote_provider_by_provider_id(
-        self, provider_id: str | uuid.UUID
-    ) -> RemoteProvider:
+    def get(self, provider_id: str | uuid.UUID) -> RemoteProvider:
         provider_id = normalize_uuid(value=provider_id)
         try:
             return self._remote_providers[provider_id]
@@ -90,7 +88,7 @@ class RemoteProvidersService:
             raise RemoteProviderNotFoundError(provider_id=provider_id) from None
 
     @log_and_propagate_error_on_service_method
-    def add_remote_provider(self, remote_provider: RemoteProvider) -> None:
+    def add(self, remote_provider: RemoteProvider) -> None:
         self._remote_providers[str(remote_provider.provider_id)] = remote_provider
         self._logger.info(
             "Remote provider {} connected from {}",
@@ -101,19 +99,19 @@ class RemoteProvidersService:
     # Its generators and listeners stay. They can start again once a provider registers
     # their template.
     @log_and_propagate_error_on_service_method
-    def remove_remote_provider(self, remote_provider: RemoteProvider) -> None:
+    def remove(self, remote_provider: RemoteProvider) -> None:
         del self._remote_providers[str(remote_provider.provider_id)]
         for agent_template in remote_provider.agent_templates.values():
-            self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
+            self._agent_templates_service.remove_remote(
                 agent_template_id=agent_template.agent_template_id
             )
-        for run in remote_provider.generator_runs.values():
+        for run in remote_provider.agent_generator_runs.values():
             run.finish(
                 state=State.ERRORED,
                 error_message="The remote provider disconnected.",
             )
         for listener_template in remote_provider.listener_templates.values():
-            self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
+            self._listener_templates_service.remove_remote(
                 listener_template_id=listener_template.listener_template_id
             )
         for run in remote_provider.listener_runs.values():
@@ -138,7 +136,7 @@ class RemoteProvidersService:
             },
         )
         # Raises if no handler of this type is loaded.
-        self._agent_handlers_service.get_agent_handler_by_agent_type(
+        self._agent_handlers_service.get_by_agent_type(
             agent_type=registration.agent_type
         )
         agent_template = RemoteAgentTemplate(
@@ -147,9 +145,7 @@ class RemoteProvidersService:
             payloads_service=self._payloads_service,
             registration=registration,
         )
-        self._agent_templates_service.add_remote_agent_template(
-            agent_template=agent_template
-        )
+        self._agent_templates_service.add_remote(agent_template=agent_template)
         remote_provider.agent_templates[agent_template.label] = agent_template
         self._logger.info(
             "Remote provider {} registered agent template {}",
@@ -166,7 +162,7 @@ class RemoteProvidersService:
         if label not in remote_provider.agent_templates:
             raise RemoteAgentTemplateNotFoundError(label=label)
         agent_template = remote_provider.agent_templates.pop(label)
-        self._agent_templates_service.remove_remote_agent_template_by_agent_template_id(
+        self._agent_templates_service.remove_remote(
             agent_template_id=agent_template.agent_template_id
         )
         self._logger.info(
@@ -195,9 +191,7 @@ class RemoteProvidersService:
             services=self._get_extension_services(registration.label),
             registration=registration,
         )
-        self._listener_templates_service.add_remote_listener_template(
-            listener_template=listener_template
-        )
+        self._listener_templates_service.add_remote(listener_template=listener_template)
         remote_provider.listener_templates[listener_template.label] = listener_template
         self._logger.info(
             "Remote provider {} registered listener template {}",
@@ -215,7 +209,7 @@ class RemoteProvidersService:
         listener_template = remote_provider.listener_templates.pop(label, None)
         if listener_template is None:
             return
-        self._listener_templates_service.remove_remote_listener_template_by_listener_template_id(
+        self._listener_templates_service.remove_remote(
             listener_template_id=listener_template.listener_template_id
         )
         self._logger.info(
@@ -239,18 +233,18 @@ class RemoteProvidersService:
 
     # Only the provider that runs a generator knows the ID of the run.
     @log_and_propagate_error_on_service_method
-    def get_remote_generator_run(self, run_id: str) -> RemoteGeneratorRun:
+    def get_remote_agent_generator_run(self, run_id: str) -> RemoteAgentGeneratorRun:
         for remote_provider in self._remote_providers.values():
-            run = remote_provider.generator_runs.get(run_id)
+            run = remote_provider.agent_generator_runs.get(run_id)
             if run is not None and not run.finished.done():
                 return run
-        raise RemoteGeneratorRunNotFoundError()
+        raise RemoteAgentGeneratorRunNotFoundError()
 
     # `content` is an archive of a directory if there is an `archive_format`.
     @log_and_propagate_error_on_service_method
     async def create_payload(
         self,
-        run: RemoteGeneratorRun,
+        run: RemoteAgentGeneratorRun,
         content: BinaryIO,
         archive_format: str | None,
         name: str | None,
@@ -258,7 +252,7 @@ class RemoteProvidersService:
         payload_data: dict[str, Any],
     ) -> Payload:
         if archive_format is None:
-            payload = await self._payloads_service.create_payload_file(
+            payload = await self._payloads_service.create_file(
                 agent_template_id=run.agent_template.agent_template_id,
                 build_parameters=run.parameters,
                 content=content,
@@ -268,7 +262,7 @@ class RemoteProvidersService:
                 description=description,
             )
         else:
-            payload = await self._payloads_service.create_payload_directory(
+            payload = await self._payloads_service.create_directory(
                 agent_template_id=run.agent_template.agent_template_id,
                 build_parameters=run.parameters,
                 content=content,
@@ -311,7 +305,7 @@ class RemoteProvidersService:
                 f"'{registration.version}' is not a valid version (PEP 440)."
             ) from None
         required_version = registration.compatible_framework_version
-        current_version = self._release_service.release.version
+        current_version = self._release_service.current.version
         try:
             is_compatible = not required_version or Version(
                 current_version

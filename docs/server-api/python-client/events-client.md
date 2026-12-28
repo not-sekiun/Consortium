@@ -1,7 +1,7 @@
 # Events Client (`WebsocketsEventsAPI`)
 
 `WebsocketsEventsAPI` wraps `/api/ws/events`. Every handshake requires a fresh single-use
-ticket minted from `POST /api/ws/ticket` via a connected `RestAPI` instance. You can
+ticket minted from `POST /api/ws/tickets` via a connected `RestAPI` instance. You can
 construct `WebsocketsEventsAPI` in two ways depending on how you manage its lifecycle:
 
 - **With `rest_api`** (`WebsocketsEventsAPI(rest_api=rest_api)`): binds the client to a
@@ -114,7 +114,7 @@ if __name__ == "__main__":
 | **Coupling to `RestAPI`** | Bound to a `RestAPI` instance at construction time (though passing `rest_api=...` to `connect()` still overrides it for that call). | Decoupled at construction time: useful for long-lived objects (such as a client session) created before login or reconnecting later with a different `RestAPI` instance. |
 
 In both modes, `connect()` starts receiving and dispatching events, and mints a fresh
-single-use ticket from `POST /api/ws/ticket` on every connection attempt so tickets are
+single-use ticket from `POST /api/ws/tickets` on every connection attempt so tickets are
 never reused across reconnects. `wait_until_disconnected()` returns normally when
 you close the connection with `disconnect()`. If the connection fails first, it
 raises `WebsocketsEventsReceiverError` or one of its subclasses (see

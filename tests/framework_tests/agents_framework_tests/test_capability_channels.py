@@ -80,7 +80,7 @@ class _DisposingCapability(BaseAgentCapability):
 
     async def on_execute(self) -> Success:
         for channel in self.channels.values():
-            self.services.channels_service.dispose(channel_id=channel.channel_id)
+            self.services.channels.dispose(channel_id=channel.channel_id)
         return Success(message="done")
 
 
@@ -110,14 +110,12 @@ async def _finish(harness: AgentHarness, task: Task) -> Task:
 
 
 def _channel(harness: AgentHarness, task: Task, name: str) -> OpenChannel:
-    return harness.channels_service.get_channel(
-        channel_id=task.channels[name]["channel_id"]
-    )
+    return harness.channels_service.get(channel_id=task.channels[name]["channel_id"])
 
 
 async def _wait_until_no_channel_is_open(harness: AgentHarness) -> None:
     async with asyncio.timeout(2):
-        while harness.channels_service.list_channels():
+        while harness.channels_service.get_all():
             await asyncio.sleep(0.01)
 
 
@@ -129,14 +127,12 @@ async def test_a_task_opens_and_records_one_channel_per_declared_spec(
     assert set(task.channels) == {"stdout", "stdin", "tty"}
     assert task.channels["stdin"]["direction"] == "INPUT"
     assert task.channels["stdin"]["content_type"] == "BINARY"
-    opened = {
-        str(channel.channel_id) for channel in harness.channels_service.list_channels()
-    }
+    opened = {str(channel.channel_id) for channel in harness.channels_service.get_all()}
     assert opened == {channel["channel_id"] for channel in task.channels.values()}
     for name in task.channels:
         assert _channel(harness=harness, task=task, name=name).spec.name == name
     # Everything that describes the task says so: its record and its events.
-    stored = await harness.tasks_service.get_task_by_task_id(task_id=task.task_id)
+    stored = await harness.tasks_service.get(task_id=task.task_id)
     assert stored.channels == task.channels
     (tasked,) = harness.events.events_of_type(EventType.AGENT_TASKED)
     assert tasked.data["task"]["channels"] == task.channels
@@ -161,7 +157,7 @@ async def test_each_task_gets_its_own_channels(harness: AgentHarness, agent: Age
         first.channels["stdout"]["channel_id"]
         != second.channels["stdout"]["channel_id"]
     )
-    assert len(harness.channels_service.list_channels()) == 6
+    assert len(harness.channels_service.get_all()) == 6
 
 
 async def test_a_capability_declaring_no_channels_opens_none(
@@ -170,7 +166,7 @@ async def test_a_capability_declaring_no_channels_opens_none(
     task = await harness.task(agent, _PlainCapability)
 
     assert task.channels == {}
-    assert harness.channels_service.list_channels() == []
+    assert harness.channels_service.get_all() == []
 
 
 async def test_a_task_that_cannot_be_recorded_leaves_no_channel_behind(
@@ -179,12 +175,12 @@ async def test_a_task_that_cannot_be_recorded_leaves_no_channel_behind(
     async def fail(**_kwargs):
         raise BaseDatabaseError(message="the database is down")
 
-    monkeypatch.setattr(harness.tasks_database, "create_task", fail)
+    monkeypatch.setattr(harness.tasks_database, "create", fail)
 
     with pytest.raises(TasksDatabaseError):
         await harness.task(agent, _ShellCapability)
 
-    assert harness.channels_service.list_channels() == []
+    assert harness.channels_service.get_all() == []
 
 
 async def test_a_capability_that_fails_to_construct_ends_its_channels(
@@ -196,7 +192,7 @@ async def test_a_capability_that_fails_to_construct_ends_its_channels(
 
     assert finished.state == TaskState.ERRORED
     assert set(task.channels) == {"stdout", "stdin"}
-    assert harness.channels_service.list_channels() == []
+    assert harness.channels_service.get_all() == []
 
 
 async def test_a_capability_may_dispose_its_own_channels(
@@ -206,7 +202,7 @@ async def test_a_capability_may_dispose_its_own_channels(
 
     finished = await harness.wait_for_terminal(task.task_id)
     assert finished.state == TaskState.SUCCEEDED
-    assert harness.channels_service.list_channels() == []
+    assert harness.channels_service.get_all() == []
 
 
 async def test_finishing_keeps_output_until_it_is_read_and_ends_input(
@@ -229,7 +225,7 @@ async def test_finishing_keeps_output_until_it_is_read_and_ends_input(
     assert await peer.receive() == b"goodbye"
     assert await peer.receive() is END_OF_STREAM
     harness.channels_service.detach(peer=peer)
-    assert harness.channels_service.list_channels() == []
+    assert harness.channels_service.get_all() == []
 
 
 async def test_a_client_attached_when_the_capability_finishes_reads_to_the_end(
@@ -257,7 +253,7 @@ async def test_cancelling_a_task_blocked_on_a_full_channel_keeps_what_was_sent(
         while not stdout.outbound_buffered_bytes:
             await asyncio.sleep(0.01)
 
-    await harness.task_execution_service.cancel_task(task_id=task.task_id)
+    await harness.task_execution_service.cancel(task_id=task.task_id)
 
     finished = await harness.wait_for_terminal(task.task_id)
     assert finished.state == TaskState.CANCELLED
@@ -272,9 +268,9 @@ async def test_deleting_a_task_disposes_its_channels(
     task = await _submit_shell(harness=harness, agent=agent)
     await _finish(harness=harness, task=task)
 
-    await harness.tasks_service.delete_task_by_task_id(task_id=task.task_id)
+    await harness.tasks_service.delete(task_id=task.task_id)
 
-    assert harness.channels_service.list_channels() == []
+    assert harness.channels_service.get_all() == []
 
 
 async def test_removing_an_agent_disposes_the_channels_of_all_its_tasks(
@@ -287,7 +283,7 @@ async def test_removing_an_agent_disposes_the_channels_of_all_its_tasks(
     await _finish(harness=harness, task=finished)
     running = await _submit_shell(harness=harness, agent=agent)
 
-    await harness.agents_service.delete_agent_by_agent_id(agent_id=agent.agent_id)
+    await harness.agents_service.delete(agent_id=agent.agent_id)
 
     # The removal ends the running task and is its reported outcome: losing its channels
     # must not make the capability fail first.
@@ -296,9 +292,8 @@ async def test_removing_an_agent_disposes_the_channels_of_all_its_tasks(
     assert "agent was deleted" in ended.error.message
     async with asyncio.timeout(2):
         while {
-            str(channel.channel_id)
-            for channel in harness.channels_service.list_channels()
+            str(channel.channel_id) for channel in harness.channels_service.get_all()
         } != {others.channels["stdout"]["channel_id"]}:
             await asyncio.sleep(0.01)
-    await harness.agents_service.delete_agent_by_agent_id(agent_id=other_agent.agent_id)
+    await harness.agents_service.delete(agent_id=other_agent.agent_id)
     await _wait_until_no_channel_is_open(harness=harness)

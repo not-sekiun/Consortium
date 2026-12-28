@@ -14,8 +14,8 @@ async def run_server(
     while_serving: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     started = asyncio.Event()
-    services.events_service.register_event_handler_to_event_type(
-        event_type=EventType.START_SERVER, event_handler=lambda event: started.set()
+    services.events.register_handler(
+        event_type=EventType.SERVER_STARTED, event_handler=lambda event: started.set()
     )
     running = asyncio.create_task(server.start_server())
     announced = asyncio.create_task(started.wait())

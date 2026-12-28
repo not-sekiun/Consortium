@@ -83,7 +83,7 @@ async def role_ids(services: ServerServices) -> dict[str, str]:
     """Maps each default role name to its role ID."""
     return {
         role.name: str(role.role_id)
-        for role in await services.authorization_service.get_all_roles()
+        for role in await services.authorization.get_all_roles()
     }
 
 
@@ -137,9 +137,7 @@ def client(admin_client, operator_client, spectator_client, request):
 async def load_mock_listener_profiles(app, services: ServerServices):
     mock_root = pathlib.Path(__file__).parent / "mocks"
     for folder in ("mock_listener_1", "mock_listener_2"):
-        await services.extensions_service.load_extension_from_directory(
-            directory=mock_root / folder
-        )
+        await services.extensions.load_from_directory(directory=mock_root / folder)
 
 
 @pytest.fixture(scope="session")
@@ -152,9 +150,7 @@ async def load_mock_agent_profiles(app, services: ServerServices):
         "mock_agent_1",
         "mock_agent_2",
     ):
-        await services.extensions_service.load_extension_from_directory(
-            directory=mock_root / folder
-        )
+        await services.extensions.load_from_directory(directory=mock_root / folder)
 
 
 @pytest.fixture
@@ -210,7 +206,7 @@ async def mock_agent(
     listener_id = create_response.json()["listener_id"]
 
     # Register an agent directly via the service; no listener start is required.
-    agent = services.agents_service.register_agent(
+    agent = services.agents.register(
         listener_id=listener_id,
         registration_message=RegistrationMessageModel(agent_type="mock_alpha"),
         name="test-agent",
@@ -221,7 +217,7 @@ async def mock_agent(
 
     # Deregister the agent before deleting the listener to avoid orphan state.
     try:
-        await services.agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
+        await services.agents.deregister(agent_id=agent_id)
     except Exception:
         pass
     await admin_client.delete(f"/api/listeners/{listener_id}")
@@ -243,9 +239,9 @@ async def restore_default_user_accounts_after_test(
     # Restore through the service directly so self-deletion of the admin account
     # during a test (or during cleanup) does not leave teardown unable to recreate
     # the default accounts after session revocation.
-    user_accounts_service = services.user_accounts_service
-    for ua in list(await user_accounts_service.get_all_user_accounts()):
-        await user_accounts_service.delete_user_account_by_user_account_id(
+    user_accounts_service = services.user_accounts
+    for ua in list(await user_accounts_service.get_all()):
+        await user_accounts_service.delete(
             user_account_id=ua.user_account_id,
         )
     await create_test_accounts(services=services)
@@ -335,10 +331,10 @@ async def spectator_role_without_events_websocket_permission(
     manufactured. The role's permissions are restored afterwards.
     """
     role_id = (await spectator_client.get("/api/users/me")).json()["role"]["role_id"]
-    authorization_service = services.authorization_service
-    role = await authorization_service.get_role_by_role_id(role_id=role_id)
+    authorization_service = services.authorization
+    role = await authorization_service.get_role(role_id=role_id)
 
-    await authorization_service.update_role_by_role_id(
+    await authorization_service.update_role(
         role_id=role_id,
         permissions=[
             permission
@@ -352,6 +348,6 @@ async def spectator_role_without_events_websocket_permission(
 
     yield role_id
 
-    await authorization_service.update_role_by_role_id(
+    await authorization_service.update_role(
         role_id=role_id, permissions=role.permissions
     )

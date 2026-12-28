@@ -51,7 +51,7 @@ async def test_logins_and_websocket_tickets_are_limited_unless_turned_off(
             token = logins[0].json()["access_token"]
             tickets = [
                 await client.post(
-                    "/api/ws/ticket", headers={"Authorization": f"Bearer {token}"}
+                    "/api/ws/tickets", headers={"Authorization": f"Bearer {token}"}
                 )
                 for _ in range(21)
             ]

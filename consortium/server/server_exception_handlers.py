@@ -74,7 +74,7 @@ def register_server_exception_handlers(app: FastAPI) -> None:
         if request.url.path == "/api/login":
             user = get_logged_in_user(
                 conn=request,
-                users_service=request.app.state.services.users_service,
+                users_service=request.app.state.services.users,
             )
             if user is None:
                 return Response(status_code=401)

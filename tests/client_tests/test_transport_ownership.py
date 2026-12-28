@@ -368,7 +368,7 @@ async def test_a_partially_connected_session_releases_its_transports_and_login(
         await connect_session(client_sessions)
 
     assert raised.value is cause
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert all(http_session.closed for http_session in fake_server.http_sessions)
     assert all(socket.closed for socket in fake_server.sockets)
     # A failure after login logs the server-side session out rather than leaving it.
@@ -388,9 +388,7 @@ async def test_completions_are_served_while_connected_and_stop_on_disconnect(
     assert await session.completion_store.get(Autocomplete.ASSET_ID) == [asset_id]
     assert fake_server.calls("GET", "/assets") == 1
 
-    await client_sessions.remove_client_session_by_client_session_id(
-        session.client_session_id
-    )
+    await client_sessions.delete(session.client_session_id)
 
     assert not session.connected
     (socket,) = fake_server.sockets
@@ -411,11 +409,9 @@ async def test_removing_a_session_whose_logout_fails_still_removes_and_closes_it
     session = await connect_session(client_sessions)
 
     with pytest.raises(RestAPIOperationError):
-        await client_sessions.remove_client_session_by_client_session_id(
-            session.client_session_id
-        )
+        await client_sessions.delete(session.client_session_id)
 
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert not session.connected
     assert all(http_session.closed for http_session in fake_server.http_sessions)
     assert all(socket.closed for socket in fake_server.sockets)
@@ -442,7 +438,7 @@ class _ListeningInterpreter(BaseConnectedInterpreter):
         async def on_custom_event(event):
             self.received.append(event)
 
-        return {"START_SERVER": on_custom_event}
+        return {"SERVER_STARTED": on_custom_event}
 
     async def on_enter(self) -> None:
         if self.enter_error is not None:
@@ -465,7 +461,7 @@ def _failing_command(error: BaseException):
 
 
 def _custom_subscriptions(fake_server) -> int:
-    return fake_server.sockets_of("operator")[0].subscribed_events()["START_SERVER"]
+    return fake_server.sockets_of("operator")[0].subscribed_events()["SERVER_STARTED"]
 
 
 @pytest.mark.parametrize("phase", ["entry", "command", "cancellation"])
@@ -500,7 +496,7 @@ async def test_exit_hook_runs_while_the_interpreter_is_still_subscribed(
 
     class _Recording(_ListeningInterpreter):
         async def on_exit(self) -> None:
-            seen["subscribed"] = socket.subscribed_events()["START_SERVER"]
+            seen["subscribed"] = socket.subscribed_events()["SERVER_STARTED"]
 
     async with running(_Recording(session)):
         assert _custom_subscriptions(fake_server) == 1
@@ -526,7 +522,7 @@ async def test_every_cleanup_failure_is_reported_and_handlers_are_still_dropped(
     assert "hook failed" in output
     assert "Action rejected" in output
     # The server kept the subscription, but the client no longer runs the handler.
-    fake_server.sockets_of("operator")[0].push_event("START_SERVER")
+    fake_server.sockets_of("operator")[0].push_event("SERVER_STARTED")
     await asyncio.sleep(0.05)
     assert interpreter.received == []
 
@@ -556,7 +552,7 @@ async def test_a_lost_websocket_interrupts_the_interpreter_even_if_logout_fails(
 
     assert isinstance(signal, ExitClientSessionSignal)
     assert interpreter.exits == 1
-    assert client_sessions.get_all_client_sessions() == []
+    assert client_sessions.get_all() == []
     assert fake_server.calls("POST", "/logout", user="operator") == 1
     assert "Logout unavailable" in capsys.readouterr().out
 
@@ -583,5 +579,5 @@ async def test_a_command_that_closes_the_websocket_itself_keeps_its_result(
     # An intentional close is not a lost connection: nothing is torn down for it.
     assert isinstance(signal, signal_type)
     assert interpreter.exits == 1
-    assert client_sessions.get_all_client_sessions() == [session]
+    assert client_sessions.get_all() == [session]
     assert fake_server.calls("POST", "/logout", user="operator") == 0

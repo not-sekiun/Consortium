@@ -271,9 +271,8 @@ _REFRESHING_EVENTS = [
         (event, Autocomplete.LISTENER_ID, "get_all_listeners", "listener_id")
         for event in (
             "LISTENER_CREATED",
-            "LISTENER_ADDED",
             "LISTENER_UPDATED",
-            "LISTENER_REMOVED",
+            "LISTENER_DELETED",
         )
     ),
     *(
@@ -285,9 +284,8 @@ _REFRESHING_EVENTS = [
         )
         for event in (
             "AGENT_GENERATOR_CREATED",
-            "AGENT_GENERATOR_ADDED",
             "AGENT_GENERATOR_UPDATED",
-            "AGENT_GENERATOR_REMOVED",
+            "AGENT_GENERATOR_DELETED",
         )
     ),
     *(

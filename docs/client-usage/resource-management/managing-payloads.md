@@ -1,6 +1,6 @@
 # Managing Payloads
 
-A **payload** is the concrete artifact an agent generator produces: the thing you
+A **payload** is what an agent generator produces: the thing you
 deliver to a target so that it runs and checks in as an agent. Payloads are one of the
 three repository resources managed by the `asset`, `artifact`, and `payload` commands,
 which are available in every connected interpreter under the **Resource Management
@@ -17,10 +17,10 @@ Every payload operation is a sub-command of `payload`:
 | `payload download <payload_id>`               | Download a payload by its resource ID |
 | `payload rename <payload_id> <name>`          | Rename a payload                      |
 | `payload describe <payload_id> <description>` | Set a payload's description           |
-| `payload remove <payload_id>`                 | Remove a payload                      |
+| `payload delete <payload_id>`                 | Delete a payload                      |
 
 Sub-command names and payload IDs tab complete, and the completions stay current as
-generators produce or remove payloads (every connected interpreter subscribes to the
+generators produce or delete payloads (every connected interpreter subscribes to the
 `PAYLOAD_CREATED` and `PAYLOAD_DELETED` events, along with the equivalent asset and
 artifact events). Each sub-command carries its own help:
 
@@ -42,7 +42,7 @@ payload info a1b2c3d4-... -v    # also show the full agent template and its opti
 ```
 
 The agent template recorded on a payload is a point-in-time reference. If the template
-has since been removed the payload remains available and its details still list the
+has since been deleted the payload remains available and its details still list the
 template's label and name.
 
 ## Downloading a payload

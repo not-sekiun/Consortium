@@ -10,7 +10,7 @@ async def on_setup(self) -> None:
         EventType.AGENT_REGISTERED: 0,
         EventType.AGENT_CHECKED_IN: 0,
         EventType.AGENT_TASKED: 0,
-        EventType.AGENT_TASK_COMPLETED: 0,
+        EventType.TASK_COMPLETED: 0,
         EventType.AGENT_DEREGISTERED: 0,
     }
     self.logger.info("Agent Activity Tracker is ready.")
