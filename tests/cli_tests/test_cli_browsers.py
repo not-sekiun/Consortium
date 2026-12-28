@@ -569,7 +569,7 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
         async with seeded.context_factory() as context:
             services = await context.open_database()
             service = services.assets_repository
-            await service.load_repository_metadata()
+            await service.load_metadata()
             await service.create_file(content=b"new", name="external.txt")
 
     def browse(message, items, state):
@@ -598,9 +598,9 @@ def test_repository_refresh_reads_metadata_and_preserves_state(
     monkeypatch.setattr(widgets, "run_list_browser", browse)
     with patch.object(
         RepositoryService,
-        "load_repository_metadata",
+        "load_metadata",
         autospec=True,
-        side_effect=RepositoryService.load_repository_metadata,
+        side_effect=RepositoryService.load_metadata,
     ) as load:
         assert (
             repo_browser.run_repo_browser(
@@ -641,7 +641,7 @@ def test_repository_corruption_isolated_in_overview(
     (root / "payloads").mkdir()
     (root / "payloads" / "loose.txt").write_text("hello", encoding="utf-8")
 
-    real_load = RepositoryService.load_repository_metadata
+    real_load = RepositoryService.load_metadata
 
     async def fail_assets(self):
         if self.repository_name == "assets":
@@ -651,7 +651,7 @@ def test_repository_corruption_isolated_in_overview(
             )
         await real_load(self)
 
-    monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_assets)
+    monkeypatch.setattr(RepositoryService, "load_metadata", fail_assets)
     browser, menu = _menus(
         monkeypatch=monkeypatch,
         events=[("back", None)],
@@ -703,9 +703,9 @@ def test_repository_details_real_operations(
     )
     with patch.object(
         RepositoryService,
-        "load_repository_metadata",
+        "load_metadata",
         autospec=True,
-        side_effect=RepositoryService.load_repository_metadata,
+        side_effect=RepositoryService.load_metadata,
     ) as load:
         assert (
             repo_browser.run_repo_browser(
@@ -981,7 +981,7 @@ def test_repository_direct_browse_handles_new_corruption(
         )
 
     def browse(message, items, state):
-        monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_load)
+        monkeypatch.setattr(RepositoryService, "load_metadata", fail_load)
         return "refresh", None
 
     browser = Mock(side_effect=browse)

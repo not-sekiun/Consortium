@@ -154,7 +154,7 @@ class Server:
             return schema
 
         app.openapi = customized_openapi
-        self._services.app.attach_app(app=app)
+        self._services.app.attach(app=app)
         return app
 
     async def _server_shutdown_procedure(self) -> None:
@@ -233,7 +233,7 @@ class Server:
         # emit while they tear down. Most events are emitted in the background, so
         # before each extension is torn down the events already emitted are waited for.
         abandoned_event_tasks: set[asyncio.Task] = set()
-        await self._services.extensions.shutdown_framework_extensions(
+        await self._services.extensions.shutdown_all(
             before_teardown=lambda: self._wait_for_pending_events(
                 abandoned_event_tasks
             ),
@@ -339,14 +339,14 @@ class Server:
         # reconstructed lazily from their repository resources (each resource's `data`
         # field carries the payload metadata), so only the repository metadata needs
         # loading here.
-        await self._services.payloads.load_repository_metadata()
-        await self._services.assets.load_repository_metadata()
-        await self._services.artifacts.load_repository_metadata()
+        await self._services.payloads.load_metadata()
+        await self._services.assets.load_metadata()
+        await self._services.artifacts.load_metadata()
         # Load every extension in one dependency order across all kinds. Independent
         # extensions load in the order of the kinds (listener templates, agent handlers,
         # agent templates, event hooks, plugins), so plugins load last and can use the other
         # services, and the extensions they use, during their startup procedures.
-        await self._services.extensions.load_framework_extensions(
+        await self._services.extensions.load_all(
             disabled_types=server_config.extensions.disabled_types
         )
         # Routes can only be changed while extensions load.

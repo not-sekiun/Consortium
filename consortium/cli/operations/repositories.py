@@ -112,7 +112,7 @@ async def _loaded_repository(
             RepositoryName.ARTIFACTS: services.artifacts_repository,
             RepositoryName.PAYLOADS: services.payloads_repository,
         }[RepositoryName(repository)]
-        await service.load_repository_metadata()
+        await service.load_metadata()
         yield service
     except (
         PersistentDatabaseUnavailableError,

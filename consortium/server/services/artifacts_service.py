@@ -54,7 +54,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
     def __repr__(self) -> str:
         return f"ArtifactsService(repository_service={self._repository_service!r})"
 
-    def _build_artifact_resource_data(
+    def _build_resource_data(
         self,
         agent_id: str | uuid.UUID | None,
     ) -> dict[str, JsonValue]:
@@ -74,7 +74,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         )
         return {"agent": agent_reference.model_dump(mode="json")}
 
-    async def _create_artifact(
+    async def _create(
         self,
         operation: Callable[..., Awaitable[RepositoryFile | RepositoryDirectory]],
         message: str,
@@ -82,7 +82,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         event_message: str | None = None,
         **kwargs: Any,
     ) -> Artifact:
-        data = self._build_artifact_resource_data(agent_id=agent_id)
+        data = self._build_resource_data(agent_id=agent_id)
         resource = await operation(data=data, **kwargs)
         run_async_background_task(
             coroutine=self._events_service.trigger(
@@ -95,7 +95,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         return Artifact(resource=resource, agents_service=self._agents_service)
 
     @log_and_propagate_error_on_service_method
-    async def load_repository_metadata(self) -> None:
+    async def load_metadata(self) -> None:
         """Reloads the artifacts from the database, replacing those held in memory.
 
         The server calls this when it starts. Artifacts whose files or directories are
@@ -109,7 +109,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
                 inspected.
             RepositoryDatabaseError: If the database cannot be read.
         """
-        await self._repository_service.load_repository_metadata()
+        await self._repository_service.load_metadata()
         self._logger.debug("Loaded artifacts repository metadata")
 
     @log_and_propagate_error_on_service_method
@@ -127,7 +127,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         resource_id: str | uuid.UUID | None = None,
         agent_id: str | uuid.UUID | None = None,
     ) -> Artifact:
-        return await self._create_artifact(
+        return await self._create(
             operation=self._repository_service.create_file,
             message="Created artifact file",
             event_message="Created artifact",
@@ -148,7 +148,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         copy: bool = False,
         agent_id: str | uuid.UUID | None = None,
     ) -> Artifact:
-        return await self._create_artifact(
+        return await self._create(
             operation=self._repository_service.add_file,
             message="Added artifact file",
             event_message="Added artifact",
@@ -171,7 +171,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         resource_id: str | uuid.UUID | None = None,
         agent_id: str | uuid.UUID | None = None,
     ) -> Artifact:
-        return await self._create_artifact(
+        return await self._create(
             operation=self._repository_service.create_directory,
             message="Created artifact directory",
             agent_id=agent_id,
@@ -192,7 +192,7 @@ class ArtifactsService(ArtifactsServiceProtocol):
         copy: bool = False,
         agent_id: str | uuid.UUID | None = None,
     ) -> Artifact:
-        return await self._create_artifact(
+        return await self._create(
             operation=self._repository_service.add_directory,
             message="Added artifact directory",
             agent_id=agent_id,

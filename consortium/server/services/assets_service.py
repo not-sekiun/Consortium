@@ -54,7 +54,7 @@ class AssetsService(AssetsServiceProtocol):
     def __repr__(self) -> str:
         return f"AssetsService(repository_service={self._repository_service!r})"
 
-    async def _build_asset_resource_data(
+    async def _build_resource_data(
         self,
         user_account_id: str | uuid.UUID | None,
     ) -> dict[str, JsonValue]:
@@ -77,7 +77,7 @@ class AssetsService(AssetsServiceProtocol):
             "user_account": user_account_reference.model_dump(mode="json"),
         }
 
-    async def _create_asset(
+    async def _create(
         self,
         operation: Callable[..., Awaitable[RepositoryFile | RepositoryDirectory]],
         message: str,
@@ -85,7 +85,7 @@ class AssetsService(AssetsServiceProtocol):
         event_message: str | None = None,
         **kwargs: Any,
     ) -> Asset:
-        data = await self._build_asset_resource_data(user_account_id=user_account_id)
+        data = await self._build_resource_data(user_account_id=user_account_id)
         resource = await operation(data=data, **kwargs)
         run_async_background_task(
             coroutine=self._events_service.trigger(
@@ -100,7 +100,7 @@ class AssetsService(AssetsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def load_repository_metadata(self) -> None:
+    async def load_metadata(self) -> None:
         """Reloads the assets from the database, replacing those held in memory.
 
         The server calls this when it starts. Assets whose files or directories are
@@ -114,7 +114,7 @@ class AssetsService(AssetsServiceProtocol):
                 inspected.
             RepositoryDatabaseError: If the database cannot be read.
         """
-        await self._repository_service.load_repository_metadata()
+        await self._repository_service.load_metadata()
         self._logger.debug("Loaded assets repository metadata")
 
     @log_and_propagate_error_on_service_method
@@ -132,7 +132,7 @@ class AssetsService(AssetsServiceProtocol):
         resource_id: str | uuid.UUID | None = None,
         user_account_id: str | uuid.UUID | None = None,
     ) -> Asset:
-        return await self._create_asset(
+        return await self._create(
             operation=self._repository_service.create_file,
             message="Created asset file",
             event_message="Created asset",
@@ -153,7 +153,7 @@ class AssetsService(AssetsServiceProtocol):
         copy: bool = False,
         user_account_id: str | uuid.UUID | None = None,
     ) -> Asset:
-        return await self._create_asset(
+        return await self._create(
             operation=self._repository_service.add_file,
             message="Added asset file",
             event_message="Added asset",
@@ -176,7 +176,7 @@ class AssetsService(AssetsServiceProtocol):
         resource_id: str | uuid.UUID | None = None,
         user_account_id: str | uuid.UUID | None = None,
     ) -> Asset:
-        return await self._create_asset(
+        return await self._create(
             operation=self._repository_service.create_directory,
             message="Created asset directory",
             user_account_id=user_account_id,
@@ -197,7 +197,7 @@ class AssetsService(AssetsServiceProtocol):
         copy: bool = False,
         user_account_id: str | uuid.UUID | None = None,
     ) -> Asset:
-        return await self._create_asset(
+        return await self._create(
             operation=self._repository_service.add_directory,
             message="Added asset directory",
             user_account_id=user_account_id,

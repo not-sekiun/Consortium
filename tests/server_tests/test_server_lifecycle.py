@@ -90,13 +90,13 @@ def server(tmp_path):
 # The server loads extensions from the fixed `consortium/extensions` directory, which a
 # test cannot add to. Loading is replaced by what an extension would do while it loads.
 def _load_extensions_with(monkeypatch, services, on_load):
-    async def load_framework_extensions(**kwargs):
+    async def load_all(**kwargs):
         await on_load()
 
     monkeypatch.setattr(
         services.extensions,
-        "load_framework_extensions",
-        load_framework_extensions,
+        "load_all",
+        load_all,
     )
 
 

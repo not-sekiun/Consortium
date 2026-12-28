@@ -54,7 +54,7 @@ class PayloadsService(PayloadsServiceProtocol):
         return f"PayloadsService(repository_service={self._repository_service!r})"
 
     @staticmethod
-    def _build_payload_resource_data(
+    def _build_resource_data(
         agent_template: BaseAgentTemplate | RemoteAgentTemplate,
         build_parameters: dict[str, JsonValue],
         payload_data: dict[str, JsonValue] | None,
@@ -77,7 +77,7 @@ class PayloadsService(PayloadsServiceProtocol):
             "payload_data": payload_data if payload_data is not None else {},
         }
 
-    async def _create_payload(
+    async def _create(
         self,
         operation: Callable[..., Awaitable[RepositoryFile | RepositoryDirectory]],
         message: str,
@@ -93,7 +93,7 @@ class PayloadsService(PayloadsServiceProtocol):
         agent_generator = agent_template.create_agent_generator(
             parameters=build_parameters
         )
-        data = self._build_payload_resource_data(
+        data = self._build_resource_data(
             agent_template=agent_template,
             build_parameters=agent_generator.parameters,
             payload_data=payload_data,
@@ -114,7 +114,7 @@ class PayloadsService(PayloadsServiceProtocol):
         return payload
 
     @log_and_propagate_error_on_service_method
-    async def load_repository_metadata(self) -> None:
+    async def load_metadata(self) -> None:
         """Reloads the payloads from the database, replacing those held in memory.
 
         The server calls this when it starts. Payloads whose files or directories are
@@ -128,7 +128,7 @@ class PayloadsService(PayloadsServiceProtocol):
                 inspected.
             RepositoryDatabaseError: If the database cannot be read.
         """
-        await self._repository_service.load_repository_metadata()
+        await self._repository_service.load_metadata()
         self._logger.debug("Loaded payloads repository metadata")
 
     @log_and_propagate_error_on_service_method
@@ -148,7 +148,7 @@ class PayloadsService(PayloadsServiceProtocol):
         name: str | None = None,
         description: str = "",
     ) -> Payload:
-        return await self._create_payload(
+        return await self._create(
             operation=self._repository_service.create_file,
             message="Created payload file",
             agent_template_id=agent_template_id,
@@ -172,7 +172,7 @@ class PayloadsService(PayloadsServiceProtocol):
         description: str = "",
         copy: bool = False,
     ) -> Payload:
-        return await self._create_payload(
+        return await self._create(
             operation=self._repository_service.add_file,
             message="Added payload file",
             agent_template_id=agent_template_id,
@@ -197,7 +197,7 @@ class PayloadsService(PayloadsServiceProtocol):
         name: str | None = None,
         description: str = "",
     ) -> Payload:
-        return await self._create_payload(
+        return await self._create(
             operation=self._repository_service.create_directory,
             message="Created payload directory",
             agent_template_id=agent_template_id,
@@ -222,7 +222,7 @@ class PayloadsService(PayloadsServiceProtocol):
         description: str = "",
         copy: bool = False,
     ) -> Payload:
-        return await self._create_payload(
+        return await self._create(
             operation=self._repository_service.add_directory,
             message="Added payload directory",
             agent_template_id=agent_template_id,
@@ -257,7 +257,7 @@ class PayloadsService(PayloadsServiceProtocol):
             agent_generator = agent_template.create_agent_generator(
                 parameters=build_parameters
             )
-            data = self._build_payload_resource_data(
+            data = self._build_resource_data(
                 agent_template=agent_template,
                 build_parameters=agent_generator.parameters,
                 payload_data=payload_data,

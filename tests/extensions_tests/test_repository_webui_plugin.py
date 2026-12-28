@@ -231,9 +231,9 @@ async def webui_env(tmp_path):
         await services.database.start()
         await services.authorization.load_roles()
         await server._prepare_user_accounts()
-        await services.assets.load_repository_metadata()
-        await services.artifacts.load_repository_metadata()
-        await services.payloads.load_repository_metadata()
+        await services.assets.load_metadata()
+        await services.artifacts.load_metadata()
+        await services.payloads.load_metadata()
 
         await services.extensions.load(loaded=plugin, kind=services.plugin_kind)
         await plugin.wait_until_started()
@@ -428,7 +428,7 @@ async def test_folder_upload_tree_browsing_and_batch_download(webui_env):
     assert not (
         webui_env.services.assets.repository_directory_path / ".repository.json"
     ).exists()
-    await webui_env.services.assets.load_repository_metadata()
+    await webui_env.services.assets.load_metadata()
     reloaded_resp = await client.get(
         f"{API_MOUNT_PATH}/resources/assets/{res_id}/inspect", headers=headers
     )

@@ -135,15 +135,15 @@ async def _run_server(
     when a later plugin fails to start.
     """
 
-    async def load_framework_extensions(**kwargs):
+    async def load_all(**kwargs):
         await _load(services)
         if fail_startup:
             raise RuntimeError("a later extension failed to start")
 
     monkeypatch.setattr(
         services.extensions,
-        "load_framework_extensions",
-        load_framework_extensions,
+        "load_all",
+        load_all,
     )
     await run_server(server, services, while_serving)
 

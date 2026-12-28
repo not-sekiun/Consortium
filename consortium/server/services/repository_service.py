@@ -128,7 +128,7 @@ class RepositoryService:
             f"repository_name={self.repository_name!r})"
         )
 
-    async def load_repository_metadata(self) -> None:
+    async def load_metadata(self) -> None:
         """Loads repository resource metadata from the SQL database.
 
         Replaces the current in-memory index with the validated records. Records whose
@@ -202,7 +202,7 @@ class RepositoryService:
         self._reserved_resource_ids.add(str(resource_id))
         return resource_id
 
-    async def _create_resource[Resource: RepositoryFile | RepositoryDirectory](
+    async def _create[Resource: RepositoryFile | RepositoryDirectory](
         self,
         factory: Callable[[pathlib.Path], Resource],
         resource_id: str | uuid.UUID | None,
@@ -396,7 +396,7 @@ class RepositoryService:
                 supplied rather than a failure of the repository itself.
             TypeError: If `data` is not JSON serializable.
         """
-        return await self._create_resource(
+        return await self._create(
             factory=lambda destination: RepositoryFile.create(
                 path=destination,
                 content=content,
@@ -457,7 +457,7 @@ class RepositoryService:
             TypeError: If `data` is not JSON serializable.
         """
         path = pathlib.Path(path)
-        return await self._create_resource(
+        return await self._create(
             factory=lambda destination: RepositoryFile.from_existing_path(
                 source_path=path,
                 path=destination,
@@ -523,7 +523,7 @@ class RepositoryService:
             RepositoryDatabaseError: If the resource metadata cannot be persisted to SQL.
             TypeError: If `data` is not JSON serializable.
         """
-        return await self._create_resource(
+        return await self._create(
             factory=lambda destination: RepositoryDirectory.create(
                 path=destination,
                 content=content,
@@ -588,7 +588,7 @@ class RepositoryService:
             TypeError: If `data` is not JSON serializable.
         """
         path = pathlib.Path(path)
-        return await self._create_resource(
+        return await self._create(
             factory=lambda destination: RepositoryDirectory.from_existing_path(
                 source_path=path,
                 path=destination,

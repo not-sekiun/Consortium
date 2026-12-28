@@ -197,7 +197,7 @@ def test_database_error_is_reported_as_operation_error(
             underlying_error="database read failed",
         )
 
-    monkeypatch.setattr(RepositoryService, "load_repository_metadata", fail_load)
+    monkeypatch.setattr(RepositoryService, "load_metadata", fail_load)
     invoke(capsys=capsys, arguments=["list", "assets"], expected=1)
 
 
@@ -362,7 +362,7 @@ def test_safe_export_name(seeded, environment, tmp_path, capsys, name, expected)
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository
-            await service.load_repository_metadata()
+            await service.load_metadata()
             await service.update(resource_id=FILE_ID, name=name)
 
     asyncio.run(_rename())
@@ -385,7 +385,7 @@ def test_a_name_cannot_control_the_terminal_or_forge_a_line(
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository
-            await service.load_repository_metadata()
+            await service.load_metadata()
             await service.update(resource_id=FILE_ID, name=hostile, description=hostile)
 
     asyncio.run(_rename())
@@ -724,9 +724,9 @@ def test_service_builder_and_engine_disposal(
         )
     with patch.object(
         RepositoryService,
-        "load_repository_metadata",
+        "load_metadata",
         autospec=True,
-        side_effect=RepositoryService.load_repository_metadata,
+        side_effect=RepositoryService.load_metadata,
     ) as load:
         invoke(capsys=capsys, arguments=arguments, expected=expected)
     assert load.call_count >= 1
@@ -754,7 +754,7 @@ def test_untracked_link_validation(seeded, environment, tmp_path):
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository
-            await service.load_repository_metadata()
+            await service.load_metadata()
             for name, _target in links:
                 with pytest.raises(CLIUsageError):
                     repositories.resolve_untracked_path(
@@ -792,7 +792,7 @@ def test_untracked_junction_validation(seeded, environment, tmp_path, capsys):
         async with environment.make_context() as context:
             services = await context.open_database()
             service = services.assets_repository
-            await service.load_repository_metadata()
+            await service.load_metadata()
             for path in (
                 "escape",
                 "escape/keep.txt",

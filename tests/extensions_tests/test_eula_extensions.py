@@ -152,7 +152,7 @@ async def test_framework_discovery_loads_bundled_eula_extensions_without_errors(
     )
     assert discovered.errored == []
 
-    await env.extensions.load_framework_extensions(
+    await env.extensions.load_all(
         disabled_types=("plugin", "event-hook"),
     )
     handler = env.handlers.get_by_agent_type("eula_multi")

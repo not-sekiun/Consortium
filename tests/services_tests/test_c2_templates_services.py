@@ -335,7 +335,7 @@ async def test_a_refused_template_does_not_stop_the_framework_load(c2, replaceme
     # Found before "agent", so "agent" only loads if the framework load carries on.
     _write_second_agent(c2, directory_name="a_bad_agent", **replacements)
 
-    await c2.extensions.load_framework_extensions()
+    await c2.extensions.load_all()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
@@ -346,7 +346,7 @@ async def test_the_framework_load_uses_an_already_loaded_handler(c2):
     # dependency is met by the loaded handler alone.
     shutil.rmtree(c2.handler_directory)
 
-    await c2.extensions.load_framework_extensions()
+    await c2.extensions.load_all()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
@@ -361,7 +361,7 @@ async def test_a_dependency_cycle_skips_only_the_templates_in_it(c2):
         label=third_label,
     )
 
-    await c2.extensions.load_framework_extensions()
+    await c2.extensions.load_all()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
@@ -369,7 +369,7 @@ async def test_a_dependency_cycle_skips_only_the_templates_in_it(c2):
 async def test_a_template_that_depends_on_itself_does_not_stop_the_framework_load(c2):
     _write_second_agent(c2, dependencies=(_HANDLER_LABEL, _SECOND_AGENT_LABEL))
 
-    await c2.extensions.load_framework_extensions()
+    await c2.extensions.load_all()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
 
@@ -378,6 +378,6 @@ async def test_templates_sharing_a_label_are_all_skipped_by_the_framework_load(c
     _write_second_agent(c2, directory_name="first_copy")
     _write_second_agent(c2, directory_name="second_copy")
 
-    await c2.extensions.load_framework_extensions()
+    await c2.extensions.load_all()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]

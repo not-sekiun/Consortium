@@ -71,7 +71,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
             f")"
         )
 
-    def _handle_agent_generator_run_ended(
+    def _handle_run_ended(
         self,
         agent_generator: BaseAgentGenerator | RemoteAgentGenerator,
         state: State,
@@ -105,7 +105,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         if not isinstance(agent_generator, RunnableLifeCycle):
             return
         callback = functools.partial(
-            self._handle_agent_generator_run_ended,
+            self._handle_run_ended,
             agent_generator,
         )
         self._run_ended_callbacks[str(agent_generator.agent_generator_id)] = callback

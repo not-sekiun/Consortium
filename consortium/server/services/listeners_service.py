@@ -71,7 +71,7 @@ class ListenersService(ListenersServiceProtocol):
             f")"
         )
 
-    def _handle_listener_run_ended(
+    def _handle_run_ended(
         self,
         listener: BaseListener,
         state: State,
@@ -101,7 +101,7 @@ class ListenersService(ListenersServiceProtocol):
     def _attach_run_ended_handler(self, listener: BaseListener) -> None:
         if not isinstance(listener, RunnableLifeCycle):
             return
-        callback = functools.partial(self._handle_listener_run_ended, listener)
+        callback = functools.partial(self._handle_run_ended, listener)
         self._run_ended_callbacks[str(listener.listener_id)] = callback
         listener._add_on_run_ended_callback(callback)
 
