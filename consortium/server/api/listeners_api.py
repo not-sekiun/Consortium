@@ -8,6 +8,9 @@ from consortium.framework.framework_exceptions import (
     listener_templates_framework_exceptions,
     listeners_framework_exceptions,
 )
+from consortium.framework.service_exceptions import (
+    listeners_service_exceptions as consortium_exceptions,
+)
 from consortium.server.exceptions.api_exceptions import (
     listeners_api_exceptions as api_excs,
 )
@@ -19,9 +22,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 from consortium.server.exceptions.api_exceptions.listener_templates_api_exceptions import (
     ListenerTemplateValidatingFunctionError,
     MissingRequiredListenerTemplateOptionError,
-)
-from consortium.server.exceptions.service_exceptions import (
-    listeners_service_exceptions as consortium_exceptions,
 )
 from consortium.server.models.union_response_models import (
     ListenerStartConflictErrorResponse,

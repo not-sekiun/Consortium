@@ -1,3 +1,3 @@
 # Events service
 
-::: consortium.server.services.events_service
+::: consortium.framework.services.events_service

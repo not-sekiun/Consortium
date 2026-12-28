@@ -14,13 +14,13 @@ from typing import Any, Literal
 from consortium.cli.context import CLIContext
 from consortium.cli.operations.extensions import BatchResult, ItemFailure, ItemSuccess
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
+from consortium.framework.object_exceptions.repository_object_exceptions import (
     RepositoryResourceFileSystemError,
 )
-from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+from consortium.framework.service_exceptions.database_service_exceptions import (
     PersistentDatabaseUnavailableError,
 )
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+from consortium.framework.service_exceptions.repository_service_exceptions import (
     RepositoryServiceError,
 )
 from consortium.server.models.repository_models import RepositoryName

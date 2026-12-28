@@ -12,7 +12,7 @@ from consortium.cli.operations.installation import (
 )
 from consortium.cli.operations.manifests import write_manifest
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.exceptions.service_exceptions.release_service_exceptions import (
+from consortium.framework.service_exceptions.release_service_exceptions import (
     ReleaseServiceError,
 )
 from consortium.server.models.extension_models import (

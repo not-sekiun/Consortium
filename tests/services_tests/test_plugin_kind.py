@@ -13,18 +13,18 @@ from consortium.framework.framework_exceptions.plugins_framework_exceptions impo
     PluginStopError,
 )
 from consortium.framework.plugins import BasePlugin
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
+    ExtensionAlreadyRegisteredError,
+)
+from consortium.framework.service_exceptions.plugins_service_exceptions import (
+    PluginSetupError,
+    PluginStopTimeoutError,
+    PluginTeardownError,
+)
 from consortium.framework.signal_exceptions.plugins_signal_exceptions import (
     PluginSetupError as PluginSetupSignalError,
     PluginStopError as PluginStopSignalError,
     PluginTeardownError as PluginTeardownSignalError,
-)
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
-    ExtensionAlreadyRegisteredError,
-)
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
-    PluginSetupError,
-    PluginStopTimeoutError,
-    PluginTeardownError,
 )
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,

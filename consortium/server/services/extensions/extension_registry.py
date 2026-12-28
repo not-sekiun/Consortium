@@ -4,7 +4,7 @@ from collections.abc import Callable
 from typing import Any, overload
 
 from consortium.framework._core.extensions import ExtensionMetadata
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ConflictingExtensionLabelError,
     DuplicateExtensionLabelError,
     ExtensionAlreadyRegisteredError,

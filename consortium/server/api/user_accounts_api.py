@@ -12,6 +12,9 @@ from consortium.api.models.request_data_models import (
     UpdateUserAccountByUserAccountIDRequestDataModel,
 )
 from consortium.api.models.user_account_models import UserAccountModel
+from consortium.framework.service_exceptions import (
+    user_accounts_service_exceptions as svc_excs,
+)
 from consortium.server.api.mappers import user_account_to_model
 from consortium.server.exceptions.api_exceptions import (
     user_accounts_api_exceptions as api_excs,
@@ -23,9 +26,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
-)
-from consortium.server.exceptions.service_exceptions import (
-    user_accounts_service_exceptions as svc_excs,
 )
 from consortium.server.models.union_response_models import (
     OwnUserAccountUpdateValidationErrorResponse,

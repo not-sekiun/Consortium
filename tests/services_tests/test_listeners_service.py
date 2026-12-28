@@ -17,11 +17,11 @@ from consortium.framework.listeners import (
     BaseListenerTemplate,
 )
 from consortium.framework.options import SingleValueOption
+from consortium.framework.service_exceptions.listeners_service_exceptions import (
+    InvalidListenerParameterValueError,
+)
 from consortium.framework.signal_exceptions import (
     ListenerRuntimeError as SignalListenerRuntimeError,
-)
-from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
-    InvalidListenerParameterValueError,
 )
 from consortium.server.services.listeners_service import ListenersService
 from tests.extension_services_helpers import make_extension_services

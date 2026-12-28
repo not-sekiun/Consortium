@@ -7,6 +7,9 @@ from consortium.api.models.repository_models import ArtifactModel
 from consortium.api.models.request_body_models import (
     UpdateRepositoryResourceRequestBodyModel,
 )
+from consortium.framework.service_exceptions import (
+    repository_service_exceptions as svc_excs,
+)
 from consortium.server.exceptions.api_exceptions import (
     repository_api_exceptions as api_excs,
 )
@@ -14,9 +17,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ForbiddenError,
     InternalServerError,
     MethodNotAllowedError,
-)
-from consortium.server.exceptions.service_exceptions import (
-    repository_service_exceptions as svc_excs,
 )
 from consortium.server.models.union_response_models import (
     RepositoryDownloadServerErrorResponse,

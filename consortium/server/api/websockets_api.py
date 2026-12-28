@@ -8,6 +8,9 @@ from slowapi.util import get_remote_address
 from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.enums import UserPermissions
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
+from consortium.framework.service_exceptions import (
+    channels_service_exceptions as svc_excs,
+)
 from consortium.server.exceptions.api_exceptions import (
     channels_api_exceptions as api_excs,
 )
@@ -17,9 +20,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
     MethodNotAllowedError,
     ServiceUnavailableError,
     TooManyRequestsError,
-)
-from consortium.server.exceptions.service_exceptions import (
-    channels_service_exceptions as svc_excs,
 )
 from consortium.server.exceptions.service_exceptions.websocket_tickets_service_exceptions import (
     TooManyOutstandingWebsocketTicketsError,

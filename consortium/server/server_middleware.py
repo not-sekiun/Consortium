@@ -13,16 +13,16 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from starlette.websockets import WebSocketClose
 
 from consortium.api.models.enums import State
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import RunnableLifeCycle
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
+    ExtensionLabelNotFoundError,
+)
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ContentTooLargeError,
     InternalServerError,
     ServiceUnavailableError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
-    ExtensionLabelNotFoundError,
-)
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils.http_utils import get_logged_in_user, get_websocket_user
 
 if TYPE_CHECKING:

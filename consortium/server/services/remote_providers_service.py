@@ -8,6 +8,7 @@ from packaging.version import InvalidVersion, Version
 
 from consortium.api.models.enums import State
 from consortium.framework._core.extensions import is_valid_extension_label
+from consortium.framework._core.logger_type import LoggerType
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
     InvalidRemoteAgentTemplateError,
     InvalidRemoteListenerTemplateError,
@@ -16,7 +17,6 @@ from consortium.server.exceptions.service_exceptions.remote_providers_service_ex
     RemoteListenerRunNotFoundError,
     RemoteProviderNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.payload_objects import Payload
 from consortium.server.objects.remote_provider_objects import RemoteProvider
 from consortium.server.remote.remote_agent_template import (

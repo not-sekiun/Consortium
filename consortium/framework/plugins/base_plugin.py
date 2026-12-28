@@ -12,6 +12,7 @@ from consortium.framework._core.extensions import (
     ExtensionMetadataModel,
     ExtensionServicesMixin,
 )
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import (
     RunnableLifeCycle,
     RunnableLifeCycleExceptions,
@@ -26,7 +27,6 @@ from consortium.framework.framework_exceptions.plugins_framework_exceptions impo
     PluginStartError,
     PluginStopError,
 )
-from consortium.server.models.logging_models import LoggerType
 
 
 class _PluginMetadataModel(ExtensionMetadataModel):

@@ -10,7 +10,7 @@ from consortium.framework.framework_exceptions.listeners_framework_exceptions im
     ListenersFrameworkError,
 )
 from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
-from consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions import (
+from consortium.framework.service_exceptions.listener_templates_service_exceptions import (
     ListenerTemplateIDNotFoundError,
 )
 from consortium.server.services.extensions.kinds.extension_kind import (

@@ -4,35 +4,30 @@ import uuid
 from loguru import logger
 
 from consortium.api.models.enums import UserPermissions
-from consortium.server.database.roles_database import RolesDatabase
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-    DatabaseIntegrityError,
-)
-from consortium.server.exceptions.service_exceptions.authorization_service_exceptions import (
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.objects.role_objects import Role
+from consortium.framework.service_exceptions.authorization_service_exceptions import (
     EmptyRoleNameError,
     RoleIDNotFoundError,
     RoleInUseError,
     RoleNameAlreadyExistsError,
     RolesDatabaseError,
 )
-from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.role_objects import Role
+from consortium.framework.services.authorization_service import (
+    AuthorizationServiceProtocol,
+)
+from consortium.server.database.roles_database import RolesDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+    DatabaseIntegrityError,
+)
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
 
 
-class AuthorizationService:
-    """Owns the roles stored in the database and answers permission checks.
-
-    Permission checks are served from a copy of every role's permissions that `load_roles`
-    reads from the database, so they never wait on it. Roles another process changes in
-    the database take effect on the next `load_roles`, which the server calls when it
-    starts.
-    """
-
+class AuthorizationService(AuthorizationServiceProtocol):
     def __init__(self, roles_database: RolesDatabase) -> None:
         self._roles_database = roles_database
         self._role_permissions: dict[uuid.UUID, frozenset[UserPermissions]] = {}
@@ -68,11 +63,6 @@ class AuthorizationService:
 
     @log_and_propagate_error_on_service_method
     async def get_all_roles(self) -> list[Role]:
-        """Returns every role, ordered by name.
-
-        Raises:
-            RolesDatabaseError: If reading the roles from the database fails.
-        """
         try:
             return await self._roles_database.get_all_roles()
         except BaseDatabaseError as exc:
@@ -83,12 +73,6 @@ class AuthorizationService:
 
     @log_and_propagate_error_on_service_method
     async def get_role_by_role_id(self, role_id: str | uuid.UUID) -> Role:
-        """Returns a role by its ID.
-
-        Raises:
-            RoleIDNotFoundError: If no role has the given ID.
-            RolesDatabaseError: If reading the role from the database fails.
-        """
         parsed_role_id = _parse_role_id(role_id=role_id)
         role = None
         if parsed_role_id is not None:
@@ -109,18 +93,6 @@ class AuthorizationService:
     async def create_role(
         self, name: str, description: str, permissions: list[UserPermissions]
     ) -> Role:
-        """Creates a role.
-
-        Args:
-            name: The role's name. Must be unique and not empty or only whitespace.
-            description: What the role is for.
-            permissions: The permissions the role grants.
-
-        Raises:
-            EmptyRoleNameError: If `name` is empty or only whitespace.
-            RoleNameAlreadyExistsError: If another role already has the name.
-            RolesDatabaseError: If writing the role to the database fails.
-        """
         if not name.strip():
             raise EmptyRoleNameError()
         async with self._roles_lock:
@@ -148,17 +120,6 @@ class AuthorizationService:
         description: str | None = None,
         permissions: list[UserPermissions] | None = None,
     ) -> Role:
-        """Updates a role's name, description and/or permissions.
-
-        Only fields that are not `None` are changed. Permission changes apply to every
-        session holding the role from its next request.
-
-        Raises:
-            EmptyRoleNameError: If `name` is empty or only whitespace.
-            RoleIDNotFoundError: If no role has the given ID.
-            RoleNameAlreadyExistsError: If another role already has the name.
-            RolesDatabaseError: If writing the role to the database fails.
-        """
         if name is not None and not name.strip():
             raise EmptyRoleNameError()
         parsed_role_id = _parse_role_id(role_id=role_id)
@@ -188,13 +149,6 @@ class AuthorizationService:
 
     @log_and_propagate_error_on_service_method
     async def delete_role_by_role_id(self, role_id: str | uuid.UUID) -> None:
-        """Deletes a role that no user account holds.
-
-        Raises:
-            RoleIDNotFoundError: If no role has the given ID.
-            RoleInUseError: If user accounts still hold the role.
-            RolesDatabaseError: If deleting the role from the database fails.
-        """
         parsed_role_id = _parse_role_id(role_id=role_id)
         deleted = False
         async with self._roles_lock:
@@ -217,11 +171,6 @@ class AuthorizationService:
         self._logger.info("Deleted role: {}", normalize_uuid(value=role_id))
 
     def has_permission(self, role_id: uuid.UUID, permission: UserPermissions) -> bool:
-        """Returns whether the role grants the permission.
-
-        A role that no longer exists, or did not exist at the last `load_roles`, grants
-        nothing.
-        """
         return permission in self._role_permissions.get(role_id, frozenset())
 
 

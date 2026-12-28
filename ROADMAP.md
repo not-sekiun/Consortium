@@ -168,7 +168,7 @@ Every datetime in the server's API and event payloads uses the `Z` suffix.
 1. Replace the 15 `.isoformat()` calls in these `to_json()` methods with `to_jsonable_python(...)`, which also passes `None` through, so the `if ... is not None else None` guards can go:
    * `consortium/server/objects/repository_objects.py` (4)
    * `consortium/framework/agents/base_agent_generator.py` (3)
-   * `consortium/server/objects/task_objects.py` (3)
+   * `consortium/framework/objects/task_objects.py` (3)
    * `consortium/server/objects/agent_objects.py` (2)
    * `consortium/server/objects/user_objects.py` (2)
    * `consortium/framework/listeners/base_listener.py` (1)
@@ -368,39 +368,25 @@ Three small consistency questions that are only worth acting on repo-wide, not o
 
 Settle a convention for each and apply it across the suite and call sites, rather than diverging on the newest code.
 
-### Stable Server Contract for Extensions
+### Ship the Framework Separately
 
-**Status:** deferred, not decided. Discussed on 24 December 2026. Worth doing once third-party extensions have to survive server changes, or the framework ships as a separate SDK. Until then, bundled extensions can be updated in the same commit as the server.
+**Status:** deferred, not decided. The framework no longer imports the server: it describes the services as protocols in `consortium/framework/services`, with their exceptions and the objects they return, and the server implements them.
 
-**Touches:** `consortium/framework` (a package for the contract, `ExtensionServicesMixin`, the base classes); `consortium/server` (`ExtensionServices` and its per-object versions, the services, their exceptions); `consortium/extensions`.
+**Touches:** `pyproject.toml` and the build; `consortium/extensions`; `tests/architecture_tests`.
 
 #### Current State & Limitations
 
-`self.services` gives extensions the server's own service objects, typed with the server's own classes. Nothing says which parts are safe to rely on, so any server refactor can break an extension.
-
-* **Extensions import the server:** Bundled extensions import errors, models, helpers and service types from `consortium.server`.
-* **The framework imports the server:** The base classes import `LoggerType` and the MITRE ATT&CK objects when they load, a few functions import server errors and services when they run, and type hints name `Agent`, `Task` and the services types. The framework cannot be installed without the server.
-* **Large surface:** Extensions can reach 27 services with about 180 public methods, which document about 87 server error classes between them. The bundled extensions use 16 of those services.
-
-#### Goal
-
-Have the framework define what extensions can rely on, as typed protocols and base error classes that the server implements, so that neither extensions nor the framework import `consortium.server`.
+* **One package:** `consortium.framework` is only installable as part of `consortium`, with everything the server depends on.
+* **One extension still imports the server:** The persistence plugin uses `atomic_write_bytes` from `consortium.server.utils.filesystem_utils`.
 
 #### What It Will Take
 
-1. **Clear the Simple Imports** (useful without the rest)
-   * Give the framework base classes for the four errors extensions catch today (`ResourceNotFoundError`, `AgentNotFoundError`, `AgentTaskNotFoundError`, `AgentTypeResolutionError`). The server's errors inherit from them and keep their constructors, messages and codes.
-   * Move `atomic_write_bytes` and `ReleaseFileModel` into the framework.
-   * Add an architecture test that stops extensions importing `consortium.server`, with a list of the remaining exceptions that can only shrink.
-2. **Move the Contract One Service at a Time**
-   * Move a service's protocol and the errors it documents together, starting with the ones extensions use most: the extension app service, payloads, assets, artifacts and connected agents.
-   * Add accounts, roles, logging sinks and the rest only when an extension needs them. They stay reachable, without the promise.
-3. **Free the Framework From the Server**
-   * Move `LoggerType` and the MITRE ATT&CK objects out of the server, and replace the remaining server types in the framework with protocols.
+1. Move `atomic_write_bytes` into the framework, and add an architecture test that stops extensions importing `consortium.server`.
+2. Build a distribution with `consortium.framework` and `consortium.api`, and only the dependencies they need. FastAPI, Starlette and SQLAlchemy are only needed for type checking.
 
 #### Constraints
 
-* Keep `self.services` as the only way to reach the server. The branch `prototype/extension-server-api` adds a second one, `self.server`, with a wrapper around each service. Use it as a reference for the method descriptions and the import test, not as a base.
+* Keep `self.services` as the only way to reach the server.
 * This is about stability, not security. Extensions are fully trusted.
 
 _Cross-cutting items that reach `consortium/framework` are listed under their owning area and name it in **Touches** (for example, Terminal Task Event-Log Immutability)._

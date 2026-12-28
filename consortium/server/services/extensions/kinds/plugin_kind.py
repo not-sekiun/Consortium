@@ -12,14 +12,14 @@ from consortium.framework.framework_exceptions.plugins_framework_exceptions impo
     PluginsFrameworkError,
 )
 from consortium.framework.plugins.base_plugin import BasePlugin
-from consortium.framework.signal_exceptions import (
-    plugins_signal_exceptions as plugins_signal_excs,
-)
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
+from consortium.framework.service_exceptions.plugins_service_exceptions import (
     PluginNotFoundError,
     PluginSetupError,
     PluginStopTimeoutError,
     PluginTeardownError,
+)
+from consortium.framework.signal_exceptions import (
+    plugins_signal_exceptions as plugins_signal_excs,
 )
 from consortium.server.services.extensions.kinds.extension_kind import (
     SETUP_TIMEOUT_SECONDS,

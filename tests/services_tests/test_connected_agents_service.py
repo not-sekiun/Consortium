@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from consortium.framework.agents.agent_message_models import TaskOutputMessageModel
-from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+from consortium.framework.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
 from consortium.server.services.connected_agents_service import ConnectedAgentsService

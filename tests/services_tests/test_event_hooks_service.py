@@ -6,7 +6,7 @@ import pytest
 
 from consortium.framework.event_hooks import EventType
 from consortium.framework.event_hooks._event import Event
-from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+from consortium.framework.service_exceptions.event_hooks_service_exceptions import (
     EventHookNotFoundError,
 )
 from consortium.server.services.events_service import EventsService

@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyNotFoundError,
     ExtensionHasDependentsError,
 )

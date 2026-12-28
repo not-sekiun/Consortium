@@ -12,11 +12,12 @@ from consortium.framework._core.extensions import (
     ExtensionMetadata,
     ExtensionServicesMixin,
 )
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyError,
     ExtensionDiscoveryFileSystemError,
     ExtensionLoadingError,
@@ -30,7 +31,6 @@ from consortium.server.models.extension_models import (
     ExtensionManifestModel,
     ExtensionType,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.app_service import AppService
 from consortium.server.services.extensions.extension_discovery import (
     MANIFEST_FILE_NAME,

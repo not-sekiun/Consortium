@@ -5,15 +5,15 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from consortium.api.models.enums import UserPermissions
-from consortium.server.database.engine import create_session_factory
-from consortium.server.database.roles_database import RolesDatabase
-from consortium.server.database.user_accounts_database import UserAccountsDatabase
-from consortium.server.exceptions.service_exceptions.authorization_service_exceptions import (
+from consortium.framework.service_exceptions.authorization_service_exceptions import (
     EmptyRoleNameError,
     RoleIDNotFoundError,
     RoleInUseError,
     RoleNameAlreadyExistsError,
 )
+from consortium.server.database.engine import create_session_factory
+from consortium.server.database.roles_database import RolesDatabase
+from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.services.authorization_service import AuthorizationService
 from tests.database_helpers import create_in_memory_test_engine
 

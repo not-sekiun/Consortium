@@ -1,3 +1,3 @@
 # Server config service
 
-::: consortium.server.services.server_config_service
+::: consortium.framework.services.server_config_service

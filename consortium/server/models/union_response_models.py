@@ -22,6 +22,16 @@ from consortium.framework.framework_exceptions import (
     listener_templates_framework_exceptions,
     listeners_framework_exceptions,
 )
+from consortium.framework.object_exceptions import (
+    agent_object_exceptions,
+    repository_object_exceptions,
+)
+from consortium.framework.service_exceptions import (
+    agent_generators_service_exceptions,
+    authorization_service_exceptions,
+    listeners_service_exceptions,
+    user_accounts_service_exceptions,
+)
 from consortium.server.exceptions.api_exceptions import (
     agent_generators_api_exceptions,
     agent_templates_api_exceptions,
@@ -39,16 +49,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
-)
-from consortium.server.exceptions.object_exceptions import (
-    agent_object_exceptions,
-    repository_object_exceptions,
-)
-from consortium.server.exceptions.service_exceptions import (
-    agent_generators_service_exceptions,
-    authorization_service_exceptions,
-    listeners_service_exceptions,
-    user_accounts_service_exceptions,
 )
 
 

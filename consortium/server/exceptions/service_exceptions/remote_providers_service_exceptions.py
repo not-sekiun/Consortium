@@ -1,4 +1,4 @@
-from consortium.server.exceptions.service_exceptions.base_service_exception import (
+from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
 

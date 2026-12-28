@@ -3,6 +3,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
+from consortium.framework.service_exceptions import (
+    users_service_exceptions as users_svc_excs,
+)
+from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
+    UserAccountIDNotFoundError,
+    UserAccountsDatabaseError,
+)
 from consortium.server.exceptions.api_exceptions import (
     user_accounts_api_exceptions as user_accounts_api_excs,
     users_api_exceptions as users_api_excs,
@@ -13,13 +20,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
-)
-from consortium.server.exceptions.service_exceptions import (
-    users_service_exceptions as users_svc_excs,
-)
-from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
-    UserAccountIDNotFoundError,
-    UserAccountsDatabaseError,
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (

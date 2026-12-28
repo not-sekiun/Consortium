@@ -12,7 +12,7 @@ from consortium.framework.framework_exceptions.agent_handlers_framework_exceptio
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+from consortium.framework.service_exceptions.agent_handlers_service_exceptions import (
     AgentHandlerNotFoundError,
     ConflictingAgentCapabilityNameError,
     DuplicateAgentTypeNameError,

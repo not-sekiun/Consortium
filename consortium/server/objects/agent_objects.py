@@ -6,6 +6,7 @@ from loguru import logger
 from pydantic import JsonValue
 
 from consortium.api.models.enums import AgentStatus
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import (
     State,
 )
@@ -14,17 +15,17 @@ from consortium.framework._core.utils import (
     utc_now,
 )
 from consortium.framework.listeners import BaseListener
-from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
+from consortium.framework.objects.agent_objects import AgentProtocol
+from consortium.framework.service_exceptions.listeners_service_exceptions import (
     ListenerNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
     from consortium.framework.agents.base_agent_handler import BaseAgentHandler
     from consortium.server.services.listeners_service import ListenersService
 
 
-class Agent:
+class Agent(AgentProtocol):
     def __init__(
         self,
         listeners_service: ListenersService,

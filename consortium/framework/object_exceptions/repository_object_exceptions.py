@@ -1,0 +1,124 @@
+from consortium.framework.object_exceptions.base_object_exception import (
+    BaseObjectError,
+)
+
+
+class RepositoryObjectError(BaseObjectError):
+    """Base exception for all errors that occur when operating on repository objects
+    such as repository files and directories.
+
+    Attributes:
+        code: A stable machine-readable string identifying the specific error.
+        message: A human-readable description of what went wrong and, where possible,
+            how to resolve it.
+        detail: Optional structured context about the error, or None when there is
+            none.
+    """
+
+    code = "REPOSITORY_OBJECT_ERROR"
+
+
+class RepositoryResourceFileSystemError(RepositoryObjectError):
+    """Raised when a filesystem operation on a repository resource fails."""
+
+    code = "REPOSITORY_RESOURCE_FILE_SYSTEM_ERROR"
+
+    def __init__(self, operation: str, path: str, underlying_error: str) -> None:
+        super().__init__(
+            message=(
+                f"Failed to {operation} at the path '{path}'. The underlying filesystem "
+                f"operation failed. {underlying_error}"
+            ),
+            detail={
+                "operation": operation,
+                "path": path,
+                "underlying_error": underlying_error,
+            },
+        )
+
+
+class RepositoryFileError(RepositoryObjectError):
+    """Base exception for all errors that occur when performing operations on a repository
+    file.
+    """
+
+    code = "REPOSITORY_FILE_ERROR"
+
+
+class RepositoryFileAlreadyExistsError(RepositoryFileError):
+    """Raised when attempting to perform an operation on a repository file that requires
+    the file to not exist but the file already exists on disk.
+    """
+
+    code = "REPOSITORY_FILE_ALREADY_EXISTS_ERROR"
+
+    def __init__(self, repository_file_str: str) -> None:
+        super().__init__(
+            f"Failed to perform the requested operation on the file {repository_file_str}. The "
+            f"file already exists on the disk.",
+        )
+
+
+class RepositoryFileDoesNotExistError(RepositoryFileError):
+    """Raised when attempting to perform an operation on a repository file that requires
+    the file to exist but the file does not exist on disk.
+    """
+
+    code = "REPOSITORY_FILE_DOES_NOT_EXIST_ERROR"
+
+    def __init__(self, repository_file_str: str) -> None:
+        super().__init__(
+            f"Failed to perform the requested operation on the file {repository_file_str}. The "
+            f"file does not exist on the disk.",
+        )
+
+
+class RepositoryDirectoryError(RepositoryObjectError):
+    """Base exception for all errors that occur when performing operations on a repository
+    directory.
+    """
+
+    code = "REPOSITORY_DIRECTORY_ERROR"
+
+
+class RepositoryDirectoryAlreadyExistsError(RepositoryDirectoryError):
+    """Raised when attempting to perform an operation on a repository directory that
+    requires the directory to not exist but the directory already exists on disk.
+    """
+
+    code = "REPOSITORY_DIRECTORY_ALREADY_EXISTS_ERROR"
+
+    def __init__(self, repository_directory_str: str) -> None:
+        super().__init__(
+            "Failed to perform the requested operation on the directory "
+            f"{repository_directory_str}. The directory already exists on the disk.",
+        )
+
+
+class RepositoryDirectoryDoesNotExistError(RepositoryDirectoryError):
+    """Raised when attempting to perform an operation on a repository directory that
+    requires the directory to exist but the directory does not exist on disk.
+    """
+
+    code = "REPOSITORY_DIRECTORY_DOES_NOT_EXIST_ERROR"
+
+    def __init__(self, repository_directory_str: str) -> None:
+        super().__init__(
+            "Failed to perform the requested operation on the directory "
+            f"{repository_directory_str}. The directory does not exist on the disk.",
+        )
+
+
+class InvalidRepositoryDirectoryArchiveFileFormatError(RepositoryDirectoryError):
+    """Raised when a repository directory cannot be created from an archive file, because
+    it is not in the given format, is damaged or encrypted, or has members with names that
+    the server cannot store.
+    """
+
+    code = "INVALID_REPOSITORY_DIRECTORY_ARCHIVE_FILE_FORMAT_ERROR"
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(
+            f"Failed to create a repository directory from the provided archive file. "
+            f"{reason}",
+        )

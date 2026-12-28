@@ -8,7 +8,7 @@ import pytest
 from loguru import logger
 from pydantic import SecretStr
 
-from consortium.server.exceptions.service_exceptions.logging_service_exceptions import (
+from consortium.framework.service_exceptions.logging_service_exceptions import (
     SinkConfigurationError,
     SinkLabelAlreadyExistsError,
     SinkNotFoundError,

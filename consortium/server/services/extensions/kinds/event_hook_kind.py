@@ -11,16 +11,16 @@ from consortium.framework.framework_exceptions.event_hooks_framework_exceptions 
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.framework.signal_exceptions import (
-    event_hooks_signal_exceptions as event_hook_framework_excs,
-)
-from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+from consortium.framework.service_exceptions.event_hooks_service_exceptions import (
     EventHookNotFoundError,
     EventHookSetupError,
     EventHookTeardownError,
 )
-from consortium.server.exceptions.service_exceptions.events_service_exceptions import (
+from consortium.framework.service_exceptions.events_service_exceptions import (
     EventHandlerAlreadyRegisteredError,
+)
+from consortium.framework.signal_exceptions import (
+    event_hooks_signal_exceptions as event_hook_framework_excs,
 )
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.extensions.kinds.extension_kind import (

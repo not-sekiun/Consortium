@@ -68,10 +68,10 @@ import socket
 
 from consortium.framework.signal_exceptions import ListenerStartError
 from consortium.framework.listeners import BaseListener
-from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+from consortium.framework.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentTypeResolutionError,
 )
 

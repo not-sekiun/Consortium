@@ -11,10 +11,10 @@ from consortium.framework.agents.agent_message_models import (
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     PayloadTooLargeError,
 )
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCreationError,
 )
-from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
+from consortium.framework.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
 )
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (

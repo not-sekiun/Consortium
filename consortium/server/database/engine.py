@@ -15,14 +15,14 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import AsyncAdaptedQueuePool
 
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.service_exceptions.database_service_exceptions import (
+    PersistentDatabaseUnavailableError,
+)
 from consortium.server.database.database_models import (
     Base,
     RoleDBModel,
 )
-from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
-    PersistentDatabaseUnavailableError,
-)
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.role_objects import DEFAULT_ROLES
 from consortium.server.utils.error_utils import format_validation_error
 

@@ -7,12 +7,12 @@ from typing import cast
 import pytest
 
 from consortium.api.models.enums import EventType
-from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
+from consortium.framework.objects.role_objects import RoleReference
+from consortium.framework.objects.user_account_objects import UserAccount
+from consortium.framework.service_exceptions.users_service_exceptions import (
     EmptyUserUsernameError,
     UserIDNotFoundError,
 )
-from consortium.server.objects.role_objects import RoleReference
-from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService

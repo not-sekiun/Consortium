@@ -81,9 +81,11 @@ from consortium.server.services.websocket_tickets_service import (
 if TYPE_CHECKING:
     from consortium.framework.agents.base_agent_template import BaseAgentTemplate
     from consortium.framework.listeners.base_listener import BaseListener
-    from consortium.server.objects.agent_objects import Agent
+    from consortium.framework.objects.agent_objects import AgentProtocol
 
 
+# These four implement the protocols in `consortium.framework.services.extension_services`,
+# which are the types that extensions see.
 @dataclass(frozen=True)
 class ExtensionServices:
     server_config_service: ServerConfigService
@@ -112,6 +114,35 @@ class ExtensionServices:
     extension_app_service: ExtensionAppService
     extension_database_service: ExtensionDatabaseService
 
+    def _for_agent_generator(
+        self, agent_template: BaseAgentTemplate
+    ) -> AgentGeneratorServices:
+        return AgentGeneratorServices(
+            **_extension_services_fields(services=self),
+            agent_templates_payloads_service=AgentTemplatesPayloadsService(
+                agent_template_id=agent_template.agent_template_id,
+                payloads_service=self.payloads_service,
+            ),
+        )
+
+    def _for_agent_capability(self, agent: AgentProtocol) -> AgentCapabilityServices:
+        return AgentCapabilityServices(
+            **_extension_services_fields(services=self),
+            agent_file_manager_service=AgentFileManagerService(
+                agent=agent,
+                assets_service=self.assets_service,
+                artifacts_service=self.artifacts_service,
+            ),
+        )
+
+    def _for_listener(self, listener: BaseListener) -> ListenerServices:
+        return ListenerServices(
+            **_extension_services_fields(services=self),
+            connected_agents_service=ConnectedAgentsService(
+                listener=listener, agents_service=self.agents_service
+            ),
+        )
+
 
 # The fields every extension object gets, copied into the services of one object kind.
 def _extension_services_fields(services: ExtensionServices) -> dict[str, Any]:
@@ -124,51 +155,15 @@ def _extension_services_fields(services: ExtensionServices) -> dict[str, Any]:
 class AgentGeneratorServices(ExtensionServices):
     agent_templates_payloads_service: AgentTemplatesPayloadsService
 
-    @classmethod
-    def for_agent_generator(
-        cls, services: ExtensionServices, agent_template: BaseAgentTemplate
-    ) -> AgentGeneratorServices:
-        return cls(
-            **_extension_services_fields(services=services),
-            agent_templates_payloads_service=AgentTemplatesPayloadsService(
-                agent_template_id=agent_template.agent_template_id,
-                payloads_service=services.payloads_service,
-            ),
-        )
-
 
 @dataclass(frozen=True)
 class AgentCapabilityServices(ExtensionServices):
     agent_file_manager_service: AgentFileManagerService
 
-    @classmethod
-    def for_agent_capability(
-        cls, services: ExtensionServices, agent: Agent
-    ) -> AgentCapabilityServices:
-        return cls(
-            **_extension_services_fields(services=services),
-            agent_file_manager_service=AgentFileManagerService(
-                agent=agent,
-                assets_service=services.assets_service,
-                artifacts_service=services.artifacts_service,
-            ),
-        )
-
 
 @dataclass(frozen=True)
 class ListenerServices(ExtensionServices):
     connected_agents_service: ConnectedAgentsService
-
-    @classmethod
-    def for_listener(
-        cls, services: ExtensionServices, listener: BaseListener
-    ) -> ListenerServices:
-        return cls(
-            **_extension_services_fields(services=services),
-            connected_agents_service=ConnectedAgentsService(
-                listener=listener, agents_service=services.agents_service
-            ),
-        )
 
 
 @dataclass(frozen=True)

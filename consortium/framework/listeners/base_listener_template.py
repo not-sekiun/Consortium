@@ -285,16 +285,11 @@ class BaseListenerTemplate(ExtensionServicesMixin, ExtensionMetadata, ABC):
         # random one when it is `None`.
         # The instance is bound to this template so shared listener classes do not
         # overwrite each other's template and listener type.
-        # Imported here: the server services import the framework.
-        from consortium.server.server_services import ListenerServices
-
         return construct_bound(
             cls=self.listener,
             bind=lambda listener: {
                 "creating_listener_template": self,
-                "_services": ListenerServices.for_listener(
-                    services=self.services, listener=listener
-                ),
+                "_services": self.services._for_listener(listener=listener),
             },
             arguments={
                 "name": name,

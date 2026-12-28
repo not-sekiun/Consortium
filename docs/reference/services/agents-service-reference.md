@@ -1,3 +1,3 @@
 # Agents service
 
-::: consortium.server.services.agents_service
+::: consortium.framework.services.agents_service

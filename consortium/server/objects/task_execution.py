@@ -9,6 +9,7 @@ from pydantic import JsonValue
 from consortium.api.models.enums import EventType, TaskState
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.extensions import construct_bound
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.agents._resource_limits import (
     QUEUE_MAX_ITEMS,
     QUEUE_MEMORY_LIMIT,
@@ -21,15 +22,14 @@ from consortium.framework.channels import ChannelDirection
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityFatalError,
 )
+from consortium.framework.service_exceptions.tasks_service_exceptions import (
+    TaskNotFoundError,
+    TasksDatabaseError,
+)
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
     AgentCapabilityExecutionError as AgentCapabilityExecutionSignalError,
     AgentCapabilityLaunchError as AgentCapabilityLaunchSignalError,
 )
-from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
-    TaskNotFoundError,
-    TasksDatabaseError,
-)
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.task_outcome import (
     TaskOutcome,
     outcome_of_error,
@@ -39,9 +39,9 @@ from consortium.server.utils.background_task_utils import run_async_background_t
 
 if TYPE_CHECKING:
     from consortium.framework.agents import BaseAgentCapability
+    from consortium.framework.objects.task_objects import Task
     from consortium.server.database.tasks_database import TaskCompletionResult
     from consortium.server.objects.agent_objects import Agent
-    from consortium.server.objects.task_objects import Task
     from consortium.server.services.channels_service import ChannelsService
     from consortium.server.services.events_service import EventsService
     from consortium.server.services.tasks_service import TasksService
@@ -236,16 +236,13 @@ class TaskExecution:
             return self._stop_outcome
 
         # Capabilities run with the services of their agent's handler, narrowed to the
-        # capability's own agent so `self.services` exposes its file manager. Imported
-        # here: the server services import this module.
-        from consortium.server.server_services import AgentCapabilityServices
-
+        # capability's own agent so `self.services` exposes its file manager.
         try:
             capability = construct_bound(
                 cls=self._agent_capability,
                 bind=lambda capability: {
-                    "_services": AgentCapabilityServices.for_agent_capability(
-                        services=self.agent.agent_handler.services, agent=self.agent
+                    "_services": self.agent.agent_handler.services._for_agent_capability(
+                        agent=self.agent
                     ),
                     "_task_logger": task_logger,
                     "_event_logger": self._tasks_service.create_event_logger_for_task(

@@ -2,11 +2,14 @@ import pathlib
 
 from loguru import logger
 
-from consortium.server.exceptions.service_exceptions.paths_service_exceptions import (
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.service_exceptions.paths_service_exceptions import (
     ConsortiumDirectoryFileSystemError,
     ConsortiumReleaseFileSystemError,
 )
-from consortium.server.models.logging_models import LoggerType
+from consortium.framework.services.paths_service import (
+    PathsServiceProtocol,
+)
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 
 # Startup needs the default config file path *before* logging is configured, because
@@ -34,50 +37,7 @@ def default_server_data_directory() -> pathlib.Path:
     return resolve_consortium_root() / "data" / "server"
 
 
-class PathsService:
-    """Central registry of the filesystem paths the server depends on.
-
-    Resolves and holds every well-known file and directory path relative to the
-    consortium project root, so that other services resolve paths through this single
-    service rather than recomputing them. Construction only resolves paths, it performs
-    no filesystem validation. Call `_run_preflight_path_validations` once, at server
-    boot, to validate that the required files exist and to auto-create any missing
-    expected directories, aborting server startup if a path is in an unrecoverable
-    status.
-
-    Attributes:
-        consortium_root: The project root directory, resolved as the ancestor three
-            levels above this service's module file.
-        server_data_directory: The directory holding mutable server state (config,
-            accounts, permissions, logs, assets, artifacts, and payloads). Defaults to
-            `data/server` under `consortium_root`.
-        release_json_file: The release metadata JSON file under `data`. Its existence
-            is validated by `_run_preflight_path_validations`.
-        server_config_yaml_file: The server configuration YAML file under
-            `server_data_directory`. Not preflight-validated by this service: it is read
-            directly by `start_server.py` before this service is usable, so kept here
-            only so plugins and extensions have a single place to resolve it.
-        server_logs_directory: The directory under `server_data_directory` where server
-            log files are written.
-        assets_directory: The directory under `server_data_directory` where asset
-            resources are stored.
-        artifacts_directory: The directory under `server_data_directory` where artifact
-            resources are stored.
-        payloads_directory: The directory under `server_data_directory` where payload
-            resources are stored.
-        extensions_directory: The `consortium/extensions` directory holding user-created
-            extensions that extend the framework.
-
-    Raises:
-        ConsortiumReleaseFileSystemError: If, when `_run_preflight_path_validations` is
-            called, the release file does not exist at `release_json_file`, is a
-            directory, or cannot otherwise be confirmed present.
-        ConsortiumDirectoryFileSystemError: If, when `_run_preflight_path_validations`
-            is called, one of the expected directories cannot be created, or a file
-            exists at the path of one of the expected directories instead of a
-            directory.
-    """
-
+class PathsService(PathsServiceProtocol):
     def __init__(self, server_data_directory: pathlib.Path | None = None) -> None:
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER

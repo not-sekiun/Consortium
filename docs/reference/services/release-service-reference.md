@@ -1,3 +1,3 @@
 # Release service
 
-::: consortium.server.services.release_service
+::: consortium.framework.services.release_service
