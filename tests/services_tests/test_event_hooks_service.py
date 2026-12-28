@@ -5,8 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.framework.event_hooks import EventType
-from consortium.framework.event_hooks._event import Event
-from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+from consortium.framework.service_exceptions.event_hooks_service_exceptions import (
     EventHookNotFoundError,
 )
 from consortium.server.services.events_service import EventsService
@@ -29,12 +28,13 @@ def release_service():
 
 
 def _event_hooks_service(
+    events_service,
     release_service,
     event_hooks_directory: pathlib.Path,
     consortium_root: pathlib.Path = _CONSORTIUM_ROOT,
 ):
     return build_event_hooks_service(
-        events_service=EventsService(),
+        events_service=events_service,
         release_service=release_service,
         paths_service=make_mock_paths_service(
             extensions_directory=event_hooks_directory,
@@ -44,9 +44,14 @@ def _event_hooks_service(
     )
 
 
+@pytest.fixture
+def events_service():
+    return EventsService()
+
+
 # An event hook that records every event it is triggered with.
 @pytest.fixture
-async def recording_hook(release_service, extension_directory):
+async def recording_hook(events_service, release_service, extension_directory):
     directory = extension_directory / "recording"
     directory.mkdir()
     (directory / "event_hook.py").write_text(
@@ -81,7 +86,10 @@ class EventHook(BaseEventHook):
         encoding="utf-8",
     )
     wired = _event_hooks_service(
-        release_service, extension_directory, consortium_root=extension_directory.parent
+        events_service=events_service,
+        release_service=release_service,
+        event_hooks_directory=extension_directory,
+        consortium_root=extension_directory.parent,
     )
     hook = await wired.extensions.load_extension_from_directory(
         directory=directory, kind=wired.kind
@@ -89,17 +97,20 @@ class EventHook(BaseEventHook):
     return wired, hook
 
 
-async def test_a_loaded_hook_is_triggered_only_by_its_event_types(recording_hook):
-    wired, hook = recording_hook
-    service = wired.service
+async def test_a_loaded_hook_is_triggered_only_by_its_event_types(
+    events_service, recording_hook
+):
+    _, hook = recording_hook
 
-    await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
-    await service.trigger_event(Event(event_type=EventType.AGENT_DELETED))
+    await events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
+    await events_service.trigger_event(event_type=EventType.AGENT_DELETED)
 
     assert [event.event_type for event in hook.events] == [EventType.AGENT_REGISTERED]
 
 
-async def test_an_unloaded_hook_is_gone_and_no_longer_triggered(recording_hook):
+async def test_an_unloaded_hook_is_gone_and_no_longer_triggered(
+    events_service, recording_hook
+):
     wired, hook = recording_hook
     service = wired.service
     assert (
@@ -108,7 +119,7 @@ async def test_an_unloaded_hook_is_gone_and_no_longer_triggered(recording_hook):
     )
 
     await wired.extensions.unload_extension(label=hook.label)
-    await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
+    await events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
 
     assert hook.events == []
     assert service.get_all_event_hooks() == []
@@ -116,12 +127,14 @@ async def test_an_unloaded_hook_is_gone_and_no_longer_triggered(recording_hook):
         service.get_event_hook_by_event_hook_id(event_hook_id=hook.event_hook_id)
 
 
-async def test_a_reloaded_hook_is_a_new_instance_that_is_triggered(recording_hook):
+async def test_a_reloaded_hook_is_a_new_instance_that_is_triggered(
+    events_service, recording_hook
+):
     wired, old = recording_hook
     service = wired.service
 
     new = await wired.extensions.reload_extension(label=old.label)
-    await service.trigger_event(Event(event_type=EventType.AGENT_REGISTERED))
+    await events_service.trigger_event(event_type=EventType.AGENT_REGISTERED)
 
     assert new.event_hook_id != old.event_hook_id
     assert service.get_all_event_hooks() == [new]

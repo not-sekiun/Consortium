@@ -23,7 +23,12 @@ from consortium.server.grpc.generated import (
     provider_pb2_grpc as pb2_grpc,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import GrpcConfigModel, ServerConfigModel
+from consortium.server.models.server_models import (
+    ExtensionsConfigModel,
+    ExtensionTimeoutsConfigModel,
+    GrpcConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.remote import remote_agent_generator
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
@@ -151,6 +156,7 @@ def generators(server_services, events):
     return AgentGeneratorsService(
         agent_templates_service=server_services.agent_templates_service,
         events_service=events,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
 
 
@@ -733,7 +739,7 @@ async def test_a_generator_starts_again_after_its_provider_reconnects(
     port = _option("port", True, pb2.VALUE_TYPE_INTEGER)
     assert (
         await provider.register(
-            options=[HOST, JITTER, NOTE, port],
+            options=[HOST, NOTE, port],
             build_steps=[pb2.BuildStepSpec(name="link")],
         )
     ).accepted
@@ -747,6 +753,8 @@ async def test_a_generator_starts_again_after_its_provider_reconnects(
     start = await provider.receive("start_generator")
     assert start.parameters["port"].primitive.integer_value == 443
     assert start.parameters["host"].primitive.string_value == "10.0.0.1"
+    # The update dropped the option that the template no longer has.
+    assert "jitter" not in start.parameters
     await provider.send(
         start_generator_ack=pb2.StartGeneratorAck(run_id=start.run_id, accepted=True)
     )
@@ -775,7 +783,7 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
             local_host="127.0.0.1",
             local_port=0,
             # Keeps the extensions installed in `consortium/extensions` out.
-            disabled_extension_types="all",
+            extensions=ExtensionsConfigModel(disabled_types="all"),
             grpc=GrpcConfigModel(enabled=True, local_port=port),
         ),
         logging_config=LoggingConfigModel(),

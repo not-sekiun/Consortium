@@ -223,6 +223,7 @@ nav = [
             "reference/framework/listeners-reference.md",
             "reference/framework/options-reference.md",
             "reference/framework/plugins-reference.md",
+            "reference/framework/runnables-reference.md",
             "reference/framework/utilities-reference.md",
             { "Framework Exceptions" = [
                 "reference/framework/framework-exceptions/base-framework-error.md",
@@ -251,6 +252,8 @@ nav = [
         ] },
         { "Services" = [
             "reference/services/services-overview.md",
+            "reference/services/extension-services-reference.md",
+            "reference/services/objects-reference.md",
             "reference/services/agent-file-manager-service-reference.md",
             "reference/services/agent-generators-service-reference.md",
             "reference/services/agent-handlers-service-reference.md",

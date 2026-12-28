@@ -1,3 +1,3 @@
 # User accounts service
 
-::: consortium.server.services.user_accounts_service
+::: consortium.framework.services.user_accounts_service

@@ -59,6 +59,7 @@ class CLIContext:
             self._configure_logging()
             self._paths_service = PathsService(
                 server_data_directory=self._server_data_directory,
+                server_config_yaml_file=self._server_config_path,
             )
             # Added after construction so --verbose shows what the command does, not
             # the "Started Paths Service" startup line.
@@ -112,6 +113,7 @@ class CLIContext:
                 logging_config=LoggingConfigModel(level="CRITICAL"),
                 log_color=False,
                 server_data_directory=self._server_data_directory,
+                server_config_yaml_file=self._server_config_path,
             )
             # Never keep the server's stdout or file sinks: stdout is reserved for the
             # command's primary output.

@@ -6,25 +6,25 @@ from typing import TYPE_CHECKING
 from loguru import logger
 from pydantic import JsonValue
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.agents.agent_message_models import TaskOutputMessageModel
 from consortium.framework.framework_exceptions.options_framework_exceptions import (
     OptionValueValidationError as OptionValueValidationFrameworkError,
 )
-from consortium.framework.signal_exceptions.options_signal_exceptions import (
-    OptionValueValidationError as OptionValueValidationSignalError,
-)
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCapabilityNotFoundError,
     AgentCapabilityOptionNotFoundError,
     AgentCapabilityOptionValueValidationError,
     AgentCapabilityValidatingFunctionError,
     MissingRequiredAgentCapabilityOptionError,
 )
-from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
+from consortium.framework.service_exceptions.tasks_service_exceptions import (
     TaskNotCancellableError,
     TaskNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
+from consortium.framework.signal_exceptions.options_signal_exceptions import (
+    OptionValueValidationError as OptionValueValidationSignalError,
+)
 from consortium.server.objects.agent_outboxes import AgentOutboxes
 from consortium.server.objects.task_execution import TaskExecution
 from consortium.server.objects.task_outcome import (
@@ -40,8 +40,8 @@ from consortium.server.utils.uuid_utils import canonicalize_uuid
 
 if TYPE_CHECKING:
     from consortium.framework.agents import BaseAgentCapability
+    from consortium.framework.objects.task_objects import Task
     from consortium.server.objects.agent_objects import Agent
-    from consortium.server.objects.task_objects import Task
 
 # Seconds given to abandoned executions to unwind once their save retries are aborted
 # and their tasks are cancelled during shutdown.

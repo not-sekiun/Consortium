@@ -81,9 +81,11 @@ from consortium.server.services.websocket_tickets_service import (
 if TYPE_CHECKING:
     from consortium.framework.agents.base_agent_template import BaseAgentTemplate
     from consortium.framework.listeners.base_listener import BaseListener
-    from consortium.server.objects.agent_objects import Agent
+    from consortium.framework.objects.agent_objects import AgentProtocol
 
 
+# These four implement the protocols in `consortium.framework.services.extension_services`,
+# which are the types that extensions see.
 @dataclass(frozen=True)
 class ExtensionServices:
     server_config_service: ServerConfigService
@@ -112,6 +114,35 @@ class ExtensionServices:
     extension_app_service: ExtensionAppService
     extension_database_service: ExtensionDatabaseService
 
+    def _for_agent_generator(
+        self, agent_template: BaseAgentTemplate
+    ) -> AgentGeneratorServices:
+        return AgentGeneratorServices(
+            **_extension_services_fields(services=self),
+            agent_templates_payloads_service=AgentTemplatesPayloadsService(
+                agent_template_id=agent_template.agent_template_id,
+                payloads_service=self.payloads_service,
+            ),
+        )
+
+    def _for_agent_capability(self, agent: AgentProtocol) -> AgentCapabilityServices:
+        return AgentCapabilityServices(
+            **_extension_services_fields(services=self),
+            agent_file_manager_service=AgentFileManagerService(
+                agent=agent,
+                assets_service=self.assets_service,
+                artifacts_service=self.artifacts_service,
+            ),
+        )
+
+    def _for_listener(self, listener: BaseListener) -> ListenerServices:
+        return ListenerServices(
+            **_extension_services_fields(services=self),
+            connected_agents_service=ConnectedAgentsService(
+                listener=listener, agents_service=self.agents_service
+            ),
+        )
+
 
 # The fields every extension object gets, copied into the services of one object kind.
 def _extension_services_fields(services: ExtensionServices) -> dict[str, Any]:
@@ -124,51 +155,15 @@ def _extension_services_fields(services: ExtensionServices) -> dict[str, Any]:
 class AgentGeneratorServices(ExtensionServices):
     agent_templates_payloads_service: AgentTemplatesPayloadsService
 
-    @classmethod
-    def for_agent_generator(
-        cls, services: ExtensionServices, agent_template: BaseAgentTemplate
-    ) -> AgentGeneratorServices:
-        return cls(
-            **_extension_services_fields(services=services),
-            agent_templates_payloads_service=AgentTemplatesPayloadsService(
-                agent_template_id=agent_template.agent_template_id,
-                payloads_service=services.payloads_service,
-            ),
-        )
-
 
 @dataclass(frozen=True)
 class AgentCapabilityServices(ExtensionServices):
     agent_file_manager_service: AgentFileManagerService
 
-    @classmethod
-    def for_agent_capability(
-        cls, services: ExtensionServices, agent: Agent
-    ) -> AgentCapabilityServices:
-        return cls(
-            **_extension_services_fields(services=services),
-            agent_file_manager_service=AgentFileManagerService(
-                agent=agent,
-                assets_service=services.assets_service,
-                artifacts_service=services.artifacts_service,
-            ),
-        )
-
 
 @dataclass(frozen=True)
 class ListenerServices(ExtensionServices):
     connected_agents_service: ConnectedAgentsService
-
-    @classmethod
-    def for_listener(
-        cls, services: ExtensionServices, listener: BaseListener
-    ) -> ListenerServices:
-        return cls(
-            **_extension_services_fields(services=services),
-            connected_agents_service=ConnectedAgentsService(
-                listener=listener, agents_service=services.agents_service
-            ),
-        )
 
 
 @dataclass(frozen=True)
@@ -258,6 +253,7 @@ def build_server_services(
     # Injectable server data directory allows for tests to spin up temporary directories
     # without mutating anything in the actual development environment.
     server_data_directory: pathlib.Path | None = None,
+    server_config_yaml_file: pathlib.Path | None = None,
 ) -> ServerServices:
     """Builds every server service from the server and logging configuration.
 
@@ -270,6 +266,8 @@ def build_server_services(
         log_color: Whether the logs on the terminal are colored.
         server_data_directory: Overrides the directory the server reads and writes its
             data files from. Defaults to the project's `data/server` directory.
+        server_config_yaml_file: The file `server_config` was loaded from. Defaults to
+            `server_config.yaml` in the server data directory.
 
     Raises:
         LoggingServiceError: If the logging configuration cannot be applied.
@@ -293,10 +291,13 @@ def build_server_services(
         logging_config=logging_config, color=log_color
     )
     server_config_service = ServerConfigService(server_config=server_config)
-    paths_service = PathsService(server_data_directory=server_data_directory)
+    paths_service = PathsService(
+        server_data_directory=server_data_directory,
+        server_config_yaml_file=server_config_yaml_file,
+    )
     # Must run before anything reads a path off `paths_service`, so a missing or
     # invalid framework file aborts startup with a clear typed error naming the file.
-    paths_service._run_preflight_path_validations()
+    paths_service.run_preflight_path_validations()
     # The values are hidden in the errors themselves, so that no log can show them.
     database_service = DatabaseService(
         server_config_service=server_config_service,
@@ -332,10 +333,14 @@ def build_server_services(
     )
     websocket_tickets_service = WebsocketTicketsService()
     app_service = AppService()
-    event_hook_kind = EventHookKind(events_service=events_service)
+    extension_timeouts = server_config.extensions.timeouts
+    event_hook_kind = EventHookKind(
+        events_service=events_service,
+        extension_timeouts=extension_timeouts,
+    )
     agent_handler_kind = AgentHandlerKind()
     listener_template_kind = ListenerTemplateKind()
-    plugin_kind = PluginKind()
+    plugin_kind = PluginKind(extension_timeouts=extension_timeouts)
     # One registry holds every kind of extension, and the extensions service is the one
     # place that loads and unloads them. The per-kind services below are views over the
     # same registry. The order of the kinds is their priority: extensions that are
@@ -361,9 +366,9 @@ def build_server_services(
         app_service=app_service,
         get_extension_services=get_extension_services,
         extensions_directory=paths_service.extensions_directory,
+        extension_timeouts=extension_timeouts,
     )
     event_hooks_service = EventHooksService(
-        events_service=events_service,
         extension_registry=extension_registry,
         event_hook_kind=event_hook_kind,
     )
@@ -379,6 +384,7 @@ def build_server_services(
     agent_generators_service = AgentGeneratorsService(
         agent_templates_service=agent_templates_service,
         events_service=events_service,
+        extension_timeouts=extension_timeouts,
     )
     listener_templates_service = ListenerTemplatesService(
         extension_registry=extension_registry,
@@ -387,6 +393,7 @@ def build_server_services(
     listeners_service = ListenersService(
         listener_templates_service=listener_templates_service,
         events_service=events_service,
+        extension_timeouts=extension_timeouts,
     )
 
     channels_service = ChannelsService(events_service=events_service)
@@ -460,6 +467,7 @@ def build_server_services(
     plugins_service = PluginsService(
         extension_registry=extension_registry,
         plugin_kind=plugin_kind,
+        extension_timeouts=extension_timeouts,
     )
 
     server_services = ServerServices(

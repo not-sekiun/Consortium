@@ -86,8 +86,8 @@ Operators can either request a graceful stop (`StopGenerator`) or force immediat
 | Behavior           | `StopGenerator` | `CancelGenerator` |
 |--------------------|-------------|---------------|
 | Semantics          | Requests graceful shutdown; the provider may refuse. | Immediate termination; the server has already ended the build. |
-| Response required  | `StopGeneratorAck` within 30 seconds | None |
-| If refused or late | If refused, the build continues. If accepted after the 30-second timeout, the build ends as `ERRORED`. | Not applicable |
+| Response required  | `StopGeneratorAck` within 30 seconds by default | None |
+| If refused or late | If refused, the build continues. If accepted after that timeout, the build ends as `ERRORED`. | Not applicable |
 
 Ignore `CancelGenerator` for unknown run IDs, as the run may have finished while the command
 was in flight. Similarly, the server ignores late build events received after a build has

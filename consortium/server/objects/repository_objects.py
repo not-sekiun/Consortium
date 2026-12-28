@@ -21,8 +21,9 @@ from typing import BinaryIO, Literal, Self, TextIO
 from loguru import logger
 from pydantic import JsonValue
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.utils import utc_now
-from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
+from consortium.framework.object_exceptions.repository_object_exceptions import (
     InvalidRepositoryDirectoryArchiveFileFormatError,
     RepositoryDirectoryAlreadyExistsError,
     RepositoryDirectoryDoesNotExistError,
@@ -30,7 +31,6 @@ from consortium.server.exceptions.object_exceptions.repository_object_exceptions
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils.filesystem_utils import (
     rmtree_clearing_readonly,
     unlink_clearing_readonly,
@@ -58,6 +58,12 @@ class RepositoryResourceRecord:
 
 _DEFAULT_CHUNK_SIZE = 64000  # 64 KB, mimics shutil.copyfileobj default chunk size
 _MAX_NAMES_IN_ERROR = 10
+
+
+# A repository resource, or an asset, artifact or payload that wraps one, also has `read`.
+# It takes no size though, so reading it in chunks would return the whole file forever.
+def _is_file_object(content: object) -> bool:
+    return hasattr(content, "read") and not hasattr(content, "resource_id")
 
 
 # The errors that mean "this resource is not on disk". Checking existence and then
@@ -334,7 +340,7 @@ class RepositoryFile:
         # produce a silently empty file, so a caller passing something this cannot write
         # (a generator, for instance) got an empty file and no error.
         if content is not None and not (
-            hasattr(content, "read") or isinstance(content, str | bytes)
+            _is_file_object(content) or isinstance(content, str | bytes)
         ):
             raise TypeError(
                 "content must be str, bytes, a readable file object or None, not "
@@ -766,7 +772,7 @@ class RepositoryDirectory:
         # unsupported type previously fell past all three branches below and produced a
         # silently empty directory with no error.
         if content is not None and not (
-            isinstance(content, pathlib.Path | bytes) or hasattr(content, "read")
+            isinstance(content, pathlib.Path | bytes) or _is_file_object(content)
         ):
             raise TypeError(
                 "content must be str, pathlib.Path, bytes, a readable file object or "

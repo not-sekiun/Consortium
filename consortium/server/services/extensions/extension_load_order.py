@@ -6,7 +6,7 @@ from typing import Any, Protocol
 
 import packaging.requirements as requirements
 
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ConflictingExtensionLabelError,
     ExtensionDependencyCycleError,
     ExtensionDependencyError,

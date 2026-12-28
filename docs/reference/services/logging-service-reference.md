@@ -1,3 +1,3 @@
 # Logging service
 
-::: consortium.server.services.logging_service
+::: consortium.framework.services.logging_service

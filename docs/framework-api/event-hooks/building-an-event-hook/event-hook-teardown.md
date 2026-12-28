@@ -12,8 +12,9 @@ up to 5 seconds for pending background events to finish.
 Before a hook's `on_teardown()` runs, whether on unload or at shutdown, the hook is
 unsubscribed from every event type (so `subscribed_event_types` is empty inside
 `on_teardown()` and no new event reaches it) and its running `on_triggered()` calls are
-waited for up to the timeout (5 seconds by default). On a forced unload or at shutdown,
-any `on_triggered()` call still running after the timeout is cancelled
+waited for up to a timeout: by default 30 seconds on unload and 10 seconds at shutdown (see
+[Extension time limits](../../../server-usage/server-configuration.md#extension-time-limits)).
+On a forced unload or at shutdown, any `on_triggered()` call still running after the timeout is cancelled
 (`asyncio.CancelledError` is raised in it) and waited for up to the timeout again, then
 `on_teardown()` runs regardless: a handler that ignores cancellation can still be
 running during `on_teardown()`. On a normal unload, if any `on_triggered()` call is
@@ -44,7 +45,7 @@ in plugins.
 Raise `EventHookTeardownError` from `on_teardown()` to signal that cleanup failed. On a
 normal unload, this refuses the unload: the hook stays loaded, its subscriptions are
 restored, and the extensions service surfaces the failure as an `EventHookTeardownError`
-(from `consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions`)
+(from `consortium.framework.service_exceptions.event_hooks_service_exceptions`)
 carrying your `message` and any structured `detail` you provide. On a forced unload, or
 at shutdown, the server logs the failure and removes the hook anyway.
 

@@ -3,6 +3,12 @@ from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.service_exceptions.database_service_exceptions import (
+    DatabaseOperationError,
+    ExtensionStoreInvalidIdentifierError,
+    ExtensionStoreValueNotSerializableError,
+)
 from consortium.server.database.database_models import (
     EXTENSION_STORE_IDENTIFIER_MAX_LENGTH,
 )
@@ -13,12 +19,6 @@ from consortium.server.database.extension_store_database import (
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
-from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
-    DatabaseOperationError,
-    ExtensionStoreInvalidIdentifierError,
-    ExtensionStoreValueNotSerializableError,
-)
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.database_service import DatabaseService
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,

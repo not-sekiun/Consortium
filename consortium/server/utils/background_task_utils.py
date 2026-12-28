@@ -8,7 +8,7 @@ from typing import Any
 from loguru import logger
 from pydantic import JsonValue
 
-from consortium.server.models.logging_models import LoggerType
+from consortium.framework._core.logger_type import LoggerType
 from consortium.server.utils.error_utils import is_domain_error
 
 # How long a coroutine that `run_with_time_limit` cancels can take to end.

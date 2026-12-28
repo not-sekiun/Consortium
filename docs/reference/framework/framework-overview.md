@@ -9,12 +9,13 @@ listeners, agents, agent handlers, plugins and event hooks. For guides, see the
 | [Agents](agents-reference.md) | Agent templates, handlers, generators, capabilities, capability references and the messages agents exchange with listeners |
 | [Channels](channels-reference.md) | Channel specs and open channels, typed message queues between server-side code and an attached client |
 | [Event Hooks](event-hooks-reference.md) | Event hooks, which react to server events |
-| [Event Logger](event-logger-reference.md) | `EventLogger`, the structured event log every runnable writes to |
+| [Event Logger](event-logger-reference.md) | `EventLogger`, the structured event log every runnable writes to, and the records read back from it |
 | [Framework Types](framework-types-reference.md) | Shared type aliases such as `JSON` and `Primitive` |
 | [Listeners](listeners-reference.md) | Listener templates and listeners |
 | [Options](options-reference.md) | The option classes templates and capabilities declare their inputs with |
 | [Plugins](plugins-reference.md) | Plugins, long-running server extensions |
-| [Utilities](utilities-reference.md) | Helpers for paths, shells, containers, networking and strings |
+| [Runnables](runnables-reference.md) | The status and lifecycle phases that listeners, agent generators and plugins share |
+| [Utilities](utilities-reference.md) | Helpers for files, paths, containers, networking and strings |
 | Framework Exceptions | Errors the framework raises at your extension |
 | Signal Exceptions | Errors your extension raises to the framework |
 

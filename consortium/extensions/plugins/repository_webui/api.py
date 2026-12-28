@@ -38,12 +38,12 @@ from consortium.extensions.plugins.repository_webui.previews import (
     resolve_subpath,
     sanitize_filename,
 )
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
-    ResourceNotFoundError,
+from consortium.framework.objects import UserProtocol
+from consortium.framework.service_exceptions import ResourceNotFoundError
+from consortium.framework.services import (
+    ExtensionHttpAuthProtocol,
+    ExtensionServicesProtocol,
 )
-from consortium.server.objects.user_objects import User
-from consortium.server.server_services import ExtensionServices
-from consortium.server.services.extension_app_service import ExtensionHttpAuth
 
 RepositoryKind = Literal["assets", "artifacts", "payloads"]
 
@@ -60,8 +60,8 @@ _PREVIEW_SECURITY_HEADERS = {
 @dataclass(frozen=True)
 class _RepoSpec:
     kind: RepositoryKind
-    get_all: Callable[[ExtensionServices], Sequence[Any]]
-    get_one: Callable[[ExtensionServices, str], Any]
+    get_all: Callable[[ExtensionServicesProtocol], Sequence[Any]]
+    get_one: Callable[[ExtensionServicesProtocol, str], Any]
     read_all_permission: UserPermissions
     read_one_permission: UserPermissions
     download_permission: UserPermissions
@@ -252,7 +252,9 @@ def _deduplicate_name(name: str, used_names: set[str], *, is_directory: bool) ->
         index += 1
 
 
-def build_api_app(services: ExtensionServices, auth: ExtensionHttpAuth) -> FastAPI:
+def build_api_app(
+    services: ExtensionServicesProtocol, auth: ExtensionHttpAuthProtocol
+) -> FastAPI:
     """Construct the authenticated FastAPI sub-application for the Repository Web UI."""
     app = FastAPI(
         title="Consortium Repository Web UI API",
@@ -261,7 +263,7 @@ def build_api_app(services: ExtensionServices, auth: ExtensionHttpAuth) -> FastA
         openapi_url=None,
     )
 
-    CurrentUser = Annotated[User, Depends(auth.get_current_user)]
+    CurrentUser = Annotated[UserProtocol, Depends(auth.get_current_user)]
 
     def get_resource(repo: RepositoryKind, resource_id: UUID4) -> Any:
         spec = _REPO_SPECS[repo]

@@ -19,8 +19,8 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
 )
 
 if typing.TYPE_CHECKING:
-    from consortium.server.objects.agent_objects import Agent
-    from consortium.server.objects.task_objects import Task
+    from consortium.framework.objects.agent_objects import AgentProtocol
+    from consortium.framework.objects.task_objects import Task
 
 
 class _AgentCommunicator:
@@ -31,7 +31,7 @@ class _AgentCommunicator:
         TaskLaunchMessageModel | TaskInputMessageModel
     ]
 
-    def __init__(self, agent: Agent, task: Task):
+    def __init__(self, agent: AgentProtocol, task: Task):
         self.agent = agent
         self.task = task
 

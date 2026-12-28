@@ -15,26 +15,28 @@ from loguru import logger
 from consortium.api.models.enums import EventType, State, TaskState
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.framework_exceptions import PluginStartError
+from consortium.framework.objects.role_objects import RoleReference
 from consortium.framework.plugins import BasePlugin
-from consortium.framework.signal_exceptions.listeners_signal_exceptions import (
-    ListenerStopError,
-)
-from consortium.server import server as server_module
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+from consortium.framework.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppLifecycleError,
     AppRegistrationConflictError,
 )
+from consortium.framework.signal_exceptions.listeners_signal_exceptions import (
+    ListenerStopError,
+)
+from consortium.server import server as server_module
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (
     DatabaseConfigModel,
+    ExtensionsConfigModel,
+    ExtensionTimeoutsConfigModel,
     GrpcConfigModel,
     InMemoryAdminConfigModel,
     ServerConfigModel,
     SessionsConfigModel,
     SSLConfigModel,
 )
-from consortium.server.objects.role_objects import RoleReference
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.utils import background_task_utils
@@ -52,14 +54,20 @@ def anyio_backend():
     return "asyncio"
 
 
+# Keeps the extensions installed in `consortium/extensions` out.
+def _extensions(**limits):
+    return ExtensionsConfigModel(
+        disabled_types="all", timeouts=ExtensionTimeoutsConfigModel(**limits)
+    )
+
+
 def _build(tmp_path, **config):
     services = build_server_services(
         server_config=ServerConfigModel(
             local_host="127.0.0.1",
-            # Keeps the extensions installed in `consortium/extensions` out.
-            disabled_extension_types="all",
             **{
                 "local_port": 0,
+                "extensions": _extensions(),
                 "database": DatabaseConfigModel(
                     in_memory_admin=InMemoryAdminConfigModel(username="root")
                 ),
@@ -730,11 +738,11 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
     ],
 )
 async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_down(
-    server, monkeypatch, stuck_in, state
+    tmp_path, monkeypatch, stuck_in, state
 ):
     # The limit has no public setting; shortened so the test does not take seconds.
     monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.2)
-    server, services = server
+    server, services = _build(tmp_path, extensions=_extensions(shutdown=0.2))
     steps = []
 
     async def never_returns(*args):
@@ -778,13 +786,12 @@ async def test_what_does_not_stop_is_cancelled_before_the_extensions_are_torn_do
 @pytest.mark.anyio
 @pytest.mark.parametrize("hook", ["on_stopped", "on_cancelled"])
 async def test_hooks_that_ignore_their_cancellation_do_not_block_the_shutdown(
-    server, monkeypatch, hook
+    tmp_path, monkeypatch, hook
 ):
-    # The limits have no public setting; shortened so the test does not take seconds.
+    # These limits have no public setting; shortened so the test does not take seconds.
     monkeypatch.setattr(server_module, "_STOP_TIMEOUT_SECONDS", 0.1)
-    monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(background_task_utils, "_CANCEL_TIMEOUT_SECONDS", 0.1)
-    server, services = server
+    server, services = _build(tmp_path, extensions=_extensions(shutdown=0.1))
     entered, ended_runs, release = [], [], asyncio.Event()
 
     def ignores_its_cancellation(name):
@@ -1009,10 +1016,8 @@ async def test_shutdown_waits_for_a_starting_listener_and_generator_then_stops_t
 
 
 @pytest.mark.anyio
-async def test_shutdown_cancels_a_start_that_hangs(server, monkeypatch):
-    server, services = server
-    # The wait has no public setting; shortened so the test does not take seconds.
-    monkeypatch.setattr(server_module, "_PENDING_START_TIMEOUT_SECONDS", 0.05)
+async def test_shutdown_cancels_a_start_that_hangs(tmp_path):
+    server, services = _build(tmp_path, extensions=_extensions(shutdown=0.05))
 
     class _HangingPlugin(_ParkedPlugin):
         label = "tests.server.hanging_plugin"
@@ -1036,6 +1041,59 @@ async def test_shutdown_cancels_a_start_that_hangs(server, monkeypatch):
         with pytest.raises(PluginStartError):
             await starts[0]
     assert plugin.status.state is State.INITIALIZED
+
+
+# Each limit alone is short, so an operation that used another one would take too long.
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("limit", "stuck_in"),
+    [("start", "on_started"), ("stop", "on_stopped"), ("cancel", "on_cancelled")],
+)
+async def test_operators_wait_for_extensions_as_long_as_the_config_says(
+    tmp_path, monkeypatch, limit, stuck_in
+):
+    _, services = _build(tmp_path, extensions=_extensions(**{limit: 0.05}))
+    listener, generator = await _create_listener_and_generator(services)
+    plugin = _ParkedPlugin()
+    await services.extensions_service.load_extension(
+        loaded=plugin, kind=services.plugin_kind
+    )
+
+    async def never_returns(*args):
+        await asyncio.Event().wait()
+
+    listeners, generators = (
+        services.listeners_service,
+        services.agent_generators_service,
+    )
+    plugins = services.plugins_service
+    for runnable, runnable_id, start, operation in (
+        (
+            listener,
+            listener.listener_id,
+            listeners.start_listener_by_listener_id,
+            getattr(listeners, f"{limit}_listener_by_listener_id"),
+        ),
+        (
+            generator,
+            generator.agent_generator_id,
+            generators.start_agent_generator_by_agent_generator_id,
+            getattr(generators, f"{limit}_agent_generator_by_agent_generator_id"),
+        ),
+        (
+            plugin,
+            plugin.plugin_id,
+            plugins.start_plugin_by_plugin_id,
+            getattr(plugins, f"{limit}_plugin_by_plugin_id"),
+        ),
+    ):
+        monkeypatch.setattr(runnable, "on_running", never_returns)
+        monkeypatch.setattr(runnable, stuck_in, never_returns)
+        if limit != "start":
+            await start(runnable_id, blocking=True)
+        async with asyncio.timeout(5):
+            with pytest.raises(Exception, match=r"within 0\.05 seconds"):
+                await operation(runnable_id, blocking=True)
 
 
 @pytest.mark.anyio

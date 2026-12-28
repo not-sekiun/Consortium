@@ -21,9 +21,9 @@ from consortium.api.models.event_models import (
     SuccessResponseMessageModel,
     UnsubscribeActionMessageModel,
 )
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.utils import _format_validation_error_location
 from consortium.framework.event_hooks._event import Event
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils.error_utils import (

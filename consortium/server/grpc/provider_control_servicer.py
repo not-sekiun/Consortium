@@ -10,7 +10,7 @@ from consortium.framework.agents.base_agent_template import Options
 from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
 )
-from consortium.server.exceptions.service_exceptions.base_service_exception import (
+from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (

@@ -29,11 +29,11 @@ initialising.
 | `self.parameters`                 | `dict`                   | Resolved option values from the template                       |
 | `self.datetime_created`           | `datetime`               | Creation timestamp                                             |
 | `self.environment`                | `SimpleNamespace`        | Mutable runtime state; use this instead of instance attributes |
-| `self.connected_agents`           | `list[Agent]`            | Property: agents currently connected to this listener          |
+| `self.connected_agents`           | `Sequence[AgentProtocol]` | Property: agents currently connected to this listener          |
 | `self.stop_event`                 | `asyncio.Event`          | Set when the framework commits the [stop](listener-shutdown.md) |
 | `self.status`                     | `Status`                 | Lifecycle status; `.state` holds the current state string      |
 | `self.logger`                     | `loguru.Logger`          | Listener-scoped logger                                         |
-| `self.services`                   | `ListenerServices`       | [Shared extension services](../../../reference/services/services-overview.md) plus `connected_agents_service` (`ConnectedAgentsService`) for this listener |
+| `self.services`                   | `ListenerServicesProtocol`       | [Shared extension services](../../../reference/services/services-overview.md) plus `connected_agents_service` (`ConnectedAgentsService`) for this listener |
 | `self.creating_listener_template` | `BaseListenerTemplate`   | Template bound to this instance by `create_listener()`          |
 
 ## ConnectedAgentsService methods

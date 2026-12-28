@@ -11,6 +11,7 @@ from consortium.framework.listeners import (
     BaseListenerTemplate,
 )
 from consortium.framework.options import SingleValueOption
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from consortium.server.services.listeners_service import ListenersService
 from tests.extension_services_helpers import make_extension_services
@@ -88,6 +89,7 @@ async def test_updating_a_generator_leaves_the_caller_parameters_alone():
     service = AgentGeneratorsService(
         agent_templates_service=MagicMock(),
         events_service=MagicMock(trigger_event=AsyncMock()),
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     service._agent_generators[str(generator.agent_generator_id)] = generator
 
@@ -112,6 +114,7 @@ async def test_updating_a_listener_leaves_the_caller_parameters_alone():
     service = ListenersService(
         listener_templates_service=MagicMock(),
         events_service=MagicMock(trigger_event=AsyncMock()),
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     service._listeners[str(listener.listener_id)] = listener
 

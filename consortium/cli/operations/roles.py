@@ -5,14 +5,14 @@ from dataclasses import dataclass, field, replace
 from consortium.api.models.enums import UserPermissions
 from consortium.cli.context import CLIContext
 from consortium.cli.output import CLIOperationError, CLIUsageError
-from consortium.server.exceptions.service_exceptions.authorization_service_exceptions import (
+from consortium.framework.objects.role_objects import Role
+from consortium.framework.service_exceptions.authorization_service_exceptions import (
     RoleIDNotFoundError,
     RoleManagementError,
 )
-from consortium.server.exceptions.service_exceptions.base_service_exception import (
+from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
-from consortium.server.objects.role_objects import Role
 from consortium.server.server_services import ServerServices
 
 

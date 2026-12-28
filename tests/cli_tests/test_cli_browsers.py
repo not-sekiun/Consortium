@@ -17,7 +17,7 @@ from consortium.cli.operations import (
     scaffolding,
 )
 from consortium.cli.ui import extension_browser, repo_browser, widgets
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+from consortium.framework.service_exceptions.repository_service_exceptions import (
     RepositoryDatabaseError,
 )
 from consortium.server.models.repository_models import RepositoryName

@@ -1,18 +1,14 @@
 from aiohttp import MultipartWriter, web
 
 from consortium.framework.agents import Payload, PayloadTooLargeError
-from consortium.framework.agents.agent_message_models import (
+from consortium.framework.listeners import (
+    BaseListener,
     RegistrationMessageModel,
     TaskOutputMessageModel,
 )
-from consortium.framework.listeners import BaseListener
+from consortium.framework.object_exceptions import AgentTypeResolutionError
+from consortium.framework.service_exceptions import AgentNotFoundError
 from consortium.framework.signal_exceptions import ListenerStartError
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
-    AgentTypeResolutionError,
-)
-from consortium.server.exceptions.service_exceptions.agents_service_exceptions import (
-    AgentNotFoundError,
-)
 
 _MAX_PAYLOAD_SIZE = 100 * 1024 * 1024
 

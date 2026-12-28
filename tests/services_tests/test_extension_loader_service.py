@@ -8,7 +8,7 @@ import pytest
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     InvalidExtensionLabelError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionEntryPointModuleNotFoundError,
     ExtensionInterfaceError,
     ExtensionManifestFileNotFoundError,
@@ -19,9 +19,11 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InvalidExtensionManifestFileJSONError,
     InvalidExtensionManifestFileSchemaError,
     InvalidExtensionPyProjectFileDependencyError,
+    InvalidExtensionPyProjectFileError,
     InvalidExtensionPyProjectFileTOMLError,
     ThirdPartyDependencyNotFoundError,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,
 )
@@ -55,7 +57,7 @@ def mock_release_service():
 @pytest.fixture(scope="module")
 def plugin_loader(mock_release_service):
     return ExtensionLoaderService(
-        kind=PluginKind(),
+        kind=PluginKind(extension_timeouts=ExtensionTimeoutsConfigModel()),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=MagicMock(),
@@ -65,7 +67,10 @@ def plugin_loader(mock_release_service):
 @pytest.fixture(scope="module")
 def event_hook_loader(mock_release_service):
     return ExtensionLoaderService(
-        kind=EventHookKind(events_service=MagicMock()),
+        kind=EventHookKind(
+            events_service=MagicMock(),
+            extension_timeouts=ExtensionTimeoutsConfigModel(),
+        ),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=MagicMock(),
@@ -104,9 +109,11 @@ def test_disabled_plugin_with_ignore_flag_loads(plugin_loader):
         ("mock_plugin_bad_schema", InvalidExtensionManifestFileSchemaError),
         ("mock_plugin_bad_entry_point", InvalidExtensionManifestFileSchemaError),
         ("mock_plugin_bad_toml", InvalidExtensionPyProjectFileTOMLError),
+        ("mock_plugin_bad_toml", InvalidExtensionPyProjectFileError),
         ("mock_plugin_missing_dep", ThirdPartyDependencyNotFoundError),
         ("mock_plugin_incompatible_dep", IncompatibleThirdPartyDependencyVersionError),
         ("mock_plugin_bad_dep_format", InvalidExtensionPyProjectFileDependencyError),
+        ("mock_plugin_bad_dep_format", InvalidExtensionPyProjectFileError),
         ("mock_plugin_no_module", ExtensionEntryPointModuleNotFoundError),
         ("mock_plugin_bad_symbol", ExtensionSymbolNotFoundError),
         ("mock_plugin_bad_interface", ExtensionInterfaceError),
@@ -266,7 +273,7 @@ def test_a_failure_to_build_an_extensions_services_is_a_loader_error(
         raise RuntimeError("no services")
 
     loader = ExtensionLoaderService(
-        kind=PluginKind(),
+        kind=PluginKind(extension_timeouts=ExtensionTimeoutsConfigModel()),
         release_service=mock_release_service,
         paths_service=make_mock_paths_service(consortium_root=_CONSORTIUM_ROOT),
         get_extension_services=failing_services,

@@ -11,10 +11,10 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
 from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
     ExtensionConfigurationError,
 )
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+from consortium.framework.service_exceptions.agent_handlers_service_exceptions import (
     UndeclaredAgentHandlerError,
 )
-from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
+from consortium.framework.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateIDNotFoundError,
 )
 from consortium.server.services.extensions.extension_registry import (

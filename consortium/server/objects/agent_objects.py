@@ -6,6 +6,7 @@ from loguru import logger
 from pydantic import JsonValue
 
 from consortium.api.models.enums import AgentStatus
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import (
     State,
 )
@@ -14,17 +15,17 @@ from consortium.framework._core.utils import (
     utc_now,
 )
 from consortium.framework.listeners import BaseListener
-from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
+from consortium.framework.objects.agent_objects import AgentProtocol
+from consortium.framework.service_exceptions.listeners_service_exceptions import (
     ListenerNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
     from consortium.framework.agents.base_agent_handler import BaseAgentHandler
     from consortium.server.services.listeners_service import ListenersService
 
 
-class Agent:
+class Agent(AgentProtocol):
     def __init__(
         self,
         listeners_service: ListenersService,
@@ -80,13 +81,12 @@ class Agent:
         self.datetime_last_checked_in = utc_now()
 
         self._listeners_service = listeners_service
-        # By default, agents are considered ACTIVE when created. `self._status` is used
-        # to track the reported status of the agent while the framework may
-        # automatically infer other statuses such as ORPHANED or UNREACHABLE based on
-        # the state of the attached listener. Even if an agent was marked as ACTIVE or
-        # INACTIVE by the listener, the moment it is not running or deleted, the agent
-        # state will be ORPHANED or UNREACHABLE respectively.
-        self._status = AgentStatus.ACTIVE
+        # Which run of its listener the agent was last marked as active in, or `None` if
+        # it was marked as inactive since. It is active in that run only: after a restart
+        # of the listener it is INACTIVE until it checks in or is marked as active again.
+        # Agents are active when created.
+        self._active_in_run: int | None = None
+        self.mark_as_active()
 
     def __repr__(self) -> str:
         return (
@@ -141,21 +141,20 @@ class Agent:
             return AgentStatus.UNREACHABLE
 
         if listener.status.state != State.RUNNING:
-            # When the listener is not running we consider the agent to be ORPHANED.
-            # When the listener comes back online the agent is considered INACTIVE until
-            # the listener explicitly marks it as ACTIVE again OR the agent checks in
-            # again at which point the `agents_service.check_in_agent_by_agent_id`
-            # method will mark the agent as ACTIVE again.
-            self._status = AgentStatus.INACTIVE
             return AgentStatus.ORPHANED
 
-        return self._status
+        if self._active_in_run == listener._start_count:
+            return AgentStatus.ACTIVE
+        return AgentStatus.INACTIVE
 
     def mark_as_active(self) -> None:
-        self._status = AgentStatus.ACTIVE
+        listener = self.connected_listener
+        # Without a listener the agent is UNREACHABLE for good.
+        if listener is not None:
+            self._active_in_run = listener._start_count
 
     def mark_as_inactive(self) -> None:
-        self._status = AgentStatus.INACTIVE
+        self._active_in_run = None
 
     def to_json(self) -> dict[str, JsonValue]:
         return {

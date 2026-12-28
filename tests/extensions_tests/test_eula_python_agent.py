@@ -69,11 +69,11 @@ from consortium.framework.agents.agent_message_models import (
 from consortium.framework.framework_exceptions.agent_templates_framework_exceptions import (
     AgentTemplateOptionValueValidationError,
 )
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCapabilityOptionValueValidationError,
     AgentCapabilityValidatingFunctionError,
 )
-from consortium.server.objects.task_objects import TaskState
+from consortium.framework.objects.task_objects import TaskState
 from tests.extension_services_helpers import make_extension_services
 from tests.framework_tests.agents_framework_tests.conftest import running_harness
 

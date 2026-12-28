@@ -4,14 +4,14 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.api.models.enums import EventType
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCreationParameterTypeError,
     AgentTypeResolutionError,
 )
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+from consortium.framework.service_exceptions.agent_handlers_service_exceptions import (
     AgentHandlerNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+from consortium.framework.service_exceptions.repository_service_exceptions import (
     ResourceNotFoundError,
 )
 from consortium.server.services.agents_service import AgentsService
@@ -48,6 +48,30 @@ async def test_the_checked_in_event_describes_this_check_in():
     [event] = events.events_of_type(EventType.AGENT_CHECKED_IN)
     assert event.data == agent.to_json()
     assert event.data["datetime_last_checked_in"] != before
+
+
+async def test_the_updated_event_describes_what_changed_and_is_not_sent_otherwise():
+    events = RecordingEventsService()
+    service = _agents_service(events_service=events)
+    agent = service.register_agent(
+        listener_id=uuid.uuid4(), agent_type="mock_alpha", name="ALPHA"
+    )
+
+    service.update_agent_by_agent_id(
+        agent_id=agent.agent_id, name="ALPHA", description=""
+    )
+    await flush_background_tasks()
+    assert events.events_of_type(EventType.AGENT_UPDATED) == []
+
+    service.update_agent_by_agent_id(
+        agent_id=agent.agent_id, name="ALPHA", description="first"
+    )
+    await flush_background_tasks()
+    [event] = events.events_of_type(EventType.AGENT_UPDATED)
+    assert event.data == {
+        "agent": agent.to_json(),
+        "updated": {"description": {"old": "", "new": "first"}},
+    }
 
 
 # An agent that cannot be tied to an agent type could never be tasked, so registration

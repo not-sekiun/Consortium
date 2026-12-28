@@ -9,10 +9,10 @@ from consortium.framework._core.utils import _format_validation_error_location
 from consortium.framework.framework_exceptions.base_framework_exception import (
     BaseFrameworkError,
 )
-from consortium.server.exceptions.object_exceptions.base_object_exception import (
+from consortium.framework.object_exceptions.base_object_exception import (
     BaseObjectError,
 )
-from consortium.server.exceptions.service_exceptions.base_service_exception import (
+from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
 

@@ -5,7 +5,7 @@ import pytest
 
 from consortium.api.models.enums import EventType
 from consortium.framework.event_hooks._event import Event
-from consortium.server.exceptions.service_exceptions.events_service_exceptions import (
+from consortium.framework.service_exceptions.events_service_exceptions import (
     EventHandlerAlreadyRegisteredError,
     EventHandlerCancelledError,
 )
@@ -572,7 +572,7 @@ async def test_cancelled_invocations_end_quietly_and_the_caller_is_left_alone():
 
     async def handler(event: Event) -> None:
         if event.message == "caller":
-            calls.append(await service._cancel_in_flight_invocations(handler))
+            calls.append(await service.cancel_in_flight_invocations(handler))
             calls.append("caller finished")
             return
         calls.append("entered")
@@ -623,9 +623,7 @@ async def test_cancel_in_flight_invocations_reports_one_that_ignores_cancellatio
     await _until(lambda: calls)
     try:
         async with asyncio.timeout(2):
-            finished = await service._cancel_in_flight_invocations(
-                handler, timeout=0.01
-            )
+            finished = await service.cancel_in_flight_invocations(handler, timeout=0.01)
     finally:
         gate.set()
         async with asyncio.timeout(2):
@@ -657,8 +655,8 @@ async def test_an_invocation_cancelled_twice_still_ends_quietly():
     await _until(lambda: calls)
     try:
         async with asyncio.timeout(2):
-            first = await service._cancel_in_flight_invocations(handler, timeout=0.01)
-            second = await service._cancel_in_flight_invocations(handler, timeout=1)
+            first = await service.cancel_in_flight_invocations(handler, timeout=0.01)
+            second = await service.cancel_in_flight_invocations(handler, timeout=1)
         # Not reported as a failed handler: the server cancelled it.
         async with asyncio.timeout(1):
             await trigger
@@ -697,7 +695,7 @@ async def test_cancelling_undoes_a_resubscription_at_once_while_another_invocati
     ]
     await _until(lambda: len(calls) == 2)
     cancel = asyncio.create_task(
-        service._cancel_in_flight_invocations(handler, timeout=0.2)
+        service.cancel_in_flight_invocations(handler, timeout=0.2)
     )
     try:
         await _until(lambda: "resubscriber subscribed again" in calls)

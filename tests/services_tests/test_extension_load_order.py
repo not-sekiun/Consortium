@@ -4,7 +4,7 @@ import packaging.requirements as requirements
 import packaging.version as pv
 import pytest
 
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ConflictingExtensionLabelError,
     ExtensionDependencyCycleError,
     ExtensionDependencyNotFoundError,

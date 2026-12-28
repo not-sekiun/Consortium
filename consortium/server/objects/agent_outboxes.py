@@ -11,7 +11,7 @@ from consortium.framework.agents.agent_message_models import (
     TaskInputMessageModel,
     TaskLaunchMessageModel,
 )
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentTaskNotFoundError,
 )
 from consortium.server.utils.uuid_utils import normalize_uuid
@@ -186,7 +186,7 @@ class AgentOutboxes:
             # the task.
             if isinstance(task_message, TaskLaunchMessageModel):
                 if (
-                    await self._tasks_service._mark_task_running(task_id=task_id)
+                    await self._tasks_service.mark_task_running(task_id=task_id)
                     is not None
                 ):
                     return

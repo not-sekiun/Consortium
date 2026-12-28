@@ -1,9 +1,11 @@
+from collections.abc import Generator
 from typing import TYPE_CHECKING
 
 from pydantic import JsonValue
 
 from consortium.framework.agents import BaseAgentTemplate
-from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
+from consortium.framework.objects.repository_objects import PayloadProtocol
+from consortium.framework.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateLabelNotFoundError,
 )
 from consortium.server.objects.repository_objects import (
@@ -16,7 +18,7 @@ if TYPE_CHECKING:
     from consortium.server.services.agent_templates_service import AgentTemplatesService
 
 
-class Payload:
+class Payload(PayloadProtocol):
     """A view over a repository resource that adds live agent-template resolution.
 
     A payload wraps a "dumb" repository file or directory together with the agent
@@ -51,6 +53,18 @@ class Payload:
         if name == "_resource":
             raise AttributeError(name)
         return getattr(self._resource, name)
+
+    # Defined here and not left to `__getattr__`, which the method of the protocol would
+    # come before.
+    def read(
+        self,
+        binary: bool = False,
+        encoding: str = "utf-8",
+        chunk_size: int | None = None,
+    ) -> str | bytes | Generator[str | bytes]:
+        return self._resource.read(
+            binary=binary, encoding=encoding, chunk_size=chunk_size
+        )
 
     def __str__(self) -> str:
         return f"Payload({self._resource})"

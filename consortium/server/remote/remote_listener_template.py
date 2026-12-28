@@ -11,7 +11,7 @@ from consortium.framework.listeners.base_listener_template import (
     Options,
     resolve_listener_parameters,
 )
-from consortium.server.exceptions.service_exceptions.listener_templates_service_exceptions import (
+from consortium.framework.service_exceptions.listener_templates_service_exceptions import (
     ListenerTemplateLabelNotFoundError,
 )
 from consortium.server.remote.remote_listener import RemoteListener
@@ -102,16 +102,11 @@ class RemoteListenerTemplate:
         description: str = "",
         parameters: dict[str, Any] | None = None,
     ) -> RemoteListener:
-        # Imported here: the server services import this module.
-        from consortium.server.server_services import ListenerServices
-
         return construct_bound(
             cls=RemoteListener,
             bind=lambda listener: {
                 "creating_listener_template": self,
-                "_services": ListenerServices.for_listener(
-                    services=self._services, listener=listener
-                ),
+                "_services": self._services._for_listener(listener=listener),
             },
             arguments={
                 "name": name,

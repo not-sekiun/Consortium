@@ -9,13 +9,9 @@ from consortium.api.models.user_account_models import (
     MAX_PASSWORD_LENGTH,
     USERNAME_PATTERN,
 )
-from consortium.server.database.user_accounts_database import UserAccountsDatabase
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-    DatabaseIntegrityError,
-    DatabaseReferenceNotFoundError,
-)
-from consortium.server.exceptions.service_exceptions.user_accounts_service_exceptions import (
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.objects.user_account_objects import UserAccount
+from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     InvalidUserAccountRoleError,
     InvalidUserAccountUsernameError,
@@ -26,8 +22,15 @@ from consortium.server.exceptions.service_exceptions.user_accounts_service_excep
     UserAccountUsernameAlreadyExistsError,
     UserAccountUsernameNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
-from consortium.server.objects.user_account_objects import UserAccount
+from consortium.framework.services.user_accounts_service import (
+    UserAccountsServiceProtocol,
+)
+from consortium.server.database.user_accounts_database import UserAccountsDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+    DatabaseIntegrityError,
+    DatabaseReferenceNotFoundError,
+)
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
@@ -44,7 +47,7 @@ if TYPE_CHECKING:
     from consortium.server.services.users_service import UsersService
 
 
-class UserAccountsService:
+class UserAccountsService(UserAccountsServiceProtocol):
     def __init__(
         self,
         users_service: UsersService,
@@ -74,18 +77,6 @@ class UserAccountsService:
         self,
         user_account_id: str | uuid.UUID,
     ) -> UserAccount:
-        """Returns a user account by its ID.
-
-        Args:
-            user_account_id: The ID of the user account to retrieve.
-
-        Returns:
-            The requested user account.
-
-        Raises:
-            UserAccountIDNotFoundError: If no user account with the given ID exists.
-            UserAccountsDatabaseError: If retrieving the account from the database fails.
-        """
         try:
             user_account = (
                 await self._user_accounts_database.get_user_account_by_user_account_id(
@@ -107,19 +98,6 @@ class UserAccountsService:
 
     @log_and_propagate_error_on_service_method
     async def get_user_account_by_username(self, username: str) -> UserAccount:
-        """Returns a user account by its username.
-
-        Args:
-            username: The username of the account to retrieve.
-
-        Returns:
-            The requested user account.
-
-        Raises:
-            UserAccountUsernameNotFoundError: If no user account with the given username
-                exists.
-            UserAccountsDatabaseError: If retrieving the account from the database fails.
-        """
         try:
             user_account = (
                 await self._user_accounts_database.get_user_account_by_username(
@@ -138,14 +116,6 @@ class UserAccountsService:
 
     @log_and_propagate_error_on_service_method
     async def get_all_user_accounts(self) -> list[UserAccount]:
-        """Returns all registered user accounts.
-
-        Returns:
-            A list of all user accounts. Empty if none exist.
-
-        Raises:
-            UserAccountsDatabaseError: If retrieving accounts from the database fails.
-        """
         try:
             all_user_accounts = (
                 await self._user_accounts_database.get_all_user_accounts()
@@ -168,30 +138,6 @@ class UserAccountsService:
         password: str,
         role_id: str | uuid.UUID,
     ) -> UserAccount:
-        """Creates a new user account and persists it in the database.
-
-        Args:
-            username: The username for the new account. Must be unique and contain only
-                printable ASCII characters, without a space at either end.
-            password: The plaintext password for the new account. Must be non-empty and
-                at most `MAX_PASSWORD_LENGTH` characters. Only its Argon2id hash is
-                stored.
-            role_id: The ID of the role to assign to the new account.
-
-        Returns:
-            The newly created user account.
-
-        Raises:
-            InvalidUserAccountUsernameError: If `username` is empty, starts or ends with a
-                space, or contains anything but printable ASCII characters.
-            EmptyUserAccountPasswordError: If `password` is empty.
-            UserAccountPasswordTooLongError: If `password` is longer than
-                `MAX_PASSWORD_LENGTH`.
-            InvalidUserAccountRoleError: If no role has the ID `role_id`.
-            UserAccountUsernameAlreadyExistsError: If an account with the given username
-                already exists.
-            UserAccountsDatabaseError: If creating the account in the database fails.
-        """
         if not re.fullmatch(USERNAME_PATTERN, username):
             raise InvalidUserAccountUsernameError._during_user_account_creation()
         if not password:
@@ -236,55 +182,6 @@ class UserAccountsService:
         role_id: str | uuid.UUID | None = None,
         current_password: str | None = None,
     ) -> UserAccount:
-        """Updates a user account's username, password, and/or role.
-
-        Only fields that are not `None` are updated. A field submitted with the value
-        the account already holds is a no op: it is validated, then left unchanged and
-        unlogged. Submitting an account's own username is therefore accepted rather than
-        reported as a conflict.
-
-        The update is atomic: either every supplied field is applied or, when an
-        exception is raised, none is.
-
-        Passwords are plaintext inputs; the account stores only an Argon2id hash. A
-        password counts as changed only when it does not verify against the stored hash,
-        so resubmitting the current password is a no op that writes nothing.
-
-        When `current_password` is given, it must match the account's password at the
-        moment the update is applied, so a concurrent password change cannot be
-        overwritten by a request that only knew the earlier password.
-
-        This method only mutates the account fields and does not revoke active
-        sessions; callers compose session revocation via `UsersService` according to
-        their own policy.
-
-        Args:
-            user_account_id: The ID of the user account to update.
-            username: The new username. When `None`, the username is not changed.
-            password: The new plaintext password. When `None`, the password is not
-                changed.
-            role_id: The ID of the new role. When `None`, the role is not changed.
-            current_password: The password the caller claims the account currently
-                has. When `None`, no password check is made.
-
-        Returns:
-            The updated user account, whether or not any field changed.
-
-        Raises:
-            UserAccountAuthenticationError: If `current_password` is given and does not
-                match the account's password. Nothing is changed.
-            UserAccountIDNotFoundError: If no user account with the given ID exists.
-            InvalidUserAccountUsernameError: If `username` is empty, starts or ends with a
-                space, or contains anything but printable ASCII characters.
-            EmptyUserAccountPasswordError: If `password` is an empty string.
-            UserAccountPasswordTooLongError: If `password` is longer than
-                `MAX_PASSWORD_LENGTH`.
-            InvalidUserAccountRoleError: If no role has the ID `role_id`.
-            UserAccountUsernameAlreadyExistsError: If a different account already has
-                the given username.
-            UserAccountsDatabaseError: If retrieving or updating the account in the
-                database fails.
-        """
         async with self._account_lock:
             # Calling the `get_user_account_by_user_account_id()` method will implicitly
             # check to see if the user account ID is valid.
@@ -420,18 +317,6 @@ class UserAccountsService:
         self,
         user_account_id: str | uuid.UUID,
     ) -> None:
-        """Deletes a user account from the database.
-
-        All active sessions for the account are revoked.
-
-        Args:
-            user_account_id: The ID of the user account to delete.
-
-        Raises:
-            UserAccountIDNotFoundError: If no user account with the given ID exists.
-            UserAccountsDatabaseError: If retrieving or deleting the account in the
-                database fails.
-        """
         async with self._account_lock:
             user_account = await self.get_user_account_by_user_account_id(
                 user_account_id=user_account_id,
@@ -461,21 +346,6 @@ class UserAccountsService:
         username: str,
         password: str,
     ) -> UserAccount:
-        """Validates a username and password against registered user accounts.
-
-        Args:
-            username: The username to authenticate.
-            password: The plaintext password to validate.
-
-        Returns:
-            The authenticated user account.
-
-        Raises:
-            UserAccountAuthenticationError: If the username does not exist or the
-                password does not match, or the account was changed or deleted while
-                the password was being verified.
-            UserAccountsDatabaseError: If retrieving the account from the database fails.
-        """
         # No account can have a longer password, and hashing an unbounded one would let
         # an unauthenticated caller spend the server's memory and CPU. The check does
         # not depend on the username, so it says nothing about which accounts exist.
@@ -544,7 +414,6 @@ class UserAccountsService:
         return updated_user_account
 
     async def password_matches(self, user_account: UserAccount, password: str) -> bool:
-        """Returns whether a plaintext password matches the account's stored hash."""
         # No account can have a longer password, so it is refused without hashing.
         if len(password) > MAX_PASSWORD_LENGTH:
             return False

@@ -1,3 +1,3 @@
 # Channels service
 
-::: consortium.server.services.channels_service
+::: consortium.framework.services.channels_service

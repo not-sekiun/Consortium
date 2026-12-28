@@ -10,7 +10,7 @@ from consortium.framework.agents.base_agent_template import (
     Options,
     resolve_agent_generator_parameters,
 )
-from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
+from consortium.framework.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateLabelNotFoundError,
 )
 from consortium.server.remote.remote_agent_generator import RemoteAgentGenerator

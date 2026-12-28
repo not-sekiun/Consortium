@@ -9,19 +9,19 @@ from consortium.api.models.enums import EventType, TaskState
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
 )
+from consortium.framework.objects.task_objects import Task, TaskErrorRecord
+from consortium.framework.service_exceptions.tasks_service_exceptions import (
+    TaskAlreadyFinishedError,
+    TaskNotDeletableError,
+    TaskNotFoundError,
+    TasksDatabaseError,
+)
 from consortium.server.database.database_models import Base
 from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.database.tasks_database import TasksDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
 )
-from consortium.server.exceptions.service_exceptions.tasks_service_exceptions import (
-    TaskAlreadyFinishedError,
-    TaskNotDeletableError,
-    TaskNotFoundError,
-    TasksDatabaseError,
-)
-from consortium.server.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.services import tasks_service as tasks_service_module
 from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.tasks_service import TasksService
@@ -87,7 +87,7 @@ async def _create_task(
     agent: _StubAgent,
     command: str = "mock_cmd",
 ) -> Task:
-    return await tasks_service._create_task(
+    return await tasks_service.create_task(
         agent_id=agent.agent_id,
         command=command,
         arguments={},
@@ -109,7 +109,7 @@ def _an_error() -> TaskErrorRecord:
 
 async def test_changing_a_serialized_task_does_not_change_the_task(services):
     tasks_service, _, _ = services
-    task = await tasks_service._create_task(
+    task = await tasks_service.create_task(
         agent_id=uuid.uuid4(), command="scan", arguments={"hosts": ["a"]}, channels={}
     )
 
@@ -123,7 +123,7 @@ async def test_changing_the_error_of_a_serialized_task_does_not_change_the_task(
 ):
     tasks_service, _, _ = services
     task = await _create_task(tasks_service, _StubAgent())
-    completion = await tasks_service._complete_task(
+    completion = await tasks_service.complete_task(
         task_id=task.task_id,
         state=TaskState.FAILED,
         error=TaskErrorRecord.from_framework_error(
@@ -146,7 +146,7 @@ async def test_registered_tasks_are_queryable_by_owner_and_state(services):
     second_agent = _StubAgent()
     queued_task = await _create_task(tasks_service, first_agent)
     running_task = await _create_task(tasks_service, first_agent)
-    running_task = await tasks_service._mark_task_running(running_task.task_id)
+    running_task = await tasks_service.mark_task_running(running_task.task_id)
     assert running_task is not None
     other_task = await _create_task(tasks_service, second_agent)
 
@@ -221,7 +221,7 @@ async def test_a_finished_task_can_be_deleted(services, state):
     task = await _create_task(tasks_service, _StubAgent())
     event_logger = tasks_service.create_event_logger_for_task(task_id=task.task_id)
     await event_logger.info("a note")
-    await tasks_service._complete_task(
+    await tasks_service.complete_task(
         task_id=task.task_id,
         state=state,
         error=(
@@ -248,7 +248,7 @@ async def test_deleting_an_unfinished_task_is_rejected_and_changes_nothing(
     tasks_service, events_service, _ = services
     task = await _create_task(tasks_service, _StubAgent())
     if running:
-        task = await tasks_service._mark_task_running(task.task_id)
+        task = await tasks_service.mark_task_running(task.task_id)
 
     with pytest.raises(TaskNotDeletableError):
         await tasks_service.delete_task_by_task_id(task_id=task.task_id)
@@ -267,7 +267,7 @@ async def test_deleting_an_unknown_task_raises_not_found(services):
 async def test_concurrent_deletes_destroy_the_record_exactly_once(services):
     tasks_service, events_service, _ = services
     task = await _create_task(tasks_service, _StubAgent())
-    await tasks_service._complete_task(task_id=task.task_id, state=TaskState.SUCCEEDED)
+    await tasks_service.complete_task(task_id=task.task_id, state=TaskState.SUCCEEDED)
 
     results = await asyncio.gather(
         tasks_service.delete_task_by_task_id(task_id=task.task_id),
@@ -312,7 +312,7 @@ async def test_sql_task_event_log_store_persists_entries_progress_and_errors(
     # persisted entries and progress unchanged; reading the event log still works.
     await event_logger.update_progress(message="almost done", percent_complete=80.0)
     kept_progress = await event_logger.get_current_progress()
-    await tasks_service._complete_task(task_id=task.task_id, state=TaskState.SUCCEEDED)
+    await tasks_service.complete_task(task_id=task.task_id, state=TaskState.SUCCEEDED)
     with pytest.raises(TaskAlreadyFinishedError):
         await event_logger.info(message="too late after finish")
     with pytest.raises(TaskAlreadyFinishedError):

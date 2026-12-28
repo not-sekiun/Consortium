@@ -9,11 +9,12 @@ import pytest
 from pydantic import ValidationError
 from rich.console import Console
 
-from consortium.server import server_extension_dependency_syncer as syncer
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     InvalidExtensionManifestFileSchemaError,
 )
+from consortium.server import server_extension_dependency_syncer as syncer
 from consortium.server.models.extension_models import ExtensionManifestModel
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,
 )
@@ -102,9 +103,12 @@ def _make_loader(kind_class, tmp_path):
     release_service = MagicMock()
     release_service.release.version = "0.1.0"
     if kind_class is PluginKind:
-        kind = PluginKind()
+        kind = PluginKind(extension_timeouts=ExtensionTimeoutsConfigModel())
     elif kind_class is EventHookKind:
-        kind = EventHookKind(events_service=MagicMock())
+        kind = EventHookKind(
+            events_service=MagicMock(),
+            extension_timeouts=ExtensionTimeoutsConfigModel(),
+        )
     elif kind_class is AgentTemplateKind:
         kind = AgentTemplateKind(
             extension_registry=MagicMock(), agent_handler_kind=MagicMock()

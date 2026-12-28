@@ -1,10 +1,13 @@
 from loguru import logger
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.agents.base_agent_handler import BaseAgentHandler
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+from consortium.framework.service_exceptions.agent_handlers_service_exceptions import (
     AgentHandlerNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
+from consortium.framework.services.agent_handlers_service import (
+    AgentHandlersServiceProtocol,
+)
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
@@ -18,7 +21,7 @@ from consortium.server.utils.error_utils import (
 
 # A typed view over the agent handlers in the shared extension registry. The extensions
 # service is the only thing that loads and unloads extensions.
-class AgentHandlersService:
+class AgentHandlersService(AgentHandlersServiceProtocol):
     def __init__(
         self,
         extension_registry: ExtensionRegistry,
@@ -39,11 +42,6 @@ class AgentHandlersService:
 
     @log_and_propagate_error_on_service_method
     def get_all_agent_handlers(self) -> list[BaseAgentHandler]:
-        """Returns all currently loaded agent handlers.
-
-        Returns:
-            A list of all loaded agent handlers. Empty if none are loaded.
-        """
         agent_handlers = self._extension_registry.get_extensions(
             self._agent_handler_kind
         )
@@ -55,17 +53,6 @@ class AgentHandlersService:
 
     @log_and_propagate_error_on_service_method
     def get_agent_handler_by_agent_type(self, agent_type: str) -> BaseAgentHandler:
-        """Returns the loaded agent handler that owns an agent type.
-
-        Args:
-            agent_type: The agent type to find the handler of.
-
-        Returns:
-            The agent handler that owns the agent type.
-
-        Raises:
-            AgentHandlerNotFoundError: If no loaded agent handler owns the agent type.
-        """
         for agent_handler in self._extension_registry.get_extensions(
             self._agent_handler_kind
         ):

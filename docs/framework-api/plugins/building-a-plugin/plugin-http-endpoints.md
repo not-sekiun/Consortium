@@ -145,7 +145,7 @@ server's own application, so it does not give access to the server's services.
 
 | Helper                                         | Behaviour                                                                                                  |
 |------------------------------------------------|------------------------------------------------------------------------------------------------------------|
-| `auth.get_current_user`                        | FastAPI dependency returning the authenticated Consortium `User`, or raising HTTP `401`.                   |
+| `auth.get_current_user`                        | FastAPI dependency returning the authenticated user (`UserProtocol`), or raising HTTP `401`.               |
 | `auth.requires(permission)`                    | FastAPI dependency enforcing a `UserPermissions` value, raising HTTP `401` or `403`.                       |
 | `auth.has_permission(user, permission)`        | Returns `True` if `user`'s role grants `permission`, otherwise `False`.                                    |
 | `auth.require_permission(user, permission)`    | Raises HTTP `403` if `user`'s role does not grant `permission`.                                            |
@@ -156,15 +156,16 @@ from typing import Annotated
 from fastapi import Depends, FastAPI
 
 from consortium.api.models.enums import UserPermissions
-from consortium.server.objects.user_objects import User
+from consortium.framework.objects import UserProtocol
+from consortium.framework.services import ExtensionHttpAuthProtocol
 
 
-def build_api_app(auth) -> FastAPI:
+def build_api_app(auth: ExtensionHttpAuthProtocol) -> FastAPI:
     api = FastAPI()
 
     @api.get("/me")
     async def current_user(
-        user: Annotated[User, Depends(auth.get_current_user)],
+        user: Annotated[UserProtocol, Depends(auth.get_current_user)],
     ) -> dict[str, object]:
         return {
             "username": user.username,

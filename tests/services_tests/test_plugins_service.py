@@ -13,15 +13,16 @@ from packaging.requirements import Requirement
 
 from consortium.api.models.enums import State
 from consortium.framework.event_hooks import BaseEventHook, EventType
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     DuplicateExtensionLabelError,
     ExtensionDependencyNotFoundError,
     IncompatibleExtensionDependencyVersionError,
 )
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
+from consortium.framework.service_exceptions.plugins_service_exceptions import (
     PluginNotFoundError,
     PluginStopTimeoutError,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -186,8 +187,11 @@ class _Hook(BaseEventHook):
 
 
 async def test_the_label_of_an_extension_of_another_kind_is_not_found(release_service):
-    plugin_kind = PluginKind()
-    hook_kind = EventHookKind(events_service=EventsService())
+    plugin_kind = PluginKind(extension_timeouts=ExtensionTimeoutsConfigModel())
+    hook_kind = EventHookKind(
+        events_service=EventsService(),
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
+    )
     registry = ExtensionRegistry()
     extensions = ExtensionsService(
         kinds=[hook_kind, plugin_kind],
@@ -197,8 +201,13 @@ async def test_the_label_of_an_extension_of_another_kind_is_not_found(release_se
         app_service=make_app_service(),
         get_extension_services=MagicMock(),
         extensions_directory=_MOCK_PLUGINS,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
-    service = PluginsService(extension_registry=registry, plugin_kind=plugin_kind)
+    service = PluginsService(
+        extension_registry=registry,
+        plugin_kind=plugin_kind,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
+    )
     plugin = await extensions.load_extension(loaded=Plugin(), kind=plugin_kind)
     hook = await extensions.load_extension(loaded=_Hook(), kind=hook_kind)
 

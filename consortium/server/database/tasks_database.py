@@ -20,6 +20,7 @@ from consortium.framework._core.utils import utc_now
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
 )
+from consortium.framework.objects.task_objects import Task, TaskErrorRecord
 from consortium.server.database.database_models import (
     TaskDBModel,
     TaskEventLogEntryDBModel,
@@ -29,7 +30,6 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseReferenceNotFoundError,
     DatabaseStateError,
 )
-from consortium.server.objects.task_objects import Task, TaskErrorRecord
 
 _PENDING_TASK_STATES = (TaskState.QUEUED, TaskState.RUNNING)
 _TERMINAL_TASK_STATES = frozenset(

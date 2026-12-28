@@ -9,6 +9,7 @@ from pydantic import JsonValue
 from consortium.api.models.enums import State
 from consortium.framework._core.event_logging.event_log import EventLog
 from consortium.framework._core.event_logging.event_logger import EventLogger
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import (
     RunnableLifeCycle,
     RunnableLifeCycleExceptions,
@@ -32,7 +33,6 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
 from consortium.framework.signal_exceptions import (
     _runnable_signal_exceptions as sig_excs,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.remote.remote_generator_run import (
     RemoteAgentGeneratorBuildStep,
     RemoteGeneratorRun,

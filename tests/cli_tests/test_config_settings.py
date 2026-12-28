@@ -21,13 +21,15 @@ from consortium.server.models.server_models import ServerConfigFileModel
 DATA_DIRECTORY = pathlib.Path(__file__).parents[2] / "data"
 
 
-# Settings that hold a collection of named entries, which can only be set in the file.
+# Settings that can only be set in the file: collections of named entries, and the time
+# limits of extensions, which nobody changes for a single run.
 FILE_ONLY = {
     "aliases.local",
     "aliases.global",
     "llm.options",
     "servers",
     "permissions.rules",
+    "server.extensions.timeouts",
 }
 
 

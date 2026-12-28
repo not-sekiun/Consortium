@@ -6,7 +6,6 @@ import pytest
 
 from consortium.api.models.enums import EventType, State
 from consortium.api.models.listener_models import ListenerModel
-from consortium.framework._core.runnables import runnable_life_cycle
 from consortium.framework.framework_exceptions.listeners_framework_exceptions import (
     ListenerAlreadyRunningError,
     ListenerStartError,
@@ -17,12 +16,13 @@ from consortium.framework.listeners import (
     BaseListenerTemplate,
 )
 from consortium.framework.options import SingleValueOption
+from consortium.framework.service_exceptions.listeners_service_exceptions import (
+    InvalidListenerParameterValueError,
+)
 from consortium.framework.signal_exceptions import (
     ListenerRuntimeError as SignalListenerRuntimeError,
 )
-from consortium.server.exceptions.service_exceptions.listeners_service_exceptions import (
-    InvalidListenerParameterValueError,
-)
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.listeners_service import ListenersService
 from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import (
@@ -157,7 +157,7 @@ def _make_template(template_cls: type[BaseListenerTemplate]) -> BaseListenerTemp
 
 
 def _make_service(
-    template: BaseListenerTemplate,
+    template: BaseListenerTemplate, **limits: float
 ) -> tuple[ListenersService, RecordingEventsService]:
     templates_service = MagicMock(
         spec=["get_listener_template_by_listener_template_id"]
@@ -170,6 +170,7 @@ def _make_service(
         ListenersService(
             listener_templates_service=templates_service,
             events_service=events_service,
+            extension_timeouts=ExtensionTimeoutsConfigModel(**limits),
         ),
         events_service,
     )
@@ -366,12 +367,8 @@ async def test_a_listener_that_is_starting_or_stopping_is_not_changed_or_removed
     ("template", "state"),
     [(_StuckInHookTemplate, State.RUNNING), (_StuckInRunTemplate, State.STOPPED)],
 )
-async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(
-    template, state, monkeypatch
-):
-    # The limit has no public setting; shortened so the test does not take seconds.
-    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
-    service, _ = _make_service(_make_template(template))
+async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(template, state):
+    service, _ = _make_service(_make_template(template), stop=0.1)
     listener = service.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=uuid.uuid4(), parameters={}
     )
@@ -389,10 +386,8 @@ async def test_a_listener_that_does_not_stop_in_time_can_be_cancelled(
         await service.cancel_listener_by_listener_id(listener_id, blocking=True)
 
 
-async def test_a_listener_that_does_not_start_in_time_can_be_started_again(monkeypatch):
-    # The limit has no public setting; shortened so the test does not take seconds.
-    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
-    service, _ = _make_service(_make_template(_SlowHooksTemplate))
+async def test_a_listener_that_does_not_start_in_time_can_be_started_again():
+    service, _ = _make_service(_make_template(_SlowHooksTemplate), start=0.1)
     listener = service.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=uuid.uuid4(), parameters={}
     )
@@ -408,10 +403,10 @@ async def test_a_listener_that_does_not_start_in_time_can_be_started_again(monke
         await service.stop_listener_by_listener_id(listener.listener_id, blocking=True)
 
 
-async def test_a_cancel_does_not_wait_forever_for_a_run_that_ignores_it(monkeypatch):
-    # The limit has no public setting; shortened so the test does not take seconds.
-    monkeypatch.setattr(runnable_life_cycle, "_TRANSITION_TIMEOUT_SECONDS", 0.1)
-    service, _ = _make_service(_make_template(_IgnoringItsCancellationTemplate))
+async def test_a_cancel_does_not_wait_forever_for_a_run_that_ignores_it():
+    service, _ = _make_service(
+        _make_template(_IgnoringItsCancellationTemplate), cancel=0.1
+    )
     listener = service.create_listener_from_listener_template_by_listener_template_id(
         listener_template_id=uuid.uuid4(), parameters={}
     )
