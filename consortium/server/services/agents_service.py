@@ -311,7 +311,7 @@ class AgentsService(AgentsServiceProtocol):
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | END_OF_STREAM:
         agent = self.get_agent_by_agent_id(agent_id=agent_id)
         return await self._task_execution_service.get_outboxes(
             agent_id=agent.agent_id

@@ -52,8 +52,8 @@ class AgentOutboxes:
 
     def _select_by_task_id(
         self, task_id: uuid.UUID
-    ) -> Callable[[], uuid.UUID | object | None]:
-        def _select() -> uuid.UUID | object | None:
+    ) -> Callable[[], uuid.UUID | END_OF_STREAM | None]:
+        def _select() -> uuid.UUID | END_OF_STREAM | None:
             outbox = self._outboxes.get(task_id)
             if outbox is None:
                 return END_OF_STREAM
@@ -68,7 +68,7 @@ class AgentOutboxes:
         self,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> OutboxMessage | None | object:
+    ) -> OutboxMessage | None | END_OF_STREAM:
         # Returns None when the timeout runs out (poll again) and END_OF_STREAM once the
         # task's messages have all been delivered (move on).
         task = await self._tasks_service.find_task(
@@ -84,7 +84,7 @@ class AgentOutboxes:
 
     async def get_next_task_message_sequential(
         self, timeout: float | None = None
-    ) -> OutboxMessage | None | object:
+    ) -> OutboxMessage | None | END_OF_STREAM:
         # Finishes the earliest task's messages before starting on the next task's. New
         # tasks can always arrive, so END_OF_STREAM only means that the agent is gone.
         def _select() -> uuid.UUID | None:
@@ -97,7 +97,7 @@ class AgentOutboxes:
 
     async def get_next_task_message_any(
         self, timeout: float | None = None
-    ) -> OutboxMessage | None | object:
+    ) -> OutboxMessage | None | END_OF_STREAM:
         # Takes from the earliest task that has a message waiting. New tasks can always
         # arrive, so END_OF_STREAM only means that the agent is gone.
         def _select() -> uuid.UUID | None:
@@ -150,9 +150,9 @@ class AgentOutboxes:
     # for activity. It runs before the timeout is checked, so a timeout of 0 still polls.
     async def _get_next_task_message(
         self,
-        select: Callable[[], uuid.UUID | object | None],
+        select: Callable[[], uuid.UUID | END_OF_STREAM | None],
         timeout: float | None,
-    ) -> OutboxMessage | None | object:
+    ) -> OutboxMessage | None | END_OF_STREAM:
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
 

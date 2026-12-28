@@ -13,7 +13,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 )
 
 # Returned by `get` when no entry exists, since `None` is a valid stored JSON value.
-MISSING = object()
+MISSING = sentinel("MISSING")
 
 
 class ExtensionStoreDatabase(BaseDatabase):
