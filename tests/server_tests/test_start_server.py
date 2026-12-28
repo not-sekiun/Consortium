@@ -3,6 +3,7 @@ import asyncio
 import functools
 import io
 import os
+import pathlib
 import signal
 import subprocess
 import sys
@@ -43,12 +44,16 @@ def test_start_server_hands_each_section_to_the_services(monkeypatch, capsys):
         )
     )
 
+    config_path = pathlib.Path("server.yaml")
     load_server.assert_called_once_with(
-        "server.yaml", overrides={"logging.level": "DEBUG"}
+        config_path, overrides={"logging.level": "DEBUG"}
     )
     assert capsys.readouterr().out == ""
     builder.assert_called_once_with(
-        server_config=config.server, logging_config=config.logging, log_color=False
+        server_config=config.server,
+        logging_config=config.logging,
+        log_color=False,
+        server_config_yaml_file=config_path,
     )
     server_factory.assert_called_once_with(services=builder.return_value)
     server.start_server.assert_awaited_once_with()

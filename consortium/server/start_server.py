@@ -59,10 +59,15 @@ def _print_start_failure(reason: str) -> None:
     print(escape_message(f"Failed to start server. {reason}"))  # noqa: T201 - escaped
 
 
+def _server_config_yaml_file(arguments: argparse.Namespace) -> pathlib.Path:
+    if arguments.server_config:
+        return pathlib.Path(arguments.server_config)
+    return default_server_data_directory() / SERVER_CONFIG_FILE_NAME
+
+
 def _load_server_config(arguments: argparse.Namespace) -> ServerConfigFileModel:
     return load_server_config(
-        arguments.server_config
-        or default_server_data_directory() / SERVER_CONFIG_FILE_NAME,
+        _server_config_yaml_file(arguments=arguments),
         overrides=_config_overrides(arguments=arguments),
     )
 
@@ -121,6 +126,7 @@ async def _start_server(arguments: argparse.Namespace) -> None:
             server_config=config.server,
             logging_config=config.logging,
             log_color=use_color(setting=config.terminal.color),
+            server_config_yaml_file=_server_config_yaml_file(arguments=arguments),
         )
     # The logging service wraps loguru's own errors, so an invalid rotation or
     # retention value arrives here as a `SinkConfigurationError` and an unopenable log
