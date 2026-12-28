@@ -41,10 +41,7 @@ asset upload ./tools/mimikatz.exe -n creds.exe         # upload under a differen
 asset upload ./collection_directory                    # upload an entire directory
 ```
 
-<div
-  data-asciinema-cast="demos/assets_demo.cast"
-  data-poster="npt:9"
-></div>
+<div data-asciinema-cast="demos/assets_demo.cast"></div>
 
 An asset directory is uploaded as a `.zip` archive and recorded on the server as a
 directory resource.

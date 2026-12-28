@@ -38,10 +38,7 @@ carries its own help, for example `option info --help`.
 This recording inspects two options, sets them, resets one, and creates a listener without
 starting it:
 
-<div
-  data-asciinema-cast="demos/template_options_demo.cast"
-  data-poster="npt:20"
-></div>
+<div data-asciinema-cast="demos/template_options_demo.cast"></div>
 
 ## Naming the listener
 

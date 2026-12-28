@@ -150,7 +150,4 @@ task watch <task_id>         # follow the task to completion
 agents                       # return to manage other agents
 ```
 
-<div
-  data-asciinema-cast="demos/tasking_agents_demo.cast"
-  data-poster="npt:9"
-></div>
+<div data-asciinema-cast="demos/tasking_agents_demo.cast"></div>

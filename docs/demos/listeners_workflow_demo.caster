@@ -1,6 +1,6 @@
 # Record with: uv run tools/docs_demos/record.py listeners_workflow
 Set Shell "python consortium.py client"
-Set TypingSpeed 0.05
+Set TypingSpeed 0.04
 Set Cols 100
 Set Rows 30
 
@@ -10,46 +10,46 @@ Type@0 clear
 Enter
 Sleep 0.5
 Show
-Sleep 1
+Sleep 0.6
 
 Type "listeners"
 Enter
 Wait "Listener Templates"
-Sleep 2
+Sleep 1.1
 
 Type "template info "
 Tab
-Sleep 0.7
+Sleep 0.4
 Enter
-Sleep 4
+Sleep 2.2
 
 Type "use "
 Tab
-Sleep 0.7
+Sleep 0.4
 Enter
 Wait "Using listener template"
-Sleep 1
+Sleep 0.6
 
 Type "set local_port 8080"
 Enter
-Sleep 1.5
+Sleep 0.8
 
 Type 'create -n "Edge HTTP listener"'
 Enter
 Wait "Started listener"
-Sleep 2.5
+Sleep 1.4
 
 Type "listeners"
 Enter
-Sleep 2.5
+Sleep 1.4
 
 Type clear
 Enter
-Sleep 0.5
+Sleep 0.3
 
 Type "info "
 Tab
-Sleep 0.7
+Sleep 0.4
 Enter
-Sleep 5
+Sleep 1
 Hide

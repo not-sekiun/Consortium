@@ -98,10 +98,7 @@ From disconnected mode, use `session connect` to establish a session, `session l
 find its ID, and `session interact <session_id>` to switch into it, which lands you in
 that session's Home interpreter.
 
-<div
-  data-asciinema-cast="demos/disconnected_interpreter_demo.cast"
-  data-poster="npt:12"
-></div>
+<div data-asciinema-cast="demos/disconnected_interpreter_demo.cast"></div>
 
 ## Switching between sessions
 
@@ -112,10 +109,7 @@ whichever one
 you want to operate against. All interpreter work (listeners, generators, agents) runs
 against the currently interacted session.
 
-<div
-  data-asciinema-cast="demos/switching_sessions_demo.cast"
-  data-poster="npt:14"
-></div>
+<div data-asciinema-cast="demos/switching_sessions_demo.cast"></div>
 
 ## Naming and describing sessions
 

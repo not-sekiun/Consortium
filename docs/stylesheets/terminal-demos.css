@@ -19,3 +19,24 @@
   --term-color-14: #8ec07c;
   --term-color-15: #ebdbb2;
 }
+
+/* A window around the player. Without its edge, black on the dark theme looks like empty space. */
+[data-asciinema-cast] {
+  overflow: hidden;
+  border: 0.05rem solid var(--md-default-fg-color--lighter);
+  border-radius: 0.6rem;
+  background: #000;
+}
+/* The title bar, with three buttons that are only for show. */
+[data-asciinema-cast]::before {
+  content: "";
+  display: block;
+  width: 31px;
+  height: 28px;
+  margin-left: 0.7rem;
+  background:
+    radial-gradient(circle, #ff4f4d 3px, transparent 3.5px) 0 / 7px 100%,
+    radial-gradient(circle, #febb00 3px, transparent 3.5px) 12px / 7px 100%,
+    radial-gradient(circle, #00cc1d 3px, transparent 3.5px) 24px / 7px 100%;
+  background-repeat: no-repeat;
+}

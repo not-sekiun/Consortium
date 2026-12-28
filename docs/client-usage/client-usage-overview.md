@@ -238,10 +238,7 @@ agents                    # once an agent checks in
   interact <agent_id>     # task the agent
 ```
 
-<div
-  data-asciinema-cast="demos/interpreters_demo.cast"
-  data-poster="npt:8"
-></div>
+<div data-asciinema-cast="demos/interpreters_demo.cast"></div>
 
 ## Commands and help
 
@@ -254,10 +251,7 @@ help <command>    # show a command's summary and usage
 <command> --help  # show full argument help and any built-in examples
 ```
 
-<div
-  data-asciinema-cast="demos/help_demo.cast"
-  data-poster="npt:17"
-></div>
+<div data-asciinema-cast="demos/help_demo.cast"></div>
 
 The client provides tab completion for command names and for their arguments (session
 IDs, listener IDs, template IDs, option names, and so on). Completions update live as
