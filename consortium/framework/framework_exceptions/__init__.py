@@ -82,6 +82,18 @@ from consortium.framework.framework_exceptions.channels_framework_exceptions imp
     InvalidChannelSpecCapacityError,
     InvalidChannelSpecParameterTypeError,
 )
+from consortium.framework.framework_exceptions.crypto_framework_exceptions import (
+    CompressionError,
+    CryptoFrameworkError,
+    CryptoOperationError,
+    DecompressionLimitExceededError,
+    DecryptionError,
+    EncodingError,
+    FramingError,
+    InvalidCryptoParameterError,
+    PipelineSpecError,
+    SignatureVerificationError,
+)
 from consortium.framework.framework_exceptions.event_hooks_framework_exceptions import (
     EventHooksFrameworkError,
 )
@@ -225,6 +237,16 @@ __all__ = [
     "ChannelClosedError",
     "ChannelReceiverGoneError",
     "ChannelPeerDetachedError",
+    "CryptoFrameworkError",
+    "InvalidCryptoParameterError",
+    "PipelineSpecError",
+    "CryptoOperationError",
+    "DecryptionError",
+    "EncodingError",
+    "CompressionError",
+    "DecompressionLimitExceededError",
+    "FramingError",
+    "SignatureVerificationError",
     "EventHooksFrameworkError",
     "ExtensionsFrameworkError",
     "ExtensionConfigurationError",
