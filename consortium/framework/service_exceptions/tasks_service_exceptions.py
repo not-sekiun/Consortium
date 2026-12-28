@@ -25,20 +25,6 @@ class TasksDatabaseError(TasksServiceError):
         )
 
 
-class TaskAgentMismatchError(TasksServiceError):
-    """Raised when a task is registered against an agent that does not own it."""
-
-    code = "TASK_AGENT_MISMATCH_ERROR"
-
-    def __init__(self, task_agent_id: str, agent_id: str) -> None:
-        super().__init__(
-            message=(
-                f"Failed to register task owned by agent ID '{task_agent_id}' against "
-                f"agent ID '{agent_id}'."
-            )
-        )
-
-
 class TaskNotFoundError(TasksServiceError):
     """Raised when a task is not found."""
 
