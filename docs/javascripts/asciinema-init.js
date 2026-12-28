@@ -6,7 +6,6 @@
 //
 //   <div
 //     data-asciinema-cast="demos/disconnected_interpreter_demo.cast"
-//     data-poster="npt:12"
 //   ></div>
 //
 // Options map to asciinema-player create() options via data-* attributes:
@@ -28,12 +27,22 @@
       theme: d.theme || "gruvbox-black",
     };
     // Only forward optional settings when the author actually set them.
-    if (d.autoplay) opts.autoPlay = d.autoplay === "true";
     if (d.loop) opts.loop = d.loop === "true";
     if (d.speed) opts.speed = Number(d.speed);
     if (d.idleTimeLimit) opts.idleTimeLimit = Number(d.idleTimeLimit);
     if (d.poster) opts.poster = d.poster;
     return opts;
+  }
+
+  // Play once half of the recording is on the screen. The player's own autoPlay starts with the
+  // page, so one further down would be over before a reader gets to it.
+  function playWhenVisible(el, player) {
+    new IntersectionObserver(function (entries, observer) {
+      if (entries[entries.length - 1].isIntersecting) {
+        observer.disconnect();
+        player.play();
+      }
+    }, { threshold: 0.5 }).observe(el);
   }
 
   function createPlayers() {
@@ -48,7 +57,10 @@
         return;
       }
       el.dataset.asciinemaReady = "true";
-      AsciinemaPlayer.create(BASE + el.dataset.asciinemaCast, el, buildOptions(el));
+      var player = AsciinemaPlayer.create(
+        BASE + el.dataset.asciinemaCast, el, buildOptions(el)
+      );
+      if (el.dataset.autoplay !== "false") playWhenVisible(el, player);
     });
   }
 

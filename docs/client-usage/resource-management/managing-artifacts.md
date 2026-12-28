@@ -61,10 +61,7 @@ artifact download 123e4567-e89b-12d3-a456-426614174000 -d                 # deco
 
 This recording tasks an agent to collect a file, then downloads the artifact it produced:
 
-<div
-  data-asciinema-cast="demos/artifacts_demo.cast"
-  data-poster="npt:13"
-></div>
+<div data-asciinema-cast="demos/artifacts_demo.cast"></div>
 
 By default an artifact directory is downloaded as a `.zip` archive. Pass `-d` (or
 `--decompress`) to automatically extract artifact directories after downloading.

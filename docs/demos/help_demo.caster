@@ -1,6 +1,6 @@
 # Record with: uv run tools/docs_demos/record.py help
 Set Shell "python consortium.py client"
-Set TypingSpeed 0.05
+Set TypingSpeed 0.04
 Set Cols 100
 Set Rows 30
 
@@ -10,35 +10,35 @@ Type@0 clear
 Enter
 Sleep 0.5
 Show
-Sleep 1
+Sleep 0.6
 
 Type "help"
 Enter
-Sleep 4
+Sleep 2.2
 
 Type clear
 Enter
-Sleep 0.5
+Sleep 0.3
 
 Type se
-Sleep 0.6
+Sleep 0.3
+Tab
+Sleep 0.3
+Tab
+Sleep 0.4
+Type " "
 Tab
 Sleep 0.4
 Tab
-Sleep 0.8
-Type " "
-Tab
-Sleep 0.8
-Tab
-Sleep 0.8
+Sleep 0.4
 Enter
-Sleep 2.5
+Sleep 1.4
 
 Type "help rc"
 Enter
-Sleep 2.5
+Sleep 1.4
 
 Type "rc --help"
 Enter
-Sleep 4
+Sleep 1
 Hide

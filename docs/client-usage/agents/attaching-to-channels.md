@@ -34,10 +34,7 @@ to `<path>` instead of printing them.
 This recording attaches to a channel that runs each line in a shell, and detaches with
 `Ctrl-C`:
 
-<div
-  data-asciinema-cast="demos/channels_demo.cast"
-  data-poster="npt:12"
-></div>
+<div data-asciinema-cast="demos/channels_demo.cast"></div>
 
 ### Keyboard controls
 

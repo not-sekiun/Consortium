@@ -34,13 +34,11 @@ agent on `web-01` and a second server called `staging`.
 1. Write `docs/demos/<name>_demo.caster`. Copy one that is close to it: most start in the client
    with a clear screen, and `first_login` starts in a shell.
 2. Add `<name>` to `DEMOS` in `record.py`, and record it.
-3. Add it to a page. `data-poster` is the second to show before it is played:
+3. Add it to a page. It plays once when it is scrolled into view and stays on the last frame.
+   Set `data-autoplay` to `"false"` to wait for a click instead:
 
    ```html
-   <div
-     data-asciinema-cast="demos/<name>_demo.cast"
-     data-poster="npt:12"
-   ></div>
+   <div data-asciinema-cast="demos/<name>_demo.cast"></div>
    ```
 
 4. Look at it with `uv run --group docs zensical serve`.

@@ -1,34 +1,34 @@
 # Record with: uv run tools/docs_demos/record.py disconnected_interpreter
 Set Shell bash
-Set TypingSpeed 0.05
+Set TypingSpeed 0.04
 Set Cols 100
 Set Rows 30
 
 # Nothing listens on this port, so the client cannot log in.
-Sleep 0.5
+Sleep 0.3
 Type "uv run consortium.py client --port 9000"
 Enter
 Wait "DISCONNECTED"
-Sleep 3
+Sleep 1.7
 
 Type "session connect local"
 Enter
 Wait "New client session created"
-Sleep 2.5
+Sleep 1.4
 
 Type "session list"
 Enter
-Sleep 2.5
+Sleep 1.4
 
 Type "session interact "
 Tab
-Sleep 0.7
+Sleep 0.4
 Enter
-Sleep 2.5
+Sleep 1.4
 
 Type "session info"
 Enter
-Sleep 4
+Sleep 1
 Hide
 # The caster leaves the shell itself, but not the client in it.
 Type exit

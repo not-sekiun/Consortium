@@ -1,6 +1,6 @@
 # Record with: uv run tools/docs_demos/record.py switching_sessions
 Set Shell "python consortium.py client"
-Set TypingSpeed 0.05
+Set TypingSpeed 0.04
 Set Cols 100
 Set Rows 30
 
@@ -10,38 +10,38 @@ Type@0 clear
 Enter
 Sleep 0.5
 Show
-Sleep 1
+Sleep 0.6
 
 Type "session servers"
 Enter
-Sleep 2.5
+Sleep 1.4
 
 Type "session connect staging"
 Enter
 Wait "staging"
-Sleep 2
+Sleep 1.1
 
 Type "session list"
 Enter
-Sleep 2.5
+Sleep 1.4
 
 Type "session interact "
 Tab
-Sleep 0.6
+Sleep 0.3
 Tab
-Sleep 0.7
+Sleep 0.4
 Enter
-Sleep 3
+Sleep 1.7
 
 Type clear
 Enter
-Sleep 0.5
+Sleep 0.3
 
 Type 'session describe "Used to test new extensions"'
 Enter
-Sleep 1.5
+Sleep 0.8
 
 Type "session info"
 Enter
-Sleep 4
+Sleep 1
 Hide
