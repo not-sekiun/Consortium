@@ -271,7 +271,7 @@ class EventsService(EventsServiceProtocol):
         current_task = asyncio.current_task()
         return any(task is not current_task for task in tasks)
 
-    async def _invoke_event_handler(
+    async def _invoke_handler(
         self,
         event_type: EventType,
         event_handler: Callable[[Event], Awaitable[None] | None],
@@ -358,7 +358,7 @@ class EventsService(EventsServiceProtocol):
         # tears down the siblings on the first failure.
         results = await asyncio.gather(
             *(
-                self._invoke_event_handler(event.event_type, event_handler, event)
+                self._invoke_handler(event.event_type, event_handler, event)
                 for event_handler in event_handlers
             ),
             return_exceptions=True,

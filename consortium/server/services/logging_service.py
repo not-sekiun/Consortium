@@ -269,7 +269,7 @@ class LoggingService(LoggingServiceProtocol):
     def get_all_sinks(self) -> list[SinkInfo]:
         return list(self._sinks.values())
 
-    def configure_default_logging(
+    def configure_defaults(
         self, logging_config: LoggingConfigModel, color: bool
     ) -> None:
         """Configures default log level colors and registers the server's default
