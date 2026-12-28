@@ -19,17 +19,17 @@ from starlette.websockets import WebSocketDisconnect
 
 from consortium.api.models.enums import State, UserPermissions
 from consortium.framework.event_hooks import BaseEventHook
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+from consortium.framework.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppInvalidPathError,
     AppNotPreparedError,
     AppRegistrationConflictError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionLabelNotFoundError,
     ExtensionRequiresServerRestartError,
 )
-from consortium.server.exceptions.service_exceptions.users_service_exceptions import (
+from consortium.framework.service_exceptions.users_service_exceptions import (
     UserAccessTokenNotFoundError,
     UserIDNotFoundError,
 )

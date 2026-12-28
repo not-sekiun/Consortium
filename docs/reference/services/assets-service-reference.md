@@ -1,3 +1,3 @@
 # Assets service
 
-::: consortium.server.services.assets_service
+::: consortium.framework.services.assets_service

@@ -4,7 +4,12 @@ from sqlalchemy.engine.url import make_url
 from sqlalchemy.exc import ArgumentError
 
 from consortium.api.models.server_models import ReleaseModel, ServerConfigResponseModel
-from consortium.server.models.server_models import ReleaseFileModel, ServerConfigModel
+from consortium.framework.objects.release_objects import (
+    ReleaseFileModel,
+)
+from consortium.server.models.server_models import (
+    ServerConfigModel,
+)
 
 
 def release_to_model(release: ReleaseFileModel) -> ReleaseModel:

@@ -13,6 +13,9 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from consortium.framework.service_exceptions.database_service_exceptions import (
+    PersistentDatabaseUnavailableError,
+)
 from consortium.server.database import engine as engine_module
 from consortium.server.database.database_models import (
     Base,
@@ -23,9 +26,6 @@ from consortium.server.database.engine import (
     create_session_factory,
     initialize_database,
     is_in_memory_sqlite_url,
-)
-from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
-    PersistentDatabaseUnavailableError,
 )
 from consortium.server.objects.role_objects import DEFAULT_ROLES
 

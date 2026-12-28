@@ -1,3 +1,3 @@
 # Extension database service
 
-::: consortium.server.services.extension_database_service
+::: consortium.framework.services.extension_database_service

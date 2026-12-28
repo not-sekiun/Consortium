@@ -11,11 +11,11 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
     AgentCapabilityLaunchError,
     AgentCapabilityTaskHandlerError,
 )
+from consortium.framework.objects.task_objects import TaskErrorRecord
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
     AgentCapabilityExecutionError as AgentCapabilityExecutionSignalError,
     AgentCapabilityLaunchError as AgentCapabilityLaunchSignalError,
 )
-from consortium.server.objects.task_objects import TaskErrorRecord
 
 
 # How a task ended: everything that is saved together when it does. `event_type` is None

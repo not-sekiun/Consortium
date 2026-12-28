@@ -6,95 +6,6 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 CONSORTIUM_ROOT = REPO_ROOT / "consortium"
 
-# Existing framework -> server edges that must be tracked explicitly.
-# Each entry is (source_rel_path, target_module, is_type_checking).
-# This set may only shrink: adding a new edge fails the test, and removing an
-# edge from the code requires removing it here too.
-FRAMEWORK_TO_SERVER_ALLOWLIST: frozenset[tuple[str, str, bool]] = frozenset(
-    {
-        (
-            "framework/_core/extensions/extension_services_mixin.py",
-            "consortium.server.server_services",
-            True,
-        ),
-        (
-            "framework/agents/_agent_communicator.py",
-            "consortium.server.objects.agent_objects",
-            True,
-        ),
-        (
-            "framework/agents/_agent_communicator.py",
-            "consortium.server.objects.task_objects",
-            True,
-        ),
-        (
-            "framework/agents/base_agent_capability.py",
-            "consortium.server.objects.agent_objects",
-            True,
-        ),
-        (
-            "framework/agents/base_agent_capability.py",
-            "consortium.server.objects.mitre_attack_objects",
-            False,
-        ),
-        (
-            "framework/agents/base_agent_capability.py",
-            "consortium.server.objects.task_objects",
-            True,
-        ),
-        (
-            "framework/agents/base_agent_generator.py",
-            "consortium.server.models.logging_models",
-            False,
-        ),
-        (
-            "framework/event_hooks/base_event_hook.py",
-            "consortium.server.exceptions.service_exceptions.events_service_exceptions",
-            False,
-        ),
-        (
-            "framework/listeners/base_listener.py",
-            "consortium.server.models.logging_models",
-            False,
-        ),
-        (
-            "framework/listeners/base_listener.py",
-            "consortium.server.objects.agent_objects",
-            True,
-        ),
-        (
-            "framework/plugins/base_plugin.py",
-            "consortium.server.models.logging_models",
-            False,
-        ),
-        (
-            "framework/agents/base_agent_capability.py",
-            "consortium.server.server_services",
-            True,
-        ),
-        (
-            "framework/agents/base_agent_generator.py",
-            "consortium.server.server_services",
-            True,
-        ),
-        (
-            "framework/agents/base_agent_template.py",
-            "consortium.server.server_services",
-            False,
-        ),
-        (
-            "framework/listeners/base_listener.py",
-            "consortium.server.server_services",
-            True,
-        ),
-        (
-            "framework/listeners/base_listener_template.py",
-            "consortium.server.server_services",
-            False,
-        ),
-    }
-)
-
 
 def _is_type_checking_guard(node: ast.If) -> bool:
     test = node.test
@@ -245,38 +156,22 @@ def test_terminal_boundary():
 
 
 def test_framework_boundary():
-    """consortium.framework may import consortium.framework.*, consortium.api.models.*, and allowlisted server edges."""
+    """consortium.framework may import consortium.framework.* and consortium.api.models.* only (never consortium.server)."""
     framework_dir = CONSORTIUM_ROOT / "framework"
     violations: list[str] = []
-    observed_server_edges: set[tuple[str, str, bool]] = set()
 
     for edge in _collect_imports(framework_dir):
         _, target, _ = edge
         if not target.startswith("consortium."):
             continue
-        if _is_module_or_submodule(target, "consortium.framework"):
-            continue
-        if _is_module_or_submodule(target, "consortium.api.models"):
-            continue
-        if _is_module_or_submodule(target, "consortium.server"):
-            observed_server_edges.add(edge)
+        if _is_module_or_submodule(
+            target, "consortium.framework"
+        ) or _is_module_or_submodule(target, "consortium.api.models"):
             continue
         violations.append(_format_edge(edge))
 
     assert not violations, "Disallowed imports in consortium.framework:\n" + "\n".join(
         violations
-    )
-
-    unexpected = sorted(observed_server_edges - FRAMEWORK_TO_SERVER_ALLOWLIST)
-    stale = sorted(FRAMEWORK_TO_SERVER_ALLOWLIST - observed_server_edges)
-
-    assert not unexpected, (
-        "New framework -> server imports are not allowed:\n"
-        + "\n".join(_format_edge(e) for e in unexpected)
-    )
-    assert not stale, (
-        "Stale entries in FRAMEWORK_TO_SERVER_ALLOWLIST must be removed:\n"
-        + "\n".join(_format_edge(e) for e in stale)
     )
 
 
@@ -410,46 +305,28 @@ def test_harness_internal_layering():
     )
 
 
-def test_api_models_import_isolation():
-    """Importing consortium.api and all consortium.api.models.* modules must not pull forbidden modules."""
-    api_dir = CONSORTIUM_ROOT / "api"
-    models_dir = api_dir / "models"
-    if not models_dir.exists():
-        return
+def _module_names(package_dir: pathlib.Path) -> list[str]:
+    names = []
+    for py_file in sorted(package_dir.rglob("*.py")):
+        parts = py_file.relative_to(REPO_ROOT).with_suffix("").parts
+        names.append(".".join(parts[:-1] if parts[-1] == "__init__" else parts))
+    return names
 
-    module_names = ["consortium.api", "consortium.api.models"]
-    for py_file in sorted(models_dir.rglob("*.py")):
-        if py_file.name == "__init__.py":
-            continue
-        rel = py_file.relative_to(REPO_ROOT).with_suffix("")
-        module_names.append(".".join(rel.parts))
 
-    forbidden_prefixes = (
-        "fastapi",
-        "aiohttp",
-        "websockets",
-        "consortium.server",
-        "consortium.client",
-        "consortium.framework",
-        "consortium.harness",
-        "consortium.cli",
-    )
-
+# Runs in a new process: this one has already imported everything.
+def _assert_import_isolation(module_names: list[str], forbidden: tuple[str, ...]):
     script = (
         "import importlib, sys\n"
-        f"modules = {module_names!r}\n"
-        "for name in modules:\n"
+        f"for name in {module_names!r}:\n"
         "    importlib.import_module(name)\n"
-        f"forbidden = {forbidden_prefixes!r}\n"
         "leaked = sorted(\n"
         "    mod for mod in sys.modules\n"
-        "    if any(mod == prefix or mod.startswith(prefix + '.') for prefix in forbidden)\n"
+        f"    if any(mod == prefix or mod.startswith(prefix + '.') for prefix in {forbidden!r})\n"
         ")\n"
         "if leaked:\n"
         "    print('LEAKED:' + ','.join(leaked))\n"
         "    sys.exit(1)\n"
     )
-
     result = subprocess.run(
         [sys.executable, "-c", script],
         cwd=REPO_ROOT,
@@ -459,6 +336,26 @@ def test_api_models_import_isolation():
     )
     assert result.returncode == 0, (
         f"Import isolation check failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
+    )
+
+
+def test_api_models_import_isolation():
+    """Importing consortium.api and all consortium.api.models.* modules must not pull forbidden modules."""
+    _assert_import_isolation(
+        module_names=[
+            "consortium.api",
+            *_module_names(package_dir=CONSORTIUM_ROOT / "api" / "models"),
+        ],
+        forbidden=(
+            "fastapi",
+            "aiohttp",
+            "websockets",
+            "consortium.server",
+            "consortium.client",
+            "consortium.framework",
+            "consortium.harness",
+            "consortium.cli",
+        ),
     )
 
 
@@ -466,26 +363,36 @@ def test_api_transports_import_isolation():
     """The typed transports stand alone: importing them pulls in no server, client,
     framework or FastAPI code, so a client such as the harness can depend on
     consortium.api alone."""
-    script = (
-        "import sys\n"
-        "import consortium.api.events, consortium.api.exceptions, consortium.api.rest\n"
-        "forbidden = ('fastapi', 'starlette', 'consortium.server', 'consortium.client',\n"
-        "             'consortium.framework', 'consortium.harness', 'consortium.cli')\n"
-        "leaked = sorted(\n"
-        "    mod for mod in sys.modules\n"
-        "    if any(mod == prefix or mod.startswith(prefix + '.') for prefix in forbidden)\n"
-        ")\n"
-        "if leaked:\n"
-        "    print('LEAKED:' + ','.join(leaked))\n"
-        "    sys.exit(1)\n"
+    _assert_import_isolation(
+        module_names=[
+            "consortium.api.events",
+            "consortium.api.exceptions",
+            "consortium.api.rest",
+        ],
+        forbidden=(
+            "fastapi",
+            "starlette",
+            "consortium.server",
+            "consortium.client",
+            "consortium.framework",
+            "consortium.harness",
+            "consortium.cli",
+        ),
     )
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, (
-        f"Import isolation check failed:\nstdout: {result.stdout}\nstderr: {result.stderr}"
+
+
+def test_framework_import_isolation():
+    """The framework stands alone: an extension author can import all of it, and the types
+    and errors of the services with it, without the server or what only the server needs."""
+    _assert_import_isolation(
+        module_names=_module_names(package_dir=CONSORTIUM_ROOT / "framework"),
+        forbidden=(
+            "fastapi",
+            "starlette",
+            "sqlalchemy",
+            "consortium.server",
+            "consortium.client",
+            "consortium.harness",
+            "consortium.cli",
+        ),
     )

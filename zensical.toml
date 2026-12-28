@@ -251,6 +251,8 @@ nav = [
         ] },
         { "Services" = [
             "reference/services/services-overview.md",
+            "reference/services/extension-services-reference.md",
+            "reference/services/objects-reference.md",
             "reference/services/agent-file-manager-service-reference.md",
             "reference/services/agent-generators-service-reference.md",
             "reference/services/agent-handlers-service-reference.md",

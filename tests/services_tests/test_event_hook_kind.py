@@ -6,15 +6,15 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.framework.event_hooks import BaseEventHook, EventType
-from consortium.framework.signal_exceptions.event_hooks_signal_exceptions import (
-    EventHookSetupError as EventHookSetupSignalError,
-)
-from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+from consortium.framework.service_exceptions.event_hooks_service_exceptions import (
     EventHookSetupError,
     EventHookTeardownError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionsServiceShuttingDownError,
+)
+from consortium.framework.signal_exceptions.event_hooks_signal_exceptions import (
+    EventHookSetupError as EventHookSetupSignalError,
 )
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.extensions.extension_registry import (

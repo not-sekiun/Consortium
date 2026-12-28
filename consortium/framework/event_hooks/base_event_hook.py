@@ -15,6 +15,11 @@ from consortium.framework._core.extensions import (
 )
 from consortium.framework._core.utils import resolve_extension_filepath
 from consortium.framework.event_hooks._event import Event
+from consortium.framework.service_exceptions.events_service_exceptions import (
+    EventHandlerAlreadyRegisteredError,
+    EventHandlerNotRegisteredError,
+    InvalidEventTypeError,
+)
 
 
 class _EventHookMetadataModel(ExtensionMetadataModel):
@@ -206,14 +211,6 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
             InvalidEventTypeError: If the provided event type does not correspond to a
                 valid `EventType` member.
         """
-        # Imported here rather than at module scope: the events service exceptions
-        # module imports from `consortium.framework.event_hooks`, so importing it at the
-        # top would close an import cycle through this package's `__init__`.
-        from consortium.server.exceptions.service_exceptions.events_service_exceptions import (
-            EventHandlerAlreadyRegisteredError,
-            InvalidEventTypeError,
-        )
-
         try:
             event_type = EventType(event_type)
         except ValueError:
@@ -242,13 +239,6 @@ class BaseEventHook(ExtensionServicesMixin, ExtensionMetadata):
         Args:
             event_type: The event type to stop receiving.
         """
-        # Imported here for the same reason as in `subscribe_to_event_type` above: this
-        # module cannot import the events service exceptions at module scope without
-        # closing an import cycle through `consortium.framework.event_hooks`.
-        from consortium.server.exceptions.service_exceptions.events_service_exceptions import (
-            EventHandlerNotRegisteredError,
-        )
-
         # Strict service, no-op hook: see the comment in `subscribe_to_event_type`.
         try:
             self.services.events_service.deregister_event_handler_from_event_type(

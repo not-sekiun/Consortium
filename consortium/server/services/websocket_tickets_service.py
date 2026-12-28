@@ -4,11 +4,11 @@ import uuid
 
 from loguru import logger
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.server.exceptions.service_exceptions.websocket_tickets_service_exceptions import (
     InvalidWebsocketTicketError,
     TooManyOutstandingWebsocketTicketsError,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )

@@ -10,8 +10,8 @@ from consortium.api.models.request_data_models import (
 )
 from consortium.api.models.role_models import RoleReferenceModel
 from consortium.api.models.user_account_models import UserAccountModel
-from consortium.server.objects.role_objects import RoleReference
-from consortium.server.objects.user_account_objects import UserAccount
+from consortium.framework.objects.role_objects import RoleReference
+from consortium.framework.objects.user_account_objects import UserAccount
 
 _ROLE = RoleReferenceModel(role_id=uuid.uuid4(), name="ADMIN", description="")
 

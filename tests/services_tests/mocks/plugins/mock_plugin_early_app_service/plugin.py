@@ -1,5 +1,5 @@
 from consortium.framework.plugins import BasePlugin
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+from consortium.framework.service_exceptions.app_service_exceptions import (
     AppNotPreparedError,
 )
 

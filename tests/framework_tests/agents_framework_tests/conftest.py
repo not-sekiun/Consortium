@@ -15,12 +15,12 @@ from consortium.framework.agents.agent_message_models import (
     TaskInputMessageModel,
     TaskLaunchMessageModel,
 )
+from consortium.framework.objects.task_objects import Task
 from consortium.server.database.database_models import Base
 from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.database.tasks_database import TasksDatabase
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.agent_outboxes import AgentOutboxes
-from consortium.server.objects.task_objects import Task
 from consortium.server.services.agents_service import AgentsService
 from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.task_execution_service import TaskExecutionService

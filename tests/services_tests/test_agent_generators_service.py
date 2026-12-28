@@ -16,12 +16,12 @@ from consortium.framework.framework_exceptions.agent_generators_framework_except
     AgentGeneratorAlreadyRunningError,
 )
 from consortium.framework.options import SingleValueOption
-from consortium.framework.signal_exceptions import (
-    AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
-)
-from consortium.server.exceptions.service_exceptions.agent_generators_service_exceptions import (
+from consortium.framework.service_exceptions.agent_generators_service_exceptions import (
     AgentGeneratorAlreadyExistsError,
     InvalidAgentGeneratorParameterValueError,
+)
+from consortium.framework.signal_exceptions import (
+    AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
 )
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from tests.extension_services_helpers import make_extension_services

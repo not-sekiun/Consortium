@@ -8,6 +8,8 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
+from consortium.framework.objects.role_objects import RoleReference
+from consortium.framework.objects.user_account_objects import UserAccount
 from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
@@ -16,8 +18,6 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseIntegrityError,
     DatabaseReferenceNotFoundError,
 )
-from consortium.server.objects.role_objects import RoleReference
-from consortium.server.objects.user_account_objects import UserAccount
 from tests.database_helpers import create_in_memory_test_engine
 
 _MISSING_UUID = uuid.UUID("00000000-0000-4000-8000-000000000001")

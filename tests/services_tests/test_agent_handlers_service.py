@@ -3,14 +3,14 @@ from types import SimpleNamespace
 
 import pytest
 
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+from consortium.framework.service_exceptions.agent_handlers_service_exceptions import (
     AgentHandlerNotFoundError,
     ConflictingAgentCapabilityNameError,
     DuplicateAgentTypeNameError,
     InvalidCapabilityReferenceTargetError,
     ReferencedAgentCapabilityNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionDependencyNotFoundError,
     ExtensionHasDependentsError,
 )

@@ -14,10 +14,10 @@ from consortium.framework.framework_exceptions.plugins_framework_exceptions impo
     PluginStartError,
 )
 from consortium.framework.plugins import BasePlugin
-from consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions import (
+from consortium.framework.service_exceptions.event_hooks_service_exceptions import (
     EventHookTeardownError,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ConflictingExtensionLabelError,
     DuplicateExtensionLabelError,
     ExtensionDependencyCycleError,
@@ -35,7 +35,7 @@ from consortium.server.exceptions.service_exceptions.extensions_service_exceptio
     InvalidExtensionManifestFileJSONError,
     InvalidExtensionManifestFileSchemaError,
 )
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
+from consortium.framework.service_exceptions.plugins_service_exceptions import (
     PluginSetupError,
     PluginStopTimeoutError,
     PluginTeardownError,

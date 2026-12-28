@@ -4,14 +4,14 @@ from unittest.mock import MagicMock
 import pytest
 
 from consortium.api.models.enums import EventType
-from consortium.server.exceptions.object_exceptions.agent_object_exceptions import (
+from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCreationParameterTypeError,
     AgentTypeResolutionError,
 )
-from consortium.server.exceptions.service_exceptions.agent_handlers_service_exceptions import (
+from consortium.framework.service_exceptions.agent_handlers_service_exceptions import (
     AgentHandlerNotFoundError,
 )
-from consortium.server.exceptions.service_exceptions.repository_service_exceptions import (
+from consortium.framework.service_exceptions.repository_service_exceptions import (
     ResourceNotFoundError,
 )
 from consortium.server.services.agents_service import AgentsService

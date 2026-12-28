@@ -238,7 +238,7 @@ def _run_async(
         async with _make_context(arguments=arguments) as context:
             return await execute(context)
 
-    from consortium.server.exceptions.service_exceptions.base_service_exception import (
+    from consortium.framework.service_exceptions.base_service_exception import (
         BaseServiceError,
     )
 

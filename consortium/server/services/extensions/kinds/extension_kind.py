@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from consortium.framework._core.extensions import (
     ExtensionMetadata,
 )
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     ExtensionNotFoundError,
 )
 from consortium.server.models.extension_models import ExtensionType

@@ -10,6 +10,9 @@ from consortium.framework.framework_exceptions import (
     agent_generators_framework_exceptions,
     agent_templates_framework_exceptions,
 )
+from consortium.framework.service_exceptions import (
+    agent_generators_service_exceptions as svc_excs,
+)
 from consortium.server.exceptions.api_exceptions import (
     agent_generators_api_exceptions as api_excs,
 )
@@ -23,9 +26,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
-)
-from consortium.server.exceptions.service_exceptions import (
-    agent_generators_service_exceptions as svc_excs,
 )
 from consortium.server.models.union_response_models import (
     AgentGeneratorStartConflictErrorResponse,

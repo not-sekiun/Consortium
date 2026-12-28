@@ -1,10 +1,13 @@
 from loguru import logger
 
-from consortium.server.models.logging_models import LoggerType
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.services.server_config_service import (
+    ServerConfigServiceProtocol,
+)
 from consortium.server.models.server_models import ServerConfigModel
 
 
-class ServerConfigService:
+class ServerConfigService(ServerConfigServiceProtocol):
     def __init__(self, server_config: ServerConfigModel) -> None:
         # Re-validate once so nested host sequences are guaranteed to be frozen tuples
         # even if the caller produced `server_config` via `model_copy(update=...)`.
@@ -24,5 +27,4 @@ class ServerConfigService:
 
     @property
     def server_config(self) -> ServerConfigModel:
-        """Returns a read-only view of the active server configuration."""
         return self._server_config

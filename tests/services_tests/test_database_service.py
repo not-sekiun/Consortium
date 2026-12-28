@@ -8,14 +8,14 @@ from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-)
-from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
+from consortium.framework.service_exceptions.database_service_exceptions import (
     DatabaseNotStartedError,
     DatabaseOperationError,
     ExtensionStoreInvalidIdentifierError,
     ExtensionStoreValueNotSerializableError,
+)
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
 )
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (

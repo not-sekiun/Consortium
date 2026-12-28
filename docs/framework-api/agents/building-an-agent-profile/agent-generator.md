@@ -183,7 +183,7 @@ active build step before transitioning to `CANCELLED` and running `on_cancelled(
 | `self.parameters`                      | `dict`                          | Generator parameters forwarded from the owning generator |
 | `self.environment`                     | `SimpleNamespace`               | Shared namespace across all steps in one run             |
 | `self.root_directory`                  | `pathlib.Path`                  | Directory containing this step's source file             |
-| `self.services`                       | `AgentGeneratorServices`        | Services shared with the owning generator, including `agent_templates_payloads_service` for build artifacts |
+| `self.services`                       | `AgentGeneratorServicesProtocol`        | Services shared with the owning generator, including `agent_templates_payloads_service` for build artifacts |
 | `self.logger`                          | `loguru.Logger`                 | Step-scoped logger                                       |
 | `self.datetime_started`                | `datetime \| None`              | Set when the step starts                                 |
 | `self.datetime_stopped`                | `datetime \| None`              | Set when the step ends                                   |
@@ -203,5 +203,5 @@ active build step before transitioning to `CANCELLED` and running `on_cancelled(
 | `self.stop_event`                  | `asyncio.Event`     | Set when the framework commits the stop                |
 | `self.status`                      | `Status`            | Lifecycle status                                       |
 | `self.logger`                      | `loguru.Logger`     | Generator-scoped logger                                |
-| `self.services`                    | `AgentGeneratorServices` | [Shared extension services](../../../reference/services/services-overview.md) plus `agent_templates_payloads_service` (`AgentTemplatesPayloadsService`) for this template |
+| `self.services`                    | `AgentGeneratorServicesProtocol` | [Shared extension services](../../../reference/services/services-overview.md) plus `agent_templates_payloads_service` (`AgentTemplatesPayloadsService`) for this template |
 | `self.creating_agent_template`     | `BaseAgentTemplate` | Template bound to this instance by `create_agent_generator()` |

@@ -1,8 +1,8 @@
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from consortium.framework.objects.user_account_objects import UserAccount
 from consortium.server.database.database_models import Base
 from consortium.server.database.engine import _create_in_memory_engine
-from consortium.server.objects.user_account_objects import UserAccount
 from consortium.server.server_services import ServerServices
 
 # A new database has no accounts, so tests that log in create these. Each holds the

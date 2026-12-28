@@ -14,6 +14,7 @@ from consortium.framework._core.extensions import (
     ExtensionServicesMixin,
     construct_bound,
 )
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import (
     RunnableLifeCycle,
     RunnableLifeCycleExceptions,
@@ -50,12 +51,15 @@ from consortium.framework.framework_exceptions.extensions_framework_exceptions i
 from consortium.framework.signal_exceptions import (
     _runnable_signal_exceptions as sig_excs,
 )
-from consortium.server.models.logging_models import LoggerType
 
 if TYPE_CHECKING:
+    from consortium.framework.agents.base_agent_template import BaseAgentTemplate
+
     # Used by the quoted services type argument in the class bases, which ruff does
     # not read.
-    from consortium.server.server_services import AgentGeneratorServices  # noqa: F401
+    from consortium.framework.services.extension_services import (  # noqa: F401
+        AgentGeneratorServicesProtocol,
+    )
 
 
 class _BaseAgentGeneratorBuildStepModel(BaseModel):
@@ -64,7 +68,7 @@ class _BaseAgentGeneratorBuildStepModel(BaseModel):
 
 
 class BaseAgentGeneratorBuildStep(
-    ExtensionServicesMixin["AgentGeneratorServices"], RunnableLifeCycle
+    ExtensionServicesMixin["AgentGeneratorServicesProtocol"], RunnableLifeCycle
 ):
     """A single step in an agent generator's build pipeline.
 
@@ -364,7 +368,7 @@ class _BaseAgentGeneratorModel(BaseModel):
 
 
 class BaseAgentGenerator(
-    ExtensionServicesMixin["AgentGeneratorServices"], RunnableLifeCycle
+    ExtensionServicesMixin["AgentGeneratorServicesProtocol"], RunnableLifeCycle
 ):
     """Orchestrates a pipeline of build steps to produce a deployable agent payload.
 
@@ -399,6 +403,7 @@ class BaseAgentGenerator(
             instance by that template at creation time.
     """
 
+    creating_agent_template: BaseAgentTemplate
     agent_generator_build_steps: list[type[BaseAgentGeneratorBuildStep]] = None
 
     # Raise agent generator errors directly from the shared lifecycle instead of raising

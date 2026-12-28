@@ -4,12 +4,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
+from consortium.framework.objects.user_account_objects import UserAccount
 from consortium.server.database.database_models import RoleDBModel, UserAccountDBModel
 from consortium.server.database.sessions import BaseDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     DatabaseReferenceNotFoundError,
 )
-from consortium.server.objects.user_account_objects import UserAccount
 
 
 def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:

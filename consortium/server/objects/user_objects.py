@@ -4,8 +4,9 @@ import uuid
 import jwt
 
 from consortium.framework._core.utils import utc_now
-from consortium.server.objects.role_objects import RoleReference
-from consortium.server.objects.user_account_objects import UserAccount
+from consortium.framework.objects.role_objects import RoleReference
+from consortium.framework.objects.user_account_objects import UserAccount
+from consortium.framework.objects.user_objects import UserProtocol
 from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_ALGORITHMS,
     JSON_WEB_TOKEN_SECRET_KEY,
@@ -34,7 +35,7 @@ class JSONWebToken:
         }
 
 
-class User:
+class User(UserProtocol):
     def __init__(
         self,
         session_lifetime: datetime.timedelta,

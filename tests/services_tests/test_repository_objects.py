@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from consortium.server.exceptions.object_exceptions.repository_object_exceptions import (
+from consortium.framework.object_exceptions.repository_object_exceptions import (
     InvalidRepositoryDirectoryArchiveFileFormatError,
     RepositoryDirectoryDoesNotExistError,
     RepositoryFileDoesNotExistError,

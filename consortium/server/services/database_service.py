@@ -3,15 +3,15 @@ from typing import Any
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.service_exceptions.database_service_exceptions import (
+    DatabaseNotStartedError,
+)
 from consortium.server.database.engine import (
     create_session_factory,
     initialize_database,
     is_in_memory_sqlite_url,
 )
-from consortium.server.exceptions.service_exceptions.database_service_exceptions import (
-    DatabaseNotStartedError,
-)
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.services.server_config_service import ServerConfigService
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,

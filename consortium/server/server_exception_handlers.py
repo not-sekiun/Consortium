@@ -6,6 +6,7 @@ from fastapi.responses import JSONResponse, Response
 from loguru import logger
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.server.exceptions.api_exceptions.base_api_exception import (
     BaseAPIError,
 )
@@ -25,7 +26,6 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 from consortium.server.exceptions.api_exceptions.pydantic_validation_api_exceptions import (
     InvalidUUIDError,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.utils.http_utils import get_logged_in_user
 
 _rest_api_logger = logger.bind(

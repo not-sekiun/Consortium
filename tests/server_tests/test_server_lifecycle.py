@@ -15,16 +15,17 @@ from loguru import logger
 from consortium.api.models.enums import EventType, State, TaskState
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.framework_exceptions import PluginStartError
+from consortium.framework.objects.role_objects import RoleReference
 from consortium.framework.plugins import BasePlugin
-from consortium.framework.signal_exceptions.listeners_signal_exceptions import (
-    ListenerStopError,
-)
-from consortium.server import server as server_module
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+from consortium.framework.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppLifecycleError,
     AppRegistrationConflictError,
 )
+from consortium.framework.signal_exceptions.listeners_signal_exceptions import (
+    ListenerStopError,
+)
+from consortium.server import server as server_module
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (
     DatabaseConfigModel,
@@ -34,7 +35,6 @@ from consortium.server.models.server_models import (
     SessionsConfigModel,
     SSLConfigModel,
 )
-from consortium.server.objects.role_objects import RoleReference
 from consortium.server.server import Server
 from consortium.server.server_services import build_server_services
 from consortium.server.utils import background_task_utils

@@ -255,7 +255,7 @@ def test_technique_matching_handles_parent_subtechniques_and_server_underscores(
 
 def test_server_serialized_mitre_subtechnique_contract(tmp_path: Path):
     """H1 regression: real server `resolve_mitre_attack_technique_id` underscore IDs match."""
-    from consortium.server.objects.mitre_attack_objects import (
+    from consortium.framework.agents.mitre_attack import (
         resolve_mitre_attack_technique_id,
     )
 

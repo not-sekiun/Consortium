@@ -4,7 +4,7 @@ import pytest
 
 from consortium.api.models.enums import EventType
 from consortium.framework.event_hooks import BaseEventHook
-from consortium.server.exceptions.service_exceptions.events_service_exceptions import (
+from consortium.framework.service_exceptions.events_service_exceptions import (
     InvalidEventTypeError,
 )
 from consortium.server.services.events_service import EventsService

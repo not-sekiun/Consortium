@@ -2,13 +2,16 @@ import uuid
 
 from loguru import logger
 
+from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
-from consortium.server.exceptions.service_exceptions.agent_templates_service_exceptions import (
+from consortium.framework.service_exceptions.agent_templates_service_exceptions import (
     AgentTemplateIDNotFoundError,
     AgentTemplateLabelInUseError,
     AgentTemplateLabelNotFoundError,
 )
-from consortium.server.models.logging_models import LoggerType
+from consortium.framework.services.agent_templates_service import (
+    AgentTemplatesServiceProtocol,
+)
 from consortium.server.remote.remote_agent_template import RemoteAgentTemplate
 from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
@@ -23,7 +26,7 @@ from consortium.server.utils.error_utils import (
 
 # The agent templates in the shared extension registry, which the extensions service loads
 # and unloads, and those that remote providers have registered.
-class AgentTemplatesService:
+class AgentTemplatesService(AgentTemplatesServiceProtocol):
     def __init__(
         self,
         extension_registry: ExtensionRegistry,
@@ -96,18 +99,6 @@ class AgentTemplatesService:
         self,
         agent_template_id: str | uuid.UUID,
     ) -> BaseAgentTemplate | RemoteAgentTemplate:
-        """Returns an agent template by its ID.
-
-        Args:
-            agent_template_id: The ID of the agent template to retrieve.
-
-        Returns:
-            The requested agent template.
-
-        Raises:
-            AgentTemplateIDNotFoundError: If no agent template with the given ID is
-                found.
-        """
         agent_template = self._remote_agent_templates.get(str(agent_template_id))
         if agent_template is None:
             agent_template = self._extension_registry.get_extension_by_id(
@@ -124,18 +115,6 @@ class AgentTemplatesService:
     def get_agent_template_by_label(
         self, label: str
     ) -> BaseAgentTemplate | RemoteAgentTemplate:
-        """Returns an agent template by its label.
-
-        Args:
-            label: The label of the agent template to retrieve.
-
-        Returns:
-            The requested agent template.
-
-        Raises:
-            AgentTemplateLabelNotFoundError: If no agent template with the given label
-                is found.
-        """
         for agent_template in self._get_agent_templates():
             if agent_template.label == label:
                 self._logger.debug(
@@ -152,16 +131,6 @@ class AgentTemplatesService:
     def get_agent_templates_by_compatible_listener_type(
         self, listener_type: str
     ) -> list[BaseAgentTemplate | RemoteAgentTemplate]:
-        """Returns the agent templates that declare a listener type compatible.
-
-        Args:
-            listener_type: The listener type to look for in each template's
-                `compatible_listener_types`.
-
-        Returns:
-            The compatible agent templates, in the order they were loaded, those of
-            remote providers last. Empty if there are none.
-        """
         agent_templates = [
             agent_template
             for agent_template in self._get_agent_templates()
@@ -179,12 +148,6 @@ class AgentTemplatesService:
     def get_all_agent_templates(
         self,
     ) -> list[BaseAgentTemplate | RemoteAgentTemplate]:
-        """Returns all currently available agent templates, those of remote providers
-        included.
-
-        Returns:
-            A list of all available agent templates. Empty if there are none.
-        """
         all_agent_templates = self._get_agent_templates()
         self._logger.debug(
             "Retrieved all agent templates ({} agent template(s) retrieved)",

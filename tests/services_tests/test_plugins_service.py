@@ -13,12 +13,12 @@ from packaging.requirements import Requirement
 
 from consortium.api.models.enums import State
 from consortium.framework.event_hooks import BaseEventHook, EventType
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     DuplicateExtensionLabelError,
     ExtensionDependencyNotFoundError,
     IncompatibleExtensionDependencyVersionError,
 )
-from consortium.server.exceptions.service_exceptions.plugins_service_exceptions import (
+from consortium.framework.service_exceptions.plugins_service_exceptions import (
     PluginNotFoundError,
     PluginStopTimeoutError,
 )

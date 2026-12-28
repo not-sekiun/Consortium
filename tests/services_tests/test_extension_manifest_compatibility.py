@@ -9,10 +9,10 @@ import pytest
 from pydantic import ValidationError
 from rich.console import Console
 
-from consortium.server import server_extension_dependency_syncer as syncer
-from consortium.server.exceptions.service_exceptions.extensions_service_exceptions import (
+from consortium.framework.service_exceptions.extensions_service_exceptions import (
     InvalidExtensionManifestFileSchemaError,
 )
+from consortium.server import server_extension_dependency_syncer as syncer
 from consortium.server.models.extension_models import ExtensionManifestModel
 from consortium.server.services.extensions.extension_loader_service import (
     ExtensionLoaderService,

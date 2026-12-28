@@ -44,7 +44,7 @@ in plugins.
 Raise `EventHookTeardownError` from `on_teardown()` to signal that cleanup failed. On a
 normal unload, this refuses the unload: the hook stays loaded, its subscriptions are
 restored, and the extensions service surfaces the failure as an `EventHookTeardownError`
-(from `consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions`)
+(from `consortium.framework.service_exceptions.event_hooks_service_exceptions`)
 carrying your `message` and any structured `detail` you provide. On a forced unload, or
 at shutdown, the server logs the failure and removes the hook anyway.
 

@@ -49,7 +49,7 @@ async def on_running(self) -> None:
 
 ## Accessing services
 
-`self.services` (`ExtensionServices`) holds the
+`self.services` (`ExtensionServicesProtocol`) holds the
 [shared extension services](../../../reference/services/services-overview.md). The getters
 below are synchronous.
 

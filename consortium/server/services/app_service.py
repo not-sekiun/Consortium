@@ -10,14 +10,14 @@ from loguru import logger
 from starlette.routing import BaseRoute, Mount
 from starlette.types import ASGIApp, Lifespan
 
-from consortium.server.exceptions.service_exceptions.app_service_exceptions import (
+from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.service_exceptions.app_service_exceptions import (
     AppConfigurationFrozenError,
     AppInvalidPathError,
     AppNotPreparedError,
     AppRegistrationConflictError,
     AppServiceError,
 )
-from consortium.server.models.logging_models import LoggerType
 from consortium.server.server_exception_handlers import (
     register_server_exception_handlers,
 )

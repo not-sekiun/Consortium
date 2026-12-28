@@ -64,7 +64,7 @@ Raise `EventHookSetupError` from `on_setup()` to signal that the event hook cann
 set up. This aborts registration: the event hook is not loaded, `on_triggered()` is
 never called for it, and the server reports the failure as an `EventHookSetupError`
 (from
-`consortium.server.exceptions.service_exceptions.event_hooks_service_exceptions`)
+`consortium.framework.service_exceptions.event_hooks_service_exceptions`)
 carrying your `message` and any structured `detail` you provide.
 
 ```python

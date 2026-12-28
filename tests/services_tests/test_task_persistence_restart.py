@@ -10,6 +10,7 @@ from consortium.api.models.task_models import TaskModel
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
     AgentCapabilityExecutionError,
 )
+from consortium.framework.objects.task_objects import TaskErrorRecord
 from consortium.server.database.tasks_database import (
     DEFAULT_STARTUP_RECOVERY_ERROR_MESSAGE,
 )
@@ -18,7 +19,6 @@ from consortium.server.models.server_models import (
     DatabaseConfigModel,
     ServerConfigModel,
 )
-from consortium.server.objects.task_objects import TaskErrorRecord
 from consortium.server.server import Server
 from consortium.server.server_services import ServerServices, build_server_services
 from tests.database_helpers import create_test_accounts

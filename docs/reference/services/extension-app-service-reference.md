@@ -1,3 +1,3 @@
 # Extension app service
 
-::: consortium.server.services.extension_app_service
+::: consortium.framework.services.extension_app_service

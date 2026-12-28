@@ -21,6 +21,10 @@ from consortium.framework.agents.agent_message_models import (
     TaskLaunchMessageModel,
 )
 from consortium.framework.agents.agent_outcomes import Failure, Success
+from consortium.framework.agents.mitre_attack import (
+    # MitreAttackTechniqueID,
+    resolve_mitre_attack_technique_id,
+)
 from consortium.framework.agents.opsec import OpSec
 from consortium.framework.channels import ChannelSpec, OpenChannel
 from consortium.framework.framework_exceptions.agent_capabilities_framework_exceptions import (
@@ -41,18 +45,16 @@ from consortium.framework.options import (
 from consortium.framework.signal_exceptions.base_signal_exception import (
     BaseSignalException,
 )
-from consortium.server.objects.mitre_attack_objects import (
-    # MitreAttackTechniqueID,
-    resolve_mitre_attack_technique_id,
-)
 
 if TYPE_CHECKING:
-    from consortium.server.objects.agent_objects import Agent
-    from consortium.server.objects.task_objects import Task
+    from consortium.framework.objects.agent_objects import AgentProtocol
+    from consortium.framework.objects.task_objects import Task
 
     # Used by the quoted services type argument in the class bases, which ruff does
     # not read.
-    from consortium.server.server_services import AgentCapabilityServices  # noqa: F401
+    from consortium.framework.services.extension_services import (  # noqa: F401
+        AgentCapabilityServicesProtocol,
+    )
 
 
 class SupportedOS(StrEnum):
@@ -124,7 +126,7 @@ class _BaseAgentCapabilityModel(BaseModel):
 
 
 class BaseAgentCapability(
-    ExtensionServicesMixin["AgentCapabilityServices"], _AgentCommunicator
+    ExtensionServicesMixin["AgentCapabilityServicesProtocol"], _AgentCommunicator
 ):
     """Base class for all agent capabilities that define executable commands.
 
@@ -182,7 +184,7 @@ class BaseAgentCapability(
     # Bound by the server before `__init__` runs: one channel it opened per declared spec.
     _channels: dict[str, OpenChannel]
 
-    def __init__(self, agent: Agent, task: Task):
+    def __init__(self, agent: AgentProtocol, task: Task):
         """Initialize the capability with the agent and task context for this execution.
 
         The server opens a channel for every declared spec before constructing the
