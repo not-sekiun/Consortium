@@ -29,12 +29,6 @@ from consortium.server.utils.error_utils import (
 if TYPE_CHECKING:
     from consortium.server.services.agents_service import AgentsService
 
-# Sentinel distinguishing "leave the artifact's stored data untouched" from an explicit
-# request to rebuild it. This matters because `agent_id=None` is itself a meaningful
-# value (an artifact attributed to no producing agent), so it cannot double as "do not
-# update the data".
-_UNSET: Any = object()
-
 
 class ArtifactsService(ArtifactsServiceProtocol):
     def __init__(
@@ -215,17 +209,11 @@ class ArtifactsService(ArtifactsServiceProtocol):
         resource_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
-        agent_id: str | uuid.UUID | None = _UNSET,
     ) -> Artifact:
-        data = None
-        if agent_id is not _UNSET:
-            data = self._build_artifact_resource_data(agent_id=agent_id)
-
         artifact = await self._repository_service.update_resource_by_resource_id(
             resource_id=resource_id,
             name=name,
             description=description,
-            data=data,
         )
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
