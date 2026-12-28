@@ -1,7 +1,9 @@
 import asyncio
 import json
+from typing import NoReturn
 
 import grpc
+from loguru import logger
 
 from consortium.framework.agents.agent_message_models import (
     Payload,
@@ -15,8 +17,19 @@ from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCreationError,
     AgentRegistrationDeniedError,
 )
+from consortium.framework.object_exceptions.repository_object_exceptions import (
+    RepositoryResourceFileSystemError,
+)
 from consortium.framework.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
+)
+from consortium.framework.service_exceptions.staging_service_exceptions import (
+    InvalidStageDataError,
+    StageDisabledError,
+    StageExhaustedError,
+    StageListenerNotAllowedError,
+    StageNotFoundError,
+    StageResourceMissingError,
 )
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
     RemoteListenerRunNotFoundError,
@@ -30,6 +43,10 @@ from consortium.server.remote.remote_listener_run import RemoteListenerRun
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 
 _CHUNK_SIZE = 64 * 1024
+
+
+def _reject_json_constant(token: str) -> NoReturn:
+    raise ValueError(f"Unsupported JSON constant: {token}")
 
 
 # `abort` raises, which ends the call.
@@ -201,6 +218,85 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
         except AgentNotFoundError as exc:
             await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
         return pb2.SubmitTaskMessageResponse(delivered=delivered)
+
+    async def ConsumeStage(
+        self,
+        request: pb2.ConsumeStageRequest,
+        context: grpc.aio.ServicerContext,
+    ):
+        run = await self._get_run(run_id=request.run_id, context=context)
+        metadata = None
+        if request.metadata_json:
+            try:
+                decoded_metadata = json.loads(
+                    request.metadata_json.decode("utf-8"),
+                    parse_constant=_reject_json_constant,
+                )
+            except (UnicodeDecodeError, ValueError) as exc:
+                await context.abort(
+                    grpc.StatusCode.INVALID_ARGUMENT,
+                    f"The stage metadata is not valid JSON: {exc}",
+                )
+            if not isinstance(decoded_metadata, dict):
+                await context.abort(
+                    grpc.StatusCode.INVALID_ARGUMENT,
+                    "The stage metadata must be a JSON object.",
+                )
+            metadata = decoded_metadata
+
+        try:
+            delivery = await run.listener.services.staging.consume(
+                identifier=request.identifier,
+                listener_id=run.listener.listener_id,
+                metadata=metadata,
+            )
+        except StageNotFoundError as exc:
+            await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
+        except InvalidStageDataError as exc:
+            await context.abort(grpc.StatusCode.INVALID_ARGUMENT, exc.message)
+        except (
+            StageDisabledError,
+            StageExhaustedError,
+            StageListenerNotAllowedError,
+            StageResourceMissingError,
+        ) as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, exc.message)
+        except RepositoryResourceFileSystemError:
+            logger.exception(
+                "Filesystem error while consuming stage '{}' for listener run '{}'.",
+                request.identifier,
+                request.run_id,
+            )
+            await context.abort(
+                grpc.StatusCode.INTERNAL,
+                "Failed to read the stage content.",
+            )
+
+        async with delivery:
+            yield pb2.StagePart(
+                header=pb2.StageHeader(
+                    stage_id=str(delivery.stage_id),
+                    size=delivery.size,
+                    filename=delivery.filename,
+                    content_type=delivery.content_type,
+                    is_archive=delivery.is_archive,
+                    key=delivery.key,
+                )
+            )
+            try:
+                async for data in delivery:
+                    for offset in range(0, len(data), _CHUNK_SIZE):
+                        yield pb2.StagePart(chunk=data[offset : offset + _CHUNK_SIZE])
+            except RepositoryResourceFileSystemError:
+                logger.exception(
+                    "Filesystem error while streaming stage '{}' for listener run '{}'.",
+                    delivery.stage_id,
+                    request.run_id,
+                )
+                await context.abort(
+                    grpc.StatusCode.INTERNAL,
+                    "Failed to stream the stage content.",
+                )
 
     async def _get_run(
         self, run_id: str, context: grpc.aio.ServicerContext

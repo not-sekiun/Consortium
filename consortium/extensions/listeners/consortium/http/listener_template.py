@@ -18,7 +18,7 @@ def _validate_all_url_endpoints_unique(
 ) -> None:
     """
     Validates that the sets of the tasks, results, and registration URL paths are
-    mutually disjoint.
+    mutually disjoint, and that normalized staging URL path prefixes are unique.
     """
     all_url_paths = (
         parameters["tasks_url_paths"]
@@ -33,6 +33,16 @@ def _validate_all_url_endpoints_unique(
                 f"results, and registration URL paths.",
             )
         unique_elements.add(element)
+
+    normalized_staging_prefixes = set()
+    for prefix in parameters["staging_url_path_prefixes"]:
+        normalized_prefix = prefix.rstrip("/") or "/"
+        if normalized_prefix in normalized_staging_prefixes:
+            raise OptionValueValidationError(
+                f"The provided staging URL path prefix '{prefix}' duplicates another "
+                f"staging prefix after normalization ('{normalized_prefix}').",
+            )
+        normalized_staging_prefixes.add(normalized_prefix)
 
 
 class ListenerTemplate(BaseListenerTemplate):
@@ -98,6 +108,30 @@ class ListenerTemplate(BaseListenerTemplate):
             ),
             required=True,
             default_value=["/register"],
+            value_type=str,
+            validating_function=validate_is_url_path,
+        ),
+        SingleValueOption(
+            name="enable_staging",
+            description=(
+                "Enable HTTP GET staging routes on this listener to serve registered "
+                "stages from StagingService."
+            ),
+            required=False,
+            default_value=False,
+            value_type=bool,
+        ),
+        ListValueOption(
+            name="staging_url_path_prefixes",
+            description=(
+                "List of URL path prefixes under which registered stages are served "
+                "when staging is enabled (for example, '/stage' serves "
+                "'/stage/<key_or_stage_id>' and '/' serves '/<key_or_stage_id>')."
+            ),
+            required=False,
+            default_value=["/stage"],
+            allow_duplicates=False,
+            minimum_elements=1,
             value_type=str,
             validating_function=validate_is_url_path,
         ),

@@ -361,6 +361,8 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
                 "tasks_url_paths": parameters["tasks_url_paths"],
                 "results_url_paths": parameters["results_url_paths"],
                 "registration_url_paths": parameters["registration_url_paths"],
+                "enable_staging": False,
+                "staging_url_path_prefixes": ["/stage"],
             }
         )
         listener._services = SimpleNamespace(connected_agents=_ConnectedAgentsBridge())

@@ -1,11 +1,19 @@
 import asyncio
 import hashlib
+import io
 import json
+import zipfile
 
 import grpc
 import pytest
 
-from consortium.api.models.enums import AgentStatus, State, TaskState
+from consortium.api.models.enums import (
+    AgentStatus,
+    EventType,
+    StageSourceType,
+    State,
+    TaskState,
+)
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.framework.agents import (
@@ -135,6 +143,31 @@ class _Provider(Provider):
                 ]
             )
         )
+
+    async def fetch_stage(
+        self,
+        run_id: str,
+        identifier: str,
+        metadata: bytes | dict | None = None,
+    ):
+        metadata_bytes = (
+            json.dumps(metadata).encode()
+            if isinstance(metadata, dict)
+            else (metadata or b"")
+        )
+        parts = [
+            part
+            async for part in self.bridge.ConsumeStage(
+                pb2.ConsumeStageRequest(
+                    run_id=run_id,
+                    identifier=identifier,
+                    metadata_json=metadata_bytes,
+                )
+            )
+        ]
+        assert parts and parts[0].WhichOneof("part") == "header"
+        chunks = [part.chunk for part in parts[1:]]
+        return parts[0].header, chunks
 
 
 @pytest.fixture
@@ -737,3 +770,186 @@ async def test_a_registration_denied_by_a_hook_fails_with_failed_precondition(
         await server_services.extensions_service.unload(
             label=handler.label,
         )
+
+
+# ---- Staging ----
+
+
+async def test_fetch_stage_streams_multi_chunk_file_and_records_metadata(
+    provider, server_services, listener, run_id
+):
+    content = (b"consortium-remote-stage-bytes-" * 6000) + b"tail"
+    assert len(content) > 128 * 1024
+    asset = await server_services.assets_service.create_file(
+        content=content,
+        name="implant.bin",
+    )
+    stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="remote/implant",
+    )
+
+    served_events = []
+
+    async def _capture(event):
+        served_events.append(event)
+
+    server_services.events_service.register_handler(
+        event_type=EventType.STAGE_SERVED,
+        event_handler=_capture,
+    )
+    try:
+        header, chunks = await provider.fetch_stage(
+            run_id=run_id,
+            identifier="remote/implant",
+            metadata={"remote_ip": "198.51.100.10"},
+        )
+    finally:
+        server_services.events_service.deregister_handler(
+            event_type=EventType.STAGE_SERVED,
+            event_handler=_capture,
+        )
+
+    assert len(chunks) > 2
+    assembled = b"".join(chunks)
+    assert hashlib.sha256(assembled).digest() == hashlib.sha256(content).digest()
+    assert header.stage_id == str(stage.stage_id)
+    assert header.HasField("key")
+    assert header.key == "remote/implant"
+    assert header.size == len(content)
+    assert header.filename == "implant.bin"
+    assert header.content_type
+    assert header.is_archive is False
+    assert stage.download_count == 1
+    assert len(served_events) == 1
+    assert served_events[0].data["listener_id"] == str(listener.listener_id)
+    assert served_events[0].data["metadata"] == {"remote_ip": "198.51.100.10"}
+
+
+async def test_fetch_stage_streams_directory_stage_as_zip_archive(
+    provider, server_services, run_id
+):
+    zip_buf = io.BytesIO()
+    with zipfile.ZipFile(zip_buf, mode="w") as archive:
+        archive.writestr("loader.py", b"print('stage')\n")
+        archive.writestr("lib/mod.txt", b"module-data")
+    asset = await server_services.assets_service.create_directory(
+        content=zip_buf.getvalue(),
+        archive_file_format="zip",
+        name="loader_dir",
+    )
+    stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+    )
+
+    header, chunks = await provider.fetch_stage(
+        run_id=run_id,
+        identifier=str(stage.stage_id),
+    )
+    assembled = b"".join(chunks)
+
+    assert header.stage_id == str(stage.stage_id)
+    assert not header.HasField("key")
+    assert header.is_archive is True
+    assert header.content_type == "application/zip"
+    assert header.filename.endswith(".zip")
+    assert header.size == len(assembled)
+    with zipfile.ZipFile(io.BytesIO(assembled), mode="r") as archive:
+        assert archive.read("loader.py") == b"print('stage')\n"
+        assert archive.read("lib/mod.txt") == b"module-data"
+
+
+async def test_fetch_stage_enforces_run_validation_scoping_and_error_codes(
+    provider, server_services, listeners, templates, listener, run_id
+):
+    asset = await server_services.assets_service.create_file(
+        content=b"payload",
+        name="small.bin",
+    )
+    (template,) = templates.get_all_listener_templates()
+    other_listener = (
+        listeners.create_listener_from_listener_template_by_listener_template_id(
+            listener_template_id=template.listener_template_id,
+            parameters={"domain": "other.example.org"},
+        )
+    )
+    other_run_id = await _start_run(listeners, other_listener, provider)
+
+    disabled_stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="disabled",
+        enabled=False,
+    )
+    burn_stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="burn",
+        max_downloads=1,
+    )
+    scoped_stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="scoped",
+        allowed_listener_ids={other_listener.listener_id},
+    )
+    missing_asset = await server_services.assets_service.create_file(
+        content=b"ephemeral",
+        name="ephemeral.bin",
+    )
+    missing_stage = server_services.staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=missing_asset.resource_id,
+        key="missing",
+    )
+    await server_services.assets_service.delete(
+        resource_id=missing_asset.resource_id,
+    )
+
+    await _assert_refused(
+        provider.fetch_stage(UNKNOWN_ID, burn_stage.key),
+        grpc.StatusCode.PERMISSION_DENIED,
+    )
+    await _assert_refused(
+        provider.fetch_stage(run_id, "does-not-exist"),
+        grpc.StatusCode.NOT_FOUND,
+    )
+    for bad_metadata in (b"{", b"\xff", b"[]", b'{"a": NaN}'):
+        await _assert_refused(
+            provider.fetch_stage(run_id, burn_stage.key, metadata=bad_metadata),
+            grpc.StatusCode.INVALID_ARGUMENT,
+        )
+    await _assert_refused(
+        provider.fetch_stage(run_id, disabled_stage.key),
+        grpc.StatusCode.FAILED_PRECONDITION,
+    )
+    await _assert_refused(
+        provider.fetch_stage(run_id, scoped_stage.key),
+        grpc.StatusCode.FAILED_PRECONDITION,
+    )
+    # The allowed listener succeeds on the scoped stage.
+    _, scoped_chunks = await provider.fetch_stage(other_run_id, scoped_stage.key)
+    assert b"".join(scoped_chunks) == b"payload"
+
+    # Burn-after-read succeeds once, then fails with FAILED_PRECONDITION.
+    _, burn_chunks = await provider.fetch_stage(run_id, burn_stage.key)
+    assert b"".join(burn_chunks) == b"payload"
+    await _assert_refused(
+        provider.fetch_stage(run_id, burn_stage.key),
+        grpc.StatusCode.FAILED_PRECONDITION,
+    )
+
+    await _assert_refused(
+        provider.fetch_stage(run_id, missing_stage.key),
+        grpc.StatusCode.FAILED_PRECONDITION,
+    )
+
+    # Stopping the listener invalidates its run_id for ConsumeStage.
+    await listeners.cancel_listener_by_listener_id(listener_id=listener.listener_id)
+    await provider.receive("cancel_listener")
+    await _assert_refused(
+        provider.fetch_stage(run_id, scoped_stage.key),
+        grpc.StatusCode.PERMISSION_DENIED,
+    )

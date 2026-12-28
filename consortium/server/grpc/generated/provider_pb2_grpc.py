@@ -186,8 +186,10 @@ class ListenerBridgeStub:
     doubles.
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
-    INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-    agent.
+    INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
+    if an agent hook denies registration or a requested stage cannot be served (disabled,
+    exhausted, listener not allowed, or backing resource missing), and with NOT_FOUND if the
+    listener has no such agent or no stage matches.
     """
 
     def __init__(self, channel):
@@ -211,6 +213,11 @@ class ListenerBridgeStub:
                 request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageRequest.SerializeToString,
                 response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageResponse.FromString,
                 _registered_method=True)
+        self.ConsumeStage = channel.unary_stream(
+                '/consortium.provider.v1.ListenerBridge/ConsumeStage',
+                request_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ConsumeStageRequest.SerializeToString,
+                response_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.StagePart.FromString,
+                _registered_method=True)
 
 
 class ListenerBridgeServicer:
@@ -223,8 +230,10 @@ class ListenerBridgeServicer:
     doubles.
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
-    INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-    agent.
+    INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
+    if an agent hook denies registration or a requested stage cannot be served (disabled,
+    exhausted, listener not allowed, or backing resource missing), and with NOT_FOUND if the
+    listener has no such agent or no stage matches.
     """
 
     def RegisterAgent(self, request, context):
@@ -249,6 +258,14 @@ class ListenerBridgeServicer:
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
+    def ConsumeStage(self, request, context):
+        """Consumes a registered stage for this listener and streams its bytes. The first part is
+        the header, and every later one a chunk of the stage content.
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
 
 def add_ListenerBridgeServicer_to_server(servicer, server):
     rpc_method_handlers = {
@@ -266,6 +283,11 @@ def add_ListenerBridgeServicer_to_server(servicer, server):
                     servicer.SubmitTaskMessage,
                     request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageRequest.FromString,
                     response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageResponse.SerializeToString,
+            ),
+            'ConsumeStage': grpc.unary_stream_rpc_method_handler(
+                    servicer.ConsumeStage,
+                    request_deserializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ConsumeStageRequest.FromString,
+                    response_serializer=consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.StagePart.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -285,8 +307,10 @@ class ListenerBridge:
     doubles.
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
-    INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-    agent.
+    INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
+    if an agent hook denies registration or a requested stage cannot be served (disabled,
+    exhausted, listener not allowed, or backing resource missing), and with NOT_FOUND if the
+    listener has no such agent or no stage matches.
     """
 
     @staticmethod
@@ -360,6 +384,33 @@ class ListenerBridge:
             '/consortium.provider.v1.ListenerBridge/SubmitTaskMessage',
             consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageRequest.SerializeToString,
             consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.SubmitTaskMessageResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ConsumeStage(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_stream(
+            request,
+            target,
+            '/consortium.provider.v1.ListenerBridge/ConsumeStage',
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.ConsumeStageRequest.SerializeToString,
+            consortium_dot_server_dot_grpc_dot_generated_dot_provider__pb2.StagePart.FromString,
             options,
             channel_credentials,
             insecure,

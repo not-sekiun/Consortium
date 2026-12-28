@@ -124,6 +124,26 @@ no such task running: the task has finished, was cancelled or never existed. Thi
 after an operator cancels a task, because the agent is not told and may still send its
 result. Keep serving the agent.
 
+### `ConsumeStage`
+
+Server-streaming RPC that consumes a registered stage on behalf of the running listener and
+streams its bytes:
+
+1. Send `ConsumeStageRequest` with `run_id`, `identifier` (a stage UUID or unique opaque stage
+   key), and optional `metadata_json` (a UTF-8 JSON object recorded on the `STAGE_SERVED`
+   event, such as `{"remote_ip": "203.0.113.7"}`; leave empty when there is no metadata).
+2. The server validates the listener run and stage permissions (checking the stage's
+   `allowed_listener_ids` against the listener identified by `run_id`), consumes one
+   download against `max_downloads`, and streams a `StageHeader` (`stage_id`, `size`,
+   `filename`, `content_type`, `is_archive`, and optional `key`) followed by 64 KiB `chunk`
+   frames.
+
+If no stage matches `identifier`, the RPC fails with `NOT_FOUND`. If `metadata_json` is not
+a valid UTF-8 JSON object, it fails with `INVALID_ARGUMENT`. If the stage is disabled,
+exhausted, not permitted on this listener, or its backing payload or asset is missing, it
+fails with `FAILED_PRECONDITION`. If the server encounters a filesystem error while reading
+the stage, it fails with `INTERNAL`.
+
 ## Stopping, cancelling, and termination
 
 - `StopListener` requests a graceful shutdown. Close the listener and reply with
