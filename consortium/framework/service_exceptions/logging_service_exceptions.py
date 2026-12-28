@@ -146,8 +146,7 @@ class StaleSinkHandlerError(LoggingServiceError):
                 f"Failed to {operation}. The handler for the sink '{label}' "
                 f"(handler ID {handler_id}) is no longer registered with loguru. "
                 f"{underlying_error}. This can happen if `logger.remove()` was "
-                f"called directly on loguru, or if a second `LoggingService` was "
-                f"constructed and invalidated this instance's handler IDs."
+                f"called directly on loguru."
             ),
             detail={
                 "operation": operation,

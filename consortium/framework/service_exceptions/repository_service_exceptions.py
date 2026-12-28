@@ -73,7 +73,7 @@ class ResourceIDReservationNotFoundError(RepositoryServiceError):
                 f"Failed to create the repository resource and assign it the provided "
                 f"resource ID. No reservation was found for the provided resource ID "
                 f"'{resource_id}'. Reserve a resource ID first using "
-                f"`RepositoryService.reserve_resource_id` before creating a resource "
+                f"`reserve_resource_id` of the same service before creating a resource "
                 f"with that ID."
             ),
             detail={"resource_id": resource_id},
