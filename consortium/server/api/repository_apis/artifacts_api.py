@@ -156,7 +156,7 @@ async def update_artifact(
 
 @router.get(
     "/{resource_id}/download",
-    dependencies=[requires(UserPermissions.DOWNLOAD_ARTIFACTS)],
+    dependencies=[requires(UserPermissions.DOWNLOAD_ARTIFACT)],
     response_class=FileResponse,
     responses={
         404: {

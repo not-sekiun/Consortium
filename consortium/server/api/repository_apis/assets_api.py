@@ -174,7 +174,7 @@ async def update_asset(
 
 @router.get(
     "/{resource_id}/download",
-    dependencies=[requires(UserPermissions.DOWNLOAD_ASSETS)],
+    dependencies=[requires(UserPermissions.DOWNLOAD_ASSET)],
     response_class=FileResponse,
     responses={
         404: {
@@ -205,7 +205,7 @@ def download_asset(
 
 @router.post(
     "",
-    dependencies=[requires(UserPermissions.UPLOAD_ASSETS)],
+    dependencies=[requires(UserPermissions.UPLOAD_ASSET)],
     status_code=201,
     responses={
         201: {"model": AssetModel},
