@@ -1,8 +1,10 @@
+import datetime
 import ipaddress
 import ssl
 
 import pytest
 from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.x509.oid import NameOID
 
@@ -330,6 +332,48 @@ def test_a_certificate_that_is_not_a_ca_cannot_sign():
             common_name="other.internal",
             ca_certificate_pem=leaf.certificate_pem,
             ca_private_key_pem=leaf.private_key_pem,
+        )
+
+
+def test_a_ca_whose_key_usage_forbids_signing_cannot_sign():
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Other CA")])
+    now = datetime.datetime.now(datetime.UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now)
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+        .add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=False,
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=True,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        )
+        .sign(key, hashes.SHA256())
+    )
+
+    with pytest.raises(InvalidCryptoParameterError):
+        generate_signed_tls_certificate(
+            common_name="listener.internal",
+            ca_certificate_pem=certificate.public_bytes(serialization.Encoding.PEM),
+            ca_private_key_pem=key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.PKCS8,
+                encryption_algorithm=serialization.NoEncryption(),
+            ),
         )
 
 
