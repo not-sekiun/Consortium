@@ -258,7 +258,7 @@ _REFRESHING_EVENTS = [
     ),
     *(
         (event, Autocomplete.STAGE_ID, "get_all_stages", "stage_id")
-        for event in ("STAGE_CREATED", "STAGE_UPDATED", "STAGE_DELETED")
+        for event in ("STAGE_CREATED", "STAGE_DELETED")
     ),
     *(
         (event, Autocomplete.AGENT_ID, "get_all_agents", "agent_id")

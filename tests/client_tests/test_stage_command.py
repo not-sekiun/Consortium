@@ -249,6 +249,44 @@ async def test_stage_upload_uploads_asset_and_registers_stage(
     ]
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        "-m 0",
+        "-l not-a-uuid",
+        "--stage-data '{\"ratio\": NaN}'",
+        "--stage-data '{\"ratio\": 1e999}'",
+    ],
+)
+async def test_stage_upload_rejects_invalid_options_before_uploading(
+    session, fake_server, tmp_path, options
+):
+    fake_server.respond(
+        "POST", "/assets", 201, wire_payload(AssetModel, resource_id=_RESOURCE_ID)
+    )
+    fake_server.respond("POST", "/stages", 201, _stage(source_type="ASSET"))
+    (tmp_path / "drop.bin").write_bytes(b"data")
+
+    await _type(session, f"stage upload drop.bin {options}")
+
+    assert fake_server.calls("POST", "/assets") == 0
+    assert fake_server.calls("POST", "/stages") == 0
+
+
+async def test_stage_upload_names_the_current_directory(session, fake_server, tmp_path):
+    fake_server.respond(
+        "POST", "/assets", 201, wire_payload(AssetModel, resource_id=_RESOURCE_ID)
+    )
+    fake_server.respond("POST", "/stages", 201, _stage(source_type="ASSET"))
+
+    await _type(session, "stage upload .")
+
+    [asset_upload] = fake_server.bodies("POST", "/assets")
+    [stage_create] = fake_server.bodies("POST", "/stages")
+    assert asset_upload["data"]["name"] == tmp_path.name
+    assert stage_create["json"]["name"] == tmp_path.name
+
+
 async def test_stage_upload_reports_uploaded_asset_when_stage_creation_fails(
     session, fake_server, capsys, tmp_path
 ):
