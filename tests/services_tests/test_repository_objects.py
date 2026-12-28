@@ -15,6 +15,7 @@ from consortium.framework.object_exceptions.repository_object_exceptions import 
     RepositoryFileDoesNotExistError,
     RepositoryResourceFileSystemError,
 )
+from consortium.server.objects.asset_objects import Asset
 from consortium.server.objects.repository_objects import (
     RepositoryDirectory,
     RepositoryFile,
@@ -192,17 +193,24 @@ def test_creating_with_no_content_makes_an_empty_resource(
 # an archive used to be dropped silently, leaving an empty resource. A generator is the
 # case that motivated this: it reads as a plausible way to supply content. The type is
 # checked before anything is made, so a rejected call leaves nothing behind.
-@pytest.mark.parametrize("content", ["generator", "integer"])
+#
+# A resource has a `read` of its own, but it takes no size, so reading one in chunks would
+# never end. This one is empty so that a regression fails instead of filling the disk.
+@pytest.mark.parametrize("content", ["generator", "integer", "resource", "asset"])
 def test_unsupported_content_is_rejected_and_leaves_nothing_behind(
     resource_class, tmp_path, content
 ):
     path = tmp_path / "nested" / "resource"
+    empty_file = RepositoryFile.create(path=tmp_path / "empty")
+    contents = {
+        "generator": (chunk for chunk in (b"a", b"b")),
+        "integer": 1,
+        "resource": empty_file,
+        "asset": Asset(resource=empty_file, user_accounts_service=None),
+    }
 
     with pytest.raises(TypeError):
-        resource_class.create(
-            path=path,
-            content=(chunk for chunk in (b"a", b"b")) if content == "generator" else 1,
-        )
+        resource_class.create(path=path, content=contents[content])
 
     assert not path.exists()
     assert not path.parent.exists()
