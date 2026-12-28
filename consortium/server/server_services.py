@@ -369,7 +369,6 @@ def build_server_services(
         extension_timeouts=extension_timeouts,
     )
     event_hooks_service = EventHooksService(
-        events_service=events_service,
         extension_registry=extension_registry,
         event_hook_kind=event_hook_kind,
     )
