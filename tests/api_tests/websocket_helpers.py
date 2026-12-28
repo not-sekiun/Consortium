@@ -18,7 +18,7 @@ from consortium.server.server_jwt_config import (
     JSON_WEB_TOKEN_SECRET_KEY,
 )
 
-TICKET_PATH = "/api/ws/ticket"
+TICKET_PATH = "/api/ws/tickets"
 
 # A validly shaped access token (a JWT `sub` claim) belonging to no logged-in user, for
 # exercising the REST authentication path with a credential that resolves to nobody.

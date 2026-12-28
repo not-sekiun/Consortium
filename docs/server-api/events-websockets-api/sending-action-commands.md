@@ -138,7 +138,7 @@ import websockets
 USERNAME = "admin"
 PASSWORD = "admin"
 AUTHORIZATION_URL = "http://localhost:9999/api/login"
-TICKET_URL = "http://localhost:9999/api/ws/ticket"
+TICKET_URL = "http://localhost:9999/api/ws/tickets"
 EVENTS_API_URL = "ws://localhost:9999/api/ws/events"
 
 
@@ -270,7 +270,7 @@ import websockets
 USERNAME = "admin"
 PASSWORD = "admin"
 AUTHORIZATION_URL = "http://localhost:9999/api/login"
-TICKET_URL = "http://localhost:9999/api/ws/ticket"
+TICKET_URL = "http://localhost:9999/api/ws/tickets"
 EVENTS_API_URL = "ws://localhost:9999/api/ws/events"
 
 
@@ -332,7 +332,7 @@ import websockets
 USERNAME = "admin"
 PASSWORD = "admin"
 AUTHORIZATION_URL = "http://localhost:9999/api/login"
-TICKET_URL = "http://localhost:9999/api/ws/ticket"
+TICKET_URL = "http://localhost:9999/api/ws/tickets"
 EVENTS_API_URL = "ws://localhost:9999/api/ws/events"
 
 EventHandler = Callable[[dict], None]

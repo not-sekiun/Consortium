@@ -193,7 +193,7 @@ async def test_a_ticket_response_not_matching_the_schema_is_typed(fake_connect):
     rest_api = _FakeRestAPI(
         error_to_raise=RestAPIProtocolError(
             method="POST",
-            url="http://127.0.0.1:9999/api/ws/ticket",
+            url="http://127.0.0.1:9999/api/ws/tickets",
             status_code=200,
             message="The response did not match the expected schema",
         )

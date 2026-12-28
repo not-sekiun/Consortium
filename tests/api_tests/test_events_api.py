@@ -1,4 +1,4 @@
-"""E2E tests for the WebSocket events API (/api/ws/events) and ticket endpoint (/api/ws/ticket)."""
+"""E2E tests for the WebSocket events API (/api/ws/events) and ticket endpoint (/api/ws/tickets)."""
 
 import asyncio
 import datetime
@@ -90,7 +90,7 @@ async def unauthenticated_client(app):
 
 
 async def test_cold_start_login_to_ticketed_websocket_event_delivery(app, ws, services):
-    """Full browser flow: POST /api/login -> POST /api/ws/ticket -> WS ?ticket= -> event."""
+    """Full browser flow: POST /api/login -> POST /api/ws/tickets -> WS ?ticket= -> event."""
     fresh_client = await _login_client(app, "admin", "admin")
     try:
         ticket = await _issue_ticket_over_http(fresh_client)

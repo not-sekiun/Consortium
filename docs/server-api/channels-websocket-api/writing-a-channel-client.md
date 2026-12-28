@@ -43,7 +43,7 @@ sequenceDiagram
 
 1. Request `GET /api/ws/channels/{channel_id}` to retrieve the channel's `direction`,
    `capacity`, and direction states (`inbound_state`, `outbound_state`).
-2. Request `POST /api/ws/ticket` to obtain a single-use WebSocket ticket.
+2. Request `POST /api/ws/tickets` to obtain a single-use WebSocket ticket.
 3. Connect to `ws://localhost:9999/api/ws/channels/{channel_id}?ticket=TICKET` (use
    `wss://` when the server is configured for TLS).
 4. If the channel has an outbound direction (`OUTPUT` or `BIDIRECTIONAL`), send an
@@ -215,7 +215,7 @@ def prepare() -> tuple[dict, str]:
         f"http://{SERVER}/api/ws/channels/{CHANNEL_ID}", headers=headers
     )
     channel.raise_for_status()
-    ticket = requests.post(f"http://{SERVER}/api/ws/ticket", headers=headers)
+    ticket = requests.post(f"http://{SERVER}/api/ws/tickets", headers=headers)
     return channel.json(), ticket.json()["ticket"]
 
 

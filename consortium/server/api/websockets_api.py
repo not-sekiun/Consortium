@@ -80,7 +80,7 @@ _channel_not_found_error = api_excs.ChannelNotFoundError.from_consortium_excepti
 # Either websocket permission lets a caller in: a ticket opens one connection to any
 # websocket route, and each route checks its own permission again.
 @router.post(
-    "/ticket",
+    "/tickets",
     dependencies=[
         requires_any(
             user_permissions=(

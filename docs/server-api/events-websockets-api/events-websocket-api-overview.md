@@ -9,7 +9,7 @@ For the WebSocket protocol, see [Authentication](authentication.md),
 ## Overview
 
 1. `POST /api/login` with credentials to receive a [JSON Web Token](https://jwt.io/).
-2. `POST /api/ws/ticket` with that token in the `Authorization` header to receive a
+2. `POST /api/ws/tickets` with that token in the `Authorization` header to receive a
    short-lived, single-use ticket. The server authenticates the WebSocket handshake
    using this ticket.
 3. Open a WebSocket to `/api/ws/events?ticket=TICKET`.
