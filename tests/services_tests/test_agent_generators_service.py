@@ -23,6 +23,7 @@ from consortium.framework.service_exceptions.agent_generators_service_exceptions
 from consortium.framework.signal_exceptions import (
     AgentGeneratorBuildStepRuntimeError as SignalBuildStepRuntimeError,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.agent_generators_service import AgentGeneratorsService
 from tests.extension_services_helpers import make_extension_services
 from tests.services_tests.conftest import (
@@ -52,7 +53,9 @@ def templates():
 @pytest.fixture
 def service(templates):
     return AgentGeneratorsService(
-        agent_templates_service=templates, events_service=RecordingEventsService()
+        agent_templates_service=templates,
+        events_service=RecordingEventsService(),
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
 
 
@@ -217,6 +220,7 @@ def _make_generator_service(
         AgentGeneratorsService(
             agent_templates_service=templates_service,
             events_service=events_service,
+            extension_timeouts=ExtensionTimeoutsConfigModel(),
         ),
         events_service,
     )

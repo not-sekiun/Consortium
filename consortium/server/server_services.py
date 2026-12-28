@@ -333,10 +333,14 @@ def build_server_services(
     )
     websocket_tickets_service = WebsocketTicketsService()
     app_service = AppService()
-    event_hook_kind = EventHookKind(events_service=events_service)
+    extension_timeouts = server_config.extensions.timeouts
+    event_hook_kind = EventHookKind(
+        events_service=events_service,
+        extension_timeouts=extension_timeouts,
+    )
     agent_handler_kind = AgentHandlerKind()
     listener_template_kind = ListenerTemplateKind()
-    plugin_kind = PluginKind()
+    plugin_kind = PluginKind(extension_timeouts=extension_timeouts)
     # One registry holds every kind of extension, and the extensions service is the one
     # place that loads and unloads them. The per-kind services below are views over the
     # same registry. The order of the kinds is their priority: extensions that are
@@ -362,6 +366,7 @@ def build_server_services(
         app_service=app_service,
         get_extension_services=get_extension_services,
         extensions_directory=paths_service.extensions_directory,
+        extension_timeouts=extension_timeouts,
     )
     event_hooks_service = EventHooksService(
         events_service=events_service,
@@ -380,6 +385,7 @@ def build_server_services(
     agent_generators_service = AgentGeneratorsService(
         agent_templates_service=agent_templates_service,
         events_service=events_service,
+        extension_timeouts=extension_timeouts,
     )
     listener_templates_service = ListenerTemplatesService(
         extension_registry=extension_registry,
@@ -388,6 +394,7 @@ def build_server_services(
     listeners_service = ListenersService(
         listener_templates_service=listener_templates_service,
         events_service=events_service,
+        extension_timeouts=extension_timeouts,
     )
 
     channels_service = ChannelsService(events_service=events_service)
@@ -461,6 +468,7 @@ def build_server_services(
     plugins_service = PluginsService(
         extension_registry=extension_registry,
         plugin_kind=plugin_kind,
+        extension_timeouts=extension_timeouts,
     )
 
     server_services = ServerServices(

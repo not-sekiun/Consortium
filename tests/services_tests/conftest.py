@@ -10,6 +10,7 @@ import pytest
 from consortium.framework.event_hooks import EventType
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.repository_database import RepositoryDatabase
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.app_service import AppService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.extensions.extension_registry import (
@@ -87,7 +88,7 @@ def build_plugins_service(
     extension_services,
     extensions_directory: pathlib.Path | None = None,
 ) -> KindServices[PluginsService]:
-    kind = PluginKind()
+    kind = PluginKind(extension_timeouts=ExtensionTimeoutsConfigModel())
     registry = ExtensionRegistry()
     extensions_service = ExtensionsService(
         kinds=[kind],
@@ -97,9 +98,14 @@ def build_plugins_service(
         app_service=app_service,
         get_extension_services=extension_services,
         extensions_directory=extensions_directory or paths_service.extensions_directory,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     return KindServices(
-        service=PluginsService(extension_registry=registry, plugin_kind=kind),
+        service=PluginsService(
+            extension_registry=registry,
+            plugin_kind=kind,
+            extension_timeouts=ExtensionTimeoutsConfigModel(),
+        ),
         extensions=extensions_service,
         kind=kind,
     )
@@ -112,7 +118,9 @@ def build_event_hooks_service(
     extension_services,
     extensions_directory: pathlib.Path | None = None,
 ) -> KindServices[EventHooksService]:
-    kind = EventHookKind(events_service=events_service)
+    kind = EventHookKind(
+        events_service=events_service, extension_timeouts=ExtensionTimeoutsConfigModel()
+    )
     registry = ExtensionRegistry()
     extensions_service = ExtensionsService(
         kinds=[kind],
@@ -124,6 +132,7 @@ def build_event_hooks_service(
         extensions_directory=(
             extensions_directory or paths_service.extensions_directory
         ),
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
     return KindServices(
         service=EventHooksService(
@@ -133,6 +142,19 @@ def build_event_hooks_service(
         ),
         extensions=extensions_service,
         kind=kind,
+    )
+
+
+# The time limits of the services under test. `with_extension_timeouts` shortens them for a
+# test, so that waiting for one to run out does not take seconds.
+@pytest.fixture
+def extension_timeouts() -> ExtensionTimeoutsConfigModel:
+    return ExtensionTimeoutsConfigModel()
+
+
+def with_extension_timeouts(**limits: float) -> pytest.MarkDecorator:
+    return pytest.mark.parametrize(
+        "extension_timeouts", [ExtensionTimeoutsConfigModel(**limits)]
     )
 
 

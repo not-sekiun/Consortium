@@ -30,6 +30,7 @@ from consortium.server.models.extension_models import (
     ExtensionManifestModel,
     ExtensionType,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.app_service import AppService
 from consortium.server.services.extensions.extension_discovery import (
     MANIFEST_FILE_NAME,
@@ -59,7 +60,6 @@ from consortium.server.utils.error_utils import (
 )
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 from consortium.server.utils.runnable_utils import (
-    TRANSITION_TIMEOUT_SECONDS,
     cancel_pending_start,
     start_within_time_limit,
     stop_or_cancel,
@@ -100,8 +100,10 @@ class ExtensionsService:
         app_service: AppService,
         get_extension_services: Callable[[str], Any],
         extensions_directory: pathlib.Path,
+        extension_timeouts: ExtensionTimeoutsConfigModel,
     ) -> None:
         self._extensions_directory = extensions_directory
+        self._extension_timeouts = extension_timeouts
         self._app_service = app_service
         self._get_extension_services = get_extension_services
         self._kinds = list(kinds)
@@ -116,9 +118,6 @@ class ExtensionsService:
         # The labels shutdown left to the unloads under way when it gave up waiting:
         # the unload owns the extension's cleanup, even if it then fails.
         self._left_to_unload: set[str] = set()
-        # What shutdown waits for an extension to settle before tearing it down, for
-        # the cleanups that run after it began.
-        self._shutdown_timeout: float = 5
         # The kind of a manifest is the one that declares its `type`, so two kinds
         # cannot share one.
         self._kinds_by_type = {kind.manifest_type: kind for kind in kinds}
@@ -277,7 +276,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: ExtensionKind[ExtensionT],
         ignore_enabled: bool = False,
-        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
+        timeout: float | None = None,
     ) -> ExtensionT | None: ...
 
     @overload
@@ -286,7 +285,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
+        timeout: float | None = None,
     ) -> Any | None: ...
 
     @log_and_propagate_error_on_service_method
@@ -295,7 +294,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: ExtensionKind | None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
+        timeout: float | None = None,
     ) -> Any | None:
         """Loads one extension from its root directory, and starts it if it autostarts.
 
@@ -310,8 +309,8 @@ class ExtensionsService:
                 manifest. When given, the manifest's `type` must match it, and the
                 result is typed as that kind's.
             ignore_enabled: When `True`, bypasses the `enabled` check of the manifest.
-            timeout: The seconds to wait for the extension to start. `None` waits
-                indefinitely.
+            timeout: The seconds to wait for the extension to start. Defaults to
+                the configured limit.
 
         Returns:
             The loaded extension, or `None` if it is disabled and the enabled check is
@@ -359,7 +358,7 @@ class ExtensionsService:
         self,
         loaded: ExtensionT,
         kind: ExtensionKind[ExtensionT],
-        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
+        timeout: float | None = None,
     ) -> ExtensionT:
         """Loads an extension that is already instantiated, as `load_extension_from_directory` does.
 
@@ -373,8 +372,8 @@ class ExtensionsService:
             loaded: The extension (a plugin, an event hook, an agent handler or a
                 template).
             kind: Its kind.
-            timeout: The seconds to wait for the extension to start. `None` waits
-                indefinitely.
+            timeout: The seconds to wait for the extension to start. Defaults to
+                the configured limit.
 
         Returns:
             The loaded extension.
@@ -484,7 +483,6 @@ class ExtensionsService:
                 kind.on_shutdown,
                 kind=kind,
                 loaded=loaded,
-                timeout=self._shutdown_timeout,
             )
         finally:
             await self._registry.release(loaded.label)
@@ -504,14 +502,18 @@ class ExtensionsService:
         # Shutdown's stop pass skips a runnable that has not started, so one started
         # after shutdown began would never be stopped.
         self._registry.ensure_open()
-        await start_within_time_limit(runnable=loaded, blocking=False, timeout=timeout)
+        await start_within_time_limit(
+            runnable=loaded,
+            blocking=False,
+            timeout=self._extension_timeouts.start if timeout is None else timeout,
+        )
 
     @log_and_propagate_error_on_service_method
     async def unload_extension(
         self,
         label: str,
         force: bool = False,
-        timeout: float | None = 5,
+        timeout: float | None = None,
     ) -> Any:
         """Unloads an extension, stopping and tearing it down first.
 
@@ -526,8 +528,8 @@ class ExtensionsService:
                 ignore it.
             timeout: The seconds to wait for a plugin to finish starting, if it is
                 starting, and then to stop and finish its run, or for an event hook's
-                handlers that are running to finish (it is unsubscribed first). `None`
-                waits for as long as it takes. Templates and agent handlers ignore it.
+                handlers that are running to finish (it is unsubscribed first). Defaults
+                to the configured limit to stop. Templates and agent handlers ignore it.
 
         Returns:
             The unloaded extension.
@@ -548,6 +550,8 @@ class ExtensionsService:
                 ...). The extension stays loaded, and an event hook subscribed. A plugin
                 that had already accepted the stop stays stopped.
         """
+        if timeout is None:
+            timeout = self._extension_timeouts.stop
         kind, loaded = await self._registry.begin_unload(label)
         try:
             await self._wait_for_start_before_unload(
@@ -589,20 +593,17 @@ class ExtensionsService:
     async def _shut_down_left_unload(self, kind: ExtensionKind, loaded: Any) -> None:
         try:
             if isinstance(loaded, RunnableLifeCycle):
-                await self._stop_runnable(
-                    runnable=loaded, timeout=self._shutdown_timeout
-                )
+                await self._stop_runnable(runnable=loaded)
             await self._shutdown_step(
                 kind.on_shutdown,
                 kind=kind,
                 loaded=loaded,
-                timeout=self._shutdown_timeout,
             )
         finally:
             await self._registry.discard(loaded.label)
 
     async def _wait_for_start_before_unload(
-        self, loaded: Any, force: bool, timeout: float | None
+        self, loaded: Any, force: bool, timeout: float
     ) -> None:
         # A plugin is committed before it starts, so an unload can find one that is
         # still starting. Its kind only stops a plugin that is running, so unloading it
@@ -635,8 +636,8 @@ class ExtensionsService:
         self,
         label: str,
         force: bool = False,
-        unload_timeout: float | None = 5,
-        load_timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
+        unload_timeout: float | None = None,
+        load_timeout: float | None = None,
         ignore_enabled: bool = False,
     ) -> Any | None:
         """Unloads an extension and loads it again from its root directory.
@@ -679,7 +680,7 @@ class ExtensionsService:
         self,
         directory: pathlib.Path | None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
+        timeout: float | None = None,
         disabled_types: Collection[ExtensionType] = (),
     ) -> None:
         """Discovers and loads every extension under a directory, in two stages.
@@ -705,8 +706,8 @@ class ExtensionsService:
             directory: The directory to load from. Defaults to the framework extensions
                 directory.
             ignore_enabled: When `True`, extensions are loaded even if disabled.
-            timeout: The seconds to wait for each extension to start. `None` waits
-                indefinitely.
+            timeout: The seconds to wait for each extension to start. Defaults to
+                the configured limit.
             disabled_types: The extension types not to load, even if `ignore_enabled`
                 is `True`. An extension that depends on one of them fails to load.
 
@@ -824,28 +825,30 @@ class ExtensionsService:
 
     async def shutdown_framework_extensions(
         self,
-        timeout: float = 5,
         before_teardown: Callable[[], Awaitable[None]] | None = None,
     ) -> None:
         """Stops and tears down every loaded extension, never one before what depends on it.
 
-        Never raises: what fails is logged and the shutdown goes on. The steps:
+        Never raises: what fails is logged and the shutdown goes on. The time limit below
+        is the configured `shutdown` limit of extensions. The steps:
 
         1. The registry is closed: from now on every load, unload and reload, and every
            start of a plugin through the plugins service, is refused with
            `ExtensionsServiceShuttingDownError`. Loads and unloads already under
-           way are waited for, up to `timeout` seconds, so that nothing is torn down
+           way are waited for, up to the time limit, so that nothing is torn down
            under a load that is about to commit. A load that settles after the registry
            closed is refused its commit, and tears itself down (see `_register`), and an
            unload that does not finish in time is logged and left out of what follows:
            its unload tears its extension down, and if that unload is then refused or
            cancelled, it stops the extension and tears it down as shutdown would have
            (see `unload_extension`). Shutdown does not wait for such an unload before
-           tearing down what its extension depends on: it already outlasted `timeout`.
+           tearing down what its extension depends on: it already outlasted the limit.
         2. Every runnable is stopped, last loaded first, so a running extension never
-           sees one it depends on go away. One that does not stop within `timeout`,
-           or refuses to, is cancelled. Nothing is torn down yet, so a runnable never
-           sees another torn down while it runs.
+           sees one it depends on go away. One that is still starting gets the time
+           limit to finish starting first, or its start is cancelled. One that does not
+           stop within the time limit, or refuses to, is cancelled and waited for up to
+           the limit again. Nothing is torn down yet, so a runnable never sees another
+           torn down while it runs.
         3. Every extension is torn down, never before one that depends on it,
            whatever their kinds. Otherwise the kinds go in the reverse of their
            priority (plugins, event hooks, agent templates, agent handlers, listener
@@ -854,23 +857,14 @@ class ExtensionsService:
            `before_teardown` runs, then `ExtensionKind.on_shutdown`, and the extension
            is removed. An event hook is unsubscribed, and its handlers that are running
            waited for, before it tears down, so no event reaches it once its teardown
-           has begun, including one emitted by an extension torn down before it.
-
+           has begun, including one emitted by an extension torn down before it. A
+           handler still running after the time limit is cancelled and waited for up to
+           the limit again, and the hook is torn down regardless.
         4. The extensions of loads that were refused their commit, and of unloads left
            alone that then failed (step 1), that are still being torn down are waited
-           for, up to twice `timeout` seconds.
+           for, up to twice the time limit.
 
         Args:
-            timeout: The seconds to wait for a load or unload under way to finish, for
-                a runnable that is still starting to finish starting, so that it can be
-                stopped, and for an event hook's running handlers to finish before it
-                tears down. A runnable still starting after that is left as it is, and
-                an event hook's handler still running is cancelled and waited for up
-                to `timeout` more, then the hook is torn down regardless. A runnable
-                that does not stop within `timeout`, or refuses to, is cancelled and
-                waited for up to `timeout` more. So a hook or a runnable, and the
-                cleanup of a refused load or of a failed unload left to itself, can
-                take twice `timeout`.
             before_teardown: Awaited before each extension is torn down, if given, for
                 what must happen once the extensions torn down before it have gone
                 (waiting for the events that tearing them down emitted, so it still
@@ -878,9 +872,8 @@ class ExtensionsService:
                 nothing to wait for.
         """
         self._logger.info("Shutting down framework extensions...")
-        self._shutdown_timeout = timeout
         await self._registry.close()
-        await self._wait_for_loads_and_unloads(timeout=timeout)
+        await self._wait_for_loads_and_unloads()
         # An unload that did not finish in time owns the cleanup of its extension: tearing
         # it down here as well would run its teardown twice, at the same time.
         # Read right after the wait, with nothing awaited in between, so an unload is
@@ -903,7 +896,7 @@ class ExtensionsService:
         self._logger.info("Stopping all running extensions...")
         for _, loaded in entries:
             if isinstance(loaded, RunnableLifeCycle):
-                await self._stop_runnable(runnable=loaded, timeout=timeout)
+                await self._stop_runnable(runnable=loaded)
 
         self._logger.info("Tearing down all extensions...")
         for kind, loaded in self._teardown_order(entries):
@@ -914,21 +907,21 @@ class ExtensionsService:
                     self._logger.opt(exception=exc).error(
                         "Failed to complete the work before tearing down extensions."
                     )
-            await self._shutdown_step(
-                kind.on_shutdown, kind=kind, loaded=loaded, timeout=timeout
-            )
+            await self._shutdown_step(kind.on_shutdown, kind=kind, loaded=loaded)
             await self._registry.discard(loaded.label)
         # A load refused its commit, and an unload left alone that then failed, tear
         # their extension down in their own task, which can outlast the waits above.
         # Wait for the ones running now, so the server does not move on (stopping the
-        # database, say) under them. An event hook's cleanup can wait `timeout` for its
-        # handler and `timeout` more after cancelling it, so wait up to twice `timeout`
+        # database, say) under them. An event hook's cleanup can wait the limit for its
+        # handler and as long again after cancelling it, so wait up to twice the limit
         # from here to cover a cleanup that started late. One that starts later than
         # that, by a load or unload that outlasted the waits, is still left to finish
         # alone.
         # A cleanup that starts during the wait is waited for too, for the same time
         # from when it started.
-        await self._wait_for_shutdown_cleanups(cleanup_timeout=timeout * 2)
+        await self._wait_for_shutdown_cleanups(
+            cleanup_timeout=2 * self._extension_timeouts.shutdown
+        )
         self._logger.info("Framework extensions shut down")
 
     async def _wait_for_shutdown_cleanups(self, cleanup_timeout: float) -> None:
@@ -997,10 +990,15 @@ class ExtensionsService:
         step: Callable[[Any, dict], Awaitable[None]],
         kind: ExtensionKind,
         loaded: Any,
-        timeout: float = 5,
     ) -> None:
         try:
-            await step(loaded, {"logger": self._logger, "timeout": timeout})
+            await step(
+                loaded,
+                {
+                    "logger": self._logger,
+                    "timeout": self._extension_timeouts.shutdown,
+                },
+            )
         except Exception as exc:
             # The steps are not meant to raise. A kind that does must not stop the
             # others from being torn down.
@@ -1011,7 +1009,8 @@ class ExtensionsService:
                 exc,
             )
 
-    async def _wait_for_loads_and_unloads(self, timeout: float) -> None:
+    async def _wait_for_loads_and_unloads(self) -> None:
+        timeout = self._extension_timeouts.shutdown
         # The registry is closed, so what is in flight can only finish. The lock is not
         # held while waiting.
         try:
@@ -1025,13 +1024,12 @@ class ExtensionsService:
                 ", ".join(self._registry.get_unsettled_labels()),
             )
 
-    async def _stop_runnable(self, runnable: RunnableLifeCycle, timeout: float) -> None:
+    async def _stop_runnable(self, runnable: RunnableLifeCycle) -> None:
         await stop_or_cancel(
             runnable=runnable,
             stop=runnable.stop,
             cancel=runnable.cancel,
-            start_timeout=timeout,
-            stop_timeout=timeout,
+            timeout=self._extension_timeouts.shutdown,
             logger=self._logger,
         )
 

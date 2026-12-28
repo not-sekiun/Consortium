@@ -5,6 +5,7 @@ from pydantic import ValidationError
 
 from consortium.server.models.logging_models import LoggingConfigModel
 from consortium.server.models.server_models import (
+    ExtensionsConfigModel,
     GrpcConfigModel,
     ServerConfigModel,
     SSLConfigModel,
@@ -75,20 +76,18 @@ def test_tls_config_paths_reject_missing_files_and_directories(
         ),
     ],
 )
-def test_extension_types_can_be_disabled_by_name_or_all_at_once(
-    server_config_data, value, expected
-):
-    config = ServerConfigModel(**server_config_data, disabled_extension_types=value)
-    assert set(config.disabled_extension_types) == expected
+def test_extension_types_can_be_disabled_by_name_or_all_at_once(value, expected):
+    config = ExtensionsConfigModel(disabled_types=value)
+    assert set(config.disabled_types) == expected
 
 
 @pytest.mark.parametrize(
     "value", [["plugins"], ["all", "plugins"], [13, "all"], "plugin", None]
 )
-def test_an_unknown_extension_type_cannot_be_disabled(server_config_data, value):
+def test_an_unknown_extension_type_cannot_be_disabled(value):
     with pytest.raises(ValidationError) as exc_info:
-        ServerConfigModel(**server_config_data, disabled_extension_types=value)
-    assert exc_info.value.errors()[0]["loc"][0] == "disabled_extension_types"
+        ExtensionsConfigModel(disabled_types=value)
+    assert exc_info.value.errors()[0]["loc"][0] == "disabled_types"
 
 
 def test_log_config_path_allows_new_parents_and_time_template(tmp_path, monkeypatch):

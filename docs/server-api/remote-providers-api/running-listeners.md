@@ -124,7 +124,7 @@ result. Keep serving the agent.
 ## Stopping, cancelling, and termination
 
 - `StopListener` requests a graceful shutdown. Close the listener and reply with
-  `StopListenerAck` within 30 seconds, or refuse with `accepted=False` to keep running.
+  `StopListenerAck` within 30 seconds by default, or refuse with `accepted=False` to keep running.
 - `CancelListener` forces immediate termination and expects no acknowledgement.
 - `ListenerFinished` should be sent only when a listener terminates on its own (without a
   prior `StopListener` or `CancelListener`), for example due to a fatal socket error.

@@ -20,7 +20,11 @@ from consortium.server.grpc.generated import (
 )
 from consortium.server.grpc.grpc_server import start_grpc_server
 from consortium.server.models.logging_models import LoggingConfigModel
-from consortium.server.models.server_models import GrpcConfigModel, ServerConfigModel
+from consortium.server.models.server_models import (
+    ExtensionsConfigModel,
+    GrpcConfigModel,
+    ServerConfigModel,
+)
 from consortium.server.server_services import ServerServices, build_server_services
 
 HANDLER_LABEL = "tests.handlers.remote"
@@ -75,7 +79,9 @@ def unused_port() -> int:
 # The services of a server without extensions, except for one agent handler.
 async def make_server_services(server_data_directory: pathlib.Path) -> ServerServices:
     services = build_server_services(
-        server_config=ServerConfigModel(disabled_extension_types="all"),
+        server_config=ServerConfigModel(
+            extensions=ExtensionsConfigModel(disabled_types="all")
+        ),
         logging_config=LoggingConfigModel(),
         log_color=False,
         server_data_directory=server_data_directory,

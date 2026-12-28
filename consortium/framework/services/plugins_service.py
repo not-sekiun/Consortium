@@ -49,7 +49,7 @@ class PluginsServiceProtocol(Protocol):
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginNotRunningError: If the plugin is not running.
             PluginStopError: If the plugin fails to stop, or does not
-                stop within 30 seconds.
+                stop within its time limit.
             PluginFatalError: If an unhandled exception escapes the plugin's
                 `on_stopped` hook, leaving the plugin in a fatal state.
         """
@@ -105,7 +105,7 @@ class PluginsServiceProtocol(Protocol):
             PluginNotFoundError: If no plugin with the given ID is registered.
             PluginNotRunningError: If the plugin is not running, and its last run has
                 ended.
-            PluginStopError: If the plugin does not end within 30 seconds of being
+            PluginStopError: If the plugin does not end within its time limit of being
                 cancelled.
             PluginFatalError: If an unhandled exception escapes the plugin's
                 `on_cancelled` hook, leaving the plugin in a fatal state.

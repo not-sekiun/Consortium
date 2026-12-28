@@ -169,7 +169,7 @@ class ListenersServiceProtocol(Protocol):
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerAlreadyRunningError: If the listener is already in a running state.
             ListenerStartError: If the listener fails to start due to a lifecycle error,
-                or does not start within 30 seconds.
+                or does not start within its time limit.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_started` hook, leaving the listener in a fatal state.
         """
@@ -194,7 +194,7 @@ class ListenersServiceProtocol(Protocol):
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerNotRunningError: If the listener is not currently running.
             ListenerStopError: If the listener fails to stop cleanly, or does not
-                stop within 30 seconds.
+                stop within its time limit.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_stopped` hook, leaving the listener in a fatal state.
         """
@@ -220,7 +220,7 @@ class ListenersServiceProtocol(Protocol):
             ListenerNotFoundError: If no listener with the given ID exists.
             ListenerNotRunningError: If the listener is not currently running, and its
                 last run has ended.
-            ListenerStopError: If the listener does not end within 30 seconds of being
+            ListenerStopError: If the listener does not end within its time limit of being
                 cancelled.
             ListenerFatalError: If an unhandled exception escapes the listener's
                 `on_cancelled` hook, leaving the listener in a fatal state.

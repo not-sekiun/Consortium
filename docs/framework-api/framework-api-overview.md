@@ -308,9 +308,10 @@ order, then loads them in two stages:
    is always started after the plugins it depends on. A plugin that fails to start stays
    registered, and so do the extensions that depend on it.
 
-`on_setup()` has 60 seconds to finish. After that it is cancelled, and the extension fails to
-load. A plugin has 30 seconds to start. After that its start is cancelled, and it stays
-registered without running.
+By default, `on_setup()` has 60 seconds to finish. After that it is cancelled, and the
+extension fails to load. A plugin has 30 seconds to start. After that its start is
+cancelled, and it stays registered without running. An operator can change these and the
+limits below, see [Extension time limits](../server-usage/server-configuration.md#extension-time-limits).
 
 An extension that cannot be discovered, resolved or registered is logged and skipped,
 together with what depends on it; the others still load. The `__init__()` of an extension
@@ -322,8 +323,8 @@ agent generators. One that does not stop within 10 seconds, or refuses to, is ca
 Then it shuts the extensions down:
 
 1. Every running plugin is stopped, last loaded first, so a plugin never sees one it
-   depends on stop before it. A plugin that does not stop within the shutdown timeout
-   (5 seconds by default), or refuses to, is cancelled.
+   depends on stop before it. A plugin that does not stop within 10 seconds, or refuses
+   to, is cancelled.
 2. Every extension is torn down (`on_teardown()` for plugins and event hooks), one at a time and never before an
    extension that depends on it, whatever their types. Otherwise plugins go first, then
    event hooks, agent profiles, agent handlers and listener profiles, last loaded first. So

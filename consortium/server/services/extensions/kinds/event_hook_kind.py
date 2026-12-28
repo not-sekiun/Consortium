@@ -22,10 +22,9 @@ from consortium.framework.service_exceptions.events_service_exceptions import (
 from consortium.framework.signal_exceptions import (
     event_hooks_signal_exceptions as event_hook_framework_excs,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.extensions.kinds.extension_kind import (
-    SETUP_TIMEOUT_SECONDS,
-    TEARDOWN_TIMEOUT_SECONDS,
     ExtensionKind,
 )
 from consortium.server.utils.background_task_utils import (
@@ -43,8 +42,13 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
     # What the registry raises when no extension of this kind has the ID asked for.
     not_found = EventHookNotFoundError
 
-    def __init__(self, events_service: EventsService) -> None:
+    def __init__(
+        self,
+        events_service: EventsService,
+        extension_timeouts: ExtensionTimeoutsConfigModel,
+    ) -> None:
         self._events_service = events_service
+        self._extension_timeouts = extension_timeouts
 
     def get_id(self, loaded: BaseEventHook) -> uuid.UUID:
         return loaded.event_hook_id
@@ -73,7 +77,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
 
         try:
             await run_with_time_limit(
-                coroutine=loaded.on_setup(), timeout=SETUP_TIMEOUT_SECONDS
+                coroutine=loaded.on_setup(), timeout=self._extension_timeouts.setup
             )
         except (
             event_hook_framework_excs.EventHookSetupError,
@@ -110,7 +114,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
         loaded: BaseEventHook,
         context: dict,
     ) -> BaseEventHook:
-        timeout = context.get("timeout", 5)
+        timeout = context["timeout"]
         force_unload = context.get("force_unload", False)
         logger = context.get("logger", default_logger)
         # Unsubscribed, and the handlers already running waited for, before it tears
@@ -151,7 +155,8 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
                 )
             try:
                 await run_with_time_limit(
-                    coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                    coroutine=loaded.on_teardown(),
+                    timeout=self._extension_timeouts.teardown,
                 )
             except (
                 event_hook_framework_excs.EventHookTeardownError,
@@ -196,7 +201,7 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
 
     async def on_shutdown(self, loaded: BaseEventHook, context: dict) -> None:
         logger = context.get("logger", default_logger)
-        timeout = context.get("timeout", 5)
+        timeout = context["timeout"]
         # As for `on_unregister`, but shutdown has to finish: a handler still running
         # after `timeout` is cancelled and waited for, up to `timeout` more, and the hook
         # is torn down even if it ignores the cancellation.
@@ -226,7 +231,8 @@ class EventHookKind(ExtensionKind[BaseEventHook]):
             )
         try:
             await run_with_time_limit(
-                coroutine=loaded.on_teardown(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                coroutine=loaded.on_teardown(),
+                timeout=self._extension_timeouts.teardown,
             )
         except Exception as exc:
             logger.error(

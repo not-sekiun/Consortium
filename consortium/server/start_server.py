@@ -83,7 +83,7 @@ def sync_extension_dependencies(arguments: argparse.Namespace) -> None:
         sys.exit(1)
     asyncio.run(
         server_extension_dependency_syncer.main(
-            disabled_types=config.server.disabled_extension_types,
+            disabled_types=config.server.extensions.disabled_types,
             color=use_color(setting=config.terminal.color),
         )
     )

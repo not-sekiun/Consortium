@@ -192,7 +192,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
             AgentGeneratorAlreadyRunningError: If the agent generator is already in a
                 running state.
             AgentGeneratorStartError: If the agent generator fails to start, or does not
-                start within 30 seconds.
+                start within its time limit.
             AgentGeneratorFatalError: If an unhandled exception escapes the agent
                 generator's `on_started` hook, leaving it in a fatal state.
         """
@@ -218,7 +218,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
             AgentGeneratorNotRunningError: If the agent generator is not currently
                 running.
             AgentGeneratorStopError: If the agent generator fails to stop cleanly, or does not
-                stop within 30 seconds.
+                stop within its time limit.
             AgentGeneratorFatalError: If an unhandled exception escapes the agent
                 generator's `on_stopped` hook, leaving it in a fatal state.
         """

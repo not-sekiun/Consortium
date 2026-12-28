@@ -32,7 +32,10 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.extensions_service import ExtensionsService
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.services.release_service import ReleaseService
-from tests.services_tests.conftest import make_app_service
+from tests.services_tests.conftest import (
+    make_app_service,
+    with_extension_timeouts,
+)
 from tests.services_tests.mocks.paths_service import make_mock_paths_service
 
 pytestmark = pytest.mark.anyio
@@ -89,9 +92,9 @@ class _Plugin(BasePlugin):
 
 
 @pytest.fixture
-def registry():
+def registry(extension_timeouts):
     app_service = make_app_service()
-    kind = PluginKind()
+    kind = PluginKind(extension_timeouts=extension_timeouts)
     return SimpleNamespace(
         kind=kind,
         service=ExtensionsService(
@@ -104,6 +107,7 @@ def registry():
             app_service=app_service,
             get_extension_services=MagicMock(),
             extensions_directory=_CONSORTIUM_ROOT,
+            extension_timeouts=extension_timeouts,
         ),
     )
 
@@ -283,6 +287,7 @@ async def test_a_plugin_that_fails_to_stop_is_only_unloaded_when_forced(
     ],
     ids=["refused", "hangs", "run-goes-on"],
 )
+@with_extension_timeouts(shutdown=0.05)
 async def test_shutdown_cancels_a_plugin_that_does_not_stop(
     registry, on_stopped, expected_state
 ):
@@ -292,7 +297,7 @@ async def test_shutdown_cancels_a_plugin_that_does_not_stop(
     plugin = await _running(registry, _Plugin(autostart=True, **failures))
 
     async with asyncio.timeout(2):
-        await registry.service.shutdown_framework_extensions(timeout=0.05)
+        await registry.service.shutdown_framework_extensions()
 
     assert plugin.status.state == expected_state
     # Its run is over before it is torn down.

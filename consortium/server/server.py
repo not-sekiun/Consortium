@@ -62,17 +62,12 @@ if TYPE_CHECKING:
 # How long shutdown waits for the events already emitted to reach their handlers before
 # it tears down the extensions that handle them.
 _PENDING_EVENTS_TIMEOUT_SECONDS = 5.0
-# How long shutdown waits for a listener or agent generator that is still starting to
-# finish starting, so that it can be stopped. It is also what the extensions service is
-# given for its plugins, for loads and unloads still under way, and for an event hook's
-# running handlers to finish before it tears down.
-_PENDING_START_TIMEOUT_SECONDS = 5.0
 # How long shutdown lets the requests and websockets that are still open finish before it
 # cancels them.
 _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
 # How long shutdown gives the handlers of the server stop event, which is when extensions
-# save their state, and each listener and agent generator to stop, and to end once it is
-# cancelled for not stopping. The unfinished tasks get it once, all together.
+# save their state, and the unfinished tasks, all together. How long a listener, an agent
+# generator or a plugin gets to stop is configured.
 _STOP_TIMEOUT_SECONDS = 10.0
 
 
@@ -188,6 +183,7 @@ class Server:
         except Exception as exc:
             self._logger.opt(exception=exc).error("Failed to emit server stop event")
 
+        timeout = self._services.server_config_service.server_config.extensions.timeouts.shutdown
         self._logger.info("Stopping all running listeners...")
         for listener in self._services.listeners_service.get_all_listeners():
             await stop_or_cancel(
@@ -200,8 +196,7 @@ class Server:
                     self._services.listeners_service.cancel_listener_by_listener_id,
                     listener_id=listener.listener_id,
                 ),
-                start_timeout=_PENDING_START_TIMEOUT_SECONDS,
-                stop_timeout=_STOP_TIMEOUT_SECONDS,
+                timeout=timeout,
                 logger=self._logger,
             )
 
@@ -219,8 +214,7 @@ class Server:
                     self._services.agent_generators_service.cancel_agent_generator_by_agent_generator_id,
                     agent_generator_id=agent_generator.agent_generator_id,
                 ),
-                start_timeout=_PENDING_START_TIMEOUT_SECONDS,
-                stop_timeout=_STOP_TIMEOUT_SECONDS,
+                timeout=timeout,
                 logger=self._logger,
             )
 
@@ -244,7 +238,6 @@ class Server:
         # before each extension is torn down the events already emitted are waited for.
         abandoned_event_tasks: set[asyncio.Task] = set()
         await self._services.extensions_service.shutdown_framework_extensions(
-            timeout=_PENDING_START_TIMEOUT_SECONDS,
             before_teardown=lambda: self._wait_for_pending_events(
                 abandoned_event_tasks
             ),
@@ -360,7 +353,7 @@ class Server:
         # agent templates, event hooks, plugins), so plugins load last and can use the other
         # services, and the extensions they use, during their startup procedures.
         await self._services.extensions_service.load_framework_extensions(
-            disabled_types=server_config.disabled_extension_types
+            disabled_types=server_config.extensions.disabled_types
         )
         # Routes can only be changed while extensions load.
         self._services.app_service.freeze()

@@ -26,6 +26,7 @@ from consortium.framework.service_exceptions.agent_generators_service_exceptions
 from consortium.framework.services.agent_generators_service import (
     AgentGeneratorsServiceProtocol,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.remote.remote_agent_generator import RemoteAgentGenerator
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.events_service import EventsService
@@ -34,7 +35,6 @@ from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 from consortium.server.utils.runnable_utils import (
-    TRANSITION_TIMEOUT_SECONDS,
     cancel_within_time_limit,
     start_within_time_limit,
     stop_within_time_limit,
@@ -47,9 +47,11 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         self,
         agent_templates_service: AgentTemplatesService,
         events_service: EventsService,
+        extension_timeouts: ExtensionTimeoutsConfigModel,
     ):
         self._agent_templates_service = agent_templates_service
         self._events_service = events_service
+        self._extension_timeouts = extension_timeouts
         self._agent_generators = {}
         self._run_ended_callbacks: dict[
             str, Callable[[State, RunnableStatusError | None], None]
@@ -444,7 +446,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         await start_within_time_limit(
             runnable=agent_generator,
             blocking=blocking,
-            timeout=TRANSITION_TIMEOUT_SECONDS,
+            timeout=self._extension_timeouts.start,
         )
 
         run_async_background_task(
@@ -470,7 +472,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         await stop_within_time_limit(
             runnable=agent_generator,
             blocking=blocking,
-            timeout=TRANSITION_TIMEOUT_SECONDS,
+            timeout=self._extension_timeouts.stop,
         )
 
         run_async_background_task(
@@ -496,7 +498,7 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
         await cancel_within_time_limit(
             runnable=agent_generator,
             blocking=blocking,
-            timeout=TRANSITION_TIMEOUT_SECONDS,
+            timeout=self._extension_timeouts.cancel,
         )
 
         run_async_background_task(

@@ -17,7 +17,15 @@ server:
   remote_host_blacklist: []
   server_header: null
   rate_limiting: true
-  disabled_extension_types: []
+  extensions:
+    disabled_types: []
+    timeouts:
+      setup: 60
+      start: 30
+      stop: 30
+      cancel: 30
+      teardown: 10
+      shutdown: 10
   ssl:
     keyfile: null
     certfile: null
@@ -73,7 +81,13 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `remote_host_blacklist` | IP addresses or subnets refused a connection over HTTP and WebSockets. | `[]`          |
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
 | `rate_limiting`         | Whether to [limit](../server-api/rest-api/limits.md#rate-limits) how often an address can log in and ask for websocket tickets. | `true` |
-| `disabled_extension_types` | [Extension types](#disabling-extensions) not to load at startup: a list of `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`, or `all`. | `[]` |
+| `extensions.disabled_types` | [Extension types](#disabling-extensions) not to load at startup: a list of `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`, or `all`. | `[]` |
+| `extensions.timeouts.setup` | Seconds a plugin or event hook has to set up. See [Extension time limits](#extension-time-limits). | `60` |
+| `extensions.timeouts.start` | Seconds a plugin, listener or agent generator has to start. | `30` |
+| `extensions.timeouts.stop` | Seconds it has to stop when an operator stops it, or when a plugin or event hook is unloaded. | `30` |
+| `extensions.timeouts.cancel` | Seconds it has to end once an operator cancels it. | `30` |
+| `extensions.timeouts.teardown` | Seconds a plugin or event hook has to tear down. | `10` |
+| `extensions.timeouts.shutdown` | Seconds each one has to stop when the server shuts down. | `10` |
 | `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
 | `ssl.certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `sessions.lifetime_hours` | How many hours after its login a session ends. See [Session lifetime](#session-lifetime). | `24`    |
@@ -188,12 +202,13 @@ stream.
 
 ## Disabling extensions
 
-Set `server.disabled_extension_types` to keep whole types of extension from loading when the
+Set `server.extensions.disabled_types` to keep whole types of extension from loading when the
 server starts, for example to find out whether a plugin is causing a problem:
 
 ```yaml
 server:
-  disabled_extension_types: [plugin, event-hook]
+  extensions:
+    disabled_types: [plugin, event-hook]
 ```
 
 Use `all` instead of a list to load no extensions at all. The server still runs, but
@@ -215,6 +230,41 @@ uv run consortium.py server --disable-extensions all
 ```
 
 To disable a single extension, set `enabled` to `false` in its `manifest.json`.
+
+## Extension time limits
+
+The server gives an extension a limited time for each step, so that one that hangs cannot
+hold up the rest. The limits are the same for every extension. Raise one if an extension
+you installed needs longer:
+
+```yaml
+server:
+  extensions:
+    timeouts:
+      setup: 300
+```
+
+| Limit | Covers | When it runs out |
+|---|---|---|
+| `setup` | `on_setup()` of a plugin or event hook. | The extension fails to load. |
+| `start` | Starting a plugin, listener or agent generator, including a plugin that starts with the server. | The start is cancelled. |
+| `stop` | Stopping one of them, and unloading a plugin or event hook. | The stop is reported as failed, or the unload is refused. |
+| `cancel` | Ending after an operator cancels it. | The cancel is reported as failed. It still ends as cancelled if it finishes later. |
+| `teardown` | `on_teardown()` of a plugin or event hook. | It is cancelled. An unload is refused, and a shutdown goes on. |
+| `shutdown` | Each one stopping when the server shuts down. It is also how long the server waits for a start, a load or an event handler that is still under way. | It is cancelled, and has the same time again to end. A load is refused and cleans up after itself. |
+
+There is no separate limit for loading and unloading. A load is a setup and a start, and an
+unload is a stop and a teardown. The time that importing an extension takes is not limited.
+
+Things to know before raising a limit:
+
+- At shutdown, extensions are stopped and torn down one after another, so `shutdown` and
+  `teardown` apply to each of them. Docker Compose ends the server after 60 seconds. If you
+  raise them, raise `stop_grace_period` in `docker-compose.yml` too.
+- The API client gives up on a request after 5 minutes. With `start`, `stop` or `cancel` set
+  higher than that, the server carries on but the client no longer sees the result.
+
+These settings have no command line flags.
 
 ## Session lifetime
 

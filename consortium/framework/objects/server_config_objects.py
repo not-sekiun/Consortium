@@ -115,6 +115,48 @@ class GrpcConfigProtocol(Protocol):
         """How providers authenticate."""
 
 
+class ExtensionTimeoutsConfigProtocol(Protocol):
+    """How long extensions get for each step, in seconds."""
+
+    @property
+    def setup(self) -> float:
+        """For `on_setup()`."""
+
+    @property
+    def start(self) -> float:
+        """To start."""
+
+    @property
+    def stop(self) -> float:
+        """To stop, when an operator stops or unloads it."""
+
+    @property
+    def cancel(self) -> float:
+        """To end once an operator cancels it."""
+
+    @property
+    def teardown(self) -> float:
+        """For `on_teardown()`."""
+
+    @property
+    def shutdown(self) -> float:
+        """To stop when the server shuts down, and again to end once it is cancelled for
+        not stopping.
+        """
+
+
+class ExtensionsConfigProtocol(Protocol):
+    """The settings of extensions."""
+
+    @property
+    def disabled_types(self) -> Sequence[str]:
+        """The types of extensions that are not loaded at startup."""
+
+    @property
+    def timeouts(self) -> ExtensionTimeoutsConfigProtocol:
+        """How long extensions get for each step."""
+
+
 class ServerConfigProtocol(Protocol):
     """The `server` section of `server_config.yaml`."""
 
@@ -145,8 +187,8 @@ class ServerConfigProtocol(Protocol):
         """
 
     @property
-    def disabled_extension_types(self) -> Sequence[str]:
-        """The types of extensions that are not loaded at startup."""
+    def extensions(self) -> ExtensionsConfigProtocol:
+        """The settings of extensions."""
 
     @property
     def ssl(self) -> SSLConfigProtocol:

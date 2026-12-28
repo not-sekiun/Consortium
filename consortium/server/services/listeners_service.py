@@ -26,6 +26,7 @@ from consortium.framework.service_exceptions.listeners_service_exceptions import
 from consortium.framework.services.listeners_service import (
     ListenersServiceProtocol,
 )
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.listener_templates_service import (
     ListenerTemplatesService,
@@ -35,7 +36,6 @@ from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 from consortium.server.utils.runnable_utils import (
-    TRANSITION_TIMEOUT_SECONDS,
     cancel_within_time_limit,
     start_within_time_limit,
     stop_within_time_limit,
@@ -48,9 +48,11 @@ class ListenersService(ListenersServiceProtocol):
         self,
         listener_templates_service: ListenerTemplatesService,
         events_service: EventsService,
+        extension_timeouts: ExtensionTimeoutsConfigModel,
     ):
         self._listener_templates_service = listener_templates_service
         self._events_service = events_service
+        self._extension_timeouts = extension_timeouts
         self._listeners = {}
         self._run_ended_callbacks: dict[
             str, Callable[[State, RunnableStatusError | None], None]
@@ -366,7 +368,7 @@ class ListenersService(ListenersServiceProtocol):
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
         await start_within_time_limit(
-            runnable=listener, blocking=blocking, timeout=TRANSITION_TIMEOUT_SECONDS
+            runnable=listener, blocking=blocking, timeout=self._extension_timeouts.start
         )
 
         run_async_background_task(
@@ -388,7 +390,7 @@ class ListenersService(ListenersServiceProtocol):
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
         await stop_within_time_limit(
-            runnable=listener, blocking=blocking, timeout=TRANSITION_TIMEOUT_SECONDS
+            runnable=listener, blocking=blocking, timeout=self._extension_timeouts.stop
         )
 
         run_async_background_task(
@@ -410,7 +412,9 @@ class ListenersService(ListenersServiceProtocol):
         listener = self.get_listener_by_listener_id(listener_id=listener_id)
 
         await cancel_within_time_limit(
-            runnable=listener, blocking=blocking, timeout=TRANSITION_TIMEOUT_SECONDS
+            runnable=listener,
+            blocking=blocking,
+            timeout=self._extension_timeouts.cancel,
         )
 
         run_async_background_task(

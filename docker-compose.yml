@@ -64,6 +64,7 @@ services:
     restart: unless-stopped
     # Shutting down stops every listener and tears down every extension, each with its own
     # time limit. Docker's default of 10 seconds could end the server in the middle of it.
+    # Raise this when you raise `shutdown` or `teardown` in server.extensions.timeouts.
     stop_grace_period: 60s
     volumes:
       - ./data:/consortium/data
