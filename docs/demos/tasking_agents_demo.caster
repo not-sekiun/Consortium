@@ -1,0 +1,60 @@
+# Record with: uv run tools/docs_demos/record.py tasking_agents
+Set Shell "python consortium.py client"
+Set TypingSpeed 0.04
+Set Cols 100
+Set Rows 30
+
+Hide
+Wait "Consortium (Home)"
+Type@0 clear
+Enter
+Sleep 0.5
+Show
+Sleep 0.6
+
+Type "agents"
+Sleep 0.5
+Enter
+Wait "web-01"
+Sleep 1.1
+
+Type "interact "
+Tab
+Sleep 0.7
+Enter
+Wait "Interacting with agent"
+Sleep 0.7
+
+Type clear
+Sleep 0.5
+Enter
+Sleep 0.3
+
+Type "ls"
+Sleep 0.5
+Enter
+Wait "SUCCEEDED"
+Sleep 1.7
+
+Type "cat inventory.csv"
+Sleep 0.5
+Enter
+Wait "db-01"
+Sleep 1.7
+
+Type clear
+Sleep 0.5
+Enter
+Sleep 0.3
+
+Type 'shell "wc -l inventory.csv"'
+Sleep 0.5
+Enter
+Wait "SUCCEEDED"
+Sleep 1.7
+
+Type "task list"
+Sleep 0.5
+Enter
+Sleep 1
+Hide

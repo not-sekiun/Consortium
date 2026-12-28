@@ -5,8 +5,7 @@
 // inline <script>. A page only writes a single element, for example:
 //
 //   <div
-//     data-asciinema-cast="asciinema/disconnected_interpreter_demo.cast"
-//     data-cols="100" data-rows="30" data-theme="gruvbox-dark"
+//     data-asciinema-cast="demos/disconnected_interpreter_demo.cast"
 //   ></div>
 //
 // Options map to asciinema-player create() options via data-* attributes:
@@ -20,15 +19,17 @@
   var scriptSrc = (document.currentScript && document.currentScript.src) || "";
   var BASE = scriptSrc.replace(/javascripts\/asciinema-init\.js.*$/, "") || "/";
 
-  function buildOptions(el) {
+  function buildOptions(el, font) {
     var d = el.dataset;
     var opts = {
       cols: Number(d.cols) || 100,
       rows: Number(d.rows) || 30,
-      theme: d.theme || "gruvbox-dark",
+      theme: d.theme || "gruvbox-black",
+      terminalFontFamily: font,
+      // Low enough for the lines of a table to meet.
+      terminalLineHeight: 1.12,
     };
     // Only forward optional settings when the author actually set them.
-    if (d.autoplay) opts.autoPlay = d.autoplay === "true";
     if (d.loop) opts.loop = d.loop === "true";
     if (d.speed) opts.speed = Number(d.speed);
     if (d.idleTimeLimit) opts.idleTimeLimit = Number(d.idleTimeLimit);
@@ -36,10 +37,22 @@
     return opts;
   }
 
+  // Play once half of the recording is on the screen. The player's own autoPlay starts with the
+  // page, so one further down would be over before a reader gets to it.
+  function playWhenVisible(el, player) {
+    new IntersectionObserver(function (entries, observer) {
+      if (entries[entries.length - 1].isIntersecting) {
+        observer.disconnect();
+        player.play();
+      }
+    }, { threshold: 0.5 }).observe(el);
+  }
+
   function createPlayers() {
     if (typeof AsciinemaPlayer === "undefined") {
       return;
     }
+    var font = getComputedStyle(document.body).getPropertyValue("--md-code-font-family");
     var targets = document.querySelectorAll("[data-asciinema-cast]");
     targets.forEach(function (el) {
       // Guard against double-initialization (document$ can emit more than
@@ -48,7 +61,13 @@
         return;
       }
       el.dataset.asciinemaReady = "true";
-      AsciinemaPlayer.create(BASE + el.dataset.asciinemaCast, el, buildOptions(el));
+      // The player measures the font when it is created, so the font has to be there by then.
+      document.fonts.load("1em " + font).finally(function () {
+        var player = AsciinemaPlayer.create(
+          BASE + el.dataset.asciinemaCast, el, buildOptions(el, font)
+        );
+        if (el.dataset.autoplay !== "false") playWhenVisible(el, player);
+      });
     });
   }
 

@@ -66,6 +66,8 @@ description a listener is *born* with, pass `-n/--name` and `-d/--description` t
 4. Back in the Listeners interpreter, confirm the listener is running with `list` and
    `info <listener_id>`.
 
+<div data-asciinema-cast="demos/listeners_workflow_demo.cast"></div>
+
 ## Managing listeners
 
 Once a listener exists you control its lifecycle directly:

@@ -1,0 +1,22 @@
+# Record with: uv run tools/docs_demos/record.py first_login
+Set Shell bash
+Set TypingSpeed 0.04
+Set Cols 100
+Set Rows 30
+
+Sleep 0.3
+Type "uv run consortium.py client"
+Sleep 0.5
+Enter
+Wait "Consortium (Home)"
+Sleep 1.9
+
+Type "server release"
+Sleep 0.5
+Enter
+Sleep 1
+Hide
+# The caster leaves the shell itself, but not the client in it.
+Type exit
+Enter
+Sleep 1

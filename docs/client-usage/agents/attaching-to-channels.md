@@ -31,6 +31,11 @@ Outbound messages are rendered as they arrive according to the channel's `conten
 Passing `--save <path>` to `channel attach <channel_id>` appends the raw incoming messages
 to `<path>` instead of printing them.
 
+This recording attaches to a channel that runs each line in a shell, and detaches with
+`Ctrl-C`:
+
+<div data-asciinema-cast="demos/channels_demo.cast"></div>
+
 ### Keyboard controls
 
 When none of the attached channels accepts input, press `Ctrl-C` or `Ctrl-D` to detach.
