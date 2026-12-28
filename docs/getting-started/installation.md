@@ -153,6 +153,10 @@ distribution) or prefer to install prerequisites and configure Consortium by han
   Docker Desktop on Windows and macOS. Only bundled agent generators that compile their
   payloads inside a container need it. Everything else runs without it, and a generator
   that needs a missing engine fails with an explanatory error.
+- [Rust](https://www.rust-lang.org/tools/install), only on Linux distributions with a glibc
+  older than 2.39, such as Debian 12 and Ubuntu 22.04. The `orjson` dependency has no
+  prebuilt package for them on Python 3.15, so `uv` compiles it. The
+  [Docker install](#docker-install) does not need it.
 
 !!! important
     Make sure that all the installed tools are visible on your system's PATH, and that
