@@ -1,4 +1,4 @@
-FROM python:3.15-slim-bookworm AS builder
+FROM python:3.15-slim-trixie AS builder
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/
 
@@ -25,7 +25,7 @@ RUN uv sync --frozen --no-cache --no-dev --no-install-workspace
 COPY consortium/ consortium/
 RUN uv sync --locked --no-cache --no-dev --all-packages
 
-FROM python:3.15-slim-bookworm AS runtime
+FROM python:3.15-slim-trixie AS runtime
 
 # uv is a runtime dependency, not just a build tool. The server runs an extension
 # dependency pre-flight sync on startup which aborts if uv is not on PATH.
