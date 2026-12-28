@@ -18,6 +18,7 @@ from consortium.api.models.repository_models import (
     AssetModel,
     PayloadModel,
 )
+from consortium.api.models.stage_models import StageModel
 from consortium.api.models.task_models import TaskModel
 from consortium.api.rest import RestAPI
 from consortium.harness.exceptions import HarnessError
@@ -316,5 +317,31 @@ def summarize_asset(asset: AssetModel) -> dict[str, Any]:
             None
             if asset.data.user_account is None
             else asset.data.user_account.model_dump(mode="json")
+        ),
+    }
+
+
+def summarize_stage(stage: StageModel) -> dict[str, Any]:
+    return {
+        "stage_id": str(stage.stage_id),
+        "key": stage.key,
+        "name": stage.name,
+        "description": stage.description,
+        "source_type": stage.source_type.value,
+        "resource_id": str(stage.resource_id),
+        "allowed_listener_ids": (
+            None
+            if stage.allowed_listener_ids is None
+            else [str(listener_id) for listener_id in stage.allowed_listener_ids]
+        ),
+        "max_downloads": stage.max_downloads,
+        "download_count": stage.download_count,
+        "enabled": stage.enabled,
+        "status": stage.status.value,
+        "datetime_created": stage.datetime_created.isoformat(),
+        "datetime_last_served": (
+            None
+            if stage.datetime_last_served is None
+            else stage.datetime_last_served.isoformat()
         ),
     }
