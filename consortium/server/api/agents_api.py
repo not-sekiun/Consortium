@@ -70,7 +70,7 @@ async def get_all_agents(
 
 @router.get(
     "/{agent_id}",
-    dependencies=[requires(UserPermissions.READ_AGENT_BY_AGENT_ID)],
+    dependencies=[requires(UserPermissions.READ_AGENT)],
     responses={
         200: {"model": AgentModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
@@ -95,7 +95,7 @@ async def get_agent(
 
 @router.post(
     "/{agent_id}/tasks",
-    dependencies=[requires(UserPermissions.TASK_AGENT_BY_AGENT_ID)],
+    dependencies=[requires(UserPermissions.TASK_AGENT)],
     responses={
         200: {"model": TaskModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
@@ -148,7 +148,7 @@ async def task_agent(
 
 @router.patch(
     "/{agent_id}",
-    dependencies=[requires(UserPermissions.UPDATE_AGENT_BY_AGENT_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_AGENT)],
     responses={
         200: {"model": AgentModel},
         404: {"model": _agent_not_found_error.to_pydantic_model()},
@@ -179,7 +179,7 @@ async def update_agent(
 
 @router.delete(
     "/{agent_id}",
-    dependencies=[requires(UserPermissions.DELETE_AGENT_BY_AGENT_ID)],
+    dependencies=[requires(UserPermissions.DELETE_AGENT)],
     status_code=204,
     responses={
         204: {},

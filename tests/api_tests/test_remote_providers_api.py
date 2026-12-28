@@ -131,7 +131,7 @@ async def test_a_provider_is_returned_in_full_until_it_disconnects(
     ("permission", "is_list"),
     [
         (UserPermissions.READ_ALL_REMOTE_PROVIDERS, True),
-        (UserPermissions.READ_REMOTE_PROVIDER_BY_PROVIDER_ID, False),
+        (UserPermissions.READ_REMOTE_PROVIDER, False),
     ],
 )
 async def test_reading_remote_providers_needs_the_permission_of_the_route(

@@ -60,9 +60,7 @@ async def get_all_listener_templates(
 
 @router.get(
     "/{listener_template_id}",
-    dependencies=[
-        requires(UserPermissions.READ_LISTENER_TEMPLATE_BY_LISTENER_TEMPLATE_ID)
-    ],
+    dependencies=[requires(UserPermissions.READ_LISTENER_TEMPLATE)],
     responses={
         200: {"model": ListenerTemplateModel},
         404: {"model": _listener_template_not_found_error.to_pydantic_model()},

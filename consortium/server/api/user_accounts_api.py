@@ -142,7 +142,7 @@ async def get_own_user_account(
 
 @router.get(
     "/{user_account_id}",
-    dependencies=[requires(UserPermissions.READ_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
+    dependencies=[requires(UserPermissions.READ_USER_ACCOUNT)],
     responses={
         200: {"model": UserAccountModel},
         404: {
@@ -308,7 +308,7 @@ async def update_own_user_account(
 
 @router.patch(
     "/{user_account_id}",
-    dependencies=[requires(UserPermissions.UPDATE_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_USER_ACCOUNT)],
     responses={
         200: {"model": UserAccountModel},
         404: {
@@ -401,7 +401,7 @@ async def update_user_account(
 
 @router.delete(
     "/{user_account_id}",
-    dependencies=[requires(UserPermissions.DELETE_USER_ACCOUNT_BY_USER_ACCOUNT_ID)],
+    dependencies=[requires(UserPermissions.DELETE_USER_ACCOUNT)],
     status_code=204,
     responses={
         204: {},

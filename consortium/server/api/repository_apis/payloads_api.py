@@ -69,7 +69,7 @@ async def get_all_payloads(services: Services) -> list[PayloadModel]:
 
 @router.get(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.READ_PAYLOAD_BY_PAYLOAD_ID)],
+    dependencies=[requires(UserPermissions.READ_PAYLOAD)],
     responses={
         200: {"model": PayloadModel},
         404: {
@@ -100,7 +100,7 @@ async def get_payload(
 
 @router.delete(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.DELETE_PAYLOAD_BY_PAYLOAD_ID)],
+    dependencies=[requires(UserPermissions.DELETE_PAYLOAD)],
     status_code=204,
     responses={
         204: {},
@@ -132,7 +132,7 @@ async def delete_payload(
 
 @router.patch(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.UPDATE_PAYLOAD_BY_PAYLOAD_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_PAYLOAD)],
     responses={
         200: {"model": PayloadModel},
         404: {

@@ -102,7 +102,7 @@ async def get_all_roles(services: Services) -> list[RoleModel]:
 
 @router.get(
     "/{role_id}",
-    dependencies=[requires(UserPermissions.READ_ROLE_BY_ROLE_ID)],
+    dependencies=[requires(UserPermissions.READ_ROLE)],
     responses={
         200: {"model": RoleModel},
         404: {"model": _role_not_found_error.to_pydantic_model()},
@@ -123,7 +123,7 @@ async def get_role(role_id: UUID4, services: Services) -> RoleModel:
 
 @router.patch(
     "/{role_id}",
-    dependencies=[requires(UserPermissions.UPDATE_ROLE_BY_ROLE_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_ROLE)],
     responses={
         200: {"model": RoleModel},
         404: {"model": _role_not_found_error.to_pydantic_model()},
@@ -165,7 +165,7 @@ async def update_role(
 
 @router.delete(
     "/{role_id}",
-    dependencies=[requires(UserPermissions.DELETE_ROLE_BY_ROLE_ID)],
+    dependencies=[requires(UserPermissions.DELETE_ROLE)],
     status_code=204,
     responses={
         204: {},

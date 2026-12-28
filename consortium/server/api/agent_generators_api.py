@@ -151,7 +151,7 @@ async def create_agent_generator(
 
 @router.get(
     "/{agent_generator_id}",
-    dependencies=[requires(UserPermissions.READ_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)],
+    dependencies=[requires(UserPermissions.READ_AGENT_GENERATOR)],
     responses={
         200: {"model": AgentGeneratorModel},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -182,9 +182,7 @@ async def get_agent_generator(
 
 @router.post(
     "/{agent_generator_id}/start",
-    dependencies=[
-        requires(UserPermissions.START_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
-    ],
+    dependencies=[requires(UserPermissions.START_AGENT_GENERATOR)],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -226,7 +224,7 @@ async def start_agent_generator(
 
 @router.post(
     "/{agent_generator_id}/stop",
-    dependencies=[requires(UserPermissions.STOP_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)],
+    dependencies=[requires(UserPermissions.STOP_AGENT_GENERATOR)],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -266,9 +264,7 @@ async def stop_agent_generator(
 
 @router.post(
     "/{agent_generator_id}/cancel",
-    dependencies=[
-        requires(UserPermissions.CANCEL_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
-    ],
+    dependencies=[requires(UserPermissions.CANCEL_AGENT_GENERATOR)],
     responses={
         202: {},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -308,9 +304,7 @@ async def cancel_agent_generator(
 
 @router.patch(
     "/{agent_generator_id}",
-    dependencies=[
-        requires(UserPermissions.UPDATE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
-    ],
+    dependencies=[requires(UserPermissions.UPDATE_AGENT_GENERATOR)],
     responses={
         200: {"model": AgentGeneratorModel},
         404: {"model": _agent_generator_not_found_error.to_pydantic_model()},
@@ -366,9 +360,7 @@ async def update_agent_generator(
 
 @router.delete(
     "/{agent_generator_id}",
-    dependencies=[
-        requires(UserPermissions.DELETE_AGENT_GENERATOR_BY_AGENT_GENERATOR_ID)
-    ],
+    dependencies=[requires(UserPermissions.DELETE_AGENT_GENERATOR)],
     status_code=204,
     responses={
         204: {},

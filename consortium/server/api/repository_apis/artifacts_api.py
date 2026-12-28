@@ -63,7 +63,7 @@ async def get_all_artifacts(services: Services) -> list[ArtifactModel]:
 
 @router.delete(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.DELETE_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.DELETE_ARTIFACT)],
     status_code=204,
     responses={
         204: {},
@@ -93,7 +93,7 @@ async def delete_artifact(
 
 @router.get(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.READ_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.READ_ARTIFACT)],
     responses={
         200: {"model": ArtifactModel},
         404: {
@@ -122,7 +122,7 @@ async def get_artifact(
 
 @router.patch(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.UPDATE_ARTIFACT_BY_ARTIFACT_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_ARTIFACT)],
     responses={
         200: {"model": ArtifactModel},
         404: {

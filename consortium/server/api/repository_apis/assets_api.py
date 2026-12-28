@@ -81,7 +81,7 @@ async def get_all_assets(services: Services) -> list[AssetModel]:
 
 @router.get(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.READ_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.READ_ASSET)],
     responses={
         200: {"model": AssetModel},
         404: {
@@ -110,7 +110,7 @@ async def get_asset(
 
 @router.delete(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.DELETE_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.DELETE_ASSET)],
     status_code=204,
     responses={
         204: {},
@@ -140,7 +140,7 @@ async def delete_asset(
 
 @router.patch(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.UPDATE_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_ASSET)],
     responses={
         200: {"model": AssetModel},
         404: {
