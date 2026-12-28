@@ -55,6 +55,13 @@ errors through unchanged. Framework errors are documented with the framework (se
 classes are independent, so catch the family you expect, or each base, to handle every
 case.
 
+Every exception can be imported from the package of its family:
+
+```python
+from consortium.framework.object_exceptions import AgentTypeResolutionError
+from consortium.framework.service_exceptions import AgentNotFoundError
+```
+
 Errors from the database are never raised as is: a service converts them into one of its
 own service exceptions, for example `UserAccountsDatabaseError`.
 

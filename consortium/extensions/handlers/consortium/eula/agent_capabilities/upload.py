@@ -10,9 +10,7 @@ from consortium.framework.agents import (
     TaskLaunchMessageModel,
 )
 from consortium.framework.options import SingleValueOption
-from consortium.framework.service_exceptions.repository_service_exceptions import (
-    ResourceNotFoundError,
-)
+from consortium.framework.service_exceptions import ResourceNotFoundError
 from consortium.framework.signal_exceptions.agent_capabilties_signal_exception import (
     AgentCapabilityExecutionError,
     AgentCapabilityLaunchError,

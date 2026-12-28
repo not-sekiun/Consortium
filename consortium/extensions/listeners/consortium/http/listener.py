@@ -6,12 +6,8 @@ from consortium.framework.listeners import (
     RegistrationMessageModel,
     TaskOutputMessageModel,
 )
-from consortium.framework.object_exceptions.agent_object_exceptions import (
-    AgentTypeResolutionError,
-)
-from consortium.framework.service_exceptions.agents_service_exceptions import (
-    AgentNotFoundError,
-)
+from consortium.framework.object_exceptions import AgentTypeResolutionError
+from consortium.framework.service_exceptions import AgentNotFoundError
 from consortium.framework.signal_exceptions import ListenerStartError
 
 _MAX_PAYLOAD_SIZE = 100 * 1024 * 1024
