@@ -1,5 +1,5 @@
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -8,7 +8,7 @@ from pydantic import BaseModel, ValidationError
 
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias, AliasesConfig, AliasFile
-from consortium.client.models.client_models import ClientConfig, Release
+from consortium.client.models.client_models import ClientConfig, Release, ServerConfig
 from consortium.client.ui.formatters import format_validation_error
 
 # File directory path related config variables. This is necessary since it allows the
@@ -81,7 +81,7 @@ def load_client_config(
     path: str | Path | None = None, overrides: dict[str, Any] | None = None
 ) -> ClientConfig:
     # overrides (the client command's flags) maps the path of a setting, such as
-    # `connection.username`, to the value that replaces the one in the file.
+    # `logging.level`, to the value that replaces the one in the file.
     path = path or CLIENT_CONFIG_YAML_FILE
     description = "client configuration"
     data = _read_file(path=path, description=description, parse=yaml.safe_load)
@@ -103,13 +103,43 @@ def load_client_config(
                 f"Invalid client option:\n{format_validation_error(exc)}"
             ) from exc
 
-    if config.connection.tls_ca_file is not None:
-        config.connection.tls_ca_file = str(
-            CONSORTIUM_ROOT / config.connection.tls_ca_file
-        )
+    for server in config.servers.values():
+        if server.tls_ca_file is not None:
+            server.tls_ca_file = str(CONSORTIUM_ROOT / server.tls_ca_file)
     if config.logging.log_file is not None:
         config.logging.log_file = str(CONSORTIUM_ROOT / config.logging.log_file)
     return config
+
+
+# The server with that name, or the first one without a name. None if there are no servers.
+def pick_server(
+    servers: Mapping[str, ServerConfig], name: str | None
+) -> tuple[str, ServerConfig] | None:
+    if name is None:
+        return next(iter(servers.items()), None)
+    if name not in servers:
+        raise ConfigLoadError(
+            f"No server is named '{name}'. Known servers: {', '.join(servers) or 'none'}."
+        )
+    return name, servers[name]
+
+
+# The name and details of the server to log in to at startup. `details` (the client
+# command's flags) replace those in the file, and the result then has no name, as it is
+# not the server that the name stands for.
+def select_startup_server(
+    servers: Mapping[str, ServerConfig], name: str | None, details: dict[str, Any]
+) -> tuple[str, ServerConfig] | None:
+    picked = pick_server(servers=servers, name=name)
+    if not details:
+        return picked
+    base = {} if picked is None else picked[1].model_dump()
+    try:
+        return "", ServerConfig.model_validate(base | details)
+    except ValidationError as exc:
+        raise ConfigLoadError(
+            f"Invalid client option:\n{format_validation_error(exc)}"
+        ) from exc
 
 
 # An alias that is in both groups is global.

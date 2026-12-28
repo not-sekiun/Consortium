@@ -12,7 +12,7 @@ from consortium.api.rest import RestAPI
 from consortium.cli.main import run
 from consortium.client import start_client
 from consortium.client.client_session import ClientSession
-from consortium.client.models.client_models import ClientConfig, ConnectionConfig
+from consortium.client.models.client_models import ClientConfig, ServerConfig
 from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
@@ -48,7 +48,7 @@ def _make_transport(monkeypatch):
     session.request.return_value = response
     monkeypatch.setattr(aiohttp, "ClientSession", Mock(return_value=session))
 
-    config = ConnectionConfig(
+    config = ServerConfig(
         username="alice",
         password="super-secret-password",
         remote_host="localhost",
@@ -70,7 +70,7 @@ def _make_transport(monkeypatch):
 )
 def test_stored_passwords_are_masked(password):
     secret = "super-secret-password"
-    config = ConnectionConfig(
+    config = ServerConfig(
         username="alice",
         password=password,
         remote_host="localhost",
@@ -201,7 +201,7 @@ async def test_validation_error_inputs_are_not_logged(
 
 
 def test_start_client_unhandled_exception_hides_locals(monkeypatch):
-    config = ConnectionConfig(
+    config = ServerConfig(
         username="alice",
         password="super-secret-password",
         remote_host="localhost",
@@ -209,7 +209,7 @@ def test_start_client_unhandled_exception_hides_locals(monkeypatch):
     )
 
     class _ExplodingClient:
-        def __init__(self, config, config_path):
+        def __init__(self, config, config_path, startup_server):
             self._config = config
 
         async def run(self):
@@ -219,7 +219,7 @@ def test_start_client_unhandled_exception_hides_locals(monkeypatch):
     monkeypatch.setattr(
         start_client,
         "load_client_config",
-        Mock(return_value=ClientConfig(connection=config)),
+        Mock(return_value=ClientConfig(servers={"lab": config})),
     )
     monkeypatch.setattr(start_client, "get_client_release", Mock())
     monkeypatch.setattr(start_client, "Client", _ExplodingClient)

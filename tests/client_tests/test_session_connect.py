@@ -1,10 +1,10 @@
 import pytest
 import yaml
 
-import consortium.client.commands.core_commands.client_session as session_module
 from consortium.client.commands.core_commands.client_session import (
     DisconnectedSessionCommand,
 )
+from consortium.client.models.client_models import ServerConfig
 from consortium.client.models.context_models import DisconnectedContext
 from consortium.client.models.interpreter_signal_models import ContinueSignal
 from consortium.client.models.repl_state_model import ReplState
@@ -12,9 +12,10 @@ from tests.tls_helpers import TLS_CERTIFICATE
 
 pytestmark = pytest.mark.anyio
 
-# `session connect` fills any detail not given on the command line from a client
-# config file (the default one, or one passed with -c), then logs in. These tests run
-# the real command against the in-memory server and check who actually logged in.
+# `session connect` takes a server of the client configuration (the one the client was
+# started with, or one passed with -c), replaces the details given on the command line,
+# then logs in. These tests run the real command against the in-memory server and check
+# who actually logged in.
 
 _FILE_DETAILS = {
     "username": "file-user",
@@ -24,21 +25,23 @@ _FILE_DETAILS = {
 }
 
 
+# The servers of the configuration that the client was started with.
 @pytest.fixture
-def default_config(tmp_path, monkeypatch):
-    # The default config path is a module constant read at call time; pointing it at a
-    # temporary file keeps the test away from the user's real client config.
-    config_path = tmp_path / "client.yaml"
-    config_path.write_text(
-        yaml.safe_dump({"connection": _FILE_DETAILS}), encoding="utf-8"
-    )
-    monkeypatch.setattr(session_module, "CLIENT_CONFIG_YAML_FILE", config_path)
-    return config_path
+def known_servers(client_sessions):
+    client_sessions.servers = {
+        "lab": ServerConfig(**_FILE_DETAILS),
+        "prod": ServerConfig(**_FILE_DETAILS | {"remote_host": "prod-host"}),
+    }
+    return client_sessions.servers
 
 
 async def _run_connect(*arguments: str):
+    return await _run_session("connect", *arguments)
+
+
+async def _run_session(*arguments: str):
     command = DisconnectedSessionCommand()
-    argv = ["connect", *arguments]
+    argv = list(arguments)
     context = DisconnectedContext(
         command="session",
         arguments=argv,
@@ -61,10 +64,15 @@ def _only_session(client_sessions):
         (["-u", "cli-user"], {"username": "cli-user"}),
         (["-p", "cli-password"], {"password": "cli-password"}),
         (["-rp", "0"], {"remote_port": 0}),
+        (["prod"], {"remote_host": "prod-host"}),
+        (
+            ["prod", "-u", "cli-user"],
+            {"remote_host": "prod-host", "username": "cli-user"},
+        ),
     ],
 )
-async def test_default_config_fills_missing_details(
-    client_sessions, fake_server, default_config, arguments, overrides
+async def test_a_known_server_fills_missing_details(
+    client_sessions, fake_server, known_servers, arguments, overrides
 ):
     expected = _FILE_DETAILS | overrides
 
@@ -82,13 +90,44 @@ async def test_default_config_fills_missing_details(
     ]
 
 
-async def test_complete_manual_details_do_not_need_a_config(
-    client_sessions, fake_server, tmp_path, monkeypatch
+# With other details, the session is not on the server that the name stands for.
+@pytest.mark.parametrize(
+    ("arguments", "name"),
+    [([], "lab"), (["prod"], "prod"), (["prod", "-rh", "other-host"], "")],
+)
+async def test_a_session_is_named_after_the_server_it_is_on(
+    client_sessions, fake_server, known_servers, arguments, name
 ):
-    # The default config does not exist: complete details must not try to read it.
-    monkeypatch.setattr(
-        session_module, "CLIENT_CONFIG_YAML_FILE", tmp_path / "missing.yaml"
-    )
+    await _run_connect(*arguments)
+
+    assert _only_session(client_sessions).name == name
+
+
+@pytest.mark.parametrize("arguments", [["other"], ["other", "-u", "cli-user"]])
+async def test_an_unknown_server_name_is_reported(
+    client_sessions, fake_server, known_servers, capsys, arguments
+):
+    assert isinstance(await _run_connect(*arguments), ContinueSignal)
+
+    assert fake_server.logins == []
+    output = capsys.readouterr().out
+    assert all(name in output for name in ("other", "lab", "prod"))
+
+
+async def test_the_known_servers_are_listed_without_their_passwords(
+    known_servers, capsys
+):
+    await _run_session("servers")
+
+    output = capsys.readouterr().out
+    assert all(text in output for text in ("lab", "prod", "prod-host", "file-user"))
+    assert "file-password" not in output
+
+
+async def test_complete_manual_details_leave_out_the_known_servers(
+    client_sessions, fake_server
+):
+    client_sessions.servers = {"lab": ServerConfig(**_FILE_DETAILS, use_tls=True)}
 
     await _run_connect(
         "-rh", "cli-host", "-rp", "1234", "-u", "cli-user", "-p", "cli-password"
@@ -96,6 +135,7 @@ async def test_complete_manual_details_do_not_need_a_config(
 
     session = _only_session(client_sessions)
     assert (session.remote_host, session.remote_port) == ("cli-host", 1234)
+    assert not session.use_tls
     assert fake_server.logins == [{"username": "cli-user", "password": "cli-password"}]
 
 
@@ -117,12 +157,9 @@ async def test_complete_manual_details_do_not_need_a_config(
     ],
 )
 async def test_tls_settings_come_from_the_flags_or_the_config(
-    client_sessions, fake_server, default_config, config_overrides, arguments, expected
+    client_sessions, fake_server, config_overrides, arguments, expected
 ):
-    default_config.write_text(
-        yaml.safe_dump({"connection": _FILE_DETAILS | config_overrides}),
-        encoding="utf-8",
-    )
+    client_sessions.servers = {"lab": ServerConfig(**_FILE_DETAILS | config_overrides)}
 
     await _run_connect(*arguments)
 
@@ -132,12 +169,12 @@ async def test_tls_settings_come_from_the_flags_or_the_config(
 
 
 async def test_explicit_config_is_used_with_overrides(
-    client_sessions, fake_server, default_config, tmp_path
+    client_sessions, fake_server, known_servers, tmp_path
 ):
     config_path = tmp_path / "explicit.yaml"
     config_path.write_text(
         yaml.safe_dump(
-            {"connection": _FILE_DETAILS | {"remote_host": "explicit-host"}}
+            {"servers": {"lab": _FILE_DETAILS | {"remote_host": "explicit-host"}}}
         ),
         encoding="utf-8",
     )
@@ -148,7 +185,9 @@ async def test_explicit_config_is_used_with_overrides(
     assert fake_server.logins == [{"username": "cli-user", "password": "file-password"}]
 
 
-@pytest.mark.parametrize("contents", [None, "{", "connection: {username: incomplete}"])
+@pytest.mark.parametrize(
+    "contents", [None, "{", "servers: {lab: {username: incomplete}}"]
+)
 async def test_explicit_invalid_config_is_reported_even_with_complete_manual_details(
     client_sessions, fake_server, tmp_path, capsys, contents
 ):
@@ -195,7 +234,7 @@ async def test_empty_details_do_not_connect(
 ):
     config_path = tmp_path / "client.yaml"
     config_path.write_text(
-        yaml.safe_dump({"connection": _FILE_DETAILS | config_overrides}),
+        yaml.safe_dump({"servers": {"lab": _FILE_DETAILS | config_overrides}}),
         encoding="utf-8",
     )
 
@@ -227,7 +266,7 @@ async def test_invalid_connection_config_does_not_connect_or_leak_the_password(
         _FILE_DETAILS | invalid_data if isinstance(invalid_data, dict) else invalid_data
     )
     config_path.write_text(
-        yaml.safe_dump({"connection": config_data}), encoding="utf-8"
+        yaml.safe_dump({"servers": {"lab": config_data}}), encoding="utf-8"
     )
 
     await _run_connect("-c", str(config_path))
@@ -240,7 +279,7 @@ async def test_invalid_connection_config_does_not_connect_or_leak_the_password(
 
 
 async def test_rejected_login_reports_the_failure_and_keeps_no_session(
-    client_sessions, fake_server, default_config, capsys
+    client_sessions, fake_server, known_servers, capsys
 ):
     fake_server.fail("POST", "/login", 401, "UNAUTHORIZED", "Bad credentials")
 

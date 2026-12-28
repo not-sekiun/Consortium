@@ -19,14 +19,15 @@ Every session operation is a sub-command of `session`:
 | Command                                        | Description                                                  |
 |------------------------------------------------|--------------------------------------------------------------|
 | `session list`                                 | List all current client sessions                             |
-| `session connect`                              | Connect to a server, creating a new client session           |
+| `session servers`                              | List the servers in the client configuration                 |
+| `session connect [server]`                     | Connect to a server, creating a new client session           |
 | `session interact <session_id>`                | Switch into a session and start operating against its server |
 | `session info [session_id]`                    | Show details of the current or specified session             |
 | `session rename [session_id] <name>`           | Give the current or specified session a friendly name        |
 | `session describe [session_id] <description>`  | Describe the current or specified session                    |
 | `session disconnect [session_id]`              | Disconnect and remove the current or specified session       |
 
-Sub-command names and session IDs tab complete, so you rarely need to type or paste a
+Sub-command names, server names and session IDs tab complete, so you rarely need to type or paste a
 full UUID. Each sub-command carries its own help:
 
 ```text
@@ -36,30 +37,37 @@ session connect --help   # show the arguments and examples for one sub-command
 
 ## Connecting to a server
 
-`session connect` creates a new session. It accepts a configuration file or manual
-connection details:
+`session connect` creates a new session. It takes the name of a server in the
+[client configuration](../client-usage-overview.md#launching-the-client), as
+`session servers` lists it, or manual connection details:
 
 ```text
-session connect                                      # connect using the default client_config.yaml
-session connect -u operator                          # override the username from the default configuration file
-session connect -c path/to/client_config.yaml        # connect using a custom configuration file
-session connect -u admin -p admin -rh 127.0.0.1 -rp 9999  # connect directly, without reading a configuration file
+session connect                                      # connect to the first server in the configuration
+session connect production                           # connect to a server in the configuration by its name
+session connect production -u operator               # connect to it as another user
+session connect -c path/to/client_config.yaml        # connect to the first server of another configuration file
+session connect -u admin -p admin -rh 127.0.0.1 -rp 9999  # connect directly, without the configuration
 session connect -u admin -p admin -rh 10.0.0.5 -rp 9999 --tls --tls-ca-file server.pem  # connect to a server that uses TLS
 ```
 
-When only some connection flags (`-u`, `-p`, `-rh`, `-rp`) are supplied, the default
-`data/client/client_config.yaml` fills in the missing details. Supplied flags override
-the matching `connection` settings from the file. When all four flags are supplied, the default file
-is not read, so a manual connection works even if that file is missing or invalid.
+The connection flags (`-u`, `-p`, `-rh`, `-rp`) replace the matching details of the named
+server, or of the first one if you give no name. When all four are supplied without a name,
+nothing is taken from the configuration.
+
+The client reads its configuration, `data/client/client_config.yaml` or the file it was
+started with, once at startup. Restart it to use a server you have added since.
+
+A session has the name of the server it was opened from, unless you replaced any of its
+details. [Rename it](#naming-and-describing-sessions) as you like.
 
 `--tls` enables TLS. `--tls-ca-file` selects the certificates to trust and requires
-TLS to be enabled. Neither flag counts toward the four connection fields. When a
-file is read, each flag overrides the corresponding setting in that file. See
+TLS to be enabled. Neither flag counts toward the four connection fields. Each overrides
+the corresponding setting of the server in the configuration. See
 [Connecting over TLS](../client-usage-overview.md#connecting-over-tls).
 
 !!! warning
-    When all four connection flags are supplied without `-c`, `use_tls` in the default file
-    is not read either. Add `--tls`, or the connection is unencrypted.
+    When all four connection flags are supplied without a server name or `-c`, `use_tls` is
+    not taken from the configuration either. Add `--tls`, or the connection is unencrypted.
 
 The `-c/--config` option requires a path. An explicitly selected file is always read
 and validated, even when all four connection flags are also supplied. Individual flags
@@ -106,8 +114,8 @@ against the currently interacted session.
 
 ## Naming and describing sessions
 
-By default sessions are identified only by their generated UUID. Use `session rename` and
-`session describe` to make a set of sessions easier to tell apart:
+A session you connected to by hand is identified only by its generated UUID. Use
+`session rename` and `session describe` to make a set of sessions easier to tell apart:
 
 ```text
 session rename "production"                          # rename the current session
