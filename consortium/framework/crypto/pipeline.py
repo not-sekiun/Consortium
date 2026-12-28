@@ -246,7 +246,7 @@ class TransformPipeline:
         """
         try:
             encoded = text.encode(encoding)
-        except (UnicodeEncodeError, LookupError) as exc:
+        except (UnicodeError, LookupError) as exc:
             raise EncodingError(
                 message=f"Failed to encode text with '{encoding}': {exc}",
             ) from None
@@ -266,7 +266,7 @@ class TransformPipeline:
         raw = self.unpack(data=data, aad=aad)
         try:
             return raw.decode(encoding)
-        except (UnicodeDecodeError, LookupError) as exc:
+        except (UnicodeError, LookupError) as exc:
             raise EncodingError(
                 message=f"Failed to decode text with '{encoding}': {exc}",
             ) from None

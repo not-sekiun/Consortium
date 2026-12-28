@@ -91,18 +91,82 @@ def _generate_tls_private_key(
     )
 
 
+def _build_subject(common_name: str) -> x509.Name:
+    if not isinstance(common_name, str) or not common_name.strip():
+        raise InvalidCryptoParameterError(
+            message="'common_name' must be a non-empty string.",
+        )
+    try:
+        return x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
+    except ValueError as exc:
+        raise InvalidCryptoParameterError(
+            message=f"Invalid common name: {exc}",
+        ) from None
+
+
+def _build_dns_name(dns_name: str) -> x509.DNSName:
+    try:
+        return x509.DNSName(dns_name)
+    except ValueError as exc:
+        raise InvalidCryptoParameterError(
+            message=f"Invalid SAN DNS name '{dns_name}': {exc}",
+        ) from None
+
+
+def _get_validity_end(
+    start: datetime.datetime, validity_days: int
+) -> datetime.datetime:
+    try:
+        return start + datetime.timedelta(days=validity_days)
+    except OverflowError:
+        raise InvalidCryptoParameterError(
+            message="'validity_days' reaches past the last date a certificate can have.",
+        ) from None
+
+
+# Both identifiers are needed for a chain to pass strict verification, which is what
+# `ssl.create_default_context()` uses.
+def _build_authority_key_identifier(
+    ca_certificate: x509.Certificate,
+    ca_public_key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey,
+) -> x509.AuthorityKeyIdentifier:
+    try:
+        subject_key_identifier = ca_certificate.extensions.get_extension_for_class(
+            x509.SubjectKeyIdentifier
+        ).value
+    except x509.ExtensionNotFound:
+        return x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_public_key)
+    return x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(
+        subject_key_identifier
+    )
+
+
+def _is_ca_certificate(certificate: x509.Certificate) -> bool:
+    try:
+        return certificate.extensions.get_extension_for_class(
+            x509.BasicConstraints
+        ).value.ca
+    except x509.ExtensionNotFound:
+        return False
+
+
 def _build_san_extension(
     common_name: str,
     san_dns_names: Sequence[str],
     san_ip_addresses: Sequence[str],
 ) -> x509.SubjectAlternativeName:
+    # A string is also a sequence of strings, and would become one name per character.
+    if isinstance(san_dns_names, str) or isinstance(san_ip_addresses, str):
+        raise InvalidCryptoParameterError(
+            message="SAN names and addresses must be given as a sequence of strings.",
+        )
     names: list[x509.GeneralName] = []
     for dns_name in san_dns_names:
         if not dns_name:
             raise InvalidCryptoParameterError(
                 message="SAN DNS name cannot be empty.",
             )
-        names.append(x509.DNSName(dns_name))
+        names.append(_build_dns_name(dns_name=dns_name))
     for ip_str in san_ip_addresses:
         try:
             names.append(x509.IPAddress(ipaddress.ip_address(ip_str)))
@@ -116,7 +180,7 @@ def _build_san_extension(
         try:
             names.append(x509.IPAddress(ipaddress.ip_address(common_name)))
         except ValueError:
-            names.append(x509.DNSName(common_name))
+            names.append(_build_dns_name(dns_name=common_name))
     return x509.SubjectAlternativeName(names)
 
 
@@ -585,10 +649,11 @@ def generate_self_signed_tls_certificate(
     """Generates a self-signed X.509 certificate and private key in PEM format.
 
     When neither `san_dns_names` nor `san_ip_addresses` is provided, `common_name` is
-    added as a Subject Alternative Name (IP address if valid, otherwise DNS name).
+    added as a Subject Alternative Name (IP address if valid, otherwise DNS name),
+    unless the certificate is a Certificate Authority.
 
     Args:
-        common_name: Non-empty certificate Common Name (CN).
+        common_name: Non-empty certificate Common Name (CN) of at most 64 characters.
         san_dns_names: Optional DNS Subject Alternative Names.
         san_ip_addresses: Optional IPv4/IPv6 Subject Alternative Names.
         validity_days: Certificate lifetime in days (positive integer).
@@ -602,16 +667,12 @@ def generate_self_signed_tls_certificate(
     Raises:
         InvalidCryptoParameterError: If any parameter is invalid.
     """
-    if not isinstance(common_name, str) or not common_name.strip():
-        raise InvalidCryptoParameterError(
-            message="'common_name' must be a non-empty string.",
-        )
+    subject = _build_subject(common_name=common_name)
     _validate_positive_int(value=validity_days, parameter_name="validity_days")
     private_key = _generate_tls_private_key(
         key_type=key_type,
         rsa_key_size=rsa_key_size,
     )
-    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.datetime.now(datetime.UTC)
     builder = (
         x509.CertificateBuilder()
@@ -620,14 +681,27 @@ def generate_self_signed_tls_certificate(
         .public_key(private_key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now)
-        .not_valid_after(now + datetime.timedelta(days=validity_days))
+        .not_valid_after(_get_validity_end(start=now, validity_days=validity_days))
         .add_extension(
             x509.BasicConstraints(ca=is_ca, path_length=None),
             critical=True,
         )
     )
+    # The name of a CA is not a host name, so it is not used as a SAN.
+    if not is_ca or san_dns_names or san_ip_addresses:
+        builder = builder.add_extension(
+            _build_san_extension(
+                common_name=common_name,
+                san_dns_names=san_dns_names,
+                san_ip_addresses=san_ip_addresses,
+            ),
+            critical=False,
+        )
     if is_ca:
         builder = builder.add_extension(
+            x509.SubjectKeyIdentifier.from_public_key(private_key.public_key()),
+            critical=False,
+        ).add_extension(
             x509.KeyUsage(
                 digital_signature=True,
                 content_commitment=False,
@@ -642,33 +716,22 @@ def generate_self_signed_tls_certificate(
             critical=True,
         )
     else:
-        builder = (
-            builder.add_extension(
-                _build_san_extension(
-                    common_name=common_name,
-                    san_dns_names=san_dns_names,
-                    san_ip_addresses=san_ip_addresses,
-                ),
-                critical=False,
-            )
-            .add_extension(
-                x509.KeyUsage(
-                    digital_signature=True,
-                    content_commitment=False,
-                    key_encipherment=(key_type == "rsa"),
-                    data_encipherment=False,
-                    key_agreement=False,
-                    key_cert_sign=False,
-                    crl_sign=False,
-                    encipher_only=False,
-                    decipher_only=False,
-                ),
-                critical=True,
-            )
-            .add_extension(
-                x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
-                critical=False,
-            )
+        builder = builder.add_extension(
+            x509.KeyUsage(
+                digital_signature=True,
+                content_commitment=False,
+                key_encipherment=(key_type == "rsa"),
+                data_encipherment=False,
+                key_agreement=False,
+                key_cert_sign=False,
+                crl_sign=False,
+                encipher_only=False,
+                decipher_only=False,
+            ),
+            critical=True,
+        ).add_extension(
+            x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+            critical=False,
         )
     certificate = builder.sign(private_key=private_key, algorithm=hashes.SHA256())
     return TlsCertificateBundle(
@@ -697,8 +760,8 @@ def generate_signed_tls_certificate(
     added as a Subject Alternative Name (IP address if valid, otherwise DNS name).
 
     Args:
-        common_name: Non-empty certificate Common Name (CN).
-        ca_certificate_pem: PEM-encoded CA certificate.
+        common_name: Non-empty certificate Common Name (CN) of at most 64 characters.
+        ca_certificate_pem: PEM-encoded certificate marked as a CA.
         ca_private_key_pem: Unencrypted PEM-encoded CA private key.
         san_dns_names: Optional DNS Subject Alternative Names.
         san_ip_addresses: Optional IPv4/IPv6 Subject Alternative Names.
@@ -713,10 +776,7 @@ def generate_signed_tls_certificate(
         InvalidCryptoParameterError: If the CA materials or certificate parameters are
             invalid.
     """
-    if not isinstance(common_name, str) or not common_name.strip():
-        raise InvalidCryptoParameterError(
-            message="'common_name' must be a non-empty string.",
-        )
+    subject = _build_subject(common_name=common_name)
     _validate_bytes(value=ca_certificate_pem, parameter_name="ca_certificate_pem")
     _validate_bytes(value=ca_private_key_pem, parameter_name="ca_private_key_pem")
     _validate_positive_int(value=validity_days, parameter_name="validity_days")
@@ -727,6 +787,10 @@ def generate_signed_tls_certificate(
         raise InvalidCryptoParameterError(
             message=f"Invalid CA certificate PEM: {exc}",
         ) from None
+    if not _is_ca_certificate(certificate=ca_cert):
+        raise InvalidCryptoParameterError(
+            message="The CA certificate is not marked as a Certificate Authority.",
+        )
     try:
         ca_private_key = serialization.load_pem_private_key(
             ca_private_key_pem,
@@ -758,7 +822,6 @@ def generate_signed_tls_certificate(
         key_type=key_type,
         rsa_key_size=rsa_key_size,
     )
-    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, common_name)])
     now = datetime.datetime.now(datetime.UTC)
     certificate = (
         x509.CertificateBuilder()
@@ -767,10 +830,16 @@ def generate_signed_tls_certificate(
         .public_key(private_key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now)
-        .not_valid_after(now + datetime.timedelta(days=validity_days))
+        .not_valid_after(_get_validity_end(start=now, validity_days=validity_days))
         .add_extension(
             x509.BasicConstraints(ca=False, path_length=None),
             critical=True,
+        )
+        .add_extension(
+            _build_authority_key_identifier(
+                ca_certificate=ca_cert, ca_public_key=ca_private_key.public_key()
+            ),
+            critical=False,
         )
         .add_extension(
             _build_san_extension(

@@ -21,6 +21,8 @@ _AEAD_TAG_SIZE = 16
 _FLAG_DATA = 0x00
 _FLAG_FINAL = 0x01
 _MAX_CHUNK_INDEX = 0xFFFFFFFF
+# The most that the ciphers encrypt in one call.
+_MAX_CHUNK_SIZE = 2**31 - 1
 
 
 class ChunkedAeadAlgorithm(StrEnum):
@@ -90,7 +92,7 @@ def encrypt_stream(
         chunks: Async iterable yielding plaintext byte chunks.
         key: Symmetric key bytes valid for `algorithm`.
         algorithm: AEAD algorithm to use.
-        chunk_size: Plaintext chunk size in bytes (positive integer).
+        chunk_size: Plaintext chunk size in bytes, from 1 to `2**31 - 1`.
         aad: Optional associated authenticated data bound to every chunk.
 
     Returns:
@@ -105,10 +107,10 @@ def encrypt_stream(
     if (
         isinstance(chunk_size, bool)
         or not isinstance(chunk_size, int)
-        or chunk_size <= 0
+        or not 0 < chunk_size <= _MAX_CHUNK_SIZE
     ):
         raise InvalidCryptoParameterError(
-            message="'chunk_size' must be a positive integer.",
+            message=f"'chunk_size' must be an integer from 1 to {_MAX_CHUNK_SIZE}.",
         )
     if not isinstance(aad, bytes):
         raise InvalidCryptoParameterError(message="'aad' must be bytes.")

@@ -1,4 +1,5 @@
 import ipaddress
+import ssl
 
 import pytest
 from cryptography import x509
@@ -10,6 +11,7 @@ from consortium.framework.crypto import (
     HashAlgorithm,
     InvalidCryptoParameterError,
     SignatureVerificationError,
+    TlsCertificateBundle,
     constant_time_compare,
     derive_key_hkdf,
     ed25519_sign,
@@ -274,3 +276,95 @@ def test_ca_signed_tls_certificate_and_validation_errors():
             common_name="ok",
             san_ip_addresses=["not-an-ip"],
         )
+
+
+def _handshake(server: TlsCertificateBundle, trusted_pem: bytes, tmp_path) -> None:
+    (tmp_path / "certificate.pem").write_bytes(server.certificate_pem)
+    (tmp_path / "key.pem").write_bytes(server.private_key_pem)
+    server_context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    server_context.load_cert_chain(
+        certfile=tmp_path / "certificate.pem", keyfile=tmp_path / "key.pem"
+    )
+    client_context = ssl.create_default_context(cadata=trusted_pem.decode())
+    to_server, to_client = ssl.MemoryBIO(), ssl.MemoryBIO()
+    client = client_context.wrap_bio(
+        to_client, to_server, server_hostname="listener.internal"
+    )
+    serving = server_context.wrap_bio(to_server, to_client, server_side=True)
+    waiting = [client, serving]
+    while waiting:
+        for side in list(waiting):
+            try:
+                side.do_handshake()
+            except ssl.SSLWantReadError:
+                continue
+            waiting.remove(side)
+
+
+@pytest.mark.parametrize("key_type", ["ecdsa", "rsa"])
+def test_default_tls_clients_accept_the_certificates(tmp_path, key_type):
+    ca = generate_self_signed_tls_certificate(
+        common_name="Consortium Test CA", key_type=key_type, is_ca=True
+    )
+    leaf = generate_signed_tls_certificate(
+        common_name="listener.internal",
+        ca_certificate_pem=ca.certificate_pem,
+        ca_private_key_pem=ca.private_key_pem,
+        key_type=key_type,
+    )
+    self_signed = generate_self_signed_tls_certificate(
+        common_name="listener.internal", key_type=key_type
+    )
+
+    _handshake(server=leaf, trusted_pem=ca.certificate_pem, tmp_path=tmp_path)
+    _handshake(
+        server=self_signed, trusted_pem=self_signed.certificate_pem, tmp_path=tmp_path
+    )
+
+
+def test_a_certificate_that_is_not_a_ca_cannot_sign():
+    leaf = generate_self_signed_tls_certificate(common_name="listener.internal")
+
+    with pytest.raises(InvalidCryptoParameterError):
+        generate_signed_tls_certificate(
+            common_name="other.internal",
+            ca_certificate_pem=leaf.certificate_pem,
+            ca_private_key_pem=leaf.private_key_pem,
+        )
+
+
+def test_a_ca_certificate_has_only_the_alternative_names_it_was_given():
+    named = x509.load_pem_x509_certificate(
+        generate_self_signed_tls_certificate(
+            common_name="Consortium Test CA",
+            san_dns_names=["ca.internal"],
+            is_ca=True,
+        ).certificate_pem
+    )
+    unnamed = x509.load_pem_x509_certificate(
+        generate_self_signed_tls_certificate(
+            common_name="Consortium Test CA", is_ca=True
+        ).certificate_pem
+    )
+
+    san = named.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+    assert san.get_values_for_type(x509.DNSName) == ["ca.internal"]
+    with pytest.raises(x509.ExtensionNotFound):
+        unnamed.extensions.get_extension_for_class(x509.SubjectAlternativeName)
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        {"common_name": "a" * 65},
+        {"common_name": "m\u00fcnchen.example"},
+        {"common_name": "ok", "san_dns_names": ["caf\u00e9.example"]},
+        {"common_name": "ok", "san_dns_names": "listener.internal"},
+        {"common_name": "ok", "validity_days": 4_000_000},
+        {"common_name": "ok", "validity_days": 10**12},
+        {"common_name": "ok", "is_ca": True, "san_ip_addresses": ["not-an-ip"]},
+    ],
+)
+def test_certificate_parameters_x509_cannot_hold_are_refused(parameters):
+    with pytest.raises(InvalidCryptoParameterError):
+        generate_self_signed_tls_certificate(**parameters)
