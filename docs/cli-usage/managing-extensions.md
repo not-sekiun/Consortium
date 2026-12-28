@@ -291,15 +291,17 @@ keeps the data:
 
 - With `--keep-data`.
 - If another installed extension has the same label.
-- If it cannot read the label, because the extension is invalid or its class does not set
-  `label` to a plain string. It tells you when this happens. Find the label with `list-data`
-  and clear it with `clear-data`.
+- If it cannot read the label of an installed extension, whether or not that is the one you
+  remove: the data may belong to it. This happens when an extension is invalid, or its class
+  does not set `label` once, to a plain string. `uninstall` then tells you which extension it
+  is. Find the label with `list-data` and clear it with `clear-data`.
 
 If the configured database cannot be opened, `uninstall` stops before it removes anything.
 Pass `--keep-data` to uninstall anyway.
 
 The commands use the database in the server configuration file, `data/server/server_config.yaml`
-unless you pass `-s`. They do not clear tables that an extension created itself through
+unless you pass `-s`. The `CONSORTIUM_DATABASE_URL` environment variable overrides both, so
+check it before you clear data. They do not clear tables that an extension created itself through
 [the raw engine](../framework-api/persisting-extension-data.md#the-raw-engine).
 
 Stop the server first. A running server keeps its extensions loaded until it restarts, so they

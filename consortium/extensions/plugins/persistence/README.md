@@ -13,7 +13,7 @@ the next startup. Listeners that were running at shutdown are started again auto
 ## Behavior
 
 The plugin subscribes to `SERVER_STOPPING` and `SERVER_STARTED` in `on_setup()` and unsubscribes
-in `on_teardown()`. It handles those events only while in the `RUNNING` state.
+in `on_teardown()`. It handles those events only while it is running.
 
 ### Saving state on shutdown
 
@@ -52,7 +52,8 @@ matching template using the saved `name`, `description`, and `parameters`:
 Restore failures never block server startup:
 
 - A listener or agent generator whose template is missing, or that fails to be created, is
-  logged and skipped.
+  logged and skipped. The next save drops it. To keep it, stop the plugin before the server
+  shuts down.
 - Listeners and agent generators are saved separately. What was saved of a kind is replaced
   only if that kind was restored during the current server run. If the database cannot be
   read, templates of that kind cannot be queried, or startup fails before the restore

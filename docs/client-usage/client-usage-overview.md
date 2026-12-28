@@ -287,11 +287,11 @@ rather than to any one interpreter. Each is managed through a single command who
 operations are sub-commands, and all three are available in every connected interpreter,
 listed together under the **Resource Management Commands** group in `help`.
 
-| Command    | Description                                                       |
-|------------|-------------------------------------------------------------------|
-| `asset`    | List, inspect, upload, download, rename, describe, remove assets  |
-| `artifact` | List, inspect, download, rename, describe, remove artifacts       |
-| `payload`  | List, inspect, download, rename, describe, remove payloads        |
+| Command    | Description                                                      |
+|------------|------------------------------------------------------------------|
+| `asset`    | List, inspect, upload, download, rename, describe, delete assets |
+| `artifact` | List, inspect, download, rename, describe, delete artifacts      |
+| `payload`  | List, inspect, download, rename, describe, delete payloads       |
 
 ```text
 asset list                   # run a sub-command
