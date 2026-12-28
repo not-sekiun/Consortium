@@ -29,7 +29,7 @@ def _format_summary(counts: dict) -> str:
 
 Event hooks receive the [shared extension services](../../../reference/services/services-overview.md)
 through `self.services` (`ExtensionServicesProtocol`). Services specific to other objects,
-such as a listener's `connected_agents`, are unavailable here.
+such as a listener's `self.services.connected_agents`, are unavailable here.
 
 ```python
 # Enrich event data with a live lookup
