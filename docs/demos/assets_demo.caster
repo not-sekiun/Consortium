@@ -17,11 +17,13 @@ Type "asset upload tools/p"
 Tab
 Sleep 0.4
 Type ' -d "Installs updates"'
+Sleep 0.5
 Enter
 Wait "Uploaded asset"
 Sleep 1.1
 
 Type "asset list"
+Sleep 0.5
 Enter
 Sleep 1.4
 
@@ -29,12 +31,13 @@ Type "asset rename "
 Tab
 Sleep 0.4
 Type " install_updates.sh"
+Sleep 0.5
 Enter
 Sleep 1.1
 
 Type "asset info "
 Tab
-Sleep 0.4
+Sleep 0.7
 Enter
 Sleep 1
 

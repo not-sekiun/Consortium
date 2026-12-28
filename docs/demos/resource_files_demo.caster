@@ -13,10 +13,12 @@ Show
 Sleep 0.6
 
 Type "exec cat setup.txt"
+Sleep 0.5
 Enter
 Sleep 1.7
 
 Type "rc setup.txt"
+Sleep 0.5
 Enter
 Wait "Started listener"
 Sleep 1

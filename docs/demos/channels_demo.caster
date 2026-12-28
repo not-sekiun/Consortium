@@ -13,21 +13,24 @@ Show
 Sleep 0.6
 
 Type "channel list"
+Sleep 0.5
 Enter
 Sleep 1.4
 
 Type "channel attach "
 Tab
-Sleep 0.4
+Sleep 0.7
 Enter
 Wait "Connected to the console"
 Sleep 1.1
 
 Type "hostname"
+Sleep 0.5
 Enter
 Sleep 0.8
 
 Type "ls data"
+Sleep 0.5
 Enter
 Sleep 1.4
 
@@ -35,6 +38,7 @@ Ctrl+C
 Sleep 1.1
 
 Type "channel list"
+Sleep 0.5
 Enter
 Sleep 1
 Hide

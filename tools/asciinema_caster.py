@@ -37,6 +37,7 @@ Tape file syntax (VHS-inspired):
     Show
 
     What is hidden still happens, so end it with a clear screen or the one to start from.
+    A Hide at the top also hides what the program draws as it starts.
     A Hide without a Show cuts off the rest, such as the exit that ends every recording.
 
 How it works:
@@ -331,7 +332,11 @@ def run_tape(settings, actions, tape_path):
                     tmux("kill-session", "-t", session, check=False)
                     return 1
             elif action["op"] == "hide":
-                hidden.append((recorded_lines(settings["output"]), None))
+                # The program has already drawn something before the first line of the tape,
+                # so a Hide there starts right after the header.
+                at_start = action is actions[0]
+                first = 1 if at_start else recorded_lines(settings["output"])
+                hidden.append((first, None))
             elif action["op"] == "show":
                 hidden[-1] = (hidden[-1][0], recorded_lines(settings["output"]))
 
