@@ -11,12 +11,12 @@ if TYPE_CHECKING:
 class AgentTemplatesPayloadsServiceProtocol(Protocol):
     """Manages payloads for the agent template that created the generator.
 
-    Every payload it creates is attributed to that agent template. Reads and deletes are
-    not limited to it.
+    Every payload it creates is attributed to that agent template. Reads, updates and
+    deletes are not limited to it.
     """
 
     @abstractmethod
-    def reserve_payload_id(self) -> uuid.UUID:
+    def reserve_id(self) -> uuid.UUID:
         """Reserves the ID of a payload that is created later.
 
         For a caller that needs to know the ID before the payload exists, for example to
@@ -27,7 +27,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_payload_file(
+    async def create_file(
         self,
         build_parameters: dict[str, Any],
         content: str | bytes | TextIO | BinaryIO,
@@ -38,7 +38,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
     ) -> PayloadProtocol:
         """Creates a file-based payload associated with the bound agent template.
 
-        Forwards to `payloads_service.create_payload_file`, injecting the agent template
+        Forwards to `payloads.create_file`, injecting the agent template
         ID bound to this service so the caller does not need to supply it.
 
         Args:
@@ -81,7 +81,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def create_payload_directory(
+    async def create_directory(
         self,
         build_parameters: dict[str, Any],
         content: bytes | BinaryIO,
@@ -93,7 +93,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
     ) -> PayloadProtocol:
         """Creates a directory-based payload associated with the bound agent template.
 
-        Forwards to `payloads_service.create_payload_directory`, injecting the agent
+        Forwards to `payloads.create_directory`, injecting the agent
         template ID bound to this service so the caller does not need to supply it.
 
         Args:
@@ -139,7 +139,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def add_payload_file(
+    async def add_file(
         self,
         build_parameters: dict[str, Any],
         path: pathlib.Path | str,
@@ -151,7 +151,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
     ) -> PayloadProtocol:
         """Registers an existing file on disk as a payload for the bound agent template.
 
-        Forwards to `payloads_service.add_payload_file`, injecting the agent template
+        Forwards to `payloads.add_file`, injecting the agent template
         ID bound to this service so the caller does not need to supply it.
 
         Args:
@@ -194,7 +194,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def add_payload_directory(
+    async def add_directory(
         self,
         build_parameters: dict[str, Any],
         path: pathlib.Path | str,
@@ -207,7 +207,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """Registers an existing directory on disk as a payload for the bound agent
         template.
 
-        Forwards to `payloads_service.add_payload_directory`, injecting the agent
+        Forwards to `payloads.add_directory`, injecting the agent
         template ID bound to this service so the caller does not need to supply it.
 
         Args:
@@ -251,10 +251,38 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def delete_payload_by_payload_id(self, payload_id: str | uuid.UUID) -> None:
+    async def update(
+        self,
+        payload_id: str | uuid.UUID,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> PayloadProtocol:
+        """Updates the name and description of a payload, whichever agent template it
+        was built from.
+
+        The agent template and build parameters recorded on the payload are not changed.
+        To replace them, use `payloads.update`. A `PAYLOAD_UPDATED` event is emitted.
+
+        Args:
+            payload_id: The ID of the payload to update.
+            name: A new human-readable name for the payload. When `None`, the existing
+                name is preserved.
+            description: A new description for the payload. When `None`, the existing
+                description is preserved.
+
+        Returns:
+            The updated payload.
+
+        Raises:
+            ResourceNotFoundError: If no payload with the given ID exists.
+            RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
+        """
+
+    @abstractmethod
+    async def delete(self, payload_id: str | uuid.UUID) -> None:
         """Deletes a payload by its ID, whichever agent template it was built from.
 
-        Forwards to `payloads_service.delete_payload_by_resource_id`, which emits a
+        Forwards to `payloads.delete`, which emits a
         `PAYLOAD_DELETED` event.
 
         Args:
@@ -268,7 +296,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_payload_by_payload_id(self, payload_id: str | uuid.UUID) -> PayloadProtocol:
+    def get(self, payload_id: str | uuid.UUID) -> PayloadProtocol:
         """Returns a payload by its ID, whichever agent template it was built from.
 
         Args:
@@ -282,7 +310,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_payloads(self) -> Sequence[PayloadProtocol]:
+    def get_all(self) -> Sequence[PayloadProtocol]:
         """Returns every payload, whichever agent template it was built from.
 
         Returns:

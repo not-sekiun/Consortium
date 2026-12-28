@@ -113,7 +113,7 @@ class BaseAgentGeneratorBuildStep(
         self.parameters = {}
         self.logger = logger.bind(
             logger_name=f"Agent Generator Build Step {self}",
-            logger_type=LoggerType.GENERATOR_LOGGER,
+            logger_type=LoggerType.AGENT_GENERATOR_LOGGER,
         )
         # Injected by the owning agent generator in run() so every build step reports
         # into the generator's shared event log. Mirrors to this step's own system
@@ -194,8 +194,8 @@ class BaseAgentGeneratorBuildStep(
 
         Override to implement the step's discrete unit of work. The shared environment
         namespace is accessible via self.environment, and
-        self.services.agent_templates_payloads_service is available for storing build
-        artifacts.
+        self.services.agent_templates_payloads is available for storing built
+        payloads.
 
         Args:
             parameters: The generator's configuration parameters passed through from
@@ -487,7 +487,7 @@ class BaseAgentGenerator(
 
         self.logger = logger.bind(
             logger_name=f"Agent Generator {self}",
-            logger_type=LoggerType.GENERATOR_LOGGER,
+            logger_type=LoggerType.AGENT_GENERATOR_LOGGER,
         )
         self._event_log = EventLog(subject_id=self.agent_generator_id)
         self.event_logger = EventLogger(

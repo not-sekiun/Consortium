@@ -81,7 +81,9 @@ async def test_logout_user_by_user_id(
         )
 
         validate_response(
-            test_response=await admin_client.post(f"/api/logout/user/{target_user_id}"),
+            test_response=await admin_client.post(
+                f"/api/users/{target_user_id}/logout"
+            ),
             expected_status_code=204,
         )
 
@@ -92,7 +94,7 @@ async def test_logout_user_by_user_id(
 
         # Non-UUID string: 422 (UUID validation fires before lookup for admin)
         validate_response(
-            test_response=await admin_client.post("/api/logout/user/invalid-user-id"),
+            test_response=await admin_client.post("/api/users/invalid-user-id/logout"),
             expected_error_code="INVALID_UUID_ERROR",
             expected_status_code=422,
         )
@@ -101,13 +103,13 @@ async def test_logout_user_by_user_id(
         for non_admin in [operator_client, spectator_client]:
             validate_response(
                 test_response=await non_admin.post(
-                    f"/api/logout/user/{target_user_id}"
+                    f"/api/users/{target_user_id}/logout"
                 ),
                 expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             validate_response(
-                test_response=await non_admin.post("/api/logout/user/invalid-user-id"),
+                test_response=await non_admin.post("/api/users/invalid-user-id/logout"),
                 expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
@@ -144,7 +146,7 @@ async def test_logout_user_account_by_user_account_id(
 
         validate_response(
             test_response=await admin_client.post(
-                f"/api/logout/user-account/{target_user_account_id}"
+                f"/api/user-accounts/{target_user_account_id}/logout"
             ),
             expected_status_code=204,
         )
@@ -162,7 +164,7 @@ async def test_logout_user_account_by_user_account_id(
         # Non-UUID string: 422 (UUID validation fires before lookup for admin)
         validate_response(
             test_response=await admin_client.post(
-                "/api/logout/user-account/invalid-user-account-id"
+                "/api/user-accounts/invalid-user-account-id/logout"
             ),
             expected_error_code="INVALID_UUID_ERROR",
             expected_status_code=422,
@@ -182,14 +184,14 @@ async def test_logout_user_account_by_user_account_id(
         for non_admin in [operator_client, spectator_client]:
             validate_response(
                 test_response=await non_admin.post(
-                    f"/api/logout/user-account/{target_user_account_id}"
+                    f"/api/user-accounts/{target_user_account_id}/logout"
                 ),
                 expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,
             )
             validate_response(
                 test_response=await non_admin.post(
-                    "/api/logout/user-account/invalid-user-account-id"
+                    "/api/user-accounts/invalid-user-account-id/logout"
                 ),
                 expected_error_code="FORBIDDEN_ERROR",
                 expected_status_code=403,

@@ -57,8 +57,8 @@ def events_service() -> RecordingEventsService:
 
 @pytest.fixture
 def user_accounts_service() -> MagicMock:
-    service = MagicMock(spec=["get_user_account_by_user_account_id"])
-    service.get_user_account_by_user_account_id = AsyncMock()
+    service = MagicMock(spec=["get"])
+    service.get = AsyncMock()
     return service
 
 
@@ -79,32 +79,27 @@ async def test_asset_lifecycle_emits_created_updated_and_deleted_events(
     service: AssetsService,
     events_service: RecordingEventsService,
 ):
-    reserved_id = service.reserve_resource_id()
-    asset = await service.create_asset_file(
+    reserved_id = service.reserve_id()
+    asset = await service.create_file(
         content="hello", name="hello.txt", resource_id=reserved_id
     )
     await flush_background_tasks()
     assert str(asset.resource_id) == str(reserved_id)
     assert len(events_service.events_of_type(EventType.ASSET_CREATED)) == 1
-    assert (
-        service.get_asset_by_resource_id(resource_id=str(reserved_id)).name
-        == "hello.txt"
-    )
+    assert service.get(resource_id=str(reserved_id)).name == "hello.txt"
 
-    updated = await service.update_asset_by_resource_id(
-        resource_id=str(reserved_id), name="renamed.txt"
-    )
+    updated = await service.update(resource_id=str(reserved_id), name="renamed.txt")
     await flush_background_tasks()
     assert updated.name == "renamed.txt"
     assert len(events_service.events_of_type(EventType.ASSET_UPDATED)) == 1
 
-    await service.delete_asset_by_resource_id(resource_id=str(reserved_id))
+    await service.delete(resource_id=str(reserved_id))
     await flush_background_tasks()
-    assert service.get_all_assets() == []
+    assert service.get_all() == []
     assert len(events_service.events_of_type(EventType.ASSET_DELETED)) == 1
 
     with pytest.raises(ResourceNotFoundError):
-        service.get_asset_by_resource_id(resource_id=str(reserved_id))
+        service.get(resource_id=str(reserved_id))
 
 
 async def test_failed_asset_create_or_update_rolls_back_without_emitting_event(
@@ -113,22 +108,22 @@ async def test_failed_asset_create_or_update_rolls_back_without_emitting_event(
     events_service: RecordingEventsService,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    asset = await service.create_asset_file(content="x", name="original.txt")
+    asset = await service.create_file(content="x", name="original.txt")
     await flush_background_tasks()
     events_service.clear()
 
     fail_db = AsyncMock(side_effect=BaseDatabaseError(message="injected db failure"))
-    monkeypatch.setattr(repository_database, "create_resource", fail_db)
-    monkeypatch.setattr(repository_database, "update_resource_by_resource_id", fail_db)
+    monkeypatch.setattr(repository_database, "create", fail_db)
+    monkeypatch.setattr(repository_database, "update", fail_db)
 
     with pytest.raises(RepositoryDatabaseError):
-        await service.create_asset_file(content="new", name="failed.txt")
+        await service.create_file(content="new", name="failed.txt")
     with pytest.raises(RepositoryDatabaseError):
-        await service.update_asset_by_resource_id(asset.resource_id, name="failed.txt")
+        await service.update(asset.resource_id, name="failed.txt")
     await flush_background_tasks()
 
-    assert len(service.get_all_assets()) == 1
-    assert service.get_asset_by_resource_id(asset.resource_id).name == "original.txt"
+    assert len(service.get_all()) == 1
+    assert service.get(asset.resource_id).name == "original.txt"
     assert events_service.events == []
 
 
@@ -136,17 +131,17 @@ async def test_create_file_records_user_account_attribution(
     service: AssetsService,
     user_accounts_service: MagicMock,
 ):
-    anon = await service.create_asset_file(content="anon", name="anon.txt")
+    anon = await service.create_file(content="anon", name="anon.txt")
     assert anon.data == {"user_account": None}
-    user_accounts_service.get_user_account_by_user_account_id.assert_not_called()
+    user_accounts_service.get.assert_not_called()
 
     user_account_id = uuid.uuid4()
-    user_accounts_service.get_user_account_by_user_account_id.return_value = MagicMock(
+    user_accounts_service.get.return_value = MagicMock(
         user_account_id=user_account_id,
         username="uploader",
         role=RoleReference(role_id=uuid.uuid4(), name="ADMIN", description=""),
     )
-    owned = await service.create_asset_file(
+    owned = await service.create_file(
         content="owned",
         name="owned.txt",
         user_account_id=user_account_id,
@@ -158,7 +153,7 @@ async def test_create_file_records_user_account_attribution(
             "role": "ADMIN",
         }
     }
-    user_accounts_service.get_user_account_by_user_account_id.assert_awaited_once_with(
+    user_accounts_service.get.assert_awaited_once_with(
         user_account_id=user_account_id,
     )
 
@@ -175,17 +170,17 @@ async def test_asset_serialization_resolves_live_account_and_omits_password(
         password_hash="private-password",
         role=RoleReference(role_id=uuid.uuid4(), name="ADMIN", description=""),
     )
-    user_accounts_service.get_user_account_by_user_account_id.return_value = account
+    user_accounts_service.get.return_value = account
 
-    asset = await service.create_asset_file(
+    asset = await service.create_file(
         content="asset",
         name="asset.txt",
         user_account_id=account.user_account_id,
     )
     stored_data = dict(asset.data)
     if not account_exists:
-        user_accounts_service.get_user_account_by_user_account_id.side_effect = (
-            UserAccountIDNotFoundError(user_account_id=str(account.user_account_id))
+        user_accounts_service.get.side_effect = UserAccountIDNotFoundError(
+            user_account_id=str(account.user_account_id)
         )
     serialized = await asset.to_json()
     expected = (
@@ -205,16 +200,16 @@ async def test_asset_serialization_resolves_live_account_and_omits_password(
 async def test_asset_without_account_serializes_without_lookup(
     service: AssetsService, user_accounts_service: MagicMock
 ):
-    asset = await service.create_asset_file(content="asset", name="asset.txt")
+    asset = await service.create_file(content="asset", name="asset.txt")
     assert await asset.resolve_user_account() is None
     assert (await asset.to_json())["data"]["resolved_user_account"] is None
-    user_accounts_service.get_user_account_by_user_account_id.assert_not_awaited()
+    user_accounts_service.get.assert_not_awaited()
 
 
 async def test_add_asset_missing_source_raises_resource_error(
     service: AssetsService, tmp_path: pathlib.Path
 ):
     with pytest.raises(RepositoryResourceFileSystemError):
-        await service.add_asset_file(path=tmp_path / "absent.txt")
+        await service.add_file(path=tmp_path / "absent.txt")
     with pytest.raises(RepositoryResourceFileSystemError):
-        await service.add_asset_directory(path=tmp_path / "absent_dir")
+        await service.add_directory(path=tmp_path / "absent_dir")

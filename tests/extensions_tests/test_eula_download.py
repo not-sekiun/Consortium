@@ -37,11 +37,11 @@ class _Artifacts:
         self.path = directory / "artifact"
         self.name: str | None = None
 
-    async def add_artifact_file(self, path, name, **kwargs) -> None:
+    async def add_file(self, path, name, **kwargs) -> None:
         self.name = name
         shutil.copyfile(path, self.path)
 
-    async def add_artifact_directory(self, path, name, **kwargs) -> None:
+    async def add_directory(self, path, name, **kwargs) -> None:
         self.name = name
         shutil.copytree(path, self.path)
 
@@ -53,7 +53,7 @@ class _Download:
         self.harness = harness
         self.artifacts = _Artifacts(directory=tmp_path)
         self.harness.agent_handler._services = make_extension_services(
-            artifacts_service=self.artifacts
+            artifacts=self.artifacts
         )
         self.harness.offer(DownloadCapability)
         self.agent = self.harness.register_agent()
@@ -61,16 +61,14 @@ class _Download:
     async def run(self, agent_side, **arguments):
         agent_id = self.agent.agent_id
         agents_service = self.harness.agents_service
-        task = await agents_service.task_agent_by_agent_id(
+        task = await agents_service.task(
             agent_id=agent_id, command="download", arguments=arguments
         )
-        launch = await agents_service.get_next_task_message_by_task_id(
+        launch = await agents_service.get_next_task_message(
             agent_id=agent_id, task_id=task.task_id, timeout=5
         )
         for item in agent_side(launch.arguments):
-            task = await self.harness.tasks_service.get_task_by_task_id(
-                task_id=task.task_id
-            )
+            task = await self.harness.tasks_service.get(task_id=task.task_id)
             if task.state != TaskState.RUNNING:
                 break
             if len(item) == 2:
@@ -78,7 +76,7 @@ class _Download:
                 success, message = True, ""
             else:
                 success, message, data, payload = item
-            await agents_service.dispatch_task_output_message(
+            await agents_service.submit_task_message(
                 agent_id=agent_id,
                 task_output_message=TaskOutputMessageModel(
                     task_id=task.task_id,
@@ -92,7 +90,7 @@ class _Download:
 
     # An agent that sends many chunks waits for a reply, so a refusal has to reach it.
     async def was_aborted(self, task) -> bool:
-        message = await self.harness.agents_service.get_next_task_message_by_task_id(
+        message = await self.harness.agents_service.get_next_task_message(
             agent_id=self.agent.agent_id, task_id=task.task_id, timeout=5
         )
         return message.data == {"type": "abort"}

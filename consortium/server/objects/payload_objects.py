@@ -101,7 +101,7 @@ class Payload(PayloadProtocol):
         if label is None:
             return None
         try:
-            return self._agent_templates_service.get_agent_template_by_label(
+            return self._agent_templates_service.get_by_label(
                 label=label,
             )
         except AgentTemplateLabelNotFoundError:

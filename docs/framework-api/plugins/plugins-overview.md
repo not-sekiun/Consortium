@@ -31,7 +31,7 @@ on every registered plugin.
 `autostart` defaults to `True`. With `autostart = False`, the plugin stays registered
 in `INITIALIZED` until started through
 [`PluginsService`](../../reference/services/plugins-service-reference.md). Other plugins
-can access it through `self.services.plugins_service`. Consortium does not currently
+can access it through `self.services.plugins`. Consortium does not currently
 expose a REST API endpoint for plugin lifecycle management.
 
 A plugin can subscribe to events in `on_setup()` and wait on `stop_event` in
@@ -92,8 +92,8 @@ states reported by `self.status.state`. The plugin guides cover
 
 - `consortium/extensions/plugins/persistence/` restores listeners and agent generators
   on server restart, and starts the listeners that were running. It subscribes to
-  `START_SERVER` (read a JSON file and recreate them) and `STOP_SERVER` (write the
-  current ones, before the server stops them) in `on_setup`. Its `on_running` only waits on `stop_event`, so it
+  `SERVER_STARTED` (read the extension store and recreate them) and `SERVER_STOPPING` (save
+  the current ones, before the server stops them) in `on_setup`. Its `on_running` only waits on `stop_event`, so it
   shows as running, and its handlers do nothing while it is stopped.
 
 - `consortium/extensions/plugins/debug_console/` launches an interactive REPL in

@@ -26,7 +26,7 @@ def _annotate_tool(route: HTTPRoute, component: FastMCPComponent) -> None:
         return
     if route.method == "GET":
         component.annotations = ToolAnnotations(read_only_hint=True)
-    elif route.method == "DELETE" or route.operation_id == "task_agent_by_agent_id":
+    elif route.method == "DELETE" or route.operation_id == "task_agent":
         component.annotations = ToolAnnotations(destructive_hint=True)
 
 
@@ -54,28 +54,20 @@ class _DeferredMCPApp:
             route_maps=[
                 RouteMap(
                     methods=["POST"],
-                    pattern=r"^/api/(?:login|logout|ws/ticket)$",
+                    pattern=r"^/api/(?:login|logout|ws/tickets)$",
                     mcp_type=MCPType.EXCLUDE,
                 ),
                 RouteMap(
                     methods=["POST"],
-                    pattern=r"^/api/assets/upload$",
+                    pattern=r"^/api/assets$",
                     mcp_type=MCPType.EXCLUDE,
                 ),
                 RouteMap(
                     methods=["GET"],
-                    pattern=r"^/api/(?:assets|artifacts|payloads)/download/\{resource_id\}$",
+                    pattern=r"^/api/(?:assets|artifacts|payloads)/\{resource_id\}/download$",
                     mcp_type=MCPType.EXCLUDE,
                 ),
             ],
-            # FastMCP's OpenAPI provider hard-truncates generated tool names at 56
-            # characters (leaving headroom under LLM APIs' 64-character tool-name limit
-            # for host prefixes and collision suffixes). Map any longer operationId to a
-            # concise alias here so it is not silently chopped mid-word.
-            mcp_names={
-                "create_listener_through_listener_template_by_listener_template_id": "create_listener_from_template",
-                "create_agent_generator_through_agent_template_by_agent_template_id": "create_agent_generator_from_template",
-            },
             mcp_component_fn=_annotate_tool,
             forward_client_headers=False,
         )
@@ -99,8 +91,8 @@ class Plugin(BasePlugin):
     autostart = True
 
     async def on_setup(self) -> None:
-        app = _DeferredMCPApp(app_service=self.services.extension_app_service)
-        self.services.extension_app_service.mount(
+        app = _DeferredMCPApp(app_service=self.services.extension_app)
+        self.services.extension_app.mount(
             path="/mcp", app=app, auth="required", lifespan=app.lifespan
         )
 

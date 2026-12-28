@@ -95,6 +95,21 @@ def test_create_role_rejects_bad_names_and_permissions(capsys, dry_run):
 
 
 @pytest.mark.usefixtures("role_env")
+def test_groups_are_saved_as_their_permissions_and_all_as_it_is(capsys):
+    argv = ["create", "AUDITOR", "--permission", "server:read"]
+    expanded = ["READ_SERVER_CONFIG", "READ_SERVER_RELEASE"]
+    preview = _invoke_json(capsys, [*argv, "--dry-run"])["result"]
+    assert preview["permissions"] == expanded
+    _invoke_json(capsys, argv)
+    shown = _invoke_json(capsys, ["show", "AUDITOR"])["result"]
+    assert shown["permissions"] == expanded
+
+    _invoke_json(capsys, ["update", "AUDITOR", "--permission", "ALL"])
+    shown = _invoke_json(capsys, ["show", "AUDITOR"])["result"]
+    assert shown["permissions"] == ["ALL"]
+
+
+@pytest.mark.usefixtures("role_env")
 def test_update_role(capsys):
     _invoke_json(capsys, ["create", "AUDITOR", "--permission", "READ_ALL_AGENTS"])
 

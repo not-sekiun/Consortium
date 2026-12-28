@@ -41,7 +41,7 @@ class AgentHandlersService(AgentHandlersServiceProtocol):
         return "AgentHandlersService()"
 
     @log_and_propagate_error_on_service_method
-    def get_all_agent_handlers(self) -> list[BaseAgentHandler]:
+    def get_all(self) -> list[BaseAgentHandler]:
         agent_handlers = self._extension_registry.get_extensions(
             self._agent_handler_kind
         )
@@ -52,7 +52,7 @@ class AgentHandlersService(AgentHandlersServiceProtocol):
         return agent_handlers
 
     @log_and_propagate_error_on_service_method
-    def get_agent_handler_by_agent_type(self, agent_type: str) -> BaseAgentHandler:
+    def get_by_agent_type(self, agent_type: str) -> BaseAgentHandler:
         for agent_handler in self._extension_registry.get_extensions(
             self._agent_handler_kind
         ):

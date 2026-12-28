@@ -35,10 +35,8 @@ async def account(admin_client, role_ids):
 # A second, independent session for an existing account, as another login would make.
 @contextlib.asynccontextmanager
 async def _second_session(app, services, username: str):
-    account = await services.user_accounts_service.get_user_account_by_username(
-        username=username
-    )
-    token = services.users_service.create_user(user_account=account).json_web_token
+    account = await services.user_accounts.get_by_username(username=username)
+    token = services.users.create(user_account=account).json_web_token
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
@@ -84,7 +82,7 @@ async def test_only_admins_manage_other_accounts(
 ):
     account_path = f"/api/user-accounts/{account['user_account_id']}"
     requests = [
-        ("GET", "/api/user-accounts/all", None),
+        ("GET", "/api/user-accounts", None),
         ("GET", account_path, None),
         (
             "POST",
@@ -283,7 +281,7 @@ async def test_invalid_account_changes_are_rejected_and_change_nothing(
         method, path = "PATCH", "/api/user-accounts/me"
     else:
         method, path = "PATCH", f"/api/user-accounts/{account['user_account_id']}"
-    before = (await admin_client.get("/api/user-accounts/all")).json()
+    before = (await admin_client.get("/api/user-accounts")).json()
 
     validate_response(
         test_response=await admin_client.request(method, path, json=body),
@@ -291,7 +289,7 @@ async def test_invalid_account_changes_are_rejected_and_change_nothing(
         expected_status_code=status,
     )
 
-    assert (await admin_client.get("/api/user-accounts/all")).json() == before
+    assert (await admin_client.get("/api/user-accounts")).json() == before
 
 
 async def test_deleted_accounts_are_gone(admin_client, account):
@@ -387,11 +385,11 @@ async def test_own_username_change_keeps_the_session_and_updates_the_user_view(
 @pytest.mark.parametrize(
     ("method", "path", "database_method", "kwargs", "expected_status"),
     [
-        ("GET", "/api/user-accounts/all", "get_all_user_accounts", {}, 500),
+        ("GET", "/api/user-accounts", "get_all", {}, 500),
         (
             "POST",
             "/api/login",
-            "get_user_account_by_username",
+            "find_by_username",
             {"data": {"username": "admin", "password": "admin"}},
             401,
         ),
@@ -408,7 +406,7 @@ async def test_database_failures_are_hidden_by_api(
     expected_status,
 ):
     monkeypatch.setattr(
-        services.user_accounts_service._user_accounts_database,
+        services.user_accounts._user_accounts_database,
         database_method,
         AsyncMock(side_effect=BaseDatabaseError(message="Internal database fault.")),
     )
@@ -431,7 +429,7 @@ async def test_no_account_endpoint_returns_a_password(admin_client, account, rol
     created = await admin_client.post("/api/user-accounts", json=new_account)
     assert created.status_code == 201, created.text
     responses = [
-        await admin_client.get("/api/user-accounts/all"),
+        await admin_client.get("/api/user-accounts"),
         await admin_client.get(account_path),
         await admin_client.get("/api/user-accounts/me"),
         created,
@@ -465,7 +463,7 @@ async def test_overlong_passwords_are_rejected_and_change_nothing(
     admin_client, account, role_ids
 ):
     too_long = "x" * 1025
-    before = (await admin_client.get("/api/user-accounts/all")).json()
+    before = (await admin_client.get("/api/user-accounts")).json()
     requests = [
         (
             "POST",
@@ -494,7 +492,7 @@ async def test_overlong_passwords_are_rejected_and_change_nothing(
         # The rejected password is never echoed back in the validation errors.
         assert too_long not in response.text, (method, path)
 
-    assert (await admin_client.get("/api/user-accounts/all")).json() == before
+    assert (await admin_client.get("/api/user-accounts")).json() == before
 
 
 async def test_a_password_beside_an_invalid_field_is_not_echoed(admin_client, account):

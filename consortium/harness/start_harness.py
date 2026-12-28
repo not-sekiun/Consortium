@@ -51,6 +51,12 @@ def main(arguments: argparse.Namespace) -> int:
         mode = config.permissions.mode
         terminal_config = config.terminal
         _configure_logging(config=config.logging)
+        if arguments.server is not None and arguments.server not in config.servers:
+            _print_problem(
+                text=f"error: no server is named {arguments.server!r}. "
+                f"Known servers: {', '.join(config.servers) or 'none'}."
+            )
+            return 2
 
     # The bypass flag comes from the command line only, never from a file.
     permissions = Permissions(mode, bypass=arguments.dangerously_skip_permissions)
@@ -59,6 +65,7 @@ def main(arguments: argparse.Namespace) -> int:
             config_path=config_path,
             permissions=permissions,
             overrides=overrides,
+            server=arguments.server,
             terminal_config=terminal_config,
         )
     return _run_once(
@@ -66,6 +73,7 @@ def main(arguments: argparse.Namespace) -> int:
         prompt=arguments.prompt,
         permissions=permissions,
         overrides=overrides,
+        server=arguments.server,
     )
 
 
@@ -94,6 +102,7 @@ def _run_interactive(
     config_path: pathlib.Path,
     permissions: Permissions,
     overrides: dict[str, Any],
+    server: str | None,
     terminal_config: TerminalConfig,
 ) -> int:
     # prompt_toolkit fails with a traceback when either end is not a terminal (piped,
@@ -120,6 +129,7 @@ def _run_interactive(
             engine_factory=functools.partial(Engine, overrides=overrides),
             permissions=permissions,
             overrides=overrides,
+            server=server,
         )
         asyncio.run(ui.run())
     except KeyboardInterrupt:
@@ -139,6 +149,7 @@ def _run_once(
     prompt: str,
     permissions: Permissions,
     overrides: dict[str, Any],
+    server: str | None,
 ) -> int:
     try:
         response = asyncio.run(
@@ -147,6 +158,7 @@ def _run_once(
                 prompt=prompt,
                 permissions=permissions,
                 overrides=overrides,
+                server=server,
             )
         )
     except HarnessError as exc:
@@ -161,11 +173,12 @@ async def _run_once_async(
     prompt: str,
     permissions: Permissions,
     overrides: dict[str, Any],
+    server: str | None,
 ) -> str:
     configs = load_config(config_path=config_path, overrides=overrides).servers
     servers = Servers(configs=configs)
     if configs:
-        servers.open(name=next(iter(configs)))
+        servers.open(name=server or next(iter(configs)))
     engine: Engine | None = None
     try:
         engine = Engine(

@@ -1,4 +1,4 @@
-"""E2E tests for the WebSocket events API (/api/ws/events) and ticket endpoint (/api/ws/ticket)."""
+"""E2E tests for the WebSocket events API (/api/ws/events) and ticket endpoint (/api/ws/tickets)."""
 
 import asyncio
 import datetime
@@ -90,7 +90,7 @@ async def unauthenticated_client(app):
 
 
 async def test_cold_start_login_to_ticketed_websocket_event_delivery(app, ws, services):
-    """Full browser flow: POST /api/login -> POST /api/ws/ticket -> WS ?ticket= -> event."""
+    """Full browser flow: POST /api/login -> POST /api/ws/tickets -> WS ?ticket= -> event."""
     fresh_client = await _login_client(app, "admin", "admin")
     try:
         ticket = await _issue_ticket_over_http(fresh_client)
@@ -99,7 +99,7 @@ async def test_cold_start_login_to_ticketed_websocket_event_delivery(app, ws, se
         event_type = EventType.LISTENER_CREATED
         await _subscribe(ws, event_type)
 
-        await services.events_service.trigger_event(
+        await services.events.trigger(
             event_type=event_type,
             message="cold start handshake",
             data={"key": "value"},
@@ -143,7 +143,7 @@ async def test_deleting_account_blocks_event_delivery_and_closes_socket(
         ).status_code == 204
         assert (await target_client.get("/api/users/me")).status_code == 401
 
-        await services.events_service.trigger_event(
+        await services.events.trigger(
             event_type=EventType.LISTENER_CREATED,
             message="after delete",
             data={},
@@ -164,7 +164,7 @@ async def test_logout_closes_a_live_events_websocket_and_voids_unused_tickets(
     try:
         ws = ws_factory()
         assert await _open_with_ticket(ws, fresh_client)
-        await _subscribe(ws, EventType.START_SERVER)
+        await _subscribe(ws, EventType.SERVER_STARTED)
         unused_ticket = await _issue_ticket_over_http(fresh_client)
 
         assert (await fresh_client.post("/api/logout")).status_code == 204
@@ -213,7 +213,7 @@ async def test_valid_authorization_header_without_a_ticket_is_rejected(
 
 
 async def test_connect_with_a_ticket_for_an_unknown_user_id_is_rejected(ws, services):
-    ticket = services.websocket_tickets_service.issue_ticket(user_id=_UNKNOWN_USER_ID)
+    ticket = services.websocket_tickets.issue(user_id=_UNKNOWN_USER_ID)
     accepted = await ws.open(query_params={"ticket": ticket})
     assert not accepted
     assert ws.close_code == 1008
@@ -253,7 +253,7 @@ async def test_expired_session_loses_http_open_sockets_and_tickets(
 ):
     # A login from long enough ago that its session has two seconds left.
     lifetime = datetime.timedelta(
-        hours=services.server_config_service.server_config.sessions.lifetime_hours
+        hours=services.server_config.current.sessions.lifetime_hours
     )
     monkeypatch.setattr(
         user_objects,
@@ -267,7 +267,7 @@ async def test_expired_session_loses_http_open_sockets_and_tickets(
         unused_ticket = await _issue_ticket_over_http(client)
 
         async with asyncio.timeout(5):
-            while services.users_service.has_active_session(user_id=user_id):
+            while services.users.has_active_session(user_id=user_id):
                 await asyncio.sleep(0.05)
 
         response = await client.get("/api/users/me")
@@ -289,16 +289,14 @@ async def test_ticket_is_redeemed_on_the_event_loop(
     # The ticket store has no lock: it relies on every access running on the event loop.
     # A handshake that redeems in a worker thread fails only when it races with another
     # ticket being issued, so the thread is checked instead of the failure.
-    redeem_ticket = services.websocket_tickets_service.redeem_ticket
+    redeem_ticket = services.websocket_tickets.redeem
     redeeming_threads = []
 
     def recording_redeem_ticket(ticket: str) -> str:
         redeeming_threads.append(threading.get_ident())
         return redeem_ticket(ticket=ticket)
 
-    monkeypatch.setattr(
-        services.websocket_tickets_service, "redeem_ticket", recording_redeem_ticket
-    )
+    monkeypatch.setattr(services.websocket_tickets, "redeem", recording_redeem_ticket)
     assert await _open_with_ticket(ws, admin_client)
     assert redeeming_threads == [threading.get_ident()]
 
@@ -328,7 +326,7 @@ async def test_use_events_websocket_permission_enforced_on_ticket_and_handshake(
     # The endpoint above needs the stripped permission, so mint straight from the
     # service: the handshake must refuse based on the user the ticket is bound to, even
     # when an Authorization header names one who has the permission.
-    ticket = services.websocket_tickets_service.issue_ticket(
+    ticket = services.websocket_tickets.issue(
         user_id=_user_id_of(spectator_client, services=services),
     )
     stripped_ws = ws_factory()
@@ -351,8 +349,8 @@ async def test_the_channels_websocket_permission_alone_also_issues_a_ticket(
     spectator_role_without_events_websocket_permission,
 ):
     role_id = spectator_role_without_events_websocket_permission
-    role = await services.authorization_service.get_role_by_role_id(role_id=role_id)
-    await services.authorization_service.update_role_by_role_id(
+    role = await services.authorization.get_role(role_id=role_id)
+    await services.authorization.update_role(
         role_id=role_id,
         permissions=[*role.permissions, UserPermissions.USE_CHANNELS_WEBSOCKET],
     )
@@ -373,7 +371,7 @@ async def test_issued_ticket_reports_service_ttl_and_openapi_operation_id(
         expected_status_code=200,
     )
     assert response.json()["time_to_live_seconds"] == TICKET_TIME_TO_LIVE_SECONDS
-    services.websocket_tickets_service.redeem_ticket(ticket=response.json()["ticket"])
+    services.websocket_tickets.redeem(ticket=response.json()["ticket"])
 
     post_operation = app.openapi()["paths"][_TICKET_PATH]["post"]
     assert post_operation["operationId"] == "issue_websocket_ticket"
@@ -398,7 +396,7 @@ async def test_subscription_listing_and_lifecycle(ws, admin_client):
     await ws.send_json({"action": "get_unsubscribed_events"})
     assert sorted((await ws.receive_json())["data"]) == all_events
 
-    events = [str(EventType.LISTENER_CREATED), str(EventType.LISTENER_REMOVED)]
+    events = [str(EventType.LISTENER_CREATED), str(EventType.LISTENER_DELETED)]
     await ws.send_json({"action": "subscribe", "events": events})
     assert (await ws.receive_json())["success"] is True
 
@@ -427,7 +425,7 @@ async def test_subscribe_and_unsubscribe_are_idempotent(ws, admin_client, servic
     await ws.send_json({"action": "subscribe", "events": [event, other_event]})
     assert (await ws.receive_json())["success"] is True
 
-    await services.events_service.trigger_event(
+    await services.events.trigger(
         event_type=EventType.PAYLOAD_CREATED,
         message="delivered once",
         data={},
@@ -491,7 +489,7 @@ async def test_duplicate_events_in_single_action_rejected_without_closing(
         {"action": "do_something_unknown"},
         {"action": "subscribe"},
         {"action": "unsubscribe"},
-        {"events": [str(EventType.START_SERVER)]},
+        {"events": [str(EventType.SERVER_STARTED)]},
     ],
 )
 async def test_malformed_action_messages_return_format_error(ws, admin_client, payload):
@@ -509,14 +507,14 @@ async def test_event_delivery_filtering_and_unsubscribe(ws, admin_client, servic
     await _open_with_ticket(ws, admin_client)
     await _subscribe(ws, EventType.ARTIFACT_CREATED)
 
-    await services.events_service.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ARTIFACT_DELETED,
         message="not subscribed",
         data={},
     )
     assert not ws.has_pending_messages()
 
-    await services.events_service.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ARTIFACT_CREATED,
         message="test trigger",
         data={"key": "value"},
@@ -532,7 +530,7 @@ async def test_event_delivery_filtering_and_unsubscribe(ws, admin_client, servic
     )
     assert (await ws.receive_json())["success"] is True
 
-    await services.events_service.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ARTIFACT_CREATED,
         message="after unsubscribe",
         data={},
@@ -548,7 +546,7 @@ async def test_an_event_with_unencodable_text_is_delivered_readable(
     await _open_with_ticket(ws, admin_client)
     await _subscribe(ws, EventType.ARTIFACT_CREATED)
 
-    await services.events_service.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ARTIFACT_CREATED,
         message="Created \ud800",
         data={"name": "caf\udce9 \u00e9"},
@@ -585,7 +583,7 @@ async def test_multiple_clients_both_receive_same_event(
     await _subscribe(ws1, EventType.ASSET_UPDATED)
     await _subscribe(ws2, EventType.ASSET_UPDATED)
 
-    await services.events_service.trigger_event(
+    await services.events.trigger(
         event_type=EventType.ASSET_UPDATED,
         message="broadcast",
         data={},
@@ -595,14 +593,10 @@ async def test_multiple_clients_both_receive_same_event(
 
 
 async def test_disconnect_deregisters_event_handlers(ws, admin_client, services):
-    events_service = services.events_service
+    events_service = services.events
 
     def handlers():
-        return list(
-            events_service.get_registered_event_handlers_from_event_type(
-                event_type=EventType.PAYLOAD_DELETED
-            )
-        )
+        return list(events_service.get_handlers(event_type=EventType.PAYLOAD_DELETED))
 
     before = handlers()
     await _open_with_ticket(ws, admin_client)
@@ -616,7 +610,7 @@ async def test_disconnect_deregisters_event_handlers(ws, admin_client, services)
 
 
 async def test_listener_runtime_error_is_delivered_over_events_websocket(
-    ws, admin_client, services
+    ws, admin_client, services, monkeypatch
 ):
     class _ErrListener(BaseListener):
         async def on_running(self) -> None:
@@ -639,20 +633,22 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
     template = _ErrListenerTemplate()
     extension_services = services.to_extension_services(extension_label=template.label)
     template._services = extension_services
-    listener = template.create_listener(name="ws-err-listener", parameters={})
-    services.listeners_service.add_listener(listener)
+    monkeypatch.setattr(services.listener_templates, "get", lambda **_: template)
+    listener = services.listeners.create(
+        listener_template_id=template.listener_template_id,
+        name="ws-err-listener",
+        parameters={},
+    )
 
     try:
         await _open_with_ticket(ws, admin_client)
         await _subscribe(ws, EventType.LISTENER_RUNTIME_ERRORED)
 
-        await services.listeners_service.start_listener_by_listener_id(
-            listener.listener_id
-        )
+        await services.listeners.start(listener.listener_id)
         await asyncio.wait_for(listener.wait_until_stopped(), 5)
         event_message = await asyncio.wait_for(ws.receive_json(), 5)
     finally:
-        services.listeners_service.remove_listener_by_listener_id(listener.listener_id)
+        services.listeners.delete(listener.listener_id)
 
     assert event_message["type"] == "event"
     assert event_message["event_type"] == str(EventType.LISTENER_RUNTIME_ERRORED)
@@ -665,7 +661,7 @@ async def test_listener_runtime_error_is_delivered_over_events_websocket(
 
 
 async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
-    ws, admin_client, services
+    ws, admin_client, services, monkeypatch
 ):
     class _ErrBuildStep(BaseAgentGeneratorBuildStep):
         name = "Failing Step"
@@ -691,22 +687,22 @@ async def test_agent_generator_runtime_error_is_delivered_over_events_websocket(
 
     template = _ErrAgentTemplate()
     template._services = services.to_extension_services(extension_label=template.label)
-    generator = template.create_agent_generator(name="ws-err-generator", parameters={})
-    services.agent_generators_service.add_agent_generator(generator)
+    monkeypatch.setattr(services.agent_templates, "get", lambda **_: template)
+    generator = services.agent_generators.create(
+        agent_template_id=template.agent_template_id,
+        name="ws-err-generator",
+        parameters={},
+    )
 
     try:
         await _open_with_ticket(ws, admin_client)
         await _subscribe(ws, EventType.AGENT_GENERATOR_RUNTIME_ERRORED)
 
-        await services.agent_generators_service.start_agent_generator_by_agent_generator_id(
-            generator.agent_generator_id
-        )
+        await services.agent_generators.start(generator.agent_generator_id)
         await asyncio.wait_for(generator.wait_until_stopped(), 5)
         event_message = await asyncio.wait_for(ws.receive_json(), 5)
     finally:
-        services.agent_generators_service.remove_agent_generator_by_agent_generator_id(
-            generator.agent_generator_id
-        )
+        services.agent_generators.delete(generator.agent_generator_id)
 
     assert event_message["type"] == "event"
     assert event_message["event_type"] == str(EventType.AGENT_GENERATOR_RUNTIME_ERRORED)

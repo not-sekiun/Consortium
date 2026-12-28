@@ -52,7 +52,7 @@ _invalid_uuid_error = InvalidUUIDError(
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_PAYLOADS)],
     responses={
         200: {"model": list[PayloadModel]},
@@ -63,13 +63,13 @@ _invalid_uuid_error = InvalidUUIDError(
 async def get_all_payloads(services: Services) -> list[PayloadModel]:
     return [
         PayloadModel.model_validate(await payload.to_json())
-        for payload in services.payloads_service.get_all_payloads()
+        for payload in services.payloads.get_all()
     ]
 
 
 @router.get(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.READ_PAYLOAD_BY_PAYLOAD_ID)],
+    dependencies=[requires(UserPermissions.READ_PAYLOAD)],
     responses={
         200: {"model": PayloadModel},
         404: {
@@ -82,14 +82,12 @@ async def get_all_payloads(services: Services) -> list[PayloadModel]:
     summary="Get Payload By Resource ID",
     description="Return metadata for the specified payload.",
 )
-async def get_payload_by_resource_id(
+async def get_payload(
     resource_id: UUID4,
     services: Services,
 ) -> PayloadModel:
     try:
-        payload = services.payloads_service.get_payload_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        payload = services.payloads.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -100,7 +98,7 @@ async def get_payload_by_resource_id(
 
 @router.delete(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.DELETE_PAYLOAD_BY_PAYLOAD_ID)],
+    dependencies=[requires(UserPermissions.DELETE_PAYLOAD)],
     status_code=204,
     responses={
         204: {},
@@ -114,14 +112,12 @@ async def get_payload_by_resource_id(
     summary="Delete Payload By Resource ID",
     description="Delete the specified payload from the repository.",
 )
-async def delete_payload_by_resource_id(
+async def delete_payload(
     resource_id: UUID4,
     services: Services,
 ) -> None:
     try:
-        await services.payloads_service.delete_payload_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        await services.payloads.delete(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -132,7 +128,7 @@ async def delete_payload_by_resource_id(
 
 @router.patch(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.UPDATE_PAYLOAD_BY_PAYLOAD_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_PAYLOAD)],
     responses={
         200: {"model": PayloadModel},
         404: {
@@ -143,7 +139,7 @@ async def delete_payload_by_resource_id(
     summary="Update Payload By Resource ID",
     description="Update the name or description of the specified payload.",
 )
-async def update_payload_by_resource_id(
+async def update_payload(
     resource_id: UUID4,
     services: Services,
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
@@ -151,7 +147,7 @@ async def update_payload_by_resource_id(
     # Only the name and description can be changed over the REST API. The service can also
     # rebuild the payload's `data`, but that is deliberately not offered here.
     try:
-        payload = await services.payloads_service.update_payload_by_resource_id(
+        payload = await services.payloads.update(
             resource_id=str(resource_id),
             name=update_repository_resource_request_body.name,
             description=update_repository_resource_request_body.description,
@@ -167,8 +163,8 @@ async def update_payload_by_resource_id(
 
 
 @router.get(
-    "/download/{resource_id}",
-    dependencies=[requires(UserPermissions.DOWNLOAD_PAYLOADS)],
+    "/{resource_id}/download",
+    dependencies=[requires(UserPermissions.DOWNLOAD_PAYLOAD)],
     response_class=FileResponse,
     responses={
         404: {
@@ -182,15 +178,13 @@ async def update_payload_by_resource_id(
     summary="Download Payload By Resource ID",
     description="Download the specified payload as a file, or as a ZIP archive for a directory.",
 )
-def download_payload_by_resource_id(
+def download_payload(
     resource_id: UUID4,
     services: Services,
 ) -> FileResponse:
     # Not async: packing a directory blocks, so FastAPI must run this in a worker thread.
     try:
-        payload = services.payloads_service.get_payload_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        payload = services.payloads.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,

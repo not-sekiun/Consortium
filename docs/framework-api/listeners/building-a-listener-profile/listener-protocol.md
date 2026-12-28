@@ -3,7 +3,7 @@
 Before writing the network server, it is worth pinning down exactly what that server must
 do. A listener may speak any wire protocol you like (HTTP, raw TCP, DNS, anything), but
 whatever the transport, it must fulfil three obligations against the framework through
-`self.services.connected_agents_service`. Everything else (framing, authentication, encoding) is
+`self.services.connected_agents`. Everything else (framing, authentication, encoding) is
 entirely up to your implementation.
 
 The three obligations are:
@@ -13,17 +13,17 @@ The three obligations are:
 3. **Result submission** - forward an agent's task results back into the framework.
 
 The next three pages build the `Listener` class that carries these out. This page is the
-contract; the code there is how the contract is met. Each `self.services.connected_agents_service`
+contract; the code there is how the contract is met. Each `self.services.connected_agents`
 method below reappears wrapped in a handler on the [Running Loop](listener-running-loop.md)
 page.
 
 ## 1. Agent registration
 
 An agent connecting for the first time supplies identifying information. The listener
-calls `register_agent` to create the agent's record in the framework:
+calls `register` to create the agent's record in the framework:
 
 ```python
-agent = self.services.connected_agents_service.register_agent(
+agent = self.services.connected_agents.register(
     payload_id="<uuid of the payload this agent was generated from>",
     # OR: agent_type="my_type_name"   -- fallback when no payload_id is available
     endpoint=remote_address,
@@ -47,7 +47,7 @@ supplied `payload_id` and uses the recorded type unless `agent_type` is also sup
 `payload_id` is preferred, as it links the registered agent back to the generated payload.
 All other fields are optional system metadata that improve the agent's detail view.
 
-`register_agent` is synchronous. The agent it returns has `agent.agent_id` (a
+`register` is synchronous. The agent it returns has `agent.agent_id` (a
 `uuid.UUID`) which must be sent back to the agent as its identity token.
 
 ## 2. Task delivery
@@ -56,11 +56,9 @@ When a registered agent asks for work, read one message from the agent's capabil
 outboxes. This minimal protocol serves complete task streams one at a time:
 
 ```python
-task_message = (
-    await self.services.connected_agents_service.get_next_task_message_sequential(
-        agent_id=agent_id,
-        timeout=30.0,  # long-poll for up to 30 seconds; use 0 to poll immediately
-    )
+task_message = await self.services.connected_agents.get_next_task_message_sequential(
+    agent_id=agent_id,
+    timeout=30.0,  # long-poll for up to 30 seconds; use 0 to poll immediately
 )
 ```
 
@@ -98,7 +96,7 @@ For the complete reader choices and their ordering guarantees, see
 When an agent submits a completed task result:
 
 ```python
-delivered = await self.services.connected_agents_service.dispatch_task_output_message(
+delivered = await self.services.connected_agents.submit_task_message(
     agent_id=agent_id,
     task_id=task_id,  # must match a running task for this agent
     success=True,

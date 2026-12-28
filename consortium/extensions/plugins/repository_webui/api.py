@@ -73,40 +73,34 @@ class _RepoSpec:
 _REPO_SPECS: dict[RepositoryKind, _RepoSpec] = {
     "assets": _RepoSpec(
         kind="assets",
-        get_all=lambda services: services.assets_service.get_all_assets(),
-        get_one=lambda services, resource_id: (
-            services.assets_service.get_asset_by_resource_id(resource_id)
-        ),
+        get_all=lambda services: services.assets.get_all(),
+        get_one=lambda services, resource_id: services.assets.get(resource_id),
         read_all_permission=UserPermissions.READ_ALL_ASSETS,
-        read_one_permission=UserPermissions.READ_ASSET_BY_ASSET_ID,
-        download_permission=UserPermissions.DOWNLOAD_ASSETS,
-        update_permission=UserPermissions.UPDATE_ASSET_BY_ASSET_ID,
-        delete_permission=UserPermissions.DELETE_ASSET_BY_ASSET_ID,
-        upload_permission=UserPermissions.UPLOAD_ASSETS,
+        read_one_permission=UserPermissions.READ_ASSET,
+        download_permission=UserPermissions.DOWNLOAD_ASSET,
+        update_permission=UserPermissions.UPDATE_ASSET,
+        delete_permission=UserPermissions.DELETE_ASSET,
+        upload_permission=UserPermissions.UPLOAD_ASSET,
     ),
     "artifacts": _RepoSpec(
         kind="artifacts",
-        get_all=lambda services: services.artifacts_service.get_all_artifacts(),
-        get_one=lambda services, resource_id: (
-            services.artifacts_service.get_artifact_by_resource_id(resource_id)
-        ),
+        get_all=lambda services: services.artifacts.get_all(),
+        get_one=lambda services, resource_id: services.artifacts.get(resource_id),
         read_all_permission=UserPermissions.READ_ALL_ARTIFACTS,
-        read_one_permission=UserPermissions.READ_ARTIFACT_BY_ARTIFACT_ID,
-        download_permission=UserPermissions.DOWNLOAD_ARTIFACTS,
-        update_permission=UserPermissions.UPDATE_ARTIFACT_BY_ARTIFACT_ID,
-        delete_permission=UserPermissions.DELETE_ARTIFACT_BY_ARTIFACT_ID,
+        read_one_permission=UserPermissions.READ_ARTIFACT,
+        download_permission=UserPermissions.DOWNLOAD_ARTIFACT,
+        update_permission=UserPermissions.UPDATE_ARTIFACT,
+        delete_permission=UserPermissions.DELETE_ARTIFACT,
     ),
     "payloads": _RepoSpec(
         kind="payloads",
-        get_all=lambda services: services.payloads_service.get_all_payloads(),
-        get_one=lambda services, resource_id: (
-            services.payloads_service.get_payload_by_resource_id(resource_id)
-        ),
+        get_all=lambda services: services.payloads.get_all(),
+        get_one=lambda services, resource_id: services.payloads.get(resource_id),
         read_all_permission=UserPermissions.READ_ALL_PAYLOADS,
-        read_one_permission=UserPermissions.READ_PAYLOAD_BY_PAYLOAD_ID,
-        download_permission=UserPermissions.DOWNLOAD_PAYLOADS,
-        update_permission=UserPermissions.UPDATE_PAYLOAD_BY_PAYLOAD_ID,
-        delete_permission=UserPermissions.DELETE_PAYLOAD_BY_PAYLOAD_ID,
+        read_one_permission=UserPermissions.READ_PAYLOAD,
+        download_permission=UserPermissions.DOWNLOAD_PAYLOAD,
+        update_permission=UserPermissions.UPDATE_PAYLOAD,
+        delete_permission=UserPermissions.DELETE_PAYLOAD,
     ),
 }
 
@@ -292,7 +286,7 @@ def build_api_app(
                 ),
             }
 
-        release = services.release_service.release
+        release = services.release.current
         return {
             "user": {
                 "user_id": str(user.user_id),
@@ -554,7 +548,7 @@ def build_api_app(
 
     @app.post(
         "/assets/upload-folder",
-        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSETS)],
+        dependencies=[auth.requires(UserPermissions.UPLOAD_ASSET)],
     )
     async def upload_asset_folder(
         user: CurrentUser,
@@ -602,7 +596,7 @@ def build_api_app(
                 with dest.open("wb") as out_file:
                     await asyncio.to_thread(shutil.copyfileobj, upload.file, out_file)
 
-            asset = await services.assets_service.create_asset_directory(
+            asset = await services.assets.create_directory(
                 content=staging_root,
                 name=resolved_name,
                 description=description.strip(),

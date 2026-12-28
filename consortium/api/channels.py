@@ -3,7 +3,7 @@
 A channel carries binary messages, each delivered whole and in order. Text messages
 control the connection and are handled by the client: each side allows the other to send a
 number of bytes, its credit, and the client says when its input ends. What a message holds
-is described by the channel's `content_type`, which `RestAPI.get_channel_by_channel_id`
+is described by the channel's `content_type`, which `RestAPI.get_channel`
 returns. The client does not check it: choose the methods for text, JSON or bytes to match.
 """
 
@@ -195,9 +195,7 @@ class WebsocketsChannelAPI:
     # websocket right away, and its close code says why.
     async def _fetch_channel(self) -> ChannelModel | None:
         try:
-            return await self._rest_api.get_channel_by_channel_id(
-                channel_id=self.channel_id
-            )
+            return await self._rest_api.get_channel(channel_id=self.channel_id)
         except RestAPIOperationError as exc:
             if exc.status_code == _NOT_FOUND_STATUS_CODE:
                 return None

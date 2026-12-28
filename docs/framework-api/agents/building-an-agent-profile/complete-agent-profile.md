@@ -71,7 +71,7 @@ class DownloadCapability(BaseAgentCapability):
                 chunks.append(await msg.payload.read())
             elif msg.data.get("type") == "end_of_transfer":
                 break
-        await self.services.agent_file_manager_service.create_artifact_file(
+        await self.services.agent_file_manager.create_artifact_file(
             content=b"".join(chunks),
             name=filename,
         )
@@ -117,7 +117,7 @@ class BuildScript(BaseAgentGeneratorBuildStep):
             "REMOTE_PORT = 4444",
             f"REMOTE_PORT = {repr(parameters['remote_port'])}",
         )
-        await self.services.agent_templates_payloads_service.create_payload_file(
+        await self.services.agent_templates_payloads.create_file(
             build_parameters=parameters,
             content=source,
             name="agent.py",
@@ -186,7 +186,7 @@ pattern above, they demonstrate:
   simple request-response capabilities using the default `on_execute()` to capabilities
   with custom `on_launch()` and `on_execute()` hooks
 - `DownloadCapability` and `UploadCapability` streaming compressed binary payloads and
-  persisting downloaded files/directories through `self.services.agent_file_manager_service`
+  persisting downloaded files/directories through `self.services.agent_file_manager`
 - Using `asyncio.create_subprocess_exec` inside a build step
   (`eula/python/agent_generator.py`) to invoke PyInstaller for compiling an executable,
   with proper error handling

@@ -3,7 +3,6 @@ from __future__ import annotations
 from argparse import Namespace
 from typing import TYPE_CHECKING
 
-from pydantic import JsonValue
 from rich.table import Table
 
 from consortium.api.models.repository_models import PayloadModel
@@ -32,7 +31,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
           payload download 123e4567-e89b-12d3-a456-426614174000
           payload rename 123e4567-e89b-12d3-a456-426614174000 "New name"
           payload describe 123e4567-e89b-12d3-a456-426614174000 "New description"
-          payload remove 123e4567-e89b-12d3-a456-426614174000
+          payload delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
           Every sub-command carries its own help, for example:
@@ -50,7 +49,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
         "download": Autocomplete.PAYLOAD_ID,
         "rename": Autocomplete.PAYLOAD_ID,
         "describe": Autocomplete.PAYLOAD_ID,
-        "remove": Autocomplete.PAYLOAD_ID,
+        "delete": Autocomplete.PAYLOAD_ID,
     }
 
     async def _get_all_resources(self, rest_api: RestAPI) -> list[PayloadModel]:
@@ -59,20 +58,24 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str
     ) -> PayloadModel:
-        return await rest_api.get_payload_by_resource_id(resource_id=resource_id)
+        return await rest_api.get_payload(resource_id=resource_id)
 
     async def _update_resource_by_id(
-        self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+        name: str | None = None,
+        description: str | None = None,
     ) -> PayloadModel:
-        return await rest_api.update_payload_by_resource_id(
-            resource_id=resource_id, new_payload_attributes=attributes
+        return await rest_api.update_payload(
+            resource_id=resource_id, name=name, description=description
         )
 
     async def _delete_resource_by_id(self, rest_api: RestAPI, resource_id: str) -> None:
-        await rest_api.delete_payload_by_resource_id(resource_id=resource_id)
+        await rest_api.delete_payload(resource_id=resource_id)
 
     def _download_resource_by_id(self, rest_api: RestAPI, resource_id: str):
-        return rest_api.download_payload_by_resource_id(resource_id=resource_id)
+        return rest_api.download_payload(resource_id=resource_id)
 
     def _format_list_extra_column(self, resource: PayloadModel) -> str:
         resolved_agent_template = resource.data.resolved_agent_template

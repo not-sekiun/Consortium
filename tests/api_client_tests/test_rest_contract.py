@@ -37,8 +37,8 @@ async def test_listing_routes_return_lists_of_models(admin_api: RestAPI):
         admin_api.get_all_agent_generators,
         admin_api.get_all_remote_providers,
         admin_api.get_all_agents,
-        admin_api.get_all_agent_tasks,
-        admin_api.get_all_users_info,
+        admin_api.get_all_tasks,
+        admin_api.get_all_users,
         admin_api.get_all_user_accounts,
         admin_api.get_all_roles,
         admin_api.get_all_assets,
@@ -48,23 +48,21 @@ async def test_listing_routes_return_lists_of_models(admin_api: RestAPI):
         assert isinstance(await listing(), list)
 
     assert all(isinstance(role, RoleModel) for role in await admin_api.get_all_roles())
-    assert all(
-        isinstance(user, UserModel) for user in await admin_api.get_all_users_info()
-    )
+    assert all(isinstance(user, UserModel) for user in await admin_api.get_all_users())
 
 
 async def test_own_user_and_account(admin_api: RestAPI):
-    me = await admin_api.get_own_user_info()
+    me = await admin_api.get_own_user()
     assert isinstance(me, UserModel)
     assert me.user_account.username == "admin"
-    by_id = await admin_api.get_user_info_by_user_id(str(me.user_id))
+    by_id = await admin_api.get_user(str(me.user_id))
     # The second request is itself activity on the session.
     assert by_id.datetime_last_active > me.datetime_last_active
     assert by_id == me.model_copy(
         update={"datetime_last_active": by_id.datetime_last_active}
     )
 
-    renamed = await admin_api.update_own_user_display_name("contract-admin")
+    renamed = await admin_api.update_own_user("contract-admin")
     assert isinstance(renamed, UserModel)
     assert renamed.display_name == "contract-admin"
 
@@ -82,10 +80,8 @@ async def test_role_and_user_account_lifecycle(admin_api: RestAPI):
     )
     assert isinstance(role, RoleModel)
     assert role.permissions == [UserPermissions.READ_SERVER_RELEASE]
-    assert await admin_api.get_role_by_role_id(str(role.role_id)) == role
-    updated = await admin_api.update_role_by_role_id(
-        str(role.role_id), description="updated"
-    )
+    assert await admin_api.get_role(str(role.role_id)) == role
+    updated = await admin_api.update_role(str(role.role_id), description="updated")
     assert updated.description == "updated"
 
     username = f"contract-{uuid.uuid4().hex[:8]}"
@@ -96,19 +92,17 @@ async def test_role_and_user_account_lifecycle(admin_api: RestAPI):
     )
     assert isinstance(account, UserAccountModel)
     assert account.role.role_id == role.role_id
-    fetched = await admin_api.get_user_account_by_user_account_id(
-        str(account.user_account_id)
-    )
+    fetched = await admin_api.get_user_account(str(account.user_account_id))
     assert fetched.username == username
-    renamed = await admin_api.update_user_account_by_user_account_id(
+    renamed = await admin_api.update_user_account(
         str(account.user_account_id), username=f"{username}-renamed"
     )
     assert renamed.username == f"{username}-renamed"
 
-    await admin_api.delete_user_account_by_user_account_id(str(account.user_account_id))
-    await admin_api.delete_role_by_role_id(str(role.role_id))
+    await admin_api.delete_user_account(str(account.user_account_id))
+    await admin_api.delete_role(str(role.role_id))
     with pytest.raises(RestAPIOperationError) as exc_info:
-        await admin_api.get_role_by_role_id(str(role.role_id))
+        await admin_api.get_role(str(role.role_id))
     assert exc_info.value.status_code == 404
 
 
@@ -125,18 +119,14 @@ async def test_asset_lifecycle(admin_api: RestAPI):
     assert asset.data.resolved_user_account is not None
 
     resource_id = str(asset.resource_id)
-    assert (
-        await admin_api.get_asset_by_resource_id(resource_id)
-    ).name == "contract.txt"
-    updated = await admin_api.update_asset_by_resource_id(
-        resource_id, {"description": "updated"}
-    )
+    assert (await admin_api.get_asset(resource_id)).name == "contract.txt"
+    updated = await admin_api.update_asset(resource_id, description="updated")
     assert updated.description == "updated"
     downloaded = b"".join(
-        [chunk async for chunk in admin_api.download_asset_by_resource_id(resource_id)]
+        [chunk async for chunk in admin_api.download_asset(resource_id)]
     )
     assert downloaded == b"contract asset"
-    await admin_api.delete_asset_by_resource_id(resource_id)
+    await admin_api.delete_asset(resource_id)
 
 
 async def test_listener_lifecycle(admin_api: RestAPI, load_mock_listener_profiles):
@@ -146,10 +136,8 @@ async def test_listener_lifecycle(admin_api: RestAPI, load_mock_listener_profile
         if template.label == "consortium.listeners.mock_1"
     )
     assert isinstance(template, ListenerTemplateModel)
-    template = await admin_api.get_listener_template_by_listener_template_id(
-        str(template.listener_template_id)
-    )
-    listener = await admin_api.create_listener_through_listener_template_by_listener_template_id(
+    template = await admin_api.get_listener_template(str(template.listener_template_id))
+    listener = await admin_api.create_listener(
         str(template.listener_template_id),
         {name: option.default_value for name, option in template.options.items()},
         name="contract-listener",
@@ -158,16 +146,14 @@ async def test_listener_lifecycle(admin_api: RestAPI, load_mock_listener_profile
     assert listener.creating_listener_template.label == template.label
 
     try:
-        fetched = await admin_api.get_listener_by_listener_id(
-            listener.listener_id, limit=5
-        )
+        fetched = await admin_api.get_listener(listener.listener_id, limit=5)
         assert fetched.listener_id == listener.listener_id
-        updated = await admin_api.update_listener_by_listener_id(
-            listener.listener_id, {"description": "updated"}
+        updated = await admin_api.update_listener(
+            listener.listener_id, description="updated"
         )
         assert updated.description == "updated"
     finally:
-        await admin_api.delete_listener_by_listener_id(listener.listener_id)
+        await admin_api.delete_listener(listener.listener_id)
 
 
 async def test_agent_generator_lifecycle(admin_api: RestAPI, load_mock_agent_profiles):
@@ -177,7 +163,7 @@ async def test_agent_generator_lifecycle(admin_api: RestAPI, load_mock_agent_pro
         if template.label == "consortium.agents.mock_1"
     )
     assert isinstance(template, AgentTemplateModel)
-    generator = await admin_api.create_agent_generator_through_agent_template_by_agent_template_id(
+    generator = await admin_api.create_agent_generator(
         str(template.agent_template_id),
         {name: option.default_value for name, option in template.options.items()},
         name="contract-generator",
@@ -185,14 +171,10 @@ async def test_agent_generator_lifecycle(admin_api: RestAPI, load_mock_agent_pro
     assert isinstance(generator, AgentGeneratorModel)
     assert isinstance(generator.status.state, State)
     try:
-        fetched = await admin_api.get_agent_generator_by_agent_generator_id(
-            generator.agent_generator_id
-        )
+        fetched = await admin_api.get_agent_generator(generator.agent_generator_id)
         assert fetched.agent_generator_id == generator.agent_generator_id
     finally:
-        await admin_api.delete_agent_generator_by_agent_generator_id(
-            generator.agent_generator_id
-        )
+        await admin_api.delete_agent_generator(generator.agent_generator_id)
 
 
 async def test_a_response_that_does_not_match_its_model_is_a_protocol_error(

@@ -41,7 +41,7 @@ def users_service() -> UsersService:
 async def test_create_user_without_account_or_display_name(
     users_service: UsersService,
 ):
-    user = users_service.create_user(username="plugin-user", role=OPERATOR)
+    user = users_service.create(username="plugin-user", role=OPERATOR)
 
     assert user.username == "plugin-user"
     assert user.role == OPERATOR
@@ -57,7 +57,7 @@ async def test_create_user_with_account_and_display_name(
     account = UserAccount(
         user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
-    user = users_service.create_user(
+    user = users_service.create(
         user_account=account,
         display_name="Alice Admin",
     )
@@ -75,7 +75,7 @@ async def test_account_backed_session_exposes_read_only_properties_and_reflects_
     account = UserAccount(
         user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
-    user = users_service.create_user(user_account=account)
+    user = users_service.create(user_account=account)
 
     with pytest.raises(AttributeError):
         user.username = "mutated"  # type: ignore[misc]
@@ -83,7 +83,7 @@ async def test_account_backed_session_exposes_read_only_properties_and_reflects_
         user.role = OPERATOR  # type: ignore[misc]
 
     # Accounts are immutable records: an update replaces the session's account, as
-    # UserAccountsService.update_user_account_by_user_account_id does.
+    # UserAccountsService.update does.
     account = dataclasses.replace(account, username="alice-renamed")
     user.user_account = account
     assert user.username == "alice-renamed"
@@ -101,20 +101,20 @@ def test_create_user_conflicting_or_missing_arguments_raises(
         user_account_id=uuid.uuid4(), username="alice", password_hash="pw", role=ADMIN
     )
     with pytest.raises(ValueError):
-        users_service.create_user(
+        users_service.create(
             username="alice",
             role=ADMIN,
             user_account=account,
         )
     with pytest.raises(ValueError):
-        users_service.create_user()
+        users_service.create()
     with pytest.raises(ValueError):
-        users_service.create_user(username="alice")
+        users_service.create(username="alice")
 
 
 def test_create_user_empty_username_raises(users_service: UsersService):
     with pytest.raises(EmptyUserUsernameError):
-        users_service.create_user(username="", role=ADMIN)
+        users_service.create(username="", role=ADMIN)
 
 
 async def test_accountless_session_with_unknown_role_is_created(
@@ -122,7 +122,7 @@ async def test_accountless_session_with_unknown_role_is_created(
 ):
     # Permission checks, not session creation, decide what an unknown role may do.
     role = RoleReference(role_id=uuid.uuid4(), name="GONE", description="")
-    assert users_service.create_user(username="alice", role=role).role == role
+    assert users_service.create(username="alice", role=role).role == role
 
 
 async def test_get_users_by_user_account_id(users_service: UsersService):
@@ -132,15 +132,15 @@ async def test_get_users_by_user_account_id(users_service: UsersService):
     other_account = UserAccount(
         user_account_id=uuid.uuid4(), username="bob", password_hash="pw", role=OPERATOR
     )
-    u1 = users_service.create_user(user_account=account)
-    u2 = users_service.create_user(user_account=account)
-    users_service.create_user(user_account=other_account)
-    users_service.create_user(username="plugin", role=OPERATOR)
+    u1 = users_service.create(user_account=account)
+    u2 = users_service.create(user_account=account)
+    users_service.create(user_account=other_account)
+    users_service.create(username="plugin", role=OPERATOR)
 
-    by_uuid = users_service.get_users_by_user_account_id(
+    by_uuid = users_service.get_all_by_user_account_id(
         user_account_id=account.user_account_id,
     )
-    by_str = users_service.get_users_by_user_account_id(
+    by_str = users_service.get_all_by_user_account_id(
         user_account_id=str(account.user_account_id),
     )
 
@@ -149,12 +149,12 @@ async def test_get_users_by_user_account_id(users_service: UsersService):
 
 
 async def test_delete_user_by_user_id(users_service: UsersService):
-    user = users_service.create_user(username="alice", role=ADMIN)
-    users_service.delete_user_by_user_id(user_id=user.user_id)
+    user = users_service.create(username="alice", role=ADMIN)
+    users_service.delete(user_id=user.user_id)
 
     assert not users_service.has_active_session(user_id=user.user_id)
     with pytest.raises(UserIDNotFoundError):
-        users_service.get_user_by_user_id(user_id=user.user_id)
+        users_service.get(user_id=user.user_id)
 
 
 async def test_session_ends_once_when_its_token_expires():
@@ -164,10 +164,10 @@ async def test_session_ends_once_when_its_token_expires():
         logging_service=LoggingService(),
         session_lifetime=datetime.timedelta(seconds=0.1),
     )
-    expiring_user = users_service.create_user(username="expiring", role=ADMIN)
+    expiring_user = users_service.create(username="expiring", role=ADMIN)
     # Logged out before it expires, so its expiry must not end it a second time.
-    deleted_user = users_service.create_user(username="deleted", role=ADMIN)
-    users_service.delete_user_by_user_id(user_id=deleted_user.user_id)
+    deleted_user = users_service.create(username="deleted", role=ADMIN)
+    users_service.delete(user_id=deleted_user.user_id)
     assert users_service.has_active_session(user_id=expiring_user.user_id)
 
     loop_errors = []
@@ -178,7 +178,7 @@ async def test_session_ends_once_when_its_token_expires():
     await flush_background_tasks()
 
     assert loop_errors == []
-    assert users_service.get_all_users() == []
+    assert users_service.get_all() == []
     assert [
         event.data["user_id"]
         for event in events_service.events_of_type(EventType.USER_LOGGED_OUT)
@@ -192,12 +192,12 @@ async def test_delete_users_by_user_account_id(users_service: UsersService):
     other_account = UserAccount(
         user_account_id=uuid.uuid4(), username="bob", password_hash="pw", role=OPERATOR
     )
-    u1 = users_service.create_user(user_account=account)
-    u2 = users_service.create_user(user_account=account)
-    u_other = users_service.create_user(user_account=other_account)
-    u_no_account = users_service.create_user(username="plugin", role=OPERATOR)
+    u1 = users_service.create(user_account=account)
+    u2 = users_service.create(user_account=account)
+    u_other = users_service.create(user_account=other_account)
+    u_no_account = users_service.create(username="plugin", role=OPERATOR)
 
-    revoked = users_service.delete_users_by_user_account_id(
+    revoked = users_service.delete_all_by_user_account_id(
         user_account_id=account.user_account_id,
     )
 

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.permission_groups import expand_permissions
 from consortium.cli.context import CLIContext
 from consortium.cli.output import CLIOperationError, CLIUsageError
 from consortium.framework.objects.role_objects import Role
@@ -57,7 +58,7 @@ async def _open_services(context: CLIContext) -> ServerServices:
 async def list_roles(context: CLIContext) -> list[Role]:
     services = await _open_services(context=context)
     with _translate_service_errors():
-        return await services.authorization_service.get_all_roles()
+        return await services.authorization.get_all_roles()
 
 
 NO_ROLES_MESSAGE = "No roles exist. Create one with `consortium role create`."
@@ -89,14 +90,12 @@ def _require_name_available(
 
 
 def parse_permissions(names: list[str]) -> list[UserPermissions]:
-    """Converts permission names, failing with the full list when any is unknown."""
-    unknown = [name for name in names if name not in UserPermissions]
-    if unknown:
-        raise CLIUsageError(
-            f"Unknown permission(s): {', '.join(unknown)}. Available permissions: "
-            f"{', '.join(UserPermissions)}."
-        )
-    return sorted({UserPermissions(name) for name in names})
+    """Converts permission and group names, failing with the full list when any is
+    unknown."""
+    try:
+        return expand_permissions(names=names)
+    except ValueError as error:
+        raise CLIUsageError(str(error)) from error
 
 
 async def list_role_entries(context: CLIContext) -> list[RoleEntry]:
@@ -126,7 +125,7 @@ async def create_role(
         )
     services = await _open_services(context=context)
     with _translate_service_errors():
-        role = await services.authorization_service.create_role(
+        role = await services.authorization.create_role(
             name=name, description=description, permissions=parsed_permissions
         )
     return _entry(role=role)
@@ -176,7 +175,7 @@ async def update_role(
         )
     services = await _open_services(context=context)
     with _translate_service_errors():
-        updated = await services.authorization_service.update_role_by_role_id(
+        updated = await services.authorization.update_role(
             role_id=role.role_id,
             name=changes["name"],
             description=changes["description"],
@@ -195,7 +194,7 @@ async def _deletable_role(context: CLIContext, selector: str) -> Role:
     role = resolve_role(roles=await list_roles(context=context), selector=selector)
     services = await _open_services(context=context)
     with _translate_service_errors():
-        accounts = await services.user_accounts_service.get_all_user_accounts()
+        accounts = await services.user_accounts.get_all()
     holders = sorted(
         account.username for account in accounts if account.role.role_id == role.role_id
     )
@@ -214,7 +213,5 @@ async def delete_role(
     if not dry_run:
         services = await _open_services(context=context)
         with _translate_service_errors():
-            await services.authorization_service.delete_role_by_role_id(
-                role_id=role.role_id
-            )
+            await services.authorization.delete_role(role_id=role.role_id)
     return _entry(role=role)

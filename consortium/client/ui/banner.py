@@ -92,7 +92,7 @@ async def display_banner(
             for listener in await typed_rest_api.get_all_listeners()
             if listener.status.state == State.RUNNING
         ]
-        own_user = await typed_rest_api.get_own_user_info()
+        own_user = await typed_rest_api.get_own_user()
         agents = await typed_rest_api.get_all_agents()
 
         number_of_active_listeners = str(len(listeners))

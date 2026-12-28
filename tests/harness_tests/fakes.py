@@ -114,9 +114,9 @@ class FakeConsortiumServer:
         app.router.add_post("/api/login", self._login)
         app.router.add_post("/api/logout", self._logout)
         app.router.add_get("/api/server/release", self._release)
-        app.router.add_get("/api/listeners/all", self._listeners)
+        app.router.add_get("/api/listeners", self._listeners)
         app.router.add_get("/api/users/me", self._me)
-        app.router.add_get("/api/agents/all", self._agents)
+        app.router.add_get("/api/agents", self._agents)
         return app
 
     def _check_auth(self, request: web.Request) -> str:

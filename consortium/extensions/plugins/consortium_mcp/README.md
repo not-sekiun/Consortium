@@ -14,23 +14,21 @@ FastMCP's Streamable HTTP transport.
 ## Behavior
 
 During `on_setup`, the plugin mounts an authenticated ASGI application at `/mcp` via
-`extension_app_service.mount()`. Once all extensions have loaded and the server's OpenAPI
+`extension_app.mount()`. Once all extensions have loaded and the server's OpenAPI
 schema is finalized, its lifespan builds a `FastMCP` server from
-`extension_app_service.get_openapi_schema()` and dispatches tool invocations in-process
-through `extension_app_service.call_api()`.
+`extension_app.get_openapi_schema()` and dispatches tool invocations in-process
+through `extension_app.call_api()`.
 
 ### Toolset curation and annotations
 
 - **Excluded routes:** Authentication and binary transfer routes are excluded from the MCP
-  toolset: `POST /api/login`, `POST /api/logout`, `POST /api/ws/ticket`,
-  `POST /api/assets/upload`, and `GET /api/{assets,artifacts,payloads}/download/{resource_id}`.
+  toolset: `POST /api/login`, `POST /api/logout`, `POST /api/ws/tickets`,
+  `POST /api/assets`, and `GET /api/{assets,artifacts,payloads}/{resource_id}/download`.
   Administrative logout endpoints remain available.
-- **Tool names:** Generated tool names use `snake_case` and stay within 56 characters.
-  Longer `operationId` values (`create_listener_through_listener_template_by_listener_template_id`
-  and `create_agent_generator_through_agent_template_by_agent_template_id`) are mapped to
-  `create_listener_from_template` and `create_agent_generator_from_template`.
+- **Tool names:** Each tool is named after its route's `operationId`, such as
+  `create_listener`.
 - **Tool annotations:** `GET` operations are annotated with `read_only_hint=True`. `DELETE`
-  operations and `task_agent_by_agent_id` are annotated with `destructive_hint=True`.
+  operations and `task_agent` are annotated with `destructive_hint=True`.
 
 ## Enabling and usage
 

@@ -64,7 +64,7 @@ _resource_not_found_error = (
 
 
 @router.get(
-    "/all",
+    "",
     dependencies=[requires(UserPermissions.READ_ALL_ASSETS)],
     responses={
         200: {"model": list[AssetModel]},
@@ -75,13 +75,13 @@ _resource_not_found_error = (
 async def get_all_assets(services: Services) -> list[AssetModel]:
     return [
         AssetModel.model_validate(await asset.to_json())
-        for asset in services.assets_service.get_all_assets()
+        for asset in services.assets.get_all()
     ]
 
 
 @router.get(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.READ_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.READ_ASSET)],
     responses={
         200: {"model": AssetModel},
         404: {
@@ -92,14 +92,12 @@ async def get_all_assets(services: Services) -> list[AssetModel]:
     summary="Get Asset By Resource ID",
     description="Return metadata for the specified asset.",
 )
-async def get_asset_by_resource_id(
+async def get_asset(
     resource_id: UUID4,
     services: Services,
 ) -> AssetModel:
     try:
-        asset = services.assets_service.get_asset_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        asset = services.assets.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -110,7 +108,7 @@ async def get_asset_by_resource_id(
 
 @router.delete(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.DELETE_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.DELETE_ASSET)],
     status_code=204,
     responses={
         204: {},
@@ -122,14 +120,12 @@ async def get_asset_by_resource_id(
     summary="Delete Asset By Resource ID",
     description="Delete the specified asset from the repository.",
 )
-async def delete_asset_by_resource_id(
+async def delete_asset(
     resource_id: UUID4,
     services: Services,
 ) -> None:
     try:
-        await services.assets_service.delete_asset_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        await services.assets.delete(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -140,7 +136,7 @@ async def delete_asset_by_resource_id(
 
 @router.patch(
     "/{resource_id}",
-    dependencies=[requires(UserPermissions.UPDATE_ASSET_BY_ASSET_ID)],
+    dependencies=[requires(UserPermissions.UPDATE_ASSET)],
     responses={
         200: {"model": AssetModel},
         404: {
@@ -151,13 +147,13 @@ async def delete_asset_by_resource_id(
     summary="Update Asset By Resource ID",
     description="Update the name or description of the specified asset.",
 )
-async def update_asset_by_resource_id(
+async def update_asset(
     resource_id: UUID4,
     services: Services,
     update_repository_resource_request_body: UpdateRepositoryResourceRequestBodyModel,
 ) -> AssetModel:
     try:
-        asset = await services.assets_service.update_asset_by_resource_id(
+        asset = await services.assets.update(
             resource_id=str(resource_id),
             name=update_repository_resource_request_body.name,
             description=update_repository_resource_request_body.description,
@@ -173,8 +169,8 @@ async def update_asset_by_resource_id(
 
 
 @router.get(
-    "/download/{resource_id}",
-    dependencies=[requires(UserPermissions.DOWNLOAD_ASSETS)],
+    "/{resource_id}/download",
+    dependencies=[requires(UserPermissions.DOWNLOAD_ASSET)],
     response_class=FileResponse,
     responses={
         404: {
@@ -186,15 +182,13 @@ async def update_asset_by_resource_id(
     summary="Download Asset By Resource ID",
     description="Download the specified asset as a file, or as a ZIP archive for a directory.",
 )
-def download_asset_by_resource_id(
+def download_asset(
     resource_id: UUID4,
     services: Services,
 ) -> FileResponse:
     # Not async: packing a directory blocks, so FastAPI must run this in a worker thread.
     try:
-        asset = services.assets_service.get_asset_by_resource_id(
-            resource_id=str(resource_id)
-        )
+        asset = services.assets.get(resource_id=str(resource_id))
     except svc_excs.ResourceNotFoundError as exc:
         raise api_excs.RepositoryResourceNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -204,10 +198,11 @@ def download_asset_by_resource_id(
 
 
 @router.post(
-    "/upload",
-    dependencies=[requires(UserPermissions.UPLOAD_ASSETS)],
+    "",
+    dependencies=[requires(UserPermissions.UPLOAD_ASSET)],
+    status_code=201,
     responses={
-        200: {"model": AssetModel},
+        201: {"model": AssetModel},
         400: {"model": BadRequestError().to_pydantic_model()},
         415: {"model": AssetUploadArchiveFormatErrorResponse},
     },
@@ -229,7 +224,7 @@ async def upload_asset(
                 upload_asset_request_body.directory_archive_file_format
                 or _get_archive_file_extension(filename=file.filename)
             )
-            asset = await services.assets_service.create_asset_directory(
+            asset = await services.assets.create_directory(
                 content=file.file,
                 archive_file_format=_ARCHIVE_FILE_FORMATS[archive_file_extension],
                 name=name,
@@ -237,7 +232,7 @@ async def upload_asset(
                 user_account_id=uploading_user.user_account_id,
             )
         else:
-            asset = await services.assets_service.create_asset_file(
+            asset = await services.assets.create_file(
                 content=file.file,
                 name=name,
                 description=description,

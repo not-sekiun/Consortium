@@ -25,7 +25,7 @@ from consortium.harness.config import ServerConfig
 from consortium.harness.exceptions import ServerNotConnectedError, ServerRequestError
 
 _TASK_WAIT_EVENTS: tuple[EventType, ...] = (
-    EventType.AGENT_TASK_COMPLETED,
+    EventType.TASK_COMPLETED,
     EventType.TASK_DELETED,
     EventType.AGENT_DELETED,
     EventType.AGENT_DEREGISTERED,
@@ -475,7 +475,7 @@ async def fetch_server_details(
             async with session.rest_api() as rest_api:
                 release = await rest_api.get_server_release()
                 listeners = await rest_api.get_all_listeners()
-                user = await rest_api.get_own_user_info()
+                user = await rest_api.get_own_user()
                 agents = await rest_api.get_all_agents()
     except Exception:  # noqa: BLE001 - callers only report whether it is connected
         return None

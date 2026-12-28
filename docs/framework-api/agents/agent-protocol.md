@@ -67,7 +67,7 @@ all look the same on the wire (the server stops participating in `task_id`), the
 abstract protocol defines clean recovery rules for both sides without adding wire types:
 
 1. **Late uplinks are non-errors (server guarantee).**
-   `ConnectedAgentsService.dispatch_task_output_message()` always validates the agent,
+   `ConnectedAgentsService.submit_task_message()` always validates the agent,
    records a check-in, and routes the output if the task is running. If the task is no
    longer running (completed, cancelled, or unknown), it logs and drops the output and
    returns `False` instead of raising an exception. Simple or unidirectional listeners

@@ -102,7 +102,7 @@ def server_phrase(server: str | None) -> str:
     return f" on server {server!r}" if server else ""
 
 
-# Classify `manage_listener` and `manage_generator` calls on both the UUID and action.
+# Classify `manage_listener` and `manage_agent_generator` calls on both the UUID and action.
 def classify_lifecycle_call(id_field: str, subject: str) -> Classifier:
     def classify(args: Mapping[str, Any]) -> Classification:
         raw_id = args.get(id_field)
@@ -181,10 +181,6 @@ def error_json(message: str) -> str:
 
 
 # Keep only explicitly supplied (`not None`) fields for a PATCH body.
-def build_patch_payload(**fields: Any) -> dict[str, Any]:
-    return {key: value for key, value in fields.items() if value is not None}
-
-
 def summarize_agent(agent: AgentModel) -> dict[str, Any]:
     return {
         "agent_id": agent.agent_id,
@@ -265,15 +261,15 @@ def summarize_agent_template(template: AgentTemplateModel) -> dict[str, Any]:
     }
 
 
-def summarize_generator(generator: AgentGeneratorModel) -> dict[str, Any]:
+def summarize_agent_generator(agent_generator: AgentGeneratorModel) -> dict[str, Any]:
     return {
-        "agent_generator_id": generator.agent_generator_id,
-        "name": generator.name,
-        "description": generator.description,
-        "agent_type": generator.agent_type,
-        "compatible_listener_types": sorted(generator.compatible_listener_types),
-        "status": generator.status.model_dump(mode="json"),
-        "datetime_created": generator.datetime_created,
+        "agent_generator_id": agent_generator.agent_generator_id,
+        "name": agent_generator.name,
+        "description": agent_generator.description,
+        "agent_type": agent_generator.agent_type,
+        "compatible_listener_types": sorted(agent_generator.compatible_listener_types),
+        "status": agent_generator.status.model_dump(mode="json"),
+        "datetime_created": agent_generator.datetime_created,
     }
 
 

@@ -50,7 +50,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         return "ConnectedAgentsService()"
 
     def _validate_agent_connected_to_listener(self, agent_id: str | uuid.UUID) -> Agent:
-        agent = self._agents_service.get_agent_by_agent_id(agent_id=agent_id)
+        agent = self._agents_service.get(agent_id=agent_id)
         connected_listener = agent.connected_listener
         if (
             connected_listener is None
@@ -60,7 +60,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         return agent
 
     @log_and_propagate_error_on_service_method
-    def register_agent(
+    def register(
         self,
         registration_message: RegistrationMessageModel | None = None,
         payload_id: str | uuid.UUID | None = None,
@@ -80,7 +80,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
     ) -> Agent:
-        return self._agents_service.register_agent(
+        return self._agents_service.register(
             listener_id=self._listener.listener_id,
             registration_message=registration_message,
             payload_id=payload_id,
@@ -102,25 +102,25 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    async def deregister_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    async def deregister(self, agent_id: str | uuid.UUID) -> None:
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        await self._agents_service.deregister_agent_by_agent_id(agent_id=agent_id)
+        await self._agents_service.deregister(agent_id=agent_id)
 
     @log_and_propagate_error_on_service_method
-    def check_in_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> None:
+    def check_in(self, agent_id: str | uuid.UUID) -> None:
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        self._agents_service.check_in_agent_by_agent_id(agent_id=agent_id)
+        self._agents_service.check_in(agent_id=agent_id)
 
     @log_and_propagate_error_on_service_method
-    async def get_next_task_message_by_task_id(
+    async def get_next_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
     ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | END_OF_STREAM:
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        self._agents_service.check_in_agent_by_agent_id(agent_id=agent_id)
-        return await self._agents_service.get_next_task_message_by_task_id(
+        self._agents_service.check_in(agent_id=agent_id)
+        return await self._agents_service.get_next_task_message(
             agent_id=agent_id,
             task_id=task_id,
             timeout=timeout,
@@ -133,7 +133,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         timeout: float | None = None,
     ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        self._agents_service.check_in_agent_by_agent_id(agent_id=agent_id)
+        self._agents_service.check_in(agent_id=agent_id)
         return await self._agents_service.get_next_task_message_sequential(
             agent_id=agent_id,
             timeout=timeout,
@@ -146,19 +146,19 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         timeout: float | None = None,
     ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        self._agents_service.check_in_agent_by_agent_id(agent_id=agent_id)
+        self._agents_service.check_in(agent_id=agent_id)
         return await self._agents_service.get_next_task_message_any(
             agent_id=agent_id,
             timeout=timeout,
         )
 
-    async def drain_task_messages_by_task_id(
+    async def drain_task_messages(
         self,
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
     ) -> AsyncGenerator[TaskLaunchMessageModel | TaskInputMessageModel]:
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        async for task_message in self._agents_service.drain_task_messages_by_task_id(
+        async for task_message in self._agents_service.drain_task_messages(
             agent_id=agent_id,
             task_id=task_id,
         ):
@@ -185,7 +185,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
             yield task_message
 
     @log_and_propagate_error_on_service_method
-    async def dispatch_task_output_message(
+    async def submit_task_message(
         self,
         agent_id: str | uuid.UUID,
         task_output_message: TaskOutputMessageModel | None = None,
@@ -198,7 +198,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         if task_output_message is None:
             if task_id is None or success is None:
                 raise ValueError(
-                    "dispatch_task_output_message requires either a "
+                    "submit_task_message requires either a "
                     "'task_output_message', or both a 'task_id' and a 'success'."
                 )
             task_output_message = TaskOutputMessageModel.from_json(
@@ -212,15 +212,15 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
             )
 
         self._validate_agent_connected_to_listener(agent_id=agent_id)
-        self._agents_service.check_in_agent_by_agent_id(agent_id=agent_id)
-        return await self._agents_service.dispatch_task_output_message(
+        self._agents_service.check_in(agent_id=agent_id)
+        return await self._agents_service.submit_task_message(
             agent_id=agent_id,
             task_output_message=task_output_message,
         )
 
     @log_and_propagate_error_on_service_method
-    def get_all_agents(self) -> list[Agent]:
-        all_agents = self._agents_service.get_all_agents()
+    def get_all(self) -> list[Agent]:
+        all_agents = self._agents_service.get_all()
         connected_agents = []
         for agent in all_agents:
             connected_listener = agent.connected_listener
@@ -232,5 +232,5 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         return connected_agents
 
     @log_and_propagate_error_on_service_method
-    def get_agent_by_agent_id(self, agent_id: str | uuid.UUID) -> Agent:
+    def get(self, agent_id: str | uuid.UUID) -> Agent:
         return self._validate_agent_connected_to_listener(agent_id=agent_id)

@@ -4,7 +4,6 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
-    from consortium.framework.agents import BaseAgentGenerator
     from consortium.framework.objects.agent_generator_objects import (
         AgentGeneratorProtocol,
     )
@@ -14,7 +13,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
     """Creates, runs and manages agent generators."""
 
     @abstractmethod
-    def get_agent_generator_by_agent_generator_id(
+    def get(
         self,
         agent_generator_id: str | uuid.UUID,
     ) -> AgentGeneratorProtocol:
@@ -32,7 +31,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_agent_generators(
+    def get_all(
         self,
     ) -> Sequence[AgentGeneratorProtocol]:
         """Returns all agent generators currently held by the service.
@@ -42,7 +41,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def create_agent_generator_from_agent_template_by_agent_template_id(
+    def create(
         self,
         agent_template_id: str | uuid.UUID,
         parameters: dict[str, Any],
@@ -87,34 +86,18 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def add_agent_generator(self, agent_generator: BaseAgentGenerator) -> None:
-        """Adds an already-instantiated agent generator to the service.
-
-        Unlike `create_agent_generator_from_agent_template_by_agent_template_id`, this
-        method accepts a pre-built agent generator instance rather than creating one from
-        a template. Emits an `AGENT_GENERATOR_ADDED` event.
-
-        Args:
-            agent_generator: The agent generator instance to add.
-
-        Raises:
-            AgentGeneratorAlreadyExistsError: If an agent generator with the same ID is
-                already registered.
-        """
-
-    @abstractmethod
-    def remove_agent_generator_by_agent_generator_id(
+    def delete(
         self,
         agent_generator_id: str | uuid.UUID,
     ) -> None:
-        """Removes an agent generator from the service.
+        """Deletes an agent generator.
 
-        Emits an `AGENT_GENERATOR_REMOVED` event. The agent generator must not currently
-        be running; stop it first before removing.
+        Emits an `AGENT_GENERATOR_DELETED` event. The agent generator must not currently
+        be running; stop it first before deleting.
 
         Args:
             agent_generator_id: The ID of the agent generator to
-                remove.
+                delete.
 
         Raises:
             AgentGeneratorNotFoundError: If no agent generator with the given ID exists.
@@ -123,7 +106,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def update_agent_generator_by_agent_generator_id(
+    def update(
         self,
         agent_generator_id: str | uuid.UUID,
         name: str | None = None,
@@ -170,7 +153,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def start_agent_generator_by_agent_generator_id(
+    async def start(
         self,
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,
@@ -198,7 +181,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def stop_agent_generator_by_agent_generator_id(
+    async def stop(
         self,
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,
@@ -224,7 +207,7 @@ class AgentGeneratorsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def cancel_agent_generator_by_agent_generator_id(
+    async def cancel(
         self,
         agent_generator_id: str | uuid.UUID,
         blocking: bool = False,

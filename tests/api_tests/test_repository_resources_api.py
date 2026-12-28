@@ -28,16 +28,16 @@ async def _seed_resource(
 ) -> tuple[str, dict]:
     if resource_kind == "assets":
         response = await admin_client.post(
-            "/api/assets/upload",
+            "/api/assets",
             data={"is_directory": "false"},
             files={"file": ("original.txt", io.BytesIO(b"hello world"), "text/plain")},
         )
-        assert response.status_code == 200, response.text
+        assert response.status_code == 201, response.text
         body = response.json()
         return body["resource_id"], body["data"]
 
     if resource_kind == "artifacts":
-        artifact = await services.artifacts_service.create_artifact_file(
+        artifact = await services.artifacts.create_file(
             content=b"artifact content",
             name="original.txt",
             description="original description",
@@ -52,7 +52,7 @@ async def _seed_resource(
         for name, opt in template["options"].items()
         if opt["default_value"] is not None
     }
-    payload = await services.payloads_service.create_payload_file(
+    payload = await services.payloads.create_file(
         agent_template_id=template_id,
         build_parameters=build_parameters,
         content=b"payload content",
@@ -68,7 +68,7 @@ async def test_get_all_repository_resources(
     client, resource_kind, all_model, _item_model
 ):
     validate_response(
-        test_response=await client.get(f"/api/{resource_kind}/all"),
+        test_response=await client.get(f"/api/{resource_kind}"),
         expected_model=all_model,
         expected_status_code=200,
     )
@@ -94,7 +94,7 @@ async def test_get_repository_resource_by_unknown_id_returns_404(
     ("method", "suffix", "json_body"),
     [
         ("DELETE", f"/{_MISSING_UUID}", None),
-        ("GET", f"/download/{_MISSING_UUID}", None),
+        ("GET", f"/{_MISSING_UUID}/download", None),
         ("PATCH", f"/{_MISSING_UUID}", {"name": "new-name"}),
     ],
 )
@@ -191,8 +191,8 @@ async def test_a_repository_database_failure_is_hidden_by_api(
     try:
         with monkeypatch.context() as patch:
             patch.setattr(
-                services.assets_repository_service._repository_database,
-                "update_resource_by_resource_id",
+                services.assets_repository._repository_database,
+                "update",
                 AsyncMock(
                     side_effect=BaseDatabaseError(message="Internal database fault.")
                 ),

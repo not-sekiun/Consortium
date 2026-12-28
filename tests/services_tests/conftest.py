@@ -41,7 +41,7 @@ class RecordingEventsService:
     def __init__(self) -> None:
         self.events: list[RecordedEvent] = []
 
-    async def trigger_event(
+    async def trigger(
         self,
         event_type: EventType,
         message: str,

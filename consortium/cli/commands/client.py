@@ -1,7 +1,6 @@
 import argparse
 
 from consortium.cli.commands.common import (
-    add_config_section,
     add_log_traceback_variables_option,
     add_logging_options,
     add_password_option,
@@ -12,9 +11,6 @@ from consortium.cli.commands.common import (
     read_password_option,
 )
 from consortium.cli.main import format_argparse_epilog
-from consortium.cli.output import EXIT_OK
-
-_PASSWORD_SETTING = "connection.password"
 
 
 def register_parser(subparsers: argparse._SubParsersAction) -> None:
@@ -27,6 +23,7 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
             Examples:
                 consortium client
                 consortium client -d
+                consortium client --server production
                 consortium client --host 10.0.0.5 --username alice --password
             """,
         ),
@@ -48,10 +45,28 @@ def register_parser(subparsers: argparse._SubParsersAction) -> None:
 
 
 def _add_config_options(parser: argparse.ArgumentParser) -> None:
-    connection = add_config_section(parser=parser, section="connection")
+    # Not a config section: `servers` has any number of them, so these options are stored
+    # under the name of the detail, and replace it in the server that is picked.
+    connection = parser.add_argument_group(
+        title="server settings",
+        description=(
+            "Pick the server to log in to at startup, and replace its details in the "
+            "configuration file for this run. With no servers in the file, the options "
+            "have to give all of its details."
+        ),
+        argument_default=argparse.SUPPRESS,
+    )
+    connection.add_argument(
+        "--server",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Name of the server in the configuration file to log in to. By default the "
+            "first one."
+        ),
+    )
     connection.add_argument(
         "--username",
-        dest="connection.username",
         metavar="USERNAME",
         help="Username to log in as.",
     )
@@ -59,30 +74,28 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         parser=connection,
         flag="--password",
         help="Password to log in with.",
-        dest=_PASSWORD_SETTING,
     )
     connection.add_argument(
         "--host",
-        dest="connection.remote_host",
+        dest="remote_host",
         metavar="HOST",
         help="Server address to connect to.",
     )
     connection.add_argument(
         "--port",
-        dest="connection.remote_port",
+        dest="remote_port",
         type=int,
         metavar="PORT",
         help="Server port to connect to.",
     )
     connection.add_argument(
         "--tls",
-        dest="connection.use_tls",
+        dest="use_tls",
         action=argparse.BooleanOptionalAction,
         help="Connect over HTTPS and WSS.",
     )
     connection.add_argument(
         "--tls-ca-file",
-        dest="connection.tls_ca_file",
         type=or_none(path_option),
         metavar="PATH",
         help=(
@@ -101,10 +114,8 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
 def handle(arguments: argparse.Namespace) -> int:
     from consortium.client import start_client
 
-    if hasattr(arguments, _PASSWORD_SETTING):
-        password = read_password_option(
-            value=getattr(arguments, _PASSWORD_SETTING), confirm_password=False
+    if hasattr(arguments, "password"):
+        arguments.password = read_password_option(
+            value=arguments.password, confirm_password=False
         )
-        setattr(arguments, _PASSWORD_SETTING, password)
-    start_client.main(arguments=arguments)
-    return EXIT_OK
+    return start_client.main(arguments=arguments)

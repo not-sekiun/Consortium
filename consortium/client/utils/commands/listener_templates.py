@@ -31,7 +31,7 @@ async def display_listener_template_info(
     rest_api: RestAPI,
     listener_template_id: str,
 ) -> None:
-    listener_template = await rest_api.get_listener_template_by_listener_template_id(
+    listener_template = await rest_api.get_listener_template(
         listener_template_id=listener_template_id,
     )
     table = Table(title="Listener Template Information", highlight=True)

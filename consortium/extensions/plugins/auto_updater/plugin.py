@@ -198,7 +198,7 @@ class Plugin(BasePlugin):
         latest_release = await self._get_latest_release()
         if latest_release is None:
             return
-        current_release = self.services.release_service.release
+        current_release = self.services.release.current
         try:
             newer = is_newer_release(latest=latest_release, current=current_release)
         except InvalidVersion as exc:
@@ -227,7 +227,7 @@ class Plugin(BasePlugin):
             return
         if not await self._ask_to_update():
             return
-        project_root = self.services.paths_service.consortium_root
+        project_root = self.services.paths.consortium_root
         if not await self._run(PULL_COMMAND, cwd=project_root):
             return
         if not await self._run(INSTALL_COMMAND, cwd=project_root):

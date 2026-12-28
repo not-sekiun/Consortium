@@ -47,11 +47,9 @@ async def test_an_opened_channel_is_registered_with_its_spec_and_data(channels_s
 
     assert channel.spec is spec
     assert channel.data == {"purpose": "diagnostics"}
-    assert channels_service.get_channel(channel_id=channel.channel_id) is channel
-    assert channels_service.get_channel(channel_id=str(channel.channel_id).upper()) is (
-        channel
-    )
-    assert channels_service.list_channels() == [channel]
+    assert channels_service.get(channel_id=channel.channel_id) is channel
+    assert channels_service.get(channel_id=str(channel.channel_id).upper()) is (channel)
+    assert channels_service.get_all() == [channel]
 
 
 async def test_every_opened_channel_gets_its_own_id(channels_service):
@@ -61,12 +59,12 @@ async def test_every_opened_channel_gets_its_own_id(channels_service):
     second = channels_service.open(spec=spec, data={})
 
     assert first.channel_id != second.channel_id
-    assert channels_service.list_channels() == [first, second]
+    assert channels_service.get_all() == [first, second]
 
 
 @pytest.mark.parametrize(
     "operation",
-    ["get_channel", "attach", "dispose"],
+    ["get", "attach", "dispose"],
 )
 @pytest.mark.parametrize("channel_id", [uuid.uuid4(), "not-a-uuid"])
 async def test_an_unregistered_id_is_not_found(channels_service, operation, channel_id):
@@ -75,7 +73,7 @@ async def test_an_unregistered_id_is_not_found(channels_service, operation, chan
     with pytest.raises(ChannelNotFoundError):
         getattr(channels_service, operation)(channel_id=channel_id)
 
-    assert len(channels_service.list_channels()) == 1
+    assert len(channels_service.get_all()) == 1
 
 
 async def test_an_attached_peer_is_the_client_end_of_the_channel(channels_service):
@@ -133,7 +131,7 @@ async def test_a_channel_read_to_its_end_is_disposed_when_its_peer_detaches(
     assert await peer.receive() == b"first"
     channels_service.detach(peer=peer)
     # Something is left to read.
-    assert channels_service.list_channels() == [channel]
+    assert channels_service.get_all() == [channel]
 
     peer = channels_service.attach(channel_id=channel.channel_id)
     assert await peer.receive() == b"last"
@@ -142,7 +140,7 @@ async def test_a_channel_read_to_its_end_is_disposed_when_its_peer_detaches(
     channels_service.detach(peer=peer)
 
     assert channel.is_disposed
-    assert channels_service.list_channels() == []
+    assert channels_service.get_all() == []
     channels_service.detach(peer=peer)
 
 
@@ -160,7 +158,7 @@ async def test_a_channel_the_server_still_uses_outlives_its_peer(
 
     channels_service.detach(peer=peer)
 
-    assert channels_service.list_channels() == [channel]
+    assert channels_service.get_all() == [channel]
 
 
 async def test_dispose_unregisters_the_channel_and_marks_it_disposed_at_once(
@@ -171,9 +169,9 @@ async def test_dispose_unregisters_the_channel_and_marks_it_disposed_at_once(
     channels_service.dispose(channel_id=channel.channel_id)
 
     assert channel.is_disposed
-    assert channels_service.list_channels() == []
+    assert channels_service.get_all() == []
     with pytest.raises(ChannelNotFoundError):
-        channels_service.get_channel(channel_id=channel.channel_id)
+        channels_service.get(channel_id=channel.channel_id)
     with pytest.raises(ChannelNotFoundError):
         channels_service.dispose(channel_id=channel.channel_id)
 

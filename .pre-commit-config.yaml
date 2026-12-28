@@ -27,3 +27,7 @@ repos:
     rev: v4.20.5
     hooks:
       - id: commitizen
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks

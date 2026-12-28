@@ -44,14 +44,12 @@ class ListenerDescribeCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
-        listener = await rest_api.get_listener_by_listener_id(
+        listener = await rest_api.get_listener(
             listener_id=parsed_args.listener_id[0],
         )
-        await rest_api.update_listener_by_listener_id(
+        await rest_api.update_listener(
             listener_id=parsed_args.listener_id[0],
-            new_listener_attributes={
-                "description": parsed_args.description[0],
-            },
+            description=parsed_args.description[0],
         )
         print_success(
             f"Updated description of listener '{listener.name}' ({listener.listener_id}) "

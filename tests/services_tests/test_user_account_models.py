@@ -6,7 +6,7 @@ from consortium.api.models.request_body_models import (
 from consortium.api.models.request_data_models import (
     PasswordUpdateRequestDataModel,
     UpdateOwnUserAccountRequestDataModel,
-    UpdateUserAccountByUserAccountIDRequestDataModel,
+    UpdateUserAccountRequestDataModel,
 )
 from consortium.api.models.role_models import RoleReferenceModel
 from consortium.api.models.user_account_models import UserAccountModel
@@ -58,7 +58,7 @@ def test_user_account_request_models_repr_omit_passwords():
                 new_password=new_secret,
             ),
         ),
-        UpdateUserAccountByUserAccountIDRequestDataModel(
+        UpdateUserAccountRequestDataModel(
             username="operator",
             password=new_secret,
             role_id=_ROLE.role_id,

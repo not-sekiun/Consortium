@@ -87,7 +87,7 @@ dict and stores the references separately in the `capability_references` frozens
 the handler loads, the framework adds the referenced classes to the instance's
 `capabilities` dict.
 
-Capabilities run with the handler's `self.services`, plus an `agent_file_manager_service`
+Capabilities run with the handler's `self.services`, plus an `agent_file_manager`
 for the agent being tasked. Data they
 [persist](../../persisting-extension-data.md) belongs to the handler, whichever agent
 profile built the agent.

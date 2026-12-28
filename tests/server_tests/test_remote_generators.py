@@ -105,14 +105,14 @@ def _registration(**fields) -> pb2.RegisterAgentTemplate:
 class _Provider(Provider):
     def __init__(self, channel: grpc.aio.Channel):
         super().__init__(channel=channel)
-        self.bridge = pb2_grpc.GeneratorBridgeStub(channel)
+        self.bridge = pb2_grpc.AgentGeneratorBridgeStub(channel)
 
     async def register(self, **fields) -> pb2.RegisterAgentTemplateAck:
         await self.send(register_agent_template=_registration(**fields))
         return await self.receive("register_agent_template_ack")
 
     # Uploads the payload of the run that `start` began.
-    def upload(self, start: pb2.StartGenerator, *chunks: bytes, **header):
+    def upload(self, start: pb2.StartAgentGenerator, *chunks: bytes, **header):
         header = {
             "run_id": start.run_id,
             **header,
@@ -154,7 +154,7 @@ def events():
 @pytest.fixture
 def generators(server_services, events):
     return AgentGeneratorsService(
-        agent_templates_service=server_services.agent_templates_service,
+        agent_templates_service=server_services.agent_templates,
         events_service=events,
         extension_timeouts=ExtensionTimeoutsConfigModel(),
     )
@@ -162,14 +162,12 @@ def generators(server_services, events):
 
 @pytest.fixture
 def templates(server_services):
-    return server_services.agent_templates_service
+    return server_services.agent_templates
 
 
 def _create(generators, templates, **parameters):
-    return generators.create_agent_generator_from_agent_template_by_agent_template_id(
-        agent_template_id=templates.get_agent_template_by_label(
-            label=LABEL
-        ).agent_template_id,
+    return generators.create(
+        agent_template_id=templates.get_by_label(label=LABEL).agent_template_id,
         parameters=parameters or {"host": "10.0.0.1"},
     )
 
@@ -181,9 +179,7 @@ async def generator(anyio_backend, generators, templates, provider):
 
 def _start(generators, generator) -> asyncio.Task:
     return asyncio.create_task(
-        generators.start_agent_generator_by_agent_generator_id(
-            agent_generator_id=generator.agent_generator_id, blocking=True
-        )
+        generators.start(agent_generator_id=generator.agent_generator_id, blocking=True)
     )
 
 
@@ -191,11 +187,13 @@ async def _start_and_get_run_id(generators, generator, provider) -> str:
     return (await _start_run(generators, generator, provider)).run_id
 
 
-async def _start_run(generators, generator, provider) -> pb2.StartGenerator:
+async def _start_run(generators, generator, provider) -> pb2.StartAgentGenerator:
     starting = _start(generators, generator)
-    start = await provider.receive("start_generator")
+    start = await provider.receive("start_agent_generator")
     await provider.send(
-        start_generator_ack=pb2.StartGeneratorAck(run_id=start.run_id, accepted=True)
+        start_agent_generator_ack=pb2.StartAgentGeneratorAck(
+            run_id=start.run_id, accepted=True
+        )
     )
     await starting
     return start
@@ -214,7 +212,7 @@ async def _wait_for_end(generator) -> None:
 
 async def _finish(provider, run_id: str, **result) -> None:
     await provider.send(
-        generator_finished=pb2.GeneratorFinished(run_id=run_id, **result)
+        agent_generator_finished=pb2.AgentGeneratorFinished(run_id=run_id, **result)
     )
 
 
@@ -226,23 +224,18 @@ def _step_states(generator) -> list[State]:
 
 
 async def test_a_registered_template_is_like_a_local_one(provider, templates):
-    template = templates.get_agent_template_by_label(label=LABEL)
+    template = templates.get_by_label(label=LABEL)
     model = AgentTemplateModel(**template.to_json())
 
     assert model.name == "Remote"
     assert model.version == "1.2.0"
     assert model.agent_type == AGENT_TYPE
     assert set(model.options) == {"host", "jitter", "note"}
-    assert templates.get_all_agent_templates() == [template]
-    assert templates.get_agent_templates_by_compatible_listener_type(
-        listener_type="http"
-    ) == [template]
-    assert (
-        templates.get_agent_template_by_agent_template_id(
-            agent_template_id=template.agent_template_id
-        )
-        is template
-    )
+    assert templates.get_all() == [template]
+    assert templates.get_all_by_compatible_listener_type(listener_type="http") == [
+        template
+    ]
+    assert templates.get(agent_template_id=template.agent_template_id) is template
 
 
 @pytest.mark.parametrize(
@@ -268,7 +261,7 @@ async def test_a_bad_template_is_refused(connect_provider, templates, fields, me
     assert not ack.accepted
     assert ack.label == fields.get("label", LABEL)
     assert message in ack.error_message
-    assert templates.get_all_agent_templates() == []
+    assert templates.get_all() == []
     # The connection is still good.
     assert (await provider.register()).accepted
 
@@ -282,11 +275,11 @@ async def test_a_label_can_be_registered_again_once_it_is_free(
     await provider.send(
         unregister_agent_template=pb2.UnregisterAgentTemplate(label=LABEL)
     )
-    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+    await _wait_for(lambda: templates.get_all() == [])
     assert (await other.register()).accepted
 
     await other.disconnect()
-    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+    await _wait_for(lambda: templates.get_all() == [])
     assert (await provider.register()).accepted
 
 
@@ -297,7 +290,7 @@ async def test_unregistering_a_template_of_another_provider_does_nothing(
     await other.send(unregister_agent_template=pb2.UnregisterAgentTemplate(label=LABEL))
     # Still connected: it is answered.
     assert not (await other.register()).accepted
-    assert len(templates.get_all_agent_templates()) == 1
+    assert len(templates.get_all()) == 1
 
 
 async def test_options_are_checked_when_a_generator_is_created(
@@ -312,7 +305,7 @@ async def test_options_are_checked_when_a_generator_is_created(
 
 async def test_a_generator_runs_and_completes(provider, generators, generator, events):
     starting = _start(generators, generator)
-    start = await provider.receive("start_generator")
+    start = await provider.receive("start_agent_generator")
     assert start.template_label == LABEL
     assert start.payload_id
     assert dict(start.parameters) == {
@@ -323,7 +316,9 @@ async def test_a_generator_runs_and_completes(provider, generators, generator, e
 
     # All at once, as from a run that is quicker than the operator's request.
     await provider.send(
-        start_generator_ack=pb2.StartGeneratorAck(run_id=run_id, accepted=True)
+        start_agent_generator_ack=pb2.StartAgentGeneratorAck(
+            run_id=run_id, accepted=True
+        )
     )
     await provider.send(
         build_step_update=pb2.BuildStepUpdate(
@@ -331,7 +326,7 @@ async def test_a_generator_runs_and_completes(provider, generators, generator, e
         )
     )
     await provider.send(
-        generator_log_entry=pb2.GeneratorLogEntry(
+        agent_generator_log_entry=pb2.AgentGeneratorLogEntry(
             run_id=run_id, type=pb2.LOG_ENTRY_TYPE_WARNING, message="Slow {disk}"
         )
     )
@@ -362,7 +357,7 @@ async def test_progress_is_shown_while_a_generator_runs(
     run_id = await _start_and_get_run_id(generators, generator, provider)
 
     await provider.send(
-        generator_progress=pb2.GeneratorProgress(
+        agent_generator_progress=pb2.AgentGeneratorProgress(
             run_id=run_id, percent_complete=40, message="Linking"
         )
     )
@@ -372,7 +367,7 @@ async def test_progress_is_shown_while_a_generator_runs(
 
     # Reports that make no sense are shown to the operator and do not end the run.
     await provider.send(
-        generator_progress=pb2.GeneratorProgress(
+        agent_generator_progress=pb2.AgentGeneratorProgress(
             run_id=run_id, percent_complete=float("nan")
         )
     )
@@ -415,15 +410,17 @@ async def test_a_failed_run_shows_the_message_of_the_provider(
 
 async def test_a_provider_can_refuse_a_start(provider, generators, generator):
     starting = _start(generators, generator)
-    run_id = (await provider.receive("start_generator")).run_id
+    run_id = (await provider.receive("start_agent_generator")).run_id
     await provider.send(
-        start_generator_ack=pb2.StartGeneratorAck(run_id=run_id, error_message="Busy.")
+        start_agent_generator_ack=pb2.StartAgentGeneratorAck(
+            run_id=run_id, error_message="Busy."
+        )
     )
     with pytest.raises(AgentGeneratorStartError, match="Busy."):
         await starting
     assert generator.status.state is State.INITIALIZED
 
-    # Nothing is left of it: the next command is the next start, not a CancelGenerator.
+    # Nothing is left of it: the next command is the next start, not a CancelAgentGenerator.
     await _start_and_get_run_id(generators, generator, provider)
 
 
@@ -432,14 +429,16 @@ async def test_a_start_that_is_not_answered_is_cancelled(
 ):
     monkeypatch.setattr(remote_agent_generator, "_START_ANSWER_TIMEOUT_SECONDS", 0.2)
     starting = _start(generators, generator)
-    run_id = (await provider.receive("start_generator")).run_id
+    run_id = (await provider.receive("start_agent_generator")).run_id
     with pytest.raises(AgentGeneratorStartError, match="0.2 seconds"):
         await starting
-    assert (await provider.receive("cancel_generator")).run_id == run_id
+    assert (await provider.receive("cancel_agent_generator")).run_id == run_id
 
     # An answer that comes too late changes nothing.
     await provider.send(
-        start_generator_ack=pb2.StartGeneratorAck(run_id=run_id, accepted=True)
+        start_agent_generator_ack=pb2.StartAgentGeneratorAck(
+            run_id=run_id, accepted=True
+        )
     )
     monkeypatch.undo()
     await _start_and_get_run_id(generators, generator, provider)
@@ -449,9 +448,9 @@ async def test_a_start_that_is_cancelled_cancels_the_run(
     provider, generators, generator
 ):
     starting = _start(generators, generator)
-    run_id = (await provider.receive("start_generator")).run_id
+    run_id = (await provider.receive("start_agent_generator")).run_id
     starting.cancel()
-    assert (await provider.receive("cancel_generator")).run_id == run_id
+    assert (await provider.receive("cancel_agent_generator")).run_id == run_id
     await asyncio.wait([starting])
     assert generator.status.state is State.INITIALIZED
 
@@ -476,15 +475,17 @@ async def test_a_generator_can_be_stopped(provider, generators, generator):
 
     def stop() -> asyncio.Task:
         return asyncio.create_task(
-            generators.stop_agent_generator_by_agent_generator_id(
+            generators.stop(
                 agent_generator_id=generator.agent_generator_id, blocking=True
             )
         )
 
     stopping = stop()
-    assert (await provider.receive("stop_generator")).run_id == run_id
+    assert (await provider.receive("stop_agent_generator")).run_id == run_id
     await provider.send(
-        stop_generator_ack=pb2.StopGeneratorAck(run_id=run_id, error_message="Signing.")
+        stop_agent_generator_ack=pb2.StopAgentGeneratorAck(
+            run_id=run_id, error_message="Signing."
+        )
     )
     with pytest.raises(AgentGeneratorStopError, match="Signing."):
         await stopping
@@ -492,12 +493,12 @@ async def test_a_generator_can_be_stopped(provider, generators, generator):
 
     # Its stop is given up, and the provider ends the run after all.
     stopping = stop()
-    await provider.receive("stop_generator")
+    await provider.receive("stop_agent_generator")
     stopping.cancel()
     await asyncio.wait([stopping])
     assert generator.status.state is State.RUNNING
     await provider.send(
-        stop_generator_ack=pb2.StopGeneratorAck(run_id=run_id, accepted=True)
+        stop_agent_generator_ack=pb2.StopAgentGeneratorAck(run_id=run_id, accepted=True)
     )
     await _wait_for_end(generator)
     assert generator.status.state is State.ERRORED
@@ -510,9 +511,9 @@ async def test_a_generator_can_be_stopped(provider, generators, generator):
     )
     await _wait_for(lambda: _step_states(generator)[0] is State.RUNNING)
     stopping = stop()
-    await provider.receive("stop_generator")
+    await provider.receive("stop_agent_generator")
     await provider.send(
-        stop_generator_ack=pb2.StopGeneratorAck(run_id=run_id, accepted=True)
+        stop_agent_generator_ack=pb2.StopAgentGeneratorAck(run_id=run_id, accepted=True)
     )
     await stopping
     assert generator.status.state is State.STOPPED
@@ -524,11 +525,9 @@ async def test_a_generator_that_finishes_while_it_is_stopped_is_stopped(
 ):
     run_id = await _start_and_get_run_id(generators, generator, provider)
     stopping = asyncio.create_task(
-        generators.stop_agent_generator_by_agent_generator_id(
-            agent_generator_id=generator.agent_generator_id, blocking=True
-        )
+        generators.stop(agent_generator_id=generator.agent_generator_id, blocking=True)
     )
-    await provider.receive("stop_generator")
+    await provider.receive("stop_agent_generator")
     await _finish(provider, run_id, success=True)
     await stopping
     assert generator.status.state is State.STOPPED
@@ -540,9 +539,7 @@ async def test_a_cancelled_generator_is_cancelled_at_the_provider(
 ):
     run_id = await _start_and_get_run_id(generators, generator, provider)
     cancelling = asyncio.create_task(
-        generators.cancel_agent_generator_by_agent_generator_id(
-            agent_generator_id=generator.agent_generator_id
-        )
+        generators.cancel(agent_generator_id=generator.agent_generator_id)
     )
     if is_cancel_cancelled:
         # Lets it begin, but not finish.
@@ -551,7 +548,7 @@ async def test_a_cancelled_generator_is_cancelled_at_the_provider(
     await asyncio.wait([cancelling])
     assert cancelling.cancelled() is is_cancel_cancelled
 
-    assert (await provider.receive("cancel_generator")).run_id == run_id
+    assert (await provider.receive("cancel_agent_generator")).run_id == run_id
     assert generator.status.state is State.CANCELLED
 
     # What the provider still had to say about it.
@@ -564,7 +561,7 @@ async def test_a_cancelled_generator_is_cancelled_at_the_provider(
 
 @pytest.fixture
 def payloads(server_services):
-    return server_services.payloads_service
+    return server_services.payloads
 
 
 async def _assert_refused(upload, code: grpc.StatusCode) -> None:
@@ -594,7 +591,7 @@ async def test_a_generator_uploads_its_payload(
     )
 
     assert response.bytes_received == len(content)
-    payload = payloads.get_payload_by_resource_id(resource_id=start.payload_id)
+    payload = payloads.get(resource_id=start.payload_id)
     assert payload.path.read_bytes() == content
     assert (payload.name, payload.description) == ("agent.exe", "For the lab.")
     data = payload.data
@@ -602,9 +599,7 @@ async def test_a_generator_uploads_its_payload(
     assert data["agent_template"]["label"] == LABEL
     assert data["build_parameters"] == generator.parameters
     assert data["payload_data"] == {"entry_point": "main"}
-    assert payload.resolved_agent_template is templates.get_agent_template_by_label(
-        label=LABEL
-    )
+    assert payload.resolved_agent_template is templates.get_by_label(label=LABEL)
     entries = generator.to_json()["event_log"]["entries"]
     assert "agent.exe" in entries[-1]["message"]
 
@@ -629,7 +624,7 @@ async def test_an_archive_becomes_a_directory(
         )
     await provider.upload(start, archive.getvalue(), archive_format="zip")
 
-    payload = payloads.get_payload_by_resource_id(resource_id=start.payload_id)
+    payload = payloads.get(resource_id=start.payload_id)
     assert (payload.path / "bin" / "agent").read_bytes() == b"content"
 
 
@@ -655,7 +650,7 @@ async def test_content_that_is_not_right_is_refused(
         provider.bridge.UploadPayload(iter([pb2.UploadPayloadRequest(chunk=b"a")])),
         grpc.StatusCode.INVALID_ARGUMENT,
     )
-    assert payloads.get_all_payloads() == []
+    assert payloads.get_all() == []
 
     # As large as a payload can be.
     await provider.upload(start, megabyte, megabyte)
@@ -683,12 +678,10 @@ async def test_only_a_running_generator_can_upload(
         pb2.UploadPayloadRequest(header=pb2.UploadPayloadHeader(run_id=start.run_id))
     )
     await upload.write(pb2.UploadPayloadRequest(chunk=b"a"))
-    await generators.cancel_agent_generator_by_agent_generator_id(
-        agent_generator_id=generator.agent_generator_id
-    )
+    await generators.cancel(agent_generator_id=generator.agent_generator_id)
     await upload.done_writing()
     await _assert_refused(upload, grpc.StatusCode.PERMISSION_DENIED)
-    assert payloads.get_all_payloads() == []
+    assert payloads.get_all() == []
 
 
 async def test_a_template_has_to_stay_registered_for_an_upload(
@@ -698,7 +691,7 @@ async def test_a_template_has_to_stay_registered_for_an_upload(
     await provider.send(
         unregister_agent_template=pb2.UnregisterAgentTemplate(label=LABEL)
     )
-    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+    await _wait_for(lambda: templates.get_all() == [])
 
     await _assert_refused(
         provider.upload(start, b"a"), grpc.StatusCode.FAILED_PRECONDITION
@@ -714,7 +707,7 @@ async def test_a_disconnect_ends_the_generators_of_the_provider(
 ):
     await _start_and_get_run_id(generators, generator, provider)
     starting = _start(generators, _create(generators, templates))
-    await provider.receive("start_generator")
+    await provider.receive("start_agent_generator")
 
     await provider.disconnect()
     await _wait_for_end(generator)
@@ -729,7 +722,7 @@ async def test_a_generator_starts_again_after_its_provider_reconnects(
     provider, connect_provider, generators, generator, templates
 ):
     await provider.disconnect()
-    await _wait_for(lambda: templates.get_all_agent_templates() == [])
+    await _wait_for(lambda: templates.get_all() == [])
     with pytest.raises(AgentGeneratorStartError, match=LABEL):
         await _start(generators, generator)
     AgentGeneratorModel(**generator.to_json())
@@ -746,17 +739,19 @@ async def test_a_generator_starts_again_after_its_provider_reconnects(
     with pytest.raises(AgentGeneratorStartError, match="port"):
         await _start(generators, generator)
 
-    generators.update_agent_generator_by_agent_generator_id(
+    generators.update(
         agent_generator_id=generator.agent_generator_id, parameters={"port": 443}
     )
     starting = _start(generators, generator)
-    start = await provider.receive("start_generator")
+    start = await provider.receive("start_agent_generator")
     assert start.parameters["port"].primitive.integer_value == 443
     assert start.parameters["host"].primitive.string_value == "10.0.0.1"
     # The update dropped the option that the template no longer has.
     assert "jitter" not in start.parameters
     await provider.send(
-        start_generator_ack=pb2.StartGeneratorAck(run_id=start.run_id, accepted=True)
+        start_agent_generator_ack=pb2.StartAgentGeneratorAck(
+            run_id=start.run_id, accepted=True
+        )
     )
     await starting
     assert [step.name for step in generator.agent_generator_build_steps] == ["link"]
@@ -766,9 +761,7 @@ async def test_a_generator_that_does_not_run_cannot_be_stopped(
     provider, generators, generator
 ):
     with pytest.raises(AgentGeneratorNotRunningError):
-        await generators.stop_agent_generator_by_agent_generator_id(
-            agent_generator_id=generator.agent_generator_id
-        )
+        await generators.stop(agent_generator_id=generator.agent_generator_id)
 
 
 # ---- The whole server ----
@@ -790,18 +783,20 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
         log_color=False,
         server_data_directory=tmp_path,
     )
-    generators = services.agent_generators_service
+    generators = services.agent_generators
     accepting = None
 
     async def accept_stop(provider: _Provider, run_id: str) -> None:
-        assert (await provider.receive("stop_generator")).run_id == run_id
+        assert (await provider.receive("stop_agent_generator")).run_id == run_id
         await provider.send(
-            stop_generator_ack=pb2.StopGeneratorAck(run_id=run_id, accepted=True)
+            stop_agent_generator_ack=pb2.StopAgentGeneratorAck(
+                run_id=run_id, accepted=True
+            )
         )
 
     async def while_serving() -> None:
         nonlocal accepting
-        await services.extensions_service.load_extension_from_directory(
+        await services.extensions.load_from_directory(
             directory=pathlib.Path(__file__).parents[1]
             / "api_tests"
             / "mocks"
@@ -810,7 +805,7 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
         provider = _Provider(channel=await open_channel(port))
         await provider.say_hello()
         assert (await provider.register(agent_type="mock_alpha")).accepted
-        generator = _create(generators, services.agent_templates_service)
+        generator = _create(generators, services.agent_templates)
         run_id = await _start_and_get_run_id(generators, generator, provider)
         accepting = asyncio.create_task(accept_stop(provider, run_id))
 
@@ -822,6 +817,6 @@ async def test_shutdown_stops_a_generator_while_its_provider_is_still_connected(
         )
 
     await accepting
-    (generator,) = generators.get_all_agent_generators()
+    (generator,) = generators.get_all()
     assert generator.status.state is State.STOPPED
-    assert services.agent_templates_service.get_all_agent_templates() == []
+    assert services.agent_templates.get_all() == []

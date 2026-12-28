@@ -161,7 +161,7 @@ async def test_golang_agent_generator_wires_parameters_into_container_build(
         return artifact
 
     class _PayloadsService:
-        async def add_payload_file(self, **kwargs):
+        async def add_file(self, **kwargs):
             exported.append(kwargs)
 
     monkeypatch.setattr(
@@ -177,7 +177,7 @@ async def test_golang_agent_generator_wires_parameters_into_container_build(
     )
 
     template = AgentTemplate()
-    template._services = make_extension_services(payloads_service=_PayloadsService())
+    template._services = make_extension_services(payloads=_PayloadsService())
     generator = template.create_agent_generator(
         parameters={
             "remote_host": "192.0.2.10",
@@ -302,12 +302,12 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             downloaded_artifacts.append((name, pathlib.Path(path).read_bytes()))
 
         artifacts_service = AsyncMock()
-        artifacts_service.add_artifact_file.side_effect = _capture_artifact
+        artifacts_service.add_file.side_effect = _capture_artifact
 
         upload_src = tmp_path / "upload_source.bin"
         upload_src.write_bytes(b"consortium-golang-e2e-payload!" * 128)
         assets_service = MagicMock()
-        assets_service.get_asset_by_resource_id.return_value = SimpleNamespace(
+        assets_service.get.return_value = SimpleNamespace(
             name="upload_source.bin",
             is_directory=False,
             path=upload_src,
@@ -315,8 +315,8 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
         )
 
         harness.agent_handler._services = make_extension_services(
-            artifacts_service=artifacts_service,
-            assets_service=assets_service,
+            artifacts=artifacts_service,
+            assets=assets_service,
         )
 
         registered_event = asyncio.Event()
@@ -324,8 +324,8 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
         listener_id = uuid.uuid4()
 
         class _ConnectedAgentsBridge:
-            def register_agent(self, registration_message):
-                agent = harness.agents_service.register_agent(
+            def register(self, registration_message):
+                agent = harness.agents_service.register(
                     listener_id=listener_id,
                     agent_type=registration_message.agent_type,
                 )
@@ -344,12 +344,12 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
                     agent_id=agent_uuid
                 ).get_next_task_message_sequential(timeout=timeout)
 
-            async def dispatch_task_output_message(self, agent_id, task_output_message):
+            async def submit_task_message(self, agent_id, task_output_message):
                 try:
                     agent_uuid = uuid.UUID(str(agent_id))
                 except ValueError as exc:
                     raise AgentNotFoundError(agent_id=agent_id) from exc
-                await harness.agents_service.dispatch_task_output_message(
+                await harness.agents_service.submit_task_message(
                     agent_id=agent_uuid,
                     task_output_message=task_output_message,
                 )
@@ -363,9 +363,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
                 "registration_url_paths": parameters["registration_url_paths"],
             }
         )
-        listener._services = SimpleNamespace(
-            connected_agents_service=_ConnectedAgentsBridge()
-        )
+        listener._services = SimpleNamespace(connected_agents=_ConnectedAgentsBridge())
         await listener.start()
 
         proc = await asyncio.create_subprocess_exec(
@@ -377,7 +375,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
         async def _wait_terminal(task_id: uuid.UUID, timeout: float = 15.0):
             deadline = asyncio.get_running_loop().time() + timeout
             while asyncio.get_running_loop().time() < deadline:
-                task = await harness.tasks_service.find_task(task_id=task_id)
+                task = await harness.tasks_service.find(task_id=task_id)
                 if task is not None and task.state not in (
                     TaskState.QUEUED,
                     TaskState.RUNNING,
@@ -388,7 +386,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
 
         async def _run_task(cmd: str, args: dict | None = None):
             agent = registered_agents[-1]
-            task = await harness.agents_service.task_agent_by_agent_id(
+            task = await harness.agents_service.task(
                 agent_id=agent.agent_id,
                 command=cmd,
                 arguments=args or {},

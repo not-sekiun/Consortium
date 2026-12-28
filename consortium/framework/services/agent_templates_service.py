@@ -13,7 +13,7 @@ class AgentTemplatesServiceProtocol(Protocol):
     """Gives access to the agent templates of extensions and remote providers."""
 
     @abstractmethod
-    def get_agent_template_by_agent_template_id(
+    def get(
         self,
         agent_template_id: str | uuid.UUID,
     ) -> AgentTemplateProtocol:
@@ -31,7 +31,7 @@ class AgentTemplatesServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_agent_template_by_label(self, label: str) -> AgentTemplateProtocol:
+    def get_by_label(self, label: str) -> AgentTemplateProtocol:
         """Returns an agent template by its label.
 
         Args:
@@ -46,7 +46,7 @@ class AgentTemplatesServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_agent_templates_by_compatible_listener_type(
+    def get_all_by_compatible_listener_type(
         self, listener_type: str
     ) -> Sequence[AgentTemplateProtocol]:
         """Returns the agent templates that declare a listener type compatible.
@@ -61,7 +61,7 @@ class AgentTemplatesServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_agent_templates(
+    def get_all(
         self,
     ) -> Sequence[AgentTemplateProtocol]:
         """Returns all currently available agent templates, those of remote providers
