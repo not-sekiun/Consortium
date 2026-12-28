@@ -55,7 +55,8 @@ nav = [
             { "Resource Management" = [
                 "client-usage/resource-management/managing-assets.md",
                 "client-usage/resource-management/managing-artifacts.md",
-                "client-usage/resource-management/managing-payloads.md"
+                "client-usage/resource-management/managing-payloads.md",
+                "client-usage/resource-management/managing-stages.md"
             ] },
             "client-usage/aliases-and-resource-files.md"
         ] },

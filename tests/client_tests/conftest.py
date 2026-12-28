@@ -731,6 +731,7 @@ def make_rest_stub(**overrides) -> SimpleNamespace:
             "get_all_assets",
             "get_all_artifacts",
             "get_all_payloads",
+            "get_all_stages",
             "get_all_agents",
             "get_all_tasks",
             "get_all_channels",
