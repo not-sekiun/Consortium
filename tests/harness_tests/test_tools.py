@@ -42,6 +42,7 @@ _GENERATOR_ID = str(uuid.uuid4())
 _PAYLOAD_ID = str(uuid.uuid4())
 _ARTIFACT_ID = str(uuid.uuid4())
 _ASSET_ID = str(uuid.uuid4())
+_STAGE_ID = str(uuid.uuid4())
 
 _AGENT_TYPE = "consortium/eula/python"
 
@@ -291,6 +292,25 @@ def _sample_asset() -> dict[str, Any]:
     }
 
 
+def _sample_stage() -> dict[str, Any]:
+    return {
+        "stage_id": _STAGE_ID,
+        "key": "win-x64",
+        "name": "primary-stage",
+        "description": "Primary payload stage",
+        "source_type": "PAYLOAD",
+        "resource_id": _PAYLOAD_ID,
+        "allowed_listener_ids": [_LISTENER_ID],
+        "max_downloads": 5,
+        "download_count": 1,
+        "enabled": True,
+        "status": "ACTIVE",
+        "datetime_created": _NOW,
+        "datetime_last_served": _NOW,
+        "stage_data": {"campaign": "red"},
+    }
+
+
 class _ReadOnlyConsortiumServer(FakeConsortiumServer):
     """Fake loopback server implementing every read-only REST endpoint used by tools."""
 
@@ -320,6 +340,8 @@ class _ReadOnlyConsortiumServer(FakeConsortiumServer):
         app.router.add_get("/api/payloads", self._payloads)
         app.router.add_get("/api/artifacts", self._artifacts)
         app.router.add_get("/api/assets", self._assets)
+        app.router.add_get("/api/stages", self._stages)
+        app.router.add_get("/api/stages/{stage_id}", self._stage_by_id)
         return app
 
     async def _agents(self, request: web.Request) -> web.Response:
@@ -397,6 +419,14 @@ class _ReadOnlyConsortiumServer(FakeConsortiumServer):
         self._check_auth(request)
         return web.json_response([_sample_asset()])
 
+    async def _stages(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_stage()])
+
+    async def _stage_by_id(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response(_sample_stage())
+
 
 @contextlib.asynccontextmanager
 async def _connected(server: ServerConfig) -> AsyncGenerator[Servers]:
@@ -430,6 +460,8 @@ async def test_every_read_only_tool_is_tagged_safe() -> None:
         "get_agent_generator",
         "list_resources",
         "get_resource",
+        "list_stages",
+        "get_stage",
     }
     expected_risky = {
         "update_agent",
@@ -446,6 +478,9 @@ async def test_every_read_only_tool_is_tagged_safe() -> None:
         "manage_agent_generator",
         "update_resource",
         "delete_resource",
+        "create_stage",
+        "update_stage",
+        "delete_stage",
     }
     valid_args: dict[str, Any] = {
         "server": "lab",
@@ -458,6 +493,8 @@ async def test_every_read_only_tool_is_tagged_safe() -> None:
         "agent_generator_id": _GENERATOR_ID,
         "resource": "payload",
         "resource_id": _PAYLOAD_ID,
+        "stage_id": _STAGE_ID,
+        "source_type": "PAYLOAD",
         "action": "start",
     }
     fake = _ReadOnlyConsortiumServer()
@@ -611,6 +648,19 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
             )
             assert assets[0]["resource_id"] == _ASSET_ID
             assert assets[0]["user_account"]["username"] == "admin"
+
+            stages = json.loads(await by_name["list_stages"].ainvoke({"server": "lab"}))
+            assert stages[0]["stage_id"] == _STAGE_ID
+            assert stages[0]["key"] == "win-x64"
+            assert "stage_data" not in stages[0]
+
+            stage = json.loads(
+                await by_name["get_stage"].ainvoke(
+                    {"server": "lab", "stage_id": _STAGE_ID}
+                )
+            )
+            assert stage["stage_id"] == _STAGE_ID
+            assert stage["stage_data"] == {"campaign": "red"}
 
             # Every call reused the same ServerSession login.
             assert len(fake.logins) == 1
