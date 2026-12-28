@@ -9,7 +9,7 @@ intended interface.
 ```python
 async def on_running(self) -> None:
     while True:
-        agents = self.services.agents_service.get_all_agents()
+        agents = self.services.agents.get_all_agents()
         # _build_report is private: internal to this class
         self.logger.info(self._build_report(agents))
         ...
@@ -58,7 +58,7 @@ be read but not replaced.
 
 ## Persisting plugin data
 
-A plugin stores persistent data through `self.services.extension_database_service`, a JSON key/value store
+A plugin stores persistent data through `self.services.extension_database`, a JSON key/value store
 scoped to the plugin's `label`. See
 [Persisting Extension Data](../../persisting-extension-data.md).
 

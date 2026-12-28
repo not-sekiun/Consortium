@@ -38,7 +38,7 @@ def _rest_api(port: int, use_tls: bool, tls_ca_file: str | None) -> RestAPI:
 
 
 async def test_every_transport_connects_over_tls(app, tls_server_port):
-    channel = app.state.services.channels_service.open(
+    channel = app.state.services.channels.open(
         spec=ChannelSpec(name="test", direction=ChannelDirection.BIDIRECTIONAL),
         data={},
     )

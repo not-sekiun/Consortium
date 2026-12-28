@@ -77,8 +77,10 @@ class RemoteListenerTemplate:
     # after a reconnect, or none.
     def get_current(self) -> RemoteListenerTemplate | None:
         try:
-            listener_template = self._services.listener_templates_service.get_listener_template_by_label(
-                label=self.label
+            listener_template = (
+                self._services.listener_templates.get_listener_template_by_label(
+                    label=self.label
+                )
             )
         except ListenerTemplateLabelNotFoundError:
             return None
@@ -130,7 +132,7 @@ class RemoteListenerTemplate:
             "listener_type": self.listener_type,
             "compatible_agent_templates": [
                 agent_template.to_json_reference()
-                for agent_template in self._services.agent_templates_service.get_agent_templates_by_compatible_listener_type(
+                for agent_template in self._services.agent_templates.get_agent_templates_by_compatible_listener_type(
                     listener_type=self.listener_type
                 )
             ],

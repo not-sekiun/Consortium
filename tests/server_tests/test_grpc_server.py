@@ -279,7 +279,7 @@ async def main(port):
     services = await make_server_services(server_data_directory=pathlib.Path(sys.argv[2]))
     server = await start_grpc_server(
         grpc_config=GrpcConfigModel(local_port=port),
-        remote_providers_service=services.remote_providers_service,
+        remote_providers_service=services.remote_providers,
     )
     hello = pb2.ProviderHello(provider_name="build-box", protocol_version="1.0")
     for _ in range(10):

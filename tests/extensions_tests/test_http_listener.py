@@ -35,9 +35,7 @@ async def client(connected_agents_service):
             "registration_url_paths": ["/register"],
         }
     )
-    listener._services = SimpleNamespace(
-        connected_agents_service=connected_agents_service
-    )
+    listener._services = SimpleNamespace(connected_agents=connected_agents_service)
     await listener.on_started()
     try:
         async with aiohttp.ClientSession(f"http://127.0.0.1:{port}") as session:

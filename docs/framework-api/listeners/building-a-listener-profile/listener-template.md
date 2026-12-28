@@ -28,7 +28,7 @@ class ListenerTemplate(BaseListenerTemplate):
 `listener` must be the class itself, not an instance. `create_listener()` binds
 `creating_listener_template` and `services` on each new listener before its
 constructor runs, so a constructor override can already use them. Calls that need the
-listener's identity, such as `self.services.connected_agents_service` and
+listener's identity, such as `self.services.connected_agents` and
 `self.connected_agents`, need `listener_id`, so make them after `super().__init__()`.
 The listener's
 `listener_type` property reads the type from that creating template, so templates can

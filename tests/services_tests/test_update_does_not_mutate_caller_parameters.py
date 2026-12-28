@@ -138,7 +138,7 @@ def _agent_template() -> _AgentTemplate:
 def _listener_template() -> _ListenerTemplate:
     template = _ListenerTemplate()
     template._services = make_extension_services(
-        agents_service=MagicMock(get_all_agents=MagicMock(return_value=[]))
+        agents=MagicMock(get_all_agents=MagicMock(return_value=[]))
     )
     return template
 

@@ -97,7 +97,7 @@ class DownloadCapability(BaseAgentCapability):
             else:
                 return Failure(message=f"Unexpected message type: {msg_type}")
 
-        await self.services.agent_file_manager_service.create_artifact_file(
+        await self.services.agent_file_manager.create_artifact_file(
             content=b"".join(chunks),
             name=filename,
         )
@@ -109,7 +109,7 @@ class DownloadCapability(BaseAgentCapability):
     Calling `await self.event_logger.artifact(...)` records an `ARTIFACT` event in the task's
     event log, but it does **not** persist any data in the artifacts repository. To store
     downloaded files or directories as repository artifacts attributed to the agent, use
-    `self.services.agent_file_manager_service`: `create_artifact_file(...)` for in-memory or
+    `self.services.agent_file_manager`: `create_artifact_file(...)` for in-memory or
     streamed content, `add_artifact_file(...)` to register an existing file on disk
     (useful for large downloads streamed into a temporary file), or
     `add_artifact_directory(...)` for directories.
@@ -184,7 +184,7 @@ called from `on_execute()` at any point:
 | `await self.event_logger.failure(message, data)`                       | Log a FAILURE event log entry                                                             |
 | `await self.event_logger.warning(message, data)`                       | Log a WARNING event log entry                                                             |
 | `await self.event_logger.error(message, data)`                         | Log an ERROR event log entry                                                              |
-| `await self.event_logger.artifact(message, data)`                      | Log an ARTIFACT event log entry (does not store a repository artifact; pair with `self.services.agent_file_manager_service`) |
+| `await self.event_logger.artifact(message, data)`                      | Log an ARTIFACT event log entry (does not store a repository artifact; pair with `self.services.agent_file_manager`) |
 
 These calls do not fail the task when the server's database is briefly unavailable. A log
 entry is retried for a few seconds and then dropped, and a progress update is skipped. The

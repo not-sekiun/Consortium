@@ -110,10 +110,10 @@ async def issue_websocket_ticket(
 ) -> WebsocketTicketModel:
     # The ticket is bound to the ID of the caller's own session, read off the `User` that
     # the authentication dependency resolved. The handshake path redeems the ticket back
-    # into this ID and resolves it through `users_service.get_user_by_user_id`, so the
+    # into this ID and resolves it through `users.get_user_by_user_id`, so the
     # socket ends up serving the very session that asked for the ticket.
     try:
-        ticket = services.websocket_tickets_service.issue_ticket(user_id=user.user_id)
+        ticket = services.websocket_tickets.issue_ticket(user_id=user.user_id)
     except TooManyOutstandingWebsocketTicketsError:
         # The cap is a server wide resource limit that a caller can do nothing about
         # except retry, so it is reported as a 503 rather than as a client error. The
@@ -139,9 +139,7 @@ async def websocket_endpoint(
 
     # `user` is handed on so the service can report the connection: this endpoint does no
     # logging of its own.
-    await services.events_websocket_service.handle_connection(
-        websocket=websocket, user=user
-    )
+    await services.events_websocket.handle_connection(websocket=websocket, user=user)
 
 
 @router.get(
@@ -158,7 +156,7 @@ async def websocket_endpoint(
 async def get_all_channels(services: Services) -> list[ChannelModel]:
     return [
         ChannelModel(**channel.to_json())
-        for channel in services.channels_service.list_channels()
+        for channel in services.channels.list_channels()
     ]
 
 
@@ -179,7 +177,7 @@ async def get_channel(
     services: Services,
 ) -> ChannelModel:
     try:
-        channel = services.channels_service.get_channel(channel_id=channel_id)
+        channel = services.channels.get_channel(channel_id=channel_id)
     except svc_excs.ChannelNotFoundError as exc:
         raise api_excs.ChannelNotFoundError.from_consortium_exception(
             consortium_exception=exc
@@ -202,7 +200,7 @@ async def channel_websocket_endpoint(
 ):
     await websocket.accept()
 
-    await services.channels_websocket_service.handle_connection(
+    await services.channels_websocket.handle_connection(
         websocket=websocket,
         user=user,
         channel_id=channel_id,

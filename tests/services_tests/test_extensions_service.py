@@ -138,8 +138,8 @@ def env(extension_directory, extension_timeouts):
         ),
         app_service=app_service,
         get_extension_services=lambda extension_label: make_extension_services(
-            events_service=events_service,
-            extension_app_service=ExtensionAppService(
+            events=events_service,
+            extension_app=ExtensionAppService(
                 extension_label=extension_label,
                 app_service=app_service,
                 users_service=MagicMock(),
@@ -584,7 +584,7 @@ async def test_loading_an_instance_binds_the_server_services(env):
 
     await env.service.load_extension(loaded=plugin, kind=env.kinds.plugin)
 
-    assert plugin.services.events_service is env.events
+    assert plugin.services.events is env.events
     # Bound on the instance only, as the loader binds it.
     assert Plugin._services is None
 
@@ -602,7 +602,7 @@ async def test_loading_a_template_instance_binds_its_services(env, kind, label):
 
     await env.service.load_extension(loaded=template, kind=getattr(env.kinds, kind))
 
-    assert template.services.events_service is env.events
+    assert template.services.events is env.events
 
 
 async def test_loading_an_instance_keeps_services_already_bound(env):
@@ -1042,7 +1042,7 @@ def _write_http_listener(env, directory_name, label, fails=False, **options):
         file.write(
             "\n    def __init__(self):\n"
             "        super().__init__()\n"
-            "        self.services.extension_app_service.mount(\n"
+            "        self.services.extension_app.mount(\n"
             '            path="/fake", app=lambda scope, receive, send: None\n'
             "        )\n"
         )

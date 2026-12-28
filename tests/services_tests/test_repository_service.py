@@ -522,13 +522,8 @@ def test_build_server_services_exposes_repository_services(tmp_path: pathlib.Pat
     )
 
     for kind in ("payloads", "assets", "artifacts"):
-        repository_service = getattr(services, f"{kind}_repository_service")
+        repository_service = getattr(services, f"{kind}_repository")
         assert isinstance(repository_service, RepositoryService)
         assert repository_service.repository_name == kind
-        assert (
-            getattr(services, f"{kind}_service")._repository_service
-            is repository_service
-        )
-        assert (
-            f"{kind}_repository_service" not in ExtensionServices.__dataclass_fields__
-        )
+        assert getattr(services, kind)._repository_service is repository_service
+        assert f"{kind}_repository" not in ExtensionServices.__dataclass_fields__

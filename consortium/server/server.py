@@ -83,7 +83,7 @@ class Server:
 
     def _prepare_app(self) -> FastAPI:
         app = FastAPI(
-            lifespan=self._services.app_service.lifespan,
+            lifespan=self._services.app.lifespan,
             generate_unique_id_function=use_route_name_as_operation_id,
         )
         app.state.services = self._services
@@ -134,7 +134,7 @@ class Server:
                 version=app.version,
                 routes=[
                     *app.routes,
-                    *self._services.app_service.get_extension_routes(),
+                    *self._services.app.get_extension_routes(),
                 ],
             )
             schema.get("paths", {}).get("/api/login", {}).get("post", {}).get(
@@ -149,12 +149,12 @@ class Server:
                         detail = error.pop("detail", None)
                         error["detail"] = detail
             # Extensions can still register routes until then.
-            if self._services.app_service.is_frozen:
+            if self._services.app.is_frozen:
                 app.openapi_schema = schema
             return schema
 
         app.openapi = customized_openapi
-        self._services.app_service.attach_app(app=app)
+        self._services.app.attach_app(app=app)
         return app
 
     async def _server_shutdown_procedure(self) -> None:
@@ -163,12 +163,12 @@ class Server:
 
         self._logger.info("Shutting down server...")
         self._status = ServerStatus.SHUTTING_DOWN
-        self._services.app_service.mark_shutting_down()
+        self._services.app.mark_shutting_down()
 
         # Signal to event hooks that the server is stopping first.
         try:
             await run_with_time_limit(
-                coroutine=self._services.events_service.trigger_event(
+                coroutine=self._services.events.trigger_event(
                     event_type=EventType.STOP_SERVER,
                     message="Stopping server",
                 ),
@@ -183,17 +183,19 @@ class Server:
         except Exception as exc:
             self._logger.opt(exception=exc).error("Failed to emit server stop event")
 
-        timeout = self._services.server_config_service.server_config.extensions.timeouts.shutdown
+        timeout = (
+            self._services.server_config.server_config.extensions.timeouts.shutdown
+        )
         self._logger.info("Stopping all running listeners...")
-        for listener in self._services.listeners_service.get_all_listeners():
+        for listener in self._services.listeners.get_all_listeners():
             await stop_or_cancel(
                 runnable=listener,
                 stop=functools.partial(
-                    self._services.listeners_service.stop_listener_by_listener_id,
+                    self._services.listeners.stop_listener_by_listener_id,
                     listener_id=listener.listener_id,
                 ),
                 cancel=functools.partial(
-                    self._services.listeners_service.cancel_listener_by_listener_id,
+                    self._services.listeners.cancel_listener_by_listener_id,
                     listener_id=listener.listener_id,
                 ),
                 timeout=timeout,
@@ -203,15 +205,15 @@ class Server:
         self._logger.info("Stopping all running agent generators...")
         for (
             agent_generator
-        ) in self._services.agent_generators_service.get_all_agent_generators():
+        ) in self._services.agent_generators.get_all_agent_generators():
             await stop_or_cancel(
                 runnable=agent_generator,
                 stop=functools.partial(
-                    self._services.agent_generators_service.stop_agent_generator_by_agent_generator_id,
+                    self._services.agent_generators.stop_agent_generator_by_agent_generator_id,
                     agent_generator_id=agent_generator.agent_generator_id,
                 ),
                 cancel=functools.partial(
-                    self._services.agent_generators_service.cancel_agent_generator_by_agent_generator_id,
+                    self._services.agent_generators.cancel_agent_generator_by_agent_generator_id,
                     agent_generator_id=agent_generator.agent_generator_id,
                 ),
                 timeout=timeout,
@@ -226,7 +228,7 @@ class Server:
         # Before the extensions, which a capability can use, and while event hooks can
         # still be told how the tasks ended.
         self._logger.info("Stopping all unfinished tasks...")
-        await self._services.task_execution_service.stop_all_tasks(
+        await self._services.task_execution.stop_all_tasks(
             timeout=_STOP_TIMEOUT_SECONDS
         )
 
@@ -237,7 +239,7 @@ class Server:
         # emit while they tear down. Most events are emitted in the background, so
         # before each extension is torn down the events already emitted are waited for.
         abandoned_event_tasks: set[asyncio.Task] = set()
-        await self._services.extensions_service.shutdown_framework_extensions(
+        await self._services.extensions.shutdown_framework_extensions(
             before_teardown=lambda: self._wait_for_pending_events(
                 abandoned_event_tasks
             ),
@@ -245,7 +247,7 @@ class Server:
 
         # Drain any tasks submitted while plugins were stopping or tearing down, and
         # their completion announcements, before closing the database.
-        await self._services.task_execution_service.stop_all_tasks(
+        await self._services.task_execution.stop_all_tasks(
             timeout=_PENDING_EVENTS_TIMEOUT_SECONDS
         )
         await self._wait_for_pending_events(abandoned_event_tasks)
@@ -255,7 +257,7 @@ class Server:
         await self._logger.complete()
         # Last, once nothing (including plugins) can still be using the database.
         try:
-            await self._services.database_service.stop()
+            await self._services.database.stop()
         except Exception as exc:
             self._logger.opt(exception=exc).error("Failed to stop the database")
 
@@ -279,8 +281,8 @@ class Server:
             )
 
     async def _prepare_user_accounts(self) -> None:
-        user_accounts_service = self._services.user_accounts_service
-        if not self._services.database_service.is_in_memory:
+        user_accounts_service = self._services.user_accounts
+        if not self._services.database.is_in_memory:
             if not await user_accounts_service.get_all_user_accounts():
                 self._logger.warning(
                     "No user accounts exist, so nobody can log in. Create one with "
@@ -288,12 +290,12 @@ class Server:
                 )
             return
         in_memory_admin = (
-            self._services.server_config_service.server_config.database.in_memory_admin
+            self._services.server_config.server_config.database.in_memory_admin
         )
         # A new in-memory database always holds the default roles, ADMIN included.
         admin_role = next(
             role
-            for role in await self._services.authorization_service.get_all_roles()
+            for role in await self._services.authorization.get_all_roles()
             if role.name == "ADMIN"
         )
         await user_accounts_service.create_user_account(
@@ -311,8 +313,8 @@ class Server:
         if self._status == ServerStatus.RUNNING:
             return
 
-        server_release = self._services.release_service.release
-        server_config = self._services.server_config_service.server_config
+        server_release = self._services.release.release
+        server_config = self._services.server_config.server_config
         self._logger.info(
             f"Starting server (v{server_release.version} ({server_release.codename}) "
             f"released {server_release.datetime_released}) at "
@@ -320,13 +322,13 @@ class Server:
         )
 
         # Everything below, including plugins, may use the database.
-        await self._services.database_service.start()
-        await self._services.authorization_service.load_roles()
+        await self._services.database.start()
+        await self._services.authorization.load_roles()
         await self._prepare_user_accounts()
         # Recover any tasks left QUEUED or RUNNING by a previous server lifetime
         # before extensions load or clients connect, since their owning agents and
         # in-memory runtimes no longer exist.
-        await self._services.tasks_service.recover_interrupted_tasks()
+        await self._services.tasks.recover_interrupted_tasks()
 
         # Report container networking misconfigurations up front. The server would
         # otherwise start, pass its health check, and be silently unreachable from
@@ -345,23 +347,23 @@ class Server:
         # reconstructed lazily from their repository resources (each resource's `data`
         # field carries the payload metadata), so only the repository metadata needs
         # loading here.
-        await self._services.payloads_service.load_repository_metadata()
-        await self._services.assets_service.load_repository_metadata()
-        await self._services.artifacts_service.load_repository_metadata()
+        await self._services.payloads.load_repository_metadata()
+        await self._services.assets.load_repository_metadata()
+        await self._services.artifacts.load_repository_metadata()
         # Load every extension in one dependency order across all kinds. Independent
         # extensions load in the order of the kinds (listener templates, agent handlers,
         # agent templates, event hooks, plugins), so plugins load last and can use the other
         # services, and the extensions they use, during their startup procedures.
-        await self._services.extensions_service.load_framework_extensions(
+        await self._services.extensions.load_framework_extensions(
             disabled_types=server_config.extensions.disabled_types
         )
         # Routes can only be changed while extensions load.
-        self._services.app_service.freeze()
+        self._services.app.freeze()
 
     # Whether what the config asks for can be served, so that a taken port or a missing
     # package is reported before anything loads.
     async def _can_serve(self) -> bool:
-        server_config = self._services.server_config_service.server_config
+        server_config = self._services.server_config.server_config
         if not await self._is_port_available(
             host=server_config.local_host, port=server_config.local_port
         ):
@@ -399,7 +401,7 @@ class Server:
         return True
 
     async def _start_grpc_server(self) -> None:
-        grpc_config = self._services.server_config_service.server_config.grpc
+        grpc_config = self._services.server_config.server_config.grpc
         if not grpc_config.enabled:
             return
         # Imported here: gRPC is an optional dependency.
@@ -407,7 +409,7 @@ class Server:
 
         self._grpc_server = await start_grpc_server(
             grpc_config=grpc_config,
-            remote_providers_service=self._services.remote_providers_service,
+            remote_providers_service=self._services.remote_providers,
         )
         self._logger.info(
             "Remote providers can connect at {}:{}",
@@ -417,7 +419,7 @@ class Server:
 
     # Serves until the process is signalled to stop or the caller is cancelled.
     async def _serve(self, app: FastAPI) -> None:
-        server_config = self._services.server_config_service.server_config
+        server_config = self._services.server_config.server_config
         uvicorn_server = uvicorn.Server(
             uvicorn.Config(
                 app,
@@ -447,7 +449,7 @@ class Server:
             while not uvicorn_server.started:
                 await asyncio.sleep(0.05)
             try:
-                await self._services.events_service.trigger_event(
+                await self._services.events.trigger_event(
                     event_type=EventType.START_SERVER,
                     message="Started server",
                 )

@@ -46,7 +46,7 @@ list follows agent profiles as they are loaded and unloaded.
 
 Creating an agent generator does not
 select a listener or check `compatible_listener_types`. Agent registration via
-`connected_agents_service.register_agent()` resolves the agent type from either a
+`connected_agents.register_agent()` resolves the agent type from either a
 `payload_id` (the ID of a generated payload stored in the framework) or a raw
 `agent_type` name.
 
@@ -88,15 +88,15 @@ of `self.status.state` and the listener guides for
 A listener's `on_running()` method is responsible for implementing a network server
 that speaks a protocol with agents. The framework imposes no constraints on the
 transport (HTTP, raw TCP, DNS, etc.) but does require the listener to fulfill three
-obligations via `self.services.connected_agents_service`:
+obligations via `self.services.connected_agents`:
 
 1. **Registration**: accept an agent's initial check-in and call
-   `connected_agents_service.register_agent()` to create an agent record.
+   `connected_agents.register_agent()` to create an agent record.
 2. **Task delivery**: respond to agents requesting pending task messages with the reader
    that matches the wire protocol, such as
-   `connected_agents_service.get_next_task_message_sequential()`.
+   `connected_agents.get_next_task_message_sequential()`.
 3. **Result submission**: accept agent task results and forward them via
-   `connected_agents_service.dispatch_task_output_message()`.
+   `connected_agents.dispatch_task_output_message()`.
 
 Beyond these three, the rest of the protocol (framing, authentication, transport
 encoding) is entirely up to the listener implementation.
@@ -110,5 +110,5 @@ implementation. It demonstrates:
 - Spinning up an `aiohttp` web server in `on_running` with three route handlers
 - Blocking on `await self.stop_event.wait()` inside `on_running`
 - Tearing down the web runner in `on_stopped` and `on_cancelled`
-- Using `self.services.connected_agents_service` for all three protocol obligations
+- Using `self.services.connected_agents` for all three protocol obligations
 - Handling both JSON-only and multipart (binary payload) result submissions

@@ -80,7 +80,7 @@ class _DisposingCapability(BaseAgentCapability):
 
     async def on_execute(self) -> Success:
         for channel in self.channels.values():
-            self.services.channels_service.dispose(channel_id=channel.channel_id)
+            self.services.channels.dispose(channel_id=channel.channel_id)
         return Success(message="done")
 
 

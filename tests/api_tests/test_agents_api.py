@@ -128,26 +128,26 @@ async def test_get_agent_by_id_returns_agent(admin_client, mock_agent):
 async def test_an_agent_whose_type_no_loaded_handler_owns_is_not_registered(
     services, mock_agent
 ):
-    agents = services.agents_service.get_all_agents()
+    agents = services.agents.get_all_agents()
 
     with pytest.raises(AgentTypeResolutionError, match="'unowned_type'"):
-        services.agents_service.register_agent(
+        services.agents.register_agent(
             listener_id=mock_agent["listener_id"],
             registration_message=RegistrationMessageModel(agent_type="unowned_type"),
         )
 
-    assert services.agents_service.get_all_agents() == agents
+    assert services.agents.get_all_agents() == agents
 
 
 async def test_an_agent_registered_by_payload_id_gets_the_payloads_agent_type(
     admin_client, services, mock_agent, mock_agent_template_ids
 ):
-    payload = await services.payloads_service.create_payload_file(
+    payload = await services.payloads.create_payload_file(
         agent_template_id=mock_agent_template_ids[0],
         build_parameters={},
         content=b"payload content",
     )
-    agent = services.agents_service.register_agent(
+    agent = services.agents.register_agent(
         listener_id=mock_agent["listener_id"],
         registration_message=RegistrationMessageModel(payload_id=payload.resource_id),
     )
@@ -161,10 +161,8 @@ async def test_an_agent_registered_by_payload_id_gets_the_payloads_agent_type(
         )
         assert response.status_code == 201, response.text
     finally:
-        await services.agents_service.deregister_agent_by_agent_id(
-            agent_id=agent.agent_id
-        )
-        await services.payloads_service.delete_payload_by_resource_id(
+        await services.agents.deregister_agent_by_agent_id(agent_id=agent.agent_id)
+        await services.payloads.delete_payload_by_resource_id(
             resource_id=payload.resource_id
         )
 

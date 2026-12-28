@@ -117,14 +117,14 @@ class CLIContext:
             )
             # Never keep the server's stdout or file sinks: stdout is reserved for the
             # command's primary output.
-            for sink in services.logging_service.get_all_sinks():
-                services.logging_service.remove_sink(label=sink.label)
+            for sink in services.logging.get_all_sinks():
+                services.logging.remove_sink(label=sink.label)
             # Constructing LoggingService calls logger.remove(), which wipes the
             # --verbose sink along with every other sink, so add it back here. The
             # services' "Started ... Service" lines were logged before this point and
             # so stay out of --verbose output, which is intended: it shows what the
             # command does, not startup chatter.
-            self._add_verbose_sink(logging_service=services.logging_service)
+            self._add_verbose_sink(logging_service=services.logging)
             self._server_services = services
         return self._server_services
 
@@ -136,7 +136,7 @@ class CLIContext:
         """
         services = self.get_server_services()
         if not self._database_open:
-            await services.database_service.start(require_persistent=True)
+            await services.database.start(require_persistent=True)
             self._database_open = True
         return services
 
@@ -158,7 +158,7 @@ class CLIContext:
     async def aclose(self) -> None:
         try:
             if self._database_open and self._server_services is not None:
-                await self._server_services.database_service.stop()
+                await self._server_services.database.stop()
         finally:
             self._database_open = False
             self._server_services = None

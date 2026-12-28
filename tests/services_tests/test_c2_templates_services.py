@@ -107,9 +107,9 @@ def c2(extension_directory):
         agent_template_kind=agent_kind,
     )
     extension_services = make_extension_services(
-        agent_templates_service=agent_templates_service,
+        agent_templates=agent_templates_service,
         # A listener lists its connected agents when serialized; there are none here.
-        agents_service=SimpleNamespace(get_all_agents=lambda: []),
+        agents=SimpleNamespace(get_all_agents=lambda: []),
     )
     return SimpleNamespace(
         agents=agent_templates_service,

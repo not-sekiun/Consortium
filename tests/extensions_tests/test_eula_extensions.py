@@ -91,9 +91,9 @@ def env():
         listener_template_kind=listener_kind,
     )
     extension_services = make_extension_services(
-        agent_handlers_service=agent_handlers_service,
-        agent_templates_service=agent_templates_service,
-        listener_templates_service=listener_templates_service,
+        agent_handlers=agent_handlers_service,
+        agent_templates=agent_templates_service,
+        listener_templates=listener_templates_service,
     )
     extensions_service = ExtensionsService(
         kinds=[listener_kind, handler_kind, agent_kind, event_hook_kind, plugin_kind],

@@ -111,7 +111,7 @@ def hook_factory(events_service):
     def _make(**hooks) -> _Hook:
         hook = _Hook(**hooks)
         # What the loader binds: hooks subscribe at runtime through the events service.
-        hook._services = SimpleNamespace(events_service=events_service)
+        hook._services = SimpleNamespace(events=events_service)
         return hook
 
     return _make
@@ -249,7 +249,7 @@ class _SlowHook(_Hook):
 @pytest.fixture
 def slow_hook(events_service):
     hook = _SlowHook()
-    hook._services = SimpleNamespace(events_service=events_service)
+    hook._services = SimpleNamespace(events=events_service)
     return hook
 
 
@@ -393,7 +393,7 @@ async def test_an_event_the_hook_emits_while_tearing_down_does_not_reach_it(
     # The trigger is awaited inside the teardown, so the event is dispatched while the
     # teardown runs: only unsubscribing before the teardown keeps it from the hook.
     hook = _EmittingHook(events_service)
-    hook._services = SimpleNamespace(events_service=events_service)
+    hook._services = SimpleNamespace(events=events_service)
     await _load(registry, hook)
 
     await registry.service.unload_extension(label=hook.label)
@@ -424,7 +424,7 @@ async def test_a_cancelled_unload_restores_what_a_running_handler_subscribed_to(
     # while the unload waits for the second, then the unload is cancelled. Both types
     # are restored, not only the one subscribed before the unload.
     hook = _ResubscribingHook()
-    hook._services = SimpleNamespace(events_service=events_service)
+    hook._services = SimpleNamespace(events=events_service)
     await _load(registry, hook)
     triggers = [
         asyncio.create_task(
@@ -553,7 +553,7 @@ async def test_a_forced_unload_tears_down_regardless_of_a_handler_ignoring_cance
     registry, events_service
 ):
     hook = _StubbornHook()
-    hook._services = SimpleNamespace(events_service=events_service)
+    hook._services = SimpleNamespace(events=events_service)
     await _load(registry, hook)
     trigger = await _hold_in_on_triggered(events_service, hook)
     try:
@@ -587,7 +587,7 @@ async def test_a_forced_unload_undoes_a_subscription_made_while_the_handler_is_c
     registry, events_service
 ):
     hook = _ResubscribeOnCancelHook()
-    hook._services = SimpleNamespace(events_service=events_service)
+    hook._services = SimpleNamespace(events=events_service)
     await _load(registry, hook)
     trigger = await _hold_in_on_triggered(events_service, hook)
     try:
@@ -628,7 +628,7 @@ async def test_a_forced_unload_leaves_no_subscription_added_during_teardown(
             await asyncio.wait_for(self.resubscribed.wait(), timeout=2)
 
     hook = _StubbornResubDuringTeardown()
-    hook._services = SimpleNamespace(events_service=events_service)
+    hook._services = SimpleNamespace(events=events_service)
     await _load(registry, hook)
     trigger = await _hold_in_on_triggered(events_service, hook)
     try:

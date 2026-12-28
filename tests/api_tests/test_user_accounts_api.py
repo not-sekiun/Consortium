@@ -35,10 +35,10 @@ async def account(admin_client, role_ids):
 # A second, independent session for an existing account, as another login would make.
 @contextlib.asynccontextmanager
 async def _second_session(app, services, username: str):
-    account = await services.user_accounts_service.get_user_account_by_username(
+    account = await services.user_accounts.get_user_account_by_username(
         username=username
     )
-    token = services.users_service.create_user(user_account=account).json_web_token
+    token = services.users.create_user(user_account=account).json_web_token
     async with httpx2.AsyncClient(
         transport=httpx2.ASGITransport(app=app),
         base_url="http://test",
@@ -408,7 +408,7 @@ async def test_database_failures_are_hidden_by_api(
     expected_status,
 ):
     monkeypatch.setattr(
-        services.user_accounts_service._user_accounts_database,
+        services.user_accounts._user_accounts_database,
         database_method,
         AsyncMock(side_effect=BaseDatabaseError(message="Internal database fault.")),
     )

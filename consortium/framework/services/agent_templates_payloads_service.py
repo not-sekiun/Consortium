@@ -38,7 +38,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
     ) -> PayloadProtocol:
         """Creates a file-based payload associated with the bound agent template.
 
-        Forwards to `payloads_service.create_payload_file`, injecting the agent template
+        Forwards to `payloads.create_payload_file`, injecting the agent template
         ID bound to this service so the caller does not need to supply it.
 
         Args:
@@ -93,7 +93,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
     ) -> PayloadProtocol:
         """Creates a directory-based payload associated with the bound agent template.
 
-        Forwards to `payloads_service.create_payload_directory`, injecting the agent
+        Forwards to `payloads.create_payload_directory`, injecting the agent
         template ID bound to this service so the caller does not need to supply it.
 
         Args:
@@ -151,7 +151,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
     ) -> PayloadProtocol:
         """Registers an existing file on disk as a payload for the bound agent template.
 
-        Forwards to `payloads_service.add_payload_file`, injecting the agent template
+        Forwards to `payloads.add_payload_file`, injecting the agent template
         ID bound to this service so the caller does not need to supply it.
 
         Args:
@@ -207,7 +207,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """Registers an existing directory on disk as a payload for the bound agent
         template.
 
-        Forwards to `payloads_service.add_payload_directory`, injecting the agent
+        Forwards to `payloads.add_payload_directory`, injecting the agent
         template ID bound to this service so the caller does not need to supply it.
 
         Args:
@@ -254,7 +254,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
     async def delete_payload_by_payload_id(self, payload_id: str | uuid.UUID) -> None:
         """Deletes a payload by its ID, whichever agent template it was built from.
 
-        Forwards to `payloads_service.delete_payload_by_resource_id`, which emits a
+        Forwards to `payloads.delete_payload_by_resource_id`, which emits a
         `PAYLOAD_DELETED` event.
 
         Args:

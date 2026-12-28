@@ -684,7 +684,7 @@ async def test_agent_generator_accepts_nested_url_paths_and_substitutes_in_singl
             created_payloads.append(kwargs)
 
     template = AgentTemplate()
-    template._services = make_extension_services(payloads_service=_PayloadsService())
+    template._services = make_extension_services(payloads=_PayloadsService())
     generator = template.create_agent_generator(
         parameters={
             "remote_host": "REMOTE_PORT = 1337",

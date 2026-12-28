@@ -15,7 +15,7 @@ from consortium.framework.signal_exceptions.plugins_signal_exceptions import (
 async def on_running(self) -> None:
     while True:
         try:
-            agents = self.services.agents_service.get_all_agents()
+            agents = self.services.agents.get_all_agents()
         except Exception as exc:
             raise PluginRuntimeError(
                 message=f"Failed to query agents service: {exc}",

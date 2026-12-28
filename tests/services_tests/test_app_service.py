@@ -100,14 +100,14 @@ def prepared_app_service(server_config):
     config_service = ServerConfigService(server_config=server_config)
     service = AppService()
     services = SimpleNamespace(
-        app_service=service,
-        server_config_service=config_service,
-        websocket_tickets_service=WebsocketTicketsService(),
-        users_service=MagicMock(),
-        authorization_service=MagicMock(),
+        app=service,
+        server_config=config_service,
+        websocket_tickets=WebsocketTicketsService(),
+        users=MagicMock(),
+        authorization=MagicMock(),
         # Every extension is loaded and running. The tests of the 503 gate swap in a
         # real extensions service.
-        extensions_service=SimpleNamespace(
+        extensions=SimpleNamespace(
             get_extension_by_label=lambda label: _running_plugin()
         ),
     )
@@ -124,11 +124,11 @@ def app_service(server_config):
 def bind_app_service(plugin, app_service):
     services = app_service.get_app().state.services
     plugin._services = make_extension_services(
-        extension_app_service=ExtensionAppService(
+        extension_app=ExtensionAppService(
             extension_label=plugin.label,
             app_service=app_service,
-            users_service=services.users_service,
-            authorization_service=services.authorization_service,
+            users_service=services.users,
+            authorization_service=services.authorization,
         )
     )
 
@@ -163,7 +163,7 @@ async def test_plugin_facade_and_direct_router_inclusion(app_service, owner):
     with pytest.raises(RuntimeError, match="Services have not been bound"):
         _ = owner.services
     bind_app_service(plugin=owner, app_service=app_service)
-    facade = owner.services.extension_app_service
+    facade = owner.services.extension_app
     assert "Extension App Service" in str(facade)
     assert "ExtensionAppService" in repr(facade)
     facade.include_router(router=make_router(), prefix="/plugin/")
@@ -189,7 +189,7 @@ async def test_public_static_files_do_not_exempt_api_or_similar_prefix(
 ):
     (tmp_path / "index.html").write_text("<h1>Plugin UI</h1>")
     bind_app_service(plugin=owner, app_service=app_service)
-    owner.services.extension_app_service.mount(
+    owner.services.extension_app.mount(
         path="/ui/", app=StaticFiles(directory=tmp_path, html=True), auth="public"
     )
     app_service.freeze()
@@ -292,8 +292,8 @@ def test_required_auth_needs_a_ticket_for_a_websocket(app_service, owner, kind):
             raise UserIDNotFoundError(user_id=user_id)
         return SimpleNamespace(user_id=user_id)
 
-    services.users_service.get_user_by_user_id.side_effect = get_user_by_user_id
-    issue_ticket = services.websocket_tickets_service.issue_ticket
+    services.users.get_user_by_user_id.side_effect = get_user_by_user_id
+    issue_ticket = services.websocket_tickets.issue_ticket
     register_websocket(app_service=app_service, plugin=owner, kind=kind)
 
     assert not websocket_connects(app_service=app_service, url="/plugin/ws")
@@ -323,7 +323,7 @@ def test_other_auth_policies_need_no_ticket_for_a_websocket(app_service, owner, 
 
 def test_a_websocket_is_refused_while_its_plugin_is_not_running(app_service):
     plugin = Plugin()
-    app_service.get_app().state.services.extensions_service = SimpleNamespace(
+    app_service.get_app().state.services.extensions = SimpleNamespace(
         get_extension_by_label=lambda label: plugin
     )
     register_websocket(
@@ -1237,7 +1237,7 @@ async def test_http_owner_can_be_started_stopped_restarted_and_cancelled(
 @pytest.mark.anyio
 async def test_plugin_gate_middleware_tracks_plugin_state(app_service, tmp_path):
     wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
-    app_service.get_app().state.services.extensions_service = wired.extensions
+    app_service.get_app().state.services.extensions = wired.extensions
     plugin = _long_running_plugin()
     await wired.extensions.load_extension(loaded=plugin, kind=wired.kind)
     child = FastAPI()
@@ -1301,7 +1301,7 @@ async def test_routes_of_an_extension_that_is_not_loaded_are_unavailable(
     app_service, tmp_path
 ):
     wired = make_plugins_service(app_service=app_service, tmp_path=tmp_path)
-    app_service.get_app().state.services.extensions_service = wired.extensions
+    app_service.get_app().state.services.extensions = wired.extensions
     app_service.mount(
         path="/orphan", app=FastAPI(), extension_label="tests.never_loaded"
     )
@@ -1351,7 +1351,7 @@ async def test_an_extension_can_read_the_api_schema_and_call_the_api(
         router=make_router(), extension_label=other_owner.label, prefix="/other"
     )
     app_service.freeze()
-    facade = owner.services.extension_app_service
+    facade = owner.services.extension_app
 
     assert facade.get_openapi_schema() == app_service.get_app().openapi()
     assert {"/api/login", "/other/hello"} <= facade.get_openapi_schema()["paths"].keys()
@@ -1376,24 +1376,19 @@ def test_services_and_app_expose_config_without_server_control(server_services):
         extension_label=Plugin.label
     )
     # An extension gets its own facade, never the server's HTTP lifecycle.
-    assert isinstance(extension_services.extension_app_service, ExtensionAppService)
+    assert isinstance(extension_services.extension_app, ExtensionAppService)
     for lifecycle_method in ("attach_app", "freeze", "mark_shutting_down"):
-        assert not hasattr(extension_services.extension_app_service, lifecycle_method)
-    assert (
-        extension_services.server_config_service
-        is server_services.server_config_service
-    )
+        assert not hasattr(extension_services.extension_app, lifecycle_method)
+    assert extension_services.server_config is server_services.server_config
     server = Server(services=server_services)
     app = server._prepare_app()
     assert app.state.services is server_services
-    assert app is server_services.app_service.get_app()
-    config = server_services.server_config_service.server_config
-    assert server_services.server_config_service.server_config is config
+    assert app is server_services.app.get_app()
+    config = server_services.server_config.server_config
+    assert server_services.server_config.server_config is config
     with pytest.raises(AttributeError):
         config.remote_host_whitelist.append("192.0.2.1")
-    assert (
-        server_services.server_config_service.server_config.remote_host_whitelist == ()
-    )
+    assert server_services.server_config.server_config.remote_host_whitelist == ()
 
 
 @pytest.mark.anyio
@@ -1403,18 +1398,18 @@ async def test_extension_app_service_is_bound_automatically(
 ):
     Server(services=server_services)._prepare_app()
     if binding == "loader":
-        plugin = await server_services.extensions_service.load_extension_from_directory(
+        plugin = await server_services.extensions.load_extension_from_directory(
             directory=owner.root_directory
         )
     else:
         plugin = owner
-        await server_services.extensions_service.load_extension(
+        await server_services.extensions.load_extension(
             loaded=plugin, kind=server_services.plugin_kind
         )
-    facade = plugin.services.extension_app_service
+    facade = plugin.services.extension_app
     assert isinstance(facade, ExtensionAppService)
     facade.include_router(router=make_router(), prefix="/bound")
-    assert server_services.app_service.has_registrations(extension_label=plugin.label)
+    assert server_services.app.has_registrations(extension_label=plugin.label)
 
 
 class _HttpEventHook(BaseEventHook):
@@ -1429,9 +1424,7 @@ class _HttpEventHook(BaseEventHook):
     async def on_setup(self):
         child = FastAPI()
         child.add_api_route("/ping", lambda: {"ok": True})
-        self.services.extension_app_service.mount(
-            path="/hook", app=child, auth="public"
-        )
+        self.services.extension_app.mount(path="/hook", app=child, auth="public")
 
     async def on_triggered(self, event):
         pass
@@ -1441,10 +1434,10 @@ class _HttpEventHook(BaseEventHook):
 @pytest.mark.anyio
 async def test_an_event_hook_serves_http_while_it_is_loaded(server_services):
     app = Server(services=server_services)._prepare_app()
-    await server_services.extensions_service.load_extension(
+    await server_services.extensions.load_extension(
         loaded=_HttpEventHook(), kind=server_services.event_hook_kind
     )
-    server_services.app_service.freeze()
+    server_services.app.freeze()
 
     async with make_client(app=app) as client:
         response = await client.get("/hook/ping")
@@ -1460,15 +1453,13 @@ class _HttpListenerTemplate(MockListenerTemplate):
         super().__init__()
         child = FastAPI()
         child.add_api_route("/ping", lambda: {"ok": True})
-        self.services.extension_app_service.mount(
-            path="/listener", app=child, auth="public"
-        )
+        self.services.extension_app.mount(path="/listener", app=child, auth="public")
 
 
 @pytest.mark.anyio
 async def test_a_listener_template_serves_http_registered_in_its_init(server_services):
     app = Server(services=server_services)._prepare_app()
-    server_services.extensions_service.discover_extensions = MagicMock(
+    server_services.extensions.discover_extensions = MagicMock(
         return_value=DiscoveryResult(
             found=[
                 DiscoveredExtension(
@@ -1479,8 +1470,8 @@ async def test_a_listener_template_serves_http_registered_in_its_init(server_ser
             ]
         )
     )
-    await server_services.extensions_service.load_framework_extensions()
-    server_services.app_service.freeze()
+    await server_services.extensions.load_framework_extensions()
+    server_services.app.freeze()
 
     async with make_client(app=app) as client:
         response = await client.get("/listener/ping")
@@ -1495,7 +1486,7 @@ async def test_a_plugin_sees_its_app_service_errors_before_its_base_constructor_
 ):
     # The server has not prepared its app, so the call fails, and the plugin sees that
     # failure rather than one from the service reading a `plugin_id` not yet created.
-    plugin = await server_services.extensions_service.load_extension_from_directory(
+    plugin = await server_services.extensions.load_extension_from_directory(
         directory=Plugin.root_directory.parent / "mock_plugin_early_app_service",
     )
 
@@ -1510,18 +1501,18 @@ async def test_a_plugin_can_override_its_auth_dependency(app_service, owner):
     @sub_app.get("/whoami")
     async def whoami(
         user: Annotated[
-            object, Depends(owner.services.extension_app_service.auth.get_current_user)
+            object, Depends(owner.services.extension_app.auth.get_current_user)
         ],
     ):
         return {"username": user.username}
 
-    owner.services.extension_app_service.mount(
+    owner.services.extension_app.mount(
         path="/override", app=sub_app, auth="application"
     )
     app_service.freeze()
-    sub_app.dependency_overrides[
-        owner.services.extension_app_service.auth.get_current_user
-    ] = lambda: SimpleNamespace(username="stub")
+    sub_app.dependency_overrides[owner.services.extension_app.auth.get_current_user] = (
+        lambda: SimpleNamespace(username="stub")
+    )
 
     async with make_client(app=app_service.get_app()) as client:
         response = await client.get("/override/whoami")
@@ -1547,13 +1538,13 @@ async def test_extension_app_service_auth_helpers_on_mounted_app_and_router(
             return fake_user
         raise UserAccessTokenNotFoundError(access_token=access_token)
 
-    services.users_service.get_user_by_access_token.side_effect = lookup_user
-    services.authorization_service.has_permission.side_effect = (
-        lambda *, role_id, permission: permission in allowed_permissions
+    services.users.get_user_by_access_token.side_effect = lookup_user
+    services.authorization.has_permission.side_effect = lambda *, role_id, permission: (
+        permission in allowed_permissions
     )
 
     bind_app_service(plugin=owner, app_service=app_service)
-    auth = owner.services.extension_app_service.auth
+    auth = owner.services.extension_app.auth
     assert isinstance(auth, ExtensionHttpAuth)
 
     # Mounted FastAPI sub-app (auth="application" lets us verify 401 handling inside
@@ -1582,9 +1573,7 @@ async def test_extension_app_service_auth_helpers_on_mounted_app_and_router(
     async def sub_upload():
         return {"uploaded": True}
 
-    owner.services.extension_app_service.mount(
-        path="/sub", app=sub_app, auth="application"
-    )
+    owner.services.extension_app.mount(path="/sub", app=sub_app, auth="application")
 
     # Router included directly on the parent app.
     router = APIRouter()
@@ -1596,9 +1585,7 @@ async def test_extension_app_service_auth_helpers_on_mounted_app_and_router(
     async def router_secret():
         return {"secret": True}
 
-    owner.services.extension_app_service.include_router(
-        router=router, prefix="/plugin-auth"
-    )
+    owner.services.extension_app.include_router(router=router, prefix="/plugin-auth")
     app_service.freeze()
 
     bad_token = jwt.encode(

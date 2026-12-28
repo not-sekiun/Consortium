@@ -93,10 +93,10 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
     server_1._prepare_app()
     await server_1._server_startup_procedure()
     try:
-        assert not services_1.database_service.is_in_memory
+        assert not services_1.database.is_in_memory
         await create_test_accounts(services=services_1, usernames=("admin",))
 
-        tasks_svc = services_1.tasks_service
+        tasks_svc = services_1.tasks
 
         # 1. Completed SUCCEEDED task with multiple entries and progress snapshot.
         succeeded = await tasks_svc.create_task(
@@ -280,12 +280,10 @@ async def test_tasks_and_event_logs_survive_server_restart_and_recover_pending_t
         (
             reloaded_queued,
             queued_page,
-        ) = await services_3.tasks_service.get_task_with_event_log_page(
-            task_id=queued.task_id
-        )
+        ) = await services_3.tasks.get_task_with_event_log_page(task_id=queued.task_id)
         assert reloaded_queued.state == TaskState.ERRORED
         assert queued_page.total_count == 2
-        assert await services_3.tasks_service.find_task(task_id=running.task_id) is None
+        assert await services_3.tasks.find_task(task_id=running.task_id) is None
     finally:
         await server_3._server_shutdown_procedure()
 
@@ -300,14 +298,14 @@ async def test_in_memory_fallback_database_does_not_persist_tasks_across_restart
     server_1._prepare_app()
     await server_1._server_startup_procedure()
     try:
-        assert services_1.database_service.is_in_memory
-        task = await services_1.tasks_service.create_task(
+        assert services_1.database.is_in_memory
+        task = await services_1.tasks.create_task(
             agent_id=uuid.uuid4(),
             command="ephemeral",
             arguments={},
             channels={},
         )
-        assert await services_1.tasks_service.find_task(task_id=task.task_id) == task
+        assert await services_1.tasks.find_task(task_id=task.task_id) == task
     finally:
         await server_1._server_shutdown_procedure()
 
@@ -315,7 +313,7 @@ async def test_in_memory_fallback_database_does_not_persist_tasks_across_restart
     server_2._prepare_app()
     await server_2._server_startup_procedure()
     try:
-        assert services_2.database_service.is_in_memory
-        assert await services_2.tasks_service.get_all_tasks() == []
+        assert services_2.database.is_in_memory
+        assert await services_2.tasks.get_all_tasks() == []
     finally:
         await server_2._server_shutdown_procedure()

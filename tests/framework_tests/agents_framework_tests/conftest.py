@@ -109,7 +109,7 @@ class AgentHarness:
         # What the server binds onto a handler it loads. Artifact calls are awaited by
         # the file manager a capability's services carry.
         self.agent_handler._services = make_extension_services(
-            artifacts_service=AsyncMock(), channels_service=self.channels_service
+            artifacts=AsyncMock(), channels=self.channels_service
         )
         agent_handlers_service = MagicMock()
         agent_handlers_service.get_agent_handler_by_agent_type.return_value = (
