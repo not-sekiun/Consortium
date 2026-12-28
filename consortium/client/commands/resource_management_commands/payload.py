@@ -3,7 +3,6 @@ from __future__ import annotations
 from argparse import Namespace
 from typing import TYPE_CHECKING
 
-from pydantic import JsonValue
 from rich.table import Table
 
 from consortium.api.models.repository_models import PayloadModel
@@ -62,10 +61,14 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
         return await rest_api.get_payload(resource_id=resource_id)
 
     async def _update_resource_by_id(
-        self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
+        self,
+        rest_api: RestAPI,
+        resource_id: str,
+        name: str | None = None,
+        description: str | None = None,
     ) -> PayloadModel:
         return await rest_api.update_payload(
-            resource_id=resource_id, new_payload_attributes=attributes
+            resource_id=resource_id, name=name, description=description
         )
 
     async def _delete_resource_by_id(self, rest_api: RestAPI, resource_id: str) -> None:

@@ -44,7 +44,5 @@ class ListenerUpdateCommand(BaseParameterUpdateCommand):
     ) -> None:
         await rest_api.update_listener(
             listener_id=resource_id,
-            new_listener_attributes={
-                "parameters": {parameter_name: parameter_value},
-            },
+            parameters={parameter_name: parameter_value},
         )

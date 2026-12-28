@@ -88,6 +88,11 @@ def _path_segment(value: str | UUID, name: str) -> str:
     return urllib.parse.quote(segment, safe="")
 
 
+# The body of an update, where a field that is left out keeps its current value.
+def _without_none(**fields: Any) -> dict[str, Any]:
+    return {name: value for name, value in fields.items() if value is not None}
+
+
 _HTTP_RESPONSE_LOG_FORMATS = {
     category: f"<bold><blue>{{}}</></> {{}} <bold><{color}>{{}} {{}}</></> {{}} {{}}"
     for category, color in (
@@ -476,7 +481,7 @@ class RestAPI:
     async def create_listener(
         self,
         listener_template_id: str,
-        listener_template_option_values: dict[str, JsonValue],
+        options: dict[str, JsonValue],
         name: str | None = None,
         description: str = "",
     ) -> ListenerModel:
@@ -488,7 +493,7 @@ class RestAPI:
         Requires the `CREATE_LISTENER` permission.
 
         Args:
-            listener_template_option_values: Values for the template's declared
+            options: Values for the template's declared
                 options, keyed by option name. The server validates them against
                 the template: every required option must be present, no
                 undeclared option may be given, and each value must pass the
@@ -521,7 +526,7 @@ class RestAPI:
             ListenerModel,
             json={
                 "listener_template_id": listener_template_id,
-                "options": listener_template_option_values,
+                "options": options,
                 "name": name,
                 "description": description,
             },
@@ -571,7 +576,9 @@ class RestAPI:
     async def update_listener(
         self,
         listener_id: str,
-        new_listener_attributes: dict[str, JsonValue],
+        name: str | None = None,
+        description: str | None = None,
+        parameters: dict[str, JsonValue] | None = None,
     ) -> ListenerModel:
         """Update a listener's name, description or parameters.
 
@@ -581,10 +588,10 @@ class RestAPI:
         Requires the `UPDATE_LISTENER` permission.
 
         Args:
-            new_listener_attributes: The fields to change, using the keys of
-                `UpdateListenerRequestBodyModel`: `name`, `description` and
-                `parameters` (a dict of parameter name to new value). Omitted keys
-                are left unchanged.
+            name: New name. Omit to keep the current one.
+            description: New description. Omit to keep the current one.
+            parameters: New values of the parameters to change, keyed by parameter
+                name. Omit to keep the current ones.
 
         Returns:
             The listener after the update.
@@ -603,7 +610,9 @@ class RestAPI:
             "PATCH",
             f"/listeners/{_path_segment(listener_id, 'listener_id')}",
             ListenerModel,
-            json=new_listener_attributes,
+            json=_without_none(
+                name=name, description=description, parameters=parameters
+            ),
         )
 
     async def delete_listener(self, listener_id: str) -> None:
@@ -737,7 +746,7 @@ class RestAPI:
     async def create_agent_generator(
         self,
         agent_template_id: str,
-        agent_template_option_values: dict[str, JsonValue],
+        options: dict[str, JsonValue],
         name: str | None = None,
         description: str = "",
     ) -> AgentGeneratorModel:
@@ -749,7 +758,7 @@ class RestAPI:
         Requires the `CREATE_AGENT_GENERATOR` permission.
 
         Args:
-            agent_template_option_values: Values for the template's declared
+            options: Values for the template's declared
                 options, keyed by option name. The server validates them against
                 the template: every required option must be present, no
                 undeclared option may be given, and each value must pass the
@@ -782,7 +791,7 @@ class RestAPI:
             AgentGeneratorModel,
             json={
                 "agent_template_id": agent_template_id,
-                "options": agent_template_option_values,
+                "options": options,
                 "name": name,
                 "description": description,
             },
@@ -834,7 +843,9 @@ class RestAPI:
     async def update_agent_generator(
         self,
         agent_generator_id: str,
-        new_agent_generator_attributes: dict[str, JsonValue],
+        name: str | None = None,
+        description: str | None = None,
+        parameters: dict[str, JsonValue] | None = None,
     ) -> AgentGeneratorModel:
         """Update an agent generator's name, description or parameters.
 
@@ -844,10 +855,10 @@ class RestAPI:
         Requires the `UPDATE_AGENT_GENERATOR` permission.
 
         Args:
-            new_agent_generator_attributes: The fields to change, using the keys of
-                `UpdateAgentGeneratorRequestBodyModel`: `name`, `description` and
-                `parameters` (a dict of parameter name to new value). Omitted keys
-                are left unchanged.
+            name: New name. Omit to keep the current one.
+            description: New description. Omit to keep the current one.
+            parameters: New values of the parameters to change, keyed by parameter
+                name. Omit to keep the current ones.
 
         Returns:
             The agent generator after the update.
@@ -867,7 +878,9 @@ class RestAPI:
             "PATCH",
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}",
             AgentGeneratorModel,
-            json=new_agent_generator_attributes,
+            json=_without_none(
+                name=name, description=description, parameters=parameters
+            ),
         )
 
     async def delete_agent_generator(
@@ -1022,16 +1035,16 @@ class RestAPI:
     async def update_agent(
         self,
         agent_id: str,
-        new_agent_attributes: dict[str, JsonValue],
+        name: str | None = None,
+        description: str | None = None,
     ) -> AgentModel:
         """Update the name and/or description of the specified agent.
 
         Requires the `UPDATE_AGENT` permission.
 
         Args:
-            new_agent_attributes: The attributes to change, as
-                `UpdateAgentRequestBodyModel`: `name` and `description`, both
-                optional. Omitted or null keys are left unchanged.
+            name: New name. Omit to keep the current one.
+            description: New description. Omit to keep the current one.
 
         Returns:
             The agent with the update applied.
@@ -1044,7 +1057,7 @@ class RestAPI:
             "PATCH",
             f"/agents/{_path_segment(agent_id, 'agent_id')}",
             AgentModel,
-            json=new_agent_attributes,
+            json=_without_none(name=name, description=description),
         )
 
     async def delete_agent(self, agent_id: str) -> None:
@@ -1214,7 +1227,7 @@ class RestAPI:
         """
         return await self._request_model("GET", "/users", _USER_LIST)
 
-    async def update_own_user_display_name(self, display_name: str) -> UserModel:
+    async def update_own_user(self, display_name: str) -> UserModel:
         """Set the display name of the current session.
 
         Requires the `UPDATE_OWN_USER` permission.
@@ -1234,7 +1247,7 @@ class RestAPI:
             json={"display_name": display_name},
         )
 
-    async def update_user_display_name(
+    async def update_user(
         self,
         user_id: str,
         display_name: str,
@@ -1419,18 +1432,11 @@ class RestAPI:
             RestAPIOperationError: 422 `INVALID_USER_ACCOUNT_ROLE_ERROR` if no role
                 has `role_id`.
         """
-        payload: dict[str, JsonValue] = {}
-        if username is not None:
-            payload["username"] = username
-        if password is not None:
-            payload["password"] = password
-        if role_id is not None:
-            payload["role_id"] = role_id
         return await self._request_model(
             "PATCH",
             f"/user-accounts/{_path_segment(user_account_id, 'user_account_id')}",
             UserAccountModel,
-            json=payload,
+            json=_without_none(username=username, password=password, role_id=role_id),
         )
 
     async def delete_user_account(self, user_account_id: str) -> None:
@@ -1524,18 +1530,13 @@ class RestAPI:
             RestAPIOperationError: 422 `EMPTY_ROLE_NAME_ERROR` if the name is empty
                 or only whitespace.
         """
-        payload: dict[str, JsonValue] = {}
-        if name is not None:
-            payload["name"] = name
-        if description is not None:
-            payload["description"] = description
-        if permissions is not None:
-            payload["permissions"] = list(permissions)
         return await self._request_model(
             "PATCH",
             f"/roles/{_path_segment(role_id, 'role_id')}",
             RoleModel,
-            json=payload,
+            json=_without_none(
+                name=name, description=description, permissions=permissions
+            ),
         )
 
     async def delete_role(self, role_id: str) -> None:
@@ -1580,16 +1581,16 @@ class RestAPI:
     async def update_asset(
         self,
         resource_id: str,
-        new_asset_attributes: dict[str, JsonValue],
+        name: str | None = None,
+        description: str | None = None,
     ) -> AssetModel:
         """Rename or re-describe the specified asset.
 
         Requires the `UPDATE_ASSET` permission.
 
         Args:
-            new_asset_attributes: The attributes to change, as
-                `UpdateRepositoryResourceRequestBodyModel`: `name` and `description`,
-                both optional. Omitted or null keys are left unchanged.
+            name: New name. Omit to keep the current one.
+            description: New description. Omit to keep the current one.
 
         Returns:
             The asset's updated metadata.
@@ -1602,7 +1603,7 @@ class RestAPI:
             "PATCH",
             f"/assets/{_path_segment(resource_id, 'resource_id')}",
             AssetModel,
-            json=new_asset_attributes,
+            json=_without_none(name=name, description=description),
         )
 
     async def delete_asset(self, resource_id: str) -> None:
@@ -1748,16 +1749,16 @@ class RestAPI:
     async def update_artifact(
         self,
         resource_id: str,
-        new_artifact_attributes: dict[str, JsonValue],
+        name: str | None = None,
+        description: str | None = None,
     ) -> ArtifactModel:
         """Rename or re-describe the specified artifact.
 
         Requires the `UPDATE_ARTIFACT` permission.
 
         Args:
-            new_artifact_attributes: The attributes to change, as
-                `UpdateRepositoryResourceRequestBodyModel`: `name` and `description`,
-                both optional. Omitted or null keys are left unchanged.
+            name: New name. Omit to keep the current one.
+            description: New description. Omit to keep the current one.
 
         Returns:
             The artifact's updated metadata.
@@ -1770,7 +1771,7 @@ class RestAPI:
             "PATCH",
             f"/artifacts/{_path_segment(resource_id, 'resource_id')}",
             ArtifactModel,
-            json=new_artifact_attributes,
+            json=_without_none(name=name, description=description),
         )
 
     async def delete_artifact(self, resource_id: str) -> None:
@@ -1848,16 +1849,16 @@ class RestAPI:
     async def update_payload(
         self,
         resource_id: str,
-        new_payload_attributes: dict[str, JsonValue],
+        name: str | None = None,
+        description: str | None = None,
     ) -> PayloadModel:
         """Rename or re-describe the specified payload.
 
         Requires the `UPDATE_PAYLOAD` permission.
 
         Args:
-            new_payload_attributes: The attributes to change, as
-                `UpdateRepositoryResourceRequestBodyModel`: `name` and `description`,
-                both optional. Omitted or null keys are left unchanged.
+            name: New name. Omit to keep the current one.
+            description: New description. Omit to keep the current one.
 
         Returns:
             The payload's updated metadata.
@@ -1870,7 +1871,7 @@ class RestAPI:
             "PATCH",
             f"/payloads/{_path_segment(resource_id, 'resource_id')}",
             PayloadModel,
-            json=new_payload_attributes,
+            json=_without_none(name=name, description=description),
         )
 
     async def delete_payload(self, resource_id: str) -> None:

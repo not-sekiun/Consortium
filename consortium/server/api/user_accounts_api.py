@@ -9,7 +9,7 @@ from consortium.api.models.request_body_models import (
 )
 from consortium.api.models.request_data_models import (
     UpdateOwnUserAccountRequestDataModel,
-    UpdateUserAccountByUserAccountIDRequestDataModel,
+    UpdateUserAccountRequestDataModel,
 )
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.framework.service_exceptions import (
@@ -321,7 +321,7 @@ async def update_own_user_account(
 )
 async def update_user_account(
     user_account_id: UUID4,
-    request_data: UpdateUserAccountByUserAccountIDRequestDataModel,
+    request_data: UpdateUserAccountRequestDataModel,
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
 ) -> UserAccountModel:

@@ -231,7 +231,7 @@ class UserCommand(BaseConnectedCommand):
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
         if parsed_args.user_id is None:
-            updated_user = await rest_api.update_own_user_display_name(
+            updated_user = await rest_api.update_own_user(
                 display_name=parsed_args.display_name,
             )
             print_success(
@@ -239,7 +239,7 @@ class UserCommand(BaseConnectedCommand):
                 f"({updated_user.user_id}) to '{updated_user.display_name}'"
             )
         else:
-            updated_user = await rest_api.update_user_display_name(
+            updated_user = await rest_api.update_user(
                 user_id=parsed_args.user_id,
                 display_name=parsed_args.display_name,
             )

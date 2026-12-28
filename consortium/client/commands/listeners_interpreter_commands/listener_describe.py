@@ -49,9 +49,7 @@ class ListenerDescribeCommand(BaseConnectedCommand):
         )
         await rest_api.update_listener(
             listener_id=parsed_args.listener_id[0],
-            new_listener_attributes={
-                "description": parsed_args.description[0],
-            },
+            description=parsed_args.description[0],
         )
         print_success(
             f"Updated description of listener '{listener.name}' ({listener.listener_id}) "

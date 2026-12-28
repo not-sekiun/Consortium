@@ -44,7 +44,7 @@ class ListenerCreateCommand(BaseTemplateCreateCommand[UseListenerTemplateContext
     ) -> ListenerModel:
         return await rest_api.create_listener(
             listener_template_id=template_id,
-            listener_template_option_values=option_values,
+            options=option_values,
             name=name,
             description=description,
         )

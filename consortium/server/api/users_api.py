@@ -128,7 +128,7 @@ async def logout_user(
     summary="Update Own Display Name",
     description="Update the display name of the current user session.",
 )
-async def update_own_user_display_name(
+async def update_own_user(
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
     user: Annotated[User, Depends(get_current_user)],
     services: Services,
@@ -160,7 +160,7 @@ async def update_own_user_display_name(
     summary="Update User Display Name",
     description="Update the display name of the specified user session.",
 )
-async def update_user_display_name(
+async def update_user(
     user_id: UUID4,
     update_display_name_request_body: UpdateDisplayNameRequestBodyModel,
     services: Services,

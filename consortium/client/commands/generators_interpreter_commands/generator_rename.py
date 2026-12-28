@@ -46,7 +46,7 @@ class GeneratorRenameCommand(BaseConnectedCommand):
         )
         await rest_api.update_agent_generator(
             agent_generator_id=parsed_args.agent_generator_id[0],
-            new_agent_generator_attributes={"name": parsed_args.name[0]},
+            name=parsed_args.name[0],
         )
         print_success(
             f"Renamed agent generator '{agent_generator.name}' ({agent_generator.agent_generator_id}) "

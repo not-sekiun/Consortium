@@ -27,7 +27,7 @@ async def describe_agent(
     )
     await rest_api.update_agent(
         agent_id=agent_id,
-        new_agent_attributes={"description": description},
+        description=description,
     )
     print_success(
         f"Updated description of agent '{agent.name}' ({agent.agent_id}) "
@@ -45,7 +45,7 @@ async def rename_agent(
     )
     await rest_api.update_agent(
         agent_id=agent_id,
-        new_agent_attributes={"name": name},
+        name=name,
     )
     print_success(f"Renamed agent '{agent.name}' ({agent.agent_id}) to '{name}'")
 
