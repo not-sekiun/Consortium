@@ -198,6 +198,8 @@ def test_streaming_aead_eager_parameter_validation():
     with pytest.raises(InvalidCryptoParameterError):
         encrypt_stream(chunks=_iter_frames(frames=[]), key=key, chunk_size=0)
     with pytest.raises(InvalidCryptoParameterError):
+        encrypt_stream(chunks=_iter_frames(frames=[]), key=key, chunk_size=2**31)
+    with pytest.raises(InvalidCryptoParameterError):
         decrypt_stream(chunks=_iter_frames(frames=[]), key=key, max_chunk_size=-1)
     with pytest.raises(InvalidCryptoParameterError):
         decrypt_stream(
