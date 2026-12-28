@@ -18,6 +18,12 @@ from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
+from consortium.server.utils.runnable_utils import (
+    TRANSITION_TIMEOUT_SECONDS,
+    cancel_within_time_limit,
+    start_within_time_limit,
+    stop_within_time_limit,
+)
 
 
 # A typed view over the plugins in the shared extension registry, plus what is specific
@@ -51,7 +57,9 @@ class PluginsService(PluginsServiceProtocol):
     ) -> None:
         self._extension_registry.ensure_open()
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin._start_within_time_limit(blocking=blocking)
+        await start_within_time_limit(
+            runnable=plugin, blocking=blocking, timeout=TRANSITION_TIMEOUT_SECONDS
+        )
 
         self._logger.debug("Started plugin: {!r}", plugin)
 
@@ -62,7 +70,9 @@ class PluginsService(PluginsServiceProtocol):
         blocking: bool = False,
     ) -> None:
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin._stop_within_time_limit(blocking=blocking)
+        await stop_within_time_limit(
+            runnable=plugin, blocking=blocking, timeout=TRANSITION_TIMEOUT_SECONDS
+        )
 
         self._logger.debug("Stopped plugin: {!r}", plugin)
 
@@ -101,7 +111,9 @@ class PluginsService(PluginsServiceProtocol):
         blocking: bool = False,
     ) -> None:
         plugin = self.get_plugin_by_plugin_id(plugin_id=plugin_id)
-        await plugin._cancel_within_time_limit(blocking=blocking)
+        await cancel_within_time_limit(
+            runnable=plugin, blocking=blocking, timeout=TRANSITION_TIMEOUT_SECONDS
+        )
 
         self._logger.debug("Cancelled plugin: {!r}", plugin)
 

@@ -63,6 +63,10 @@ from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
 from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
+from consortium.server.utils.runnable_utils import (
+    TRANSITION_TIMEOUT_SECONDS,
+    start_within_time_limit,
+)
 
 
 # What `ExtensionsService.discover_extensions` found. Internal: nothing here crosses
@@ -275,7 +279,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: ExtensionKind[ExtensionT],
         ignore_enabled: bool = False,
-        timeout: float | None = 30,
+        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
     ) -> ExtensionT | None: ...
 
     @overload
@@ -284,7 +288,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 30,
+        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
     ) -> Any | None: ...
 
     @log_and_propagate_error_on_service_method
@@ -293,7 +297,7 @@ class ExtensionsService:
         directory: pathlib.Path,
         kind: ExtensionKind | None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 30,
+        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
     ) -> Any | None:
         """Loads one extension from its root directory, and starts it if it autostarts.
 
@@ -357,7 +361,7 @@ class ExtensionsService:
         self,
         loaded: ExtensionT,
         kind: ExtensionKind[ExtensionT],
-        timeout: float | None = 30,
+        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
     ) -> ExtensionT:
         """Loads an extension that is already instantiated, as `load_extension_from_directory` does.
 
@@ -502,14 +506,7 @@ class ExtensionsService:
         # Shutdown's stop pass skips a runnable that has not started, so one started
         # after shutdown began would never be stopped.
         self._registry.ensure_open()
-        try:
-            await asyncio.wait_for(loaded.start(), timeout=timeout)
-        except TimeoutError:
-            raise loaded._runnable_life_cycle_exceptions.start(
-                runnable_str=str(loaded),
-                error_message=f"It did not start within {timeout:g} seconds.",
-                detail={},
-            ) from None
+        await start_within_time_limit(runnable=loaded, blocking=False, timeout=timeout)
 
     @log_and_propagate_error_on_service_method
     async def unload_extension(
@@ -641,7 +638,7 @@ class ExtensionsService:
         label: str,
         force: bool = False,
         unload_timeout: float | None = 5,
-        load_timeout: float | None = 30,
+        load_timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
         ignore_enabled: bool = False,
     ) -> Any | None:
         """Unloads an extension and loads it again from its root directory.
@@ -684,7 +681,7 @@ class ExtensionsService:
         self,
         directory: pathlib.Path | None = None,
         ignore_enabled: bool = False,
-        timeout: float | None = 30,
+        timeout: float | None = TRANSITION_TIMEOUT_SECONDS,
         disabled_types: Collection[ExtensionType] = (),
     ) -> None:
         """Discovers and loads every extension under a directory, in two stages.

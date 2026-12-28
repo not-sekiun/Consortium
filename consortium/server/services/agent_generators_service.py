@@ -33,6 +33,12 @@ from consortium.server.utils.background_task_utils import run_async_background_t
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
+from consortium.server.utils.runnable_utils import (
+    TRANSITION_TIMEOUT_SECONDS,
+    cancel_within_time_limit,
+    start_within_time_limit,
+    stop_within_time_limit,
+)
 from consortium.server.utils.uuid_utils import normalize_uuid
 
 
@@ -435,7 +441,11 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator._start_within_time_limit(blocking=blocking)
+        await start_within_time_limit(
+            runnable=agent_generator,
+            blocking=blocking,
+            timeout=TRANSITION_TIMEOUT_SECONDS,
+        )
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -457,7 +467,11 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator._stop_within_time_limit(blocking=blocking)
+        await stop_within_time_limit(
+            runnable=agent_generator,
+            blocking=blocking,
+            timeout=TRANSITION_TIMEOUT_SECONDS,
+        )
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
@@ -479,7 +493,11 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
             agent_generator_id=agent_generator_id,
         )
 
-        await agent_generator._cancel_within_time_limit(blocking=blocking)
+        await cancel_within_time_limit(
+            runnable=agent_generator,
+            blocking=blocking,
+            timeout=TRANSITION_TIMEOUT_SECONDS,
+        )
 
         run_async_background_task(
             coroutine=self._events_service.trigger_event(
