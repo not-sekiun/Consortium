@@ -186,7 +186,7 @@ async def test_a_capability_that_raises_ends_its_task_as_errored(harness, agent,
     assert errored.total_count == 1
     await harness.wait_for_completions()
     assert (
-        await harness.outboxes(agent).get_next_task_message_by_task_id(
+        await harness.outboxes(agent).get_next_task_message(
             task_id=task.task_id, timeout=0
         )
         is END_OF_STREAM
@@ -242,7 +242,7 @@ async def test_messages_are_delivered_after_a_fast_capability_finished(harness, 
 
     messages = [
         message
-        async for message in harness.outboxes(agent).drain_task_messages_by_task_id(
+        async for message in harness.outboxes(agent).drain_task_messages(
             task_id=task.task_id
         )
     ]
@@ -939,7 +939,7 @@ async def test_a_message_whose_delivery_fails_is_delivered_on_the_next_poll(
     assert await outboxes.get_next_task_message_sequential(timeout=0) == trailing
 
 
-async def test_drain_task_messages_by_task_id_validates_task_only_once(
+async def test_drain_task_messages_validates_task_only_once(
     harness: AgentHarness, agent, monkeypatch
 ):
     task, capability = await harness.submit(agent=agent)
@@ -951,9 +951,7 @@ async def test_drain_task_messages_by_task_id_validates_task_only_once(
     for message in messages:
         await capability.outbox.put(task_message=message)
 
-    generator = harness.outboxes(agent=agent).drain_task_messages_by_task_id(
-        task_id=task.task_id
-    )
+    generator = harness.outboxes(agent=agent).drain_task_messages(task_id=task.task_id)
     try:
         assert await asyncio.wait_for(anext(generator), timeout=1) == messages[0]
         # Subsequent yields from the live outbox must not query SQL again.

@@ -64,7 +64,7 @@ class AgentOutboxes:
 
         return _select
 
-    async def get_next_task_message_by_task_id(
+    async def get_next_task_message(
         self,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
@@ -107,7 +107,7 @@ class AgentOutboxes:
 
         return await self._get_next_task_message(select=_select, timeout=timeout)
 
-    async def drain_task_messages_by_task_id(
+    async def drain_task_messages(
         self, task_id: str | uuid.UUID
     ) -> AsyncGenerator[OutboxMessage]:
         task = await self._tasks_service.find(task_id=task_id, agent_id=self._agent_id)
