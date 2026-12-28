@@ -144,11 +144,13 @@ class AgentHarness:
         )
         task = await self.task(agent, submitted)
         # A task is returned once it is recorded. Wait for its capability to start so a
-        # test acts on one that is genuinely in flight.
-        while not submitted.instances:
-            await asyncio.sleep(0)
-        started = submitted.instances.pop()
-        await started.started.wait()
+        # test acts on one that is genuinely in flight. One that cannot be created never
+        # starts.
+        async with asyncio.timeout(5):
+            while not submitted.instances:
+                await asyncio.sleep(0)
+            started = submitted.instances.pop()
+            await started.started.wait()
         return task, started
 
     async def task(self, agent: Agent, capability: type) -> Task:
