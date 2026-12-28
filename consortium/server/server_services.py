@@ -443,6 +443,7 @@ def build_server_services(
         listeners_service=listeners_service,
         payloads_service=payloads_service,
         agent_handlers_service=agent_handlers_service,
+        extension_timeouts=extension_timeouts,
     )
     assets_repository_service = RepositoryService(
         repository_directory_path=paths_service.assets_directory,

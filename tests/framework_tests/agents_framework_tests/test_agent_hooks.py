@@ -51,6 +51,7 @@ from consortium.server.services.staging_service import StagingService
 from consortium.server.services.task_execution_service import TaskExecutionService
 from consortium.server.services.tasks_service import TasksService
 from consortium.server.services.user_accounts_service import UserAccountsService
+from consortium.server.utils.background_task_utils import wait_for_background_tasks
 from tests.database_helpers import create_in_memory_test_engine
 from tests.extension_services_helpers import make_extension_services
 from tests.framework_tests.agents_framework_tests.conftest import AgentHarness
@@ -429,7 +430,9 @@ async def test_hanging_and_self_cancelling_hooks_are_bounded_and_isolated(
         async def on_execute(self, event: AgentLifecycleEvent) -> None:
             ran.append(f"after:{event}")
 
-    harness.agents_service._hook_timeout_seconds = 0.05
+    harness.agents_service._extension_timeouts = ExtensionTimeoutsConfigModel(
+        agent_hook=0.05
+    )
     harness.agent_handler.hooks = (_HangingHook, _SelfCancellingHook, _AfterHook)
     harness.agent_handler._services = make_extension_services(
         agents=harness.agents_service,
@@ -520,7 +523,7 @@ async def test_agent_removed_during_on_registered_is_not_announced(
         agents=harness.agents_service,
     )
 
-    with pytest.raises(AgentRegistrationDeniedError):
+    with pytest.raises(AgentRegistrationDeniedError, match="removed before"):
         await harness.register_agent()
 
     await flush_background_tasks()
@@ -592,6 +595,66 @@ async def test_on_checked_in_hooks_coalesce_and_cancel_on_removal(
     # Deregistering the agent cancels the in-flight check-in hook.
     await harness.agents_service.deregister(agent_id=agent.agent_id)
     await asyncio.wait_for(cancelled.wait(), timeout=5)
+
+
+# Removing an agent cancels its check-in hooks and its capabilities, and either can be the
+# one that removes it.
+@pytest.mark.parametrize("operation", ["deregister", "delete"])
+@pytest.mark.parametrize("caller", ["check-in hook", "capability"])
+async def test_an_agent_removed_by_its_own_hook_or_capability_is_removed_completely(
+    harness: AgentHarness, operation: str, caller: str
+):
+    removal_hook_done = asyncio.Event()
+
+    async def remove(agent) -> None:
+        await getattr(harness.agents_service, operation)(agent_id=agent.agent_id)
+
+    class _RemovingCheckInHook(BaseAgentHook):
+        name = "removing"
+        execution_triggers = {AgentLifecycleEvent.ON_CHECKED_IN}
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            if caller == "check-in hook":
+                await remove(agent=self.agent)
+
+    class _RemovingCapability(BaseAgentCapability):
+        name = "remove"
+        description = "Removes its own agent."
+
+        async def on_execute(self) -> None:
+            await remove(agent=self.agent)
+
+    class _RemovalHook(BaseAgentHook):
+        name = "on-removal"
+        execution_triggers = {
+            AgentLifecycleEvent.ON_DEREGISTERED,
+            AgentLifecycleEvent.ON_DELETED,
+        }
+
+        async def on_execute(self, event: AgentLifecycleEvent) -> None:
+            await asyncio.sleep(0.01)
+            removal_hook_done.set()
+
+    harness.offer(_RemovingCapability)
+    harness.agent_handler.hooks = (_RemovingCheckInHook, _RemovalHook)
+    agent = await harness.register_agent()
+
+    if caller == "check-in hook":
+        harness.agents_service.check_in(agent_id=agent.agent_id)
+    else:
+        await harness.agents_service.task(
+            agent_id=agent.agent_id, command="remove", arguments={}
+        )
+
+    await asyncio.wait_for(removal_hook_done.wait(), timeout=5)
+    assert await wait_for_background_tasks(timeout=5) == set()
+    event_type = (
+        EventType.AGENT_DEREGISTERED
+        if operation == "deregister"
+        else EventType.AGENT_DELETED
+    )
+    assert len(harness.events.events_of_type(event_type)) == 1
+    assert harness.agents_service.get_all() == []
 
 
 # ---------------------------------------------------------------------------
@@ -750,6 +813,7 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
             listeners_service=listeners_service,
             payloads_service=payloads_service,
             agent_handlers_service=agent_handlers_service,
+            extension_timeouts=ExtensionTimeoutsConfigModel(),
         )
         handler._services = make_extension_services(
             agents=agents_service,

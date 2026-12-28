@@ -214,22 +214,24 @@ class AgentTypeResolutionError(AgentCreationError):
 
 
 class AgentRegistrationDeniedError(AgentCreationError):
-    """Raised when an `ON_REGISTERED` agent hook denies a registering agent."""
+    """Raised when an `ON_REGISTERED` agent hook denies a registering agent, or the agent
+    is removed before its registration completes."""
 
     code = "AGENT_REGISTRATION_DENIED_ERROR"
 
     def __init__(
         self,
         agent_type: str,
-        hook_name: str,
+        hook_name: str | None,
         reason: str = "",
         detail: dict[str, JsonValue] | None = None,
     ):
+        denied_by = f" by hook '{hook_name}'" if hook_name is not None else ""
         suffix = f" {reason}" if reason else ""
         super().__init__(
             message=(
-                f"Registration for agent of type '{agent_type}' was denied by hook "
-                f"'{hook_name}'.{suffix}"
+                f"Registration for agent of type '{agent_type}' was denied{denied_by}."
+                f"{suffix}"
             ),
             detail=detail,
         )

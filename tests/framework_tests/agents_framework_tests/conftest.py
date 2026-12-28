@@ -19,6 +19,7 @@ from consortium.framework.objects.task_objects import Task
 from consortium.server.database.database_models import Base
 from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.database.tasks_database import TasksDatabase
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.agent_outboxes import AgentOutboxes
 from consortium.server.services.agents_service import AgentsService
@@ -119,6 +120,7 @@ class AgentHarness:
             listeners_service=MagicMock(),
             payloads_service=MagicMock(),
             agent_handlers_service=agent_handlers_service,
+            extension_timeouts=ExtensionTimeoutsConfigModel(),
         )
 
     async def register_agent(self) -> Agent:
