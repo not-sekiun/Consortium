@@ -231,8 +231,5 @@ def test_start_client_unhandled_exception_hides_locals(monkeypatch):
     monkeypatch.setattr(start_client.logger, "add", Mock())
     monkeypatch.setattr(start_client.logger, "enable", Mock())
 
-    with pytest.raises(SystemExit) as exc_info:
-        run(argv=["client"])
-
-    assert exc_info.value.code == 1
+    assert run(argv=["client"]) == 1
     print_exception.assert_called_once_with(show_locals=False)

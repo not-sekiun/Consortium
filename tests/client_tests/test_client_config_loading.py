@@ -16,6 +16,7 @@ from rich.panel import Panel
 import consortium.client.client_config as client_config_module
 import consortium.client.start_client as start_client_module
 from consortium.cli.main import run
+from consortium.cli.output import EXIT_OK, EXIT_USAGE
 from consortium.client.client import Client
 from consortium.client.exceptions.config_exceptions import ConfigLoadError
 from consortium.client.models.alias_models import Alias
@@ -45,8 +46,8 @@ def startup(tmp_path, monkeypatch):
     monkeypatch.setattr(start_client_module, "Client", client_factory)
     monkeypatch.setattr(start_client_module, "logger", logger)
 
-    def start(*options: str) -> None:
-        run(argv=["client", "-c", str(config_path), *options])
+    def start(*options: str) -> int:
+        return run(argv=["client", "-c", str(config_path), *options])
 
     return SimpleNamespace(
         config_path=config_path,
@@ -77,7 +78,7 @@ def _startup_server(startup) -> tuple[str, ServerConfig]:
 def test_startup_reports_invalid_config(startup, contents, error, capsys):
     startup.config_path.write_text(contents, encoding="utf-8")
 
-    startup.start()
+    assert startup.start() == EXIT_USAGE
 
     startup.client_factory.assert_not_called()
     startup.logger.remove.assert_not_called()
@@ -238,7 +239,7 @@ def test_tracebacks_show_variables_only_when_enabled(startup, setting, options, 
 
 
 def test_startup_enables_api_logging(startup):
-    startup.start()
+    assert startup.start() == EXIT_OK
 
     startup.logger.enable.assert_called_once_with("consortium.api")
 
@@ -417,7 +418,7 @@ def test_startup_reports_a_server_it_cannot_pick(
 ):
     write_client_config(startup.config_path, servers=servers)
 
-    startup.start(*options)
+    assert startup.start(*options) == EXIT_USAGE
 
     startup.client_factory.assert_not_called()
     output = capsys.readouterr().out
