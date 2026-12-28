@@ -18,7 +18,7 @@ Every asset operation is a sub-command of `asset`:
 | `asset download <resource_id>`               | Download an asset by its resource ID          |
 | `asset rename <resource_id> <name>`          | Rename an asset                               |
 | `asset describe <resource_id> <description>` | Set an asset's description                    |
-| `asset remove <resource_id>`                 | Remove an asset                               |
+| `asset delete <resource_id>`                 | Delete an asset                               |
 
 Sub-command names and asset resource IDs tab complete, and `asset upload` completes
 against local file paths to make selecting a file to upload straightforward. Each
@@ -70,7 +70,7 @@ name is free to be anything: it never has to match what is on disk.
 ```text
 asset rename 123e4567-e89b-12d3-a456-426614174000 "new_name.exe"
 asset describe 123e4567-e89b-12d3-a456-426614174000 "staged for the file server host"
-asset remove 123e4567-e89b-12d3-a456-426614174000
+asset delete 123e4567-e89b-12d3-a456-426614174000
 ```
 
 An asset records the user account that uploaded it as a point-in-time reference. If that

@@ -17,10 +17,10 @@ Every payload operation is a sub-command of `payload`:
 | `payload download <payload_id>`               | Download a payload by its resource ID |
 | `payload rename <payload_id> <name>`          | Rename a payload                      |
 | `payload describe <payload_id> <description>` | Set a payload's description           |
-| `payload remove <payload_id>`                 | Remove a payload                      |
+| `payload delete <payload_id>`                 | Delete a payload                      |
 
 Sub-command names and payload IDs tab complete, and the completions stay current as
-generators produce or remove payloads (every connected interpreter subscribes to the
+generators produce or delete payloads (every connected interpreter subscribes to the
 `PAYLOAD_CREATED` and `PAYLOAD_DELETED` events, along with the equivalent asset and
 artifact events). Each sub-command carries its own help:
 
