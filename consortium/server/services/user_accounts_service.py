@@ -384,10 +384,10 @@ class UserAccountsService(UserAccountsServiceProtocol):
 
         return user_account
 
+    # Upgrades a stored hash made with outdated parameters. Call under the lock.
     async def _rehash_password(
         self, user_account: UserAccount, password: str
     ) -> UserAccount:
-        """Upgrades a stored hash made with outdated parameters. Call under the lock."""
         new_password_hash = await hash_password(password)
         try:
             updated_user_account = await self._user_accounts_database.update(
