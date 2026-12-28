@@ -452,6 +452,14 @@ def _link_directory(link: pathlib.Path, target: pathlib.Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a symlink")
+def test_a_link_to_itself_does_not_fail_the_checksum(tmp_path):
+    directory = RepositoryDirectory.create(path=tmp_path / "directory")
+    without_link = directory.compute_md5_checksum()
+    (directory.path / "loop").symlink_to("loop")
+    assert directory.compute_md5_checksum(force_checksum_refresh=True) != without_link
+
+
 # An archive can hold a link to the directory it is in. Following it never ends.
 def test_links_in_a_directory_are_not_followed(tmp_path):
     outside = tmp_path / "outside"

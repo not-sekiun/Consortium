@@ -624,7 +624,8 @@ class RepositoryDirectory:
                 results.append((current[prefix_len:], None, False))
 
             for entry in entries:
-                if entry.is_dir() and not _is_link(entry):
+                # In this order: `is_dir()` fails for a link that leads to itself.
+                if not _is_link(entry) and entry.is_dir():
                     stack.append(entry.path)
                 else:
                     results.append((entry.path[prefix_len:], entry, True))
