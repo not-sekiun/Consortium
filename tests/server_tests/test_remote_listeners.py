@@ -360,7 +360,7 @@ async def test_a_parameter_that_cannot_be_sent_fails_the_start(
 async def test_a_listener_cannot_upload_a_payload(provider, run_id):
     header = pb2.UploadPayloadHeader(run_id=run_id)
     await _assert_refused(
-        pb2_grpc.GeneratorBridgeStub(provider.channel).UploadPayload(
+        pb2_grpc.AgentGeneratorBridgeStub(provider.channel).UploadPayload(
             iter([pb2.UploadPayloadRequest(header=header)])
         ),
         grpc.StatusCode.PERMISSION_DENIED,

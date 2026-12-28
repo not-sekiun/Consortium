@@ -10,7 +10,9 @@ from consortium.client.ui.messages import print_info
 
 class GeneratorsCommand(BaseConnectedCommand):
     name = "generators"
-    description = "Switch to the generators interpreter context to manage generators"
+    description = (
+        "Switch to the generators interpreter context to manage agent generators"
+    )
     epilog = format_argparse_epilog(
         """
         Examples:

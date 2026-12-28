@@ -102,7 +102,7 @@ def server_phrase(server: str | None) -> str:
     return f" on server {server!r}" if server else ""
 
 
-# Classify `manage_listener` and `manage_generator` calls on both the UUID and action.
+# Classify `manage_listener` and `manage_agent_generator` calls on both the UUID and action.
 def classify_lifecycle_call(id_field: str, subject: str) -> Classifier:
     def classify(args: Mapping[str, Any]) -> Classification:
         raw_id = args.get(id_field)
@@ -261,7 +261,7 @@ def summarize_agent_template(template: AgentTemplateModel) -> dict[str, Any]:
     }
 
 
-def summarize_generator(generator: AgentGeneratorModel) -> dict[str, Any]:
+def summarize_agent_generator(generator: AgentGeneratorModel) -> dict[str, Any]:
     return {
         "agent_generator_id": generator.agent_generator_id,
         "name": generator.name,

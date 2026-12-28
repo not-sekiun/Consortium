@@ -426,8 +426,8 @@ async def test_every_read_only_tool_is_tagged_safe() -> None:
         "get_listener_template",
         "list_agent_templates",
         "get_agent_template",
-        "list_generators",
-        "get_generator",
+        "list_agent_generators",
+        "get_agent_generator",
         "list_resources",
         "get_resource",
     }
@@ -440,10 +440,10 @@ async def test_every_read_only_tool_is_tagged_safe() -> None:
         "update_listener",
         "delete_listener",
         "manage_listener",
-        "create_generator",
-        "update_generator",
-        "delete_generator",
-        "manage_generator",
+        "create_agent_generator",
+        "update_agent_generator",
+        "delete_agent_generator",
+        "manage_agent_generator",
         "update_resource",
         "delete_resource",
     }
@@ -570,13 +570,13 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
             assert a_template["agent_type"] == "consortium/eula/python"
 
             generators = json.loads(
-                await by_name["list_generators"].ainvoke({"server": "lab"})
+                await by_name["list_agent_generators"].ainvoke({"server": "lab"})
             )
             assert generators[0]["agent_generator_id"] == _GENERATOR_ID
             assert "agent_generator_build_steps" not in generators[0]
 
             generator = json.loads(
-                await by_name["get_generator"].ainvoke(
+                await by_name["get_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,

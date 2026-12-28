@@ -43,7 +43,7 @@ registered.
 
 Each `OptionSpec` defines a `name`, a `description`, a `required` flag, and one option type
 in its `type` oneof. The server validates operator-supplied parameter values against these
-specifications before sending `StartGenerator` or `StartListener`.
+specifications before sending `StartAgentGenerator` or `StartListener`.
 
 | `OptionSpec` type          | Value shape                         | Validation constraints | Wire representation in `OptionValue` |
 |----------------------------|-------------------------------------|------------------------|--------------------------------------|
@@ -80,7 +80,7 @@ pb2.OptionSpec(
 
 ## Reading parameter values
 
-`StartGenerator` and `StartListener` deliver validated parameter values in `parameters`, a map
+`StartAgentGenerator` and `StartListener` deliver validated parameter values in `parameters`, a map
 from option name to `OptionValue`:
 
 ```text
@@ -110,5 +110,5 @@ Keep the following rules in mind when decoding `parameters`:
 - Integers outside the signed 64-bit range cannot be serialized into `int64`. If an operator
   supplies one, the server fails the start before sending the command.
 - The server validates each option independently. If a combination of parameter values is
-  invalid, refuse the start in `StartGeneratorAck` or `StartListenerAck` with `accepted=False`
+  invalid, refuse the start in `StartAgentGeneratorAck` or `StartListenerAck` with `accepted=False`
   and an explanatory `error_message`.
