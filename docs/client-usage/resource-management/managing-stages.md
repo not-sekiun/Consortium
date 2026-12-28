@@ -84,6 +84,19 @@ stage list
 stage info 123e4567-e89b-12d3-a456-426614174000
 ```
 
+The status of a stage is one of:
+
+| Status             | Meaning                                                                |
+|--------------------|------------------------------------------------------------------------|
+| `ACTIVE`           | The stage can be delivered                                             |
+| `DISABLED`         | The stage was disabled, and is not delivered until it is enabled       |
+| `EXHAUSTED`        | The stage has reached its download limit                               |
+| `RESOURCE_MISSING` | The backing payload or asset was deleted, or its files are not on disk |
+
+`RESOURCE_MISSING` is shown even when the stage is also disabled or exhausted. If the
+payload or asset was deleted, delete the stage and create a new one: a stage cannot be
+pointed at another resource.
+
 `stage update <stage_id>` updates only the fields you pass. For nullable fields, pass
 the corresponding `--clear-*` flag to remove the current value:
 

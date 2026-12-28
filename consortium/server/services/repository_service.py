@@ -765,3 +765,9 @@ class RepositoryService:
             return self._resources[resource_id_str]
         except KeyError:
             raise ResourceNotFoundError(resource_id=resource_id_str) from None
+
+    def find(
+        self,
+        resource_id: str | uuid.UUID,
+    ) -> RepositoryFile | RepositoryDirectory | None:
+        return self._resources.get(normalize_uuid(resource_id))

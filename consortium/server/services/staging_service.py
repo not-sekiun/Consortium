@@ -224,6 +224,8 @@ class StagingService(StagingServiceProtocol):
         stage = Stage(
             source_type=resolved_source_type,
             resource_id=resource.resource_id,
+            payloads_service=self._payloads_service,
+            assets_service=self._assets_service,
             key=normalized_key,
             name=name,
             description=description,

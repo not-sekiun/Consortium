@@ -51,7 +51,11 @@ class StageProtocol(Protocol):
     @property
     @abstractmethod
     def status(self) -> StageStatus:
-        """Current status of the stage (`ACTIVE`, `DISABLED`, or `EXHAUSTED`)."""
+        """Current status of the stage.
+
+        `RESOURCE_MISSING` when the backing payload or asset was deleted or is missing
+        on disk, otherwise `DISABLED`, `EXHAUSTED` or `ACTIVE`.
+        """
 
     @abstractmethod
     def to_json(self) -> dict[str, JsonValue]:

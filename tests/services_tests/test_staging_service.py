@@ -719,6 +719,42 @@ async def test_consume_enforces_disabled_listener_scope_and_missing_resource(
     assert dir_stage.download_count == 0
 
 
+async def test_status_reports_a_missing_resource_before_any_other_status(
+    staging_service: StagingService,
+    payloads_service: PayloadsService,
+    assets_service: AssetsService,
+):
+    payload = await payloads_service.create_file(
+        agent_template_id=uuid.uuid4(),
+        build_parameters={},
+        content=b"payload",
+        name="payload.bin",
+    )
+    asset = await assets_service.create_file(content=b"asset", name="asset.bin")
+    payload_stage = staging_service.create(
+        source_type=StageSourceType.PAYLOAD, resource_id=payload.resource_id
+    )
+    asset_stage = staging_service.create(
+        source_type=StageSourceType.ASSET, resource_id=asset.resource_id, enabled=False
+    )
+    assert payload_stage.status is StageStatus.ACTIVE
+    assert asset_stage.status is StageStatus.DISABLED
+
+    # Gone from disk, but still recorded.
+    os.unlink(payload.path)
+    assert payload_stage.status is StageStatus.RESOURCE_MISSING
+
+    # Deleted, but with something left on disk, as when a directory cannot be removed
+    # completely.
+    await assets_service.delete(resource_id=asset.resource_id)
+    asset.path.write_bytes(b"left over")
+    assert asset_stage.status is StageStatus.RESOURCE_MISSING
+    assert (
+        StageModel.model_validate(asset_stage.to_json()).status
+        is StageStatus.RESOURCE_MISSING
+    )
+
+
 async def test_consume_rolls_back_download_count_when_delivery_build_fails(
     staging_service: StagingService,
     assets_service: AssetsService,
