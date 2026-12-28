@@ -334,7 +334,7 @@ def build_agent_tools(
         )
     )
     @tool
-    async def list_agent_tasks(
+    async def list_tasks(
         server: ServerArgument,
         agent_id: str | None = None,
         status: TaskStatusFilter | None = None,
@@ -581,7 +581,7 @@ def build_agent_tools(
         update_agent,
         delete_agent,
         task_agent,
-        list_agent_tasks,
+        list_tasks,
         get_task,
         wait_for_task,
         delete_task,
