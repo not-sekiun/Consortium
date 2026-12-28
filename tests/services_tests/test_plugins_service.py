@@ -167,6 +167,10 @@ async def test_a_background_restart_that_fails_is_not_reported_by_asyncio(plugin
     # It is not running, so it cannot be stopped.
     await plugins.service.restart_plugin_by_plugin_id(plugin_id=plugin.plugin_id)
     await asyncio.sleep(0.01)
+    # The plugin refers to the last task that started or stopped it, and asyncio reports a
+    # task only once nothing does.
+    await plugins.extensions.unload_extension(label=_VALID_LABEL)
+    del plugin
     gc.collect()
 
     assert reported == []
