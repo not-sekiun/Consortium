@@ -15,3 +15,13 @@ jobs:
         with:
           python-version: "3.14"
       - uses: pre-commit/action@v3.0.1
+
+  # The gitleaks pre-commit hook only reads staged changes, and CI has none. This job scans
+  # the whole history, so it also finds a secret that a later commit removed.
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 git --redact --verbose --log-opts=HEAD /repo
