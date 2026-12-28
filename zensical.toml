@@ -316,7 +316,10 @@ extra_javascript = [
     "javascripts/asciinema-player.min.js",
     "javascripts/asciinema-init.js"
 ]
-extra_css = ["stylesheets/asciinema-player.css"]
+extra_css = [
+    "stylesheets/asciinema-player.css",
+    "stylesheets/terminal-demos.css"
+]
 
 [project.theme]
 logo = "assets/logo.png"

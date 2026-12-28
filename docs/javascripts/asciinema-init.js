@@ -5,8 +5,8 @@
 // inline <script>. A page only writes a single element, for example:
 //
 //   <div
-//     data-asciinema-cast="asciinema/disconnected_interpreter_demo.cast"
-//     data-cols="100" data-rows="30" data-theme="gruvbox-dark"
+//     data-asciinema-cast="demos/disconnected_interpreter_demo.cast"
+//     data-poster="npt:12"
 //   ></div>
 //
 // Options map to asciinema-player create() options via data-* attributes:
@@ -25,7 +25,7 @@
     var opts = {
       cols: Number(d.cols) || 100,
       rows: Number(d.rows) || 30,
-      theme: d.theme || "gruvbox-dark",
+      theme: d.theme || "gruvbox-black",
     };
     // Only forward optional settings when the author actually set them.
     if (d.autoplay) opts.autoPlay = d.autoplay === "true";
