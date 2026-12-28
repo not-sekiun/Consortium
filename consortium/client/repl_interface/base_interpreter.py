@@ -136,6 +136,8 @@ class _BaseInterpreter(ABC):
                     str(client_session.client_session_id)
                     for client_session in _client_sessions_service.get_all()
                 )
+            case Autocomplete.SERVER_NAME:
+                return tuple(_client_sessions_service.servers)
             case _:
                 return ()
 

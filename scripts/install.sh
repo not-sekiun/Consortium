@@ -826,7 +826,7 @@ setup_admin_account() {
     run_echo 'save the credentials in data/client/client_config.yaml'
     if ! (cd "$REPO_ROOT" && CONSORTIUM_ADMIN_USERNAME=admin CONSORTIUM_ADMIN_PASSWORD="$password" uv run --no-project --with ruamel.yaml \
         python scripts/set_config_values.py data/client/client_config.yaml \
-        connection.username=CONSORTIUM_ADMIN_USERNAME connection.password=CONSORTIUM_ADMIN_PASSWORD); then
+        servers.local.username=CONSORTIUM_ADMIN_USERNAME servers.local.password=CONSORTIUM_ADMIN_PASSWORD); then
         fail 'could not save the credentials in data/client/client_config.yaml'
         note 'The account was created; its password could not be saved. Reset it with:'
         note 'uv run consortium.py account passwd admin'

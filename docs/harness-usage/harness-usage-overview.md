@@ -83,6 +83,7 @@ uv run consortium.py harness -c data/harness/harness_config.yaml -p "Say hello w
 |-----------------------------|-----------------------------------------------------------------------------------------------------|
 | `-c`, `--harness-config`    | Path to a custom harness YAML configuration file. Defaults to `data/harness/harness_config.yaml`.   |
 | `-p`, `--prompt <text>`     | Send one prompt to the harness agent, print the reply to stdout, and exit instead of opening the UI. |
+| `--server <name>`           | Name of the server in the [configuration file](configuration.md#servers-section-optional) to connect to at startup, instead of the first one. |
 | `--dangerously-skip-permissions` | Run every tool call without asking, forbidden ones included. Only for a sandbox you can throw away. The status bar warns while it is on. |
 
 ### Configuration overrides

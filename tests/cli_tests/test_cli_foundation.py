@@ -146,7 +146,7 @@ def entry_point(monkeypatch):
     """
 
     def install(command: str) -> Mock:
-        handler = Mock()
+        handler = Mock(return_value=output.EXIT_OK)
         package = importlib.import_module(f"consortium.{command}")
         module = SimpleNamespace(main=handler, sync_extension_dependencies=Mock())
         monkeypatch.setattr(package, f"start_{command}", module, raising=False)

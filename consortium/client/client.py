@@ -24,7 +24,7 @@ from consortium.client.interpreters import (
 from consortium.client.interpreters.disconnected_interpreter import (
     DisconnectedInterpreter,
 )
-from consortium.client.models.client_models import ClientConfig
+from consortium.client.models.client_models import ClientConfig, ServerConfig
 from consortium.client.models.interpreter_signal_models import (
     ExitClientSessionSignal,
     ExitClientSignal,
@@ -48,9 +48,16 @@ from consortium.client.utils.environment_utils import (
 
 
 class Client:
-    def __init__(self, config: ClientConfig, config_path: Path):
+    def __init__(
+        self,
+        config: ClientConfig,
+        config_path: Path,
+        # Its name and details, or None to start without a connection.
+        startup_server: tuple[str, ServerConfig] | None,
+    ):
         self._client_sessions_service = client_singletons.client_sessions_service
-        self._connection_config = config.connection
+        self._client_sessions_service.servers = config.servers
+        self._startup_server = startup_server
         base_aliases = client_config_module.aliases_from_config(
             config=config.aliases, source=config_path
         )
@@ -66,29 +73,28 @@ class Client:
         )
 
     @with_spinner()
-    async def _connect(self) -> ClientSession | None:
+    async def _connect(self, name: str, server: ServerConfig) -> ClientSession | None:
         try:
             client_session = await self._client_sessions_service.create(
-                username=self._connection_config.username,
-                password=self._connection_config.password,
-                remote_host=self._connection_config.remote_host,
-                remote_port=self._connection_config.remote_port,
-                use_tls=self._connection_config.use_tls,
-                tls_ca_file=self._connection_config.tls_ca_file,
+                username=server.username,
+                password=server.password,
+                remote_host=server.remote_host,
+                remote_port=server.remote_port,
+                use_tls=server.use_tls,
+                tls_ca_file=server.tls_ca_file,
             )
         except (BaseClientSessionError, ConsortiumAPIError) as exc:
             print_error(
                 f"Failed to login to server at "
-                f"{self._connection_config.remote_host}:{self._connection_config.remote_port} "
-                f"as '{self._connection_config.username}'.",
+                f"{server.remote_host}:{server.remote_port} as '{server.username}'.",
                 exc=exc,
             )
             return None
 
+        client_session.name = name
         print_success(
             f"Logged in to server at "
-            f"{self._connection_config.remote_host}:{self._connection_config.remote_port} "
-            f"as '{self._connection_config.username}'.",
+            f"{server.remote_host}:{server.remote_port} as '{server.username}'.",
         )
         return client_session
 
@@ -183,7 +189,15 @@ class Client:
 
     async def run(self) -> None:
         try:
-            client_session = await self._connect()
+            client_session = None
+            if self._startup_server is None:
+                print_info(
+                    "The client configuration has no servers. Use `session connect` to "
+                    "connect to one."
+                )
+            else:
+                name, server = self._startup_server
+                client_session = await self._connect(name=name, server=server)
             try:
                 await display_banner(
                     rest_api=client_session.rest_api
