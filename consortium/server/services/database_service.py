@@ -129,8 +129,6 @@ class DatabaseService:
         Raises:
             PersistentDatabaseUnavailableError: If the configured database cannot be
                 set up, or `require_persistent` is True and the database is in memory.
-            IncompatibleDatabaseSchemaError: If the database was created by an earlier,
-                unsupported version.
         """
         if self._engine is not None:
             return

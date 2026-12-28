@@ -153,9 +153,7 @@ server handles missing files.
     and `--admin-password`) and logs its username.
 
 If the configured database cannot be reached or set up, the server prints the error and
-exits with code 1. It does the same for an incompatible schema from an earlier version,
-such as the old plaintext `password` column in `user_accounts` (see
-[Password storage](user-accounts.md#password-storage)).
+exits with code 1.
 
 When the server initializes a new persistent database (one that does not yet have a `roles`
 table), it seeds the default roles (see
