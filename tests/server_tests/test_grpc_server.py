@@ -137,7 +137,7 @@ async def test_a_provider_that_never_says_hello_is_disconnected(start_server, co
 @pytest.mark.anyio
 async def test_an_upload_that_sends_nothing_is_ended(start_server, open_channel):
     _, port = await start_server(heartbeat_timeout_seconds=0.2)
-    upload = pb2_grpc.GeneratorBridgeStub(await open_channel(port)).UploadPayload()
+    upload = pb2_grpc.AgentGeneratorBridgeStub(await open_channel(port)).UploadPayload()
     assert await upload.code() == grpc.StatusCode.DEADLINE_EXCEEDED
 
 
@@ -205,7 +205,7 @@ async def test_every_call_without_the_token_is_refused(start_server, metadata):
         listener_bridge = pb2_grpc.ListenerBridgeStub(channel)
         for call in (
             pb2_grpc.ProviderControlStub(channel).Connect(metadata=metadata),
-            pb2_grpc.GeneratorBridgeStub(channel).UploadPayload(metadata=metadata),
+            pb2_grpc.AgentGeneratorBridgeStub(channel).UploadPayload(metadata=metadata),
             listener_bridge.RegisterAgent(
                 pb2.RegisterAgentRequest(), metadata=metadata
             ),

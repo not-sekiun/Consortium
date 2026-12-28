@@ -680,7 +680,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
 
             # Generators CRUD & lifecycle
             created_g = json.loads(
-                await by_name["create_generator"].ainvoke(
+                await by_name["create_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_template_id": _AGENT_TEMPLATE_ID,
@@ -702,7 +702,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             )
 
             updated_g = json.loads(
-                await by_name["update_generator"].ainvoke(
+                await by_name["update_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -713,7 +713,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
             assert updated_g["parameters"] == {"callback_host": "10.0.0.3"}
 
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -722,7 +722,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"start_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -731,7 +731,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"stop_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["manage_generator"].ainvoke(
+                await by_name["manage_agent_generator"].ainvoke(
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -740,7 +740,7 @@ async def test_server_config_listener_generator_agent_and_repo_crud_tools() -> N
                 )
             ) == {"cancel_requested": True, "agent_generator_id": _GENERATOR_ID}
             assert json.loads(
-                await by_name["delete_generator"].ainvoke(
+                await by_name["delete_agent_generator"].ainvoke(
                     {"server": "lab", "agent_generator_id": _GENERATOR_ID}
                 )
             ) == {"deleted": True, "agent_generator_id": _GENERATOR_ID}
@@ -807,7 +807,7 @@ async def test_empty_update_calls_return_error_without_hitting_server() -> None:
             for name, args in (
                 ("update_listener", {"server": "lab", "listener_id": _LISTENER_ID}),
                 (
-                    "update_generator",
+                    "update_agent_generator",
                     {"server": "lab", "agent_generator_id": _GENERATOR_ID},
                 ),
                 ("update_agent", {"server": "lab", "agent_id": _AGENT_ID}),
@@ -1348,12 +1348,24 @@ async def test_crafted_ids_are_forbidden_even_under_safe_rules(
                     {"server": "lab", "listener_id": bad_id, "action": "start"},
                 ),
                 ("get_agent_template", {"server": "lab", "agent_template_id": bad_id}),
-                ("create_generator", {"server": "lab", "agent_template_id": bad_id}),
-                ("get_generator", {"server": "lab", "agent_generator_id": bad_id}),
-                ("update_generator", {"server": "lab", "agent_generator_id": bad_id}),
-                ("delete_generator", {"server": "lab", "agent_generator_id": bad_id}),
                 (
-                    "manage_generator",
+                    "create_agent_generator",
+                    {"server": "lab", "agent_template_id": bad_id},
+                ),
+                (
+                    "get_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "update_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "delete_agent_generator",
+                    {"server": "lab", "agent_generator_id": bad_id},
+                ),
+                (
+                    "manage_agent_generator",
                     {"server": "lab", "agent_generator_id": bad_id, "action": "start"},
                 ),
                 (
@@ -1428,7 +1440,7 @@ async def test_consolidated_discriminators_emit_precise_reasons_and_forbid_inval
             assert (
                 "immediately aborts agent generator"
                 in plain_policy.classify(
-                    "manage_generator",
+                    "manage_agent_generator",
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,
@@ -1481,7 +1493,7 @@ async def test_consolidated_discriminators_emit_precise_reasons_and_forbid_inval
                     {"server": "lab", "listener_id": _LISTENER_ID, "action": "restart"},
                 ),
                 (
-                    "manage_generator",
+                    "manage_agent_generator",
                     {
                         "server": "lab",
                         "agent_generator_id": _GENERATOR_ID,

@@ -12,18 +12,18 @@ from consortium.framework._core.logger_type import LoggerType
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
     InvalidRemoteAgentTemplateError,
     InvalidRemoteListenerTemplateError,
+    RemoteAgentGeneratorRunNotFoundError,
     RemoteAgentTemplateNotFoundError,
-    RemoteGeneratorRunNotFoundError,
     RemoteListenerRunNotFoundError,
     RemoteProviderNotFoundError,
 )
 from consortium.server.objects.payload_objects import Payload
 from consortium.server.objects.remote_provider_objects import RemoteProvider
+from consortium.server.remote.remote_agent_generator_run import RemoteAgentGeneratorRun
 from consortium.server.remote.remote_agent_template import (
     RemoteAgentTemplate,
     RemoteAgentTemplateRegistration,
 )
-from consortium.server.remote.remote_generator_run import RemoteGeneratorRun
 from consortium.server.remote.remote_listener_run import RemoteListenerRun
 from consortium.server.remote.remote_listener_template import (
     RemoteListenerTemplate,
@@ -105,7 +105,7 @@ class RemoteProvidersService:
             self._agent_templates_service.remove_remote(
                 agent_template_id=agent_template.agent_template_id
             )
-        for run in remote_provider.generator_runs.values():
+        for run in remote_provider.agent_generator_runs.values():
             run.finish(
                 state=State.ERRORED,
                 error_message="The remote provider disconnected.",
@@ -233,18 +233,18 @@ class RemoteProvidersService:
 
     # Only the provider that runs a generator knows the ID of the run.
     @log_and_propagate_error_on_service_method
-    def get_remote_generator_run(self, run_id: str) -> RemoteGeneratorRun:
+    def get_remote_agent_generator_run(self, run_id: str) -> RemoteAgentGeneratorRun:
         for remote_provider in self._remote_providers.values():
-            run = remote_provider.generator_runs.get(run_id)
+            run = remote_provider.agent_generator_runs.get(run_id)
             if run is not None and not run.finished.done():
                 return run
-        raise RemoteGeneratorRunNotFoundError()
+        raise RemoteAgentGeneratorRunNotFoundError()
 
     # `content` is an archive of a directory if there is an `archive_format`.
     @log_and_propagate_error_on_service_method
     async def create_payload(
         self,
-        run: RemoteGeneratorRun,
+        run: RemoteAgentGeneratorRun,
         content: BinaryIO,
         archive_format: str | None,
         name: str | None,

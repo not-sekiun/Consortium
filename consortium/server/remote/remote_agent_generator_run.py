@@ -71,7 +71,7 @@ class RemoteAgentGeneratorBuildStep:
 
 # One run of a remote agent generator: what the provider says about it, for the generator
 # to wait for.
-class RemoteGeneratorRun:
+class RemoteAgentGeneratorRun:
     def __init__(
         self,
         agent_template: RemoteAgentTemplate,

@@ -71,10 +71,10 @@ class RemoteListenerRunNotFoundError(RemoteProvidersServiceError):
         super().__init__(message="No listener is running with the provided run ID.")
 
 
-class RemoteGeneratorRunNotFoundError(RemoteProvidersServiceError):
+class RemoteAgentGeneratorRunNotFoundError(RemoteProvidersServiceError):
     """Raised when no remote provider runs a generator with the run ID."""
 
-    code = "REMOTE_GENERATOR_RUN_NOT_FOUND_ERROR"
+    code = "REMOTE_AGENT_GENERATOR_RUN_NOT_FOUND_ERROR"
 
     def __init__(self):
         super().__init__(message="No generator is running with the provided run ID.")
