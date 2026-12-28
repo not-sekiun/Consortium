@@ -6,7 +6,10 @@ uv run tools/docs_demos/record.py listeners_workflow   record only the named one
 
 import argparse
 import concurrent.futures
+import getpass
+import json
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -25,6 +28,7 @@ RECORDER_IMAGE = "consortium-docs-demos:rec"
 #   staging    a second server that the client configuration calls staging
 #   resources  /consortium/setup.txt, commands for the client to replay
 #   console    a plugin that opens a channel to a shell
+#   model      model.py in place of the harness's model
 DEMOS: dict[str, set[str]] = {
     "aliases": set(),
     "artifacts": {"agent"},
@@ -33,6 +37,7 @@ DEMOS: dict[str, set[str]] = {
     "disconnected_interpreter": set(),
     "first_login": set(),
     "generators_workflow": {"listener"},
+    "harness_approval": {"agent", "model"},
     "help": set(),
     "interpreters": {"agent"},
     "listeners_workflow": set(),
@@ -41,6 +46,13 @@ DEMOS: dict[str, set[str]] = {
     "tasking_agents": {"agent"},
     "template_options": set(),
 }
+
+ANSI_SEQUENCE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[()].)"
+)
+# A crash, and what would give away the machine that records. The last two are in the name of
+# Docker Desktop's kernel.
+FORBIDDEN = ("Traceback", getpass.getuser(), "microsoft", "WSL2")
 
 SERVER_IS_UP = "import socket; socket.create_connection(('127.0.0.1', 9999), 1).close()"
 
@@ -57,6 +69,14 @@ def build_images() -> None:
     print("Building the images...", flush=True)
     docker("build", "--quiet", "--tag", BASE_IMAGE, str(ROOT))
     docker("build", "--quiet", "--tag", RECORDER_IMAGE, str(LAB))
+
+
+def check(cast: bytes) -> None:
+    events = [json.loads(line) for line in cast.decode().splitlines()[1:]]
+    output = ANSI_SEQUENCE.sub("", "".join(data for _, _, data in events))
+    for text in FORBIDDEN:
+        if re.search(rf"\b{re.escape(text)}\b", output, re.IGNORECASE):
+            raise RuntimeError(f"{text!r} is in the recording")
 
 
 class Lab:
@@ -153,12 +173,18 @@ def record(demo: str) -> None:
             lab.start_agent()
         if "resources" in steps:
             lab.execute("c2", "python", "/tmp/seed.py", "resources")
+        if "model" in steps:
+            config = (LAB / "harness_config.yaml").read_bytes()
+            lab.write("c2", "/tmp/harness_config.yaml", config)
+            lab.write("c2", "/tmp/model.py", (LAB / "model.py").read_bytes())
+            lab.execute("c2", "python", "/tmp/model.py", detach=True)
 
         lab.write("c2", "/tmp/caster.py", CASTER.read_bytes())
         lab.write("c2", "/tmp/demo.caster", tape.read_bytes())
         lab.execute("c2", "python", "/tmp/caster.py", "/tmp/demo.caster")
         # The caster names the recording after the tape.
         cast = lab.execute("c2", "cat", "/tmp/demo.cast")
+        check(cast=cast)
         tape.with_suffix(".cast").write_bytes(cast)
 
 

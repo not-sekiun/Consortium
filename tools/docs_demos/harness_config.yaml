@@ -1,0 +1,16 @@
+# The harness configuration of the lab. The model is model.py.
+llm:
+  provider: ollama
+  model: llama3.2
+  options:
+    base_url: http://127.0.0.1:11434
+
+servers:
+  local:
+    remote_host: 127.0.0.1
+    remote_port: 9999
+    username: admin
+    password: admin
+
+permissions:
+  audit_log: null

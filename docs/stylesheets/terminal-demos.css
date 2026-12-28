@@ -1,7 +1,7 @@
 /* The docs' own look for asciinema recordings: gruvbox's dark text colors on black. */
 .asciinema-player-theme-gruvbox-black {
   --term-color-foreground: #ebdbb2;
-  --term-color-background: #000;
+  --term-color-background: #000000;
   --term-color-0: #1d2021;
   --term-color-1: #cc241d;
   --term-color-2: #98971a;

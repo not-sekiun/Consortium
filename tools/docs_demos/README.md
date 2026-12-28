@@ -1,6 +1,6 @@
 # Docs demos
 
-Records the terminal demos in the docs. Each one runs the real client against a real server in
+Records the terminal demos in the docs. Each one runs the real client or harness against a real server in
 throwaway Docker containers without internet access, so nothing of your machine is in a
 recording. It needs Docker and nothing else.
 
@@ -12,7 +12,18 @@ uv run tools/docs_demos/record.py --no-build listeners_workflow  # only a tape h
 
 Without `--no-build` the images are built from the working tree first, so run it like that after
 a change to the client. All demos take about three minutes. A demo that fails prints the step it
-stopped at and the screen, and keeps its old recording.
+stopped at and the screen, and keeps its old recording. So does one whose recording shows a traceback, your user name or your
+kernel.
+
+## Videos
+
+A README on GitHub cannot run the player. `render.py` turns a recording into an animated image
+with the same colors, or into a video, by playing it to [VHS](https://github.com/charmbracelet/vhs)
+in a container. It takes a little longer than the recording lasts:
+
+```shell
+uv run tools/docs_demos/render.py tasking_agents demo.webp  # or .gif, .mp4, .webm
+```
 
 ## Files
 
@@ -23,7 +34,10 @@ stopped at and the screen, and keeps its old recording.
 | `record.py` | Starts the containers of each demo. `DEMOS` lists the demos and what has to exist before each |
 | `seed.py` | Creates the listener, payload and agent that a demo starts with |
 | `client_config.yaml` | The client configuration in the containers |
+| `harness_config.yaml` | The harness configuration in the containers |
+| `model.py` | Stands in for the harness's model, with scripted replies |
 | `console_plugin/` | A plugin that opens a channel, as no bundled extension does |
+| `render.py`, `play.py`, `video.Dockerfile` | Turn a recording into a video |
 | `docs/stylesheets/terminal-demos.css` | The player's colors |
 
 The lab has a server called `c2` with the client in the same container, and for some demos an
@@ -53,4 +67,6 @@ agent on `web-01` and a second server called `staging`.
   records nonsense when the machine is slow.
 - Keep tapes at 100 by 30, which is readable at the width of a docs page. `clear` before output
   that would push the command off the screen.
+- In a harness demo the model says what `model.py` tells it to, whatever the tape asks. Change both
+  together, and tell the reader that the replies are scripted.
 - Do not show the host: `uname`, for example, prints its kernel.
