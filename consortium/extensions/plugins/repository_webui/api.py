@@ -39,9 +39,7 @@ from consortium.extensions.plugins.repository_webui.previews import (
     sanitize_filename,
 )
 from consortium.framework.objects import UserProtocol
-from consortium.framework.service_exceptions.repository_service_exceptions import (
-    ResourceNotFoundError,
-)
+from consortium.framework.service_exceptions import ResourceNotFoundError
 from consortium.framework.services import (
     ExtensionHttpAuthProtocol,
     ExtensionServicesProtocol,
