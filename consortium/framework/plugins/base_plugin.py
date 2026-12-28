@@ -92,6 +92,8 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
             store=self._event_log,
             system_logger=self.logger,
         )
+        # Set by the server on a plugin that it unloads, which refuses every start.
+        self._is_unloaded = False
         super().__init__()
 
     def __init_subclass__(cls, **kwargs):
@@ -207,6 +209,18 @@ class BasePlugin(ExtensionServicesMixin, ExtensionMetadata, RunnableLifeCycle):
             str(self),
             phase_to_str_map[phase],
         )
+
+    # start() begins with this. Checked after the wait, during which the plugin can be
+    # unloaded.
+    async def _acquire_lifecycle_lock_once_previous_run_ends(self) -> None:
+        await super()._acquire_lifecycle_lock_once_previous_run_ends()
+        if self._is_unloaded:
+            self._lifecycle_lock.release()
+            raise PluginStartError(
+                runnable_str=str(self),
+                error_message="It is unloaded, or being unloaded.",
+                detail={},
+            )
 
     # start(), stop() and cancel() below add no behaviour and exist purely to carry their
     # documentation. The documentation generator infers docstrings statically and does not
