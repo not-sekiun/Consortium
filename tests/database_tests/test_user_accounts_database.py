@@ -80,7 +80,7 @@ async def test_create_user_account_persists_account_with_its_role(
 
     assert (created.username, created.password_hash) == ("operator", "private-password")
     assert created.role == roles["OPERATOR"]
-    assert await database.get(user_account_id=created.user_account_id) == created
+    assert await database.find(user_account_id=created.user_account_id) == created
 
 
 @pytest.mark.anyio
@@ -150,7 +150,7 @@ async def test_get_user_account_by_id(
     database: UserAccountsDatabase, stored_account: UserAccount, as_string: bool
 ):
     account_id = stored_account.user_account_id
-    result = await database.get(
+    result = await database.find(
         user_account_id=str(account_id) if as_string else account_id
     )
 
@@ -164,7 +164,7 @@ async def test_get_user_account_by_id(
 async def test_get_user_account_by_id_returns_none_when_missing_or_invalid(
     database: UserAccountsDatabase, user_account_id: str | uuid.UUID
 ):
-    assert await database.get(user_account_id=user_account_id) is None
+    assert await database.find(user_account_id=user_account_id) is None
 
 
 @pytest.mark.anyio
@@ -172,10 +172,10 @@ async def test_get_user_account_by_username(
     database: UserAccountsDatabase, stored_account: UserAccount
 ):
     assert (
-        await database.get_by_username(username=stored_account.username)
+        await database.find_by_username(username=stored_account.username)
         == stored_account
     )
-    assert await database.get_by_username(username="missing") is None
+    assert await database.find_by_username(username="missing") is None
 
 
 @pytest.mark.anyio
@@ -213,7 +213,7 @@ async def test_update_user_account_updates_only_provided_fields(
         role=role or stored_account.role,
     )
     assert updated == expected
-    assert await database.get(user_account_id=account_id) == expected
+    assert await database.find(user_account_id=account_id) == expected
 
 
 @pytest.mark.anyio
@@ -271,10 +271,10 @@ async def test_update_user_account_duplicate_username_rolls_back_all_changes(
     assert "changed-password" not in str(error.value)
     assert error.value.detail is None
     assert (
-        await database.get(user_account_id=stored_account.user_account_id)
+        await database.find(user_account_id=stored_account.user_account_id)
         == stored_account
     )
-    assert await database.get_by_username(username=second.username) == second
+    assert await database.find_by_username(username=second.username) == second
 
 
 @pytest.mark.anyio
@@ -290,7 +290,7 @@ async def test_delete_user_account_removes_account(
         )
         is True
     )
-    assert await database.get(user_account_id=account_id) is None
+    assert await database.find(user_account_id=account_id) is None
 
 
 @pytest.mark.anyio
@@ -309,8 +309,8 @@ async def test_delete_user_account_returns_false_when_missing_or_invalid(
     [
         "create",
         "get_all",
-        "get",
-        "get_by_username",
+        "find",
+        "find_by_username",
         "update",
         "delete",
     ],
@@ -328,8 +328,8 @@ async def test_database_operations_wrap_sqlalchemy_errors(method_name: str):
             "role_id": uuid.uuid4(),
         },
         "get_all": {},
-        "get": {"user_account_id": user_account_id},
-        "get_by_username": {"username": "operator"},
+        "find": {"user_account_id": user_account_id},
+        "find_by_username": {"username": "operator"},
         "update": {
             "user_account_id": user_account_id,
             "password_hash": "changed-password",

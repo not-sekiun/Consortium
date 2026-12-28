@@ -918,7 +918,7 @@ async def test_a_message_whose_delivery_fails_is_delivered_on_the_next_poll(
         _fail_first_calls(
             monkeypatch=patch,
             target=harness.tasks_database,
-            name="get",
+            name="find",
             failures=10,
         )
         assert await outboxes.get_next_task_message_sequential(timeout=0) == live_input
@@ -931,7 +931,7 @@ async def test_a_message_whose_delivery_fails_is_delivered_on_the_next_poll(
         _fail_first_calls(
             monkeypatch=patch,
             target=harness.tasks_database,
-            name="get",
+            name="find",
             failures=1,
         )
         with pytest.raises(TasksDatabaseError):
@@ -959,7 +959,7 @@ async def test_drain_task_messages_validates_task_only_once(
             _fail_first_calls(
                 monkeypatch=patch,
                 target=harness.tasks_database,
-                name="get",
+                name="find",
                 failures=10,
             )
             assert await asyncio.wait_for(anext(generator), timeout=1) == messages[1]

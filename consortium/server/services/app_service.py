@@ -376,7 +376,7 @@ class AppService:
             if registration.extension_label != extension_label
         }
 
-    def get_registration_for_path(self, path: str) -> HttpRegistration | None:
+    def find_registration_for_path(self, path: str) -> HttpRegistration | None:
         """Returns the registration that owns `path`: the longest registered prefix containing it.
 
         Args:

@@ -63,7 +63,7 @@ class UserAccountsDatabase(BaseDatabase):
             result = await session.scalars(select(UserAccountDBModel))
             return [row.to_domain_model() for row in result.all()]
 
-    async def get(
+    async def find(
         self,
         user_account_id: str | uuid.UUID,
     ) -> UserAccount | None:
@@ -75,7 +75,7 @@ class UserAccountsDatabase(BaseDatabase):
             result = await session.get(UserAccountDBModel, user_account_id)
             return result.to_domain_model() if result else None
 
-    async def get_by_username(self, username: str) -> UserAccount | None:
+    async def find_by_username(self, username: str) -> UserAccount | None:
         async with self._session(action="get the user account by username") as session:
             result = (
                 await session.scalars(

@@ -214,7 +214,7 @@ class TasksDatabase(BaseDatabase):
             await session.flush()
             return row.to_domain_model()
 
-    async def get(
+    async def find(
         self,
         task_id: uuid.UUID,
         agent_id: uuid.UUID | None = None,
@@ -230,7 +230,7 @@ class TasksDatabase(BaseDatabase):
             row = (await session.scalars(statement)).one_or_none()
             return row.to_domain_model() if row is not None else None
 
-    async def get_with_event_log_page(
+    async def find_with_event_log_page(
         self,
         task_id: uuid.UUID,
         limit: int = 10,

@@ -141,9 +141,9 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
     ] == [task_b1.task_id]
 
     # Single-task lookups support optional owner and status filters.
-    assert await database.get(task_a2.task_id, agent_id=agent_b) is None
-    assert await database.get(task_a2.task_id, status=TaskState.QUEUED) is None
-    fetched = await database.get(
+    assert await database.find(task_a2.task_id, agent_id=agent_b) is None
+    assert await database.find(task_a2.task_id, status=TaskState.QUEUED) is None
+    fetched = await database.find(
         task_a2.task_id, agent_id=agent_a, status=TaskState.RUNNING
     )
     assert fetched == running_a2
@@ -155,7 +155,7 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
         message="started",
         data={"step": 1},
     )
-    task_and_page = await database.get_with_event_log_page(task_a2.task_id)
+    task_and_page = await database.find_with_event_log_page(task_a2.task_id)
     assert task_and_page is not None
     detail_task, detail_page = task_and_page
     summary_model = TaskModel.model_validate(detail_task.to_json())
@@ -175,7 +175,7 @@ async def test_create_get_list_filter_and_wire_model_round_trip(
         fresh_db = TasksDatabase(
             session_factory=create_session_factory(engine=fresh_engine)
         )
-        reloaded = await fresh_db.get(task_a1.task_id)
+        reloaded = await fresh_db.find(task_a1.task_id)
         assert reloaded == task_a1
         assert reloaded is not None
         assert reloaded.datetime_created.utcoffset() == timedelta(0)
@@ -234,7 +234,7 @@ async def test_mark_running_only_transitions_from_queued(database: TasksDatabase
 
     # Second mark_running is a no-op and preserves original datetime_started.
     assert await database.mark_running(task.task_id) is None
-    reloaded = await database.get(task.task_id)
+    reloaded = await database.find(task.task_id)
     assert reloaded is not None
     assert reloaded.datetime_started == running.datetime_started
 
@@ -411,7 +411,7 @@ async def test_complete_task_and_append_roll_back_atomically_on_entry_insert_fai
             entry_message="boom",
         )
 
-    after_complete = await database.get(task.task_id)
+    after_complete = await database.find(task.task_id)
     assert after_complete is not None
     assert after_complete.state == TaskState.RUNNING
     assert after_complete.error is None
@@ -427,7 +427,7 @@ async def test_complete_task_and_append_roll_back_atomically_on_entry_insert_fai
             message="should roll back",
         )
 
-    after_append = await database.get(task.task_id)
+    after_append = await database.find(task.task_id)
     assert after_append is not None
     assert after_append.total_count == 1
     assert await _count_entries_for_task(engine=engine, task_id=task.task_id) == 1
@@ -436,7 +436,7 @@ async def test_complete_task_and_append_roll_back_atomically_on_entry_insert_fai
     with pytest.raises(BaseDatabaseError):
         await database.recover_interrupted()
 
-    after_bulk = await database.get(task.task_id)
+    after_bulk = await database.find(task.task_id)
     assert after_bulk is not None
     assert after_bulk.state == TaskState.RUNNING
     assert after_bulk.error is None
@@ -695,7 +695,7 @@ async def test_delete_returning_distinguishes_states_and_cascades_entries(
     assert queued_delete.deleted_task.task_id == queued.task_id
     assert queued_delete.deleted_task.total_count == 1
     assert queued_delete.deleted_task.current_progress == progress
-    assert await database.get(queued.task_id) is None
+    assert await database.find(queued.task_id) is None
     assert await _count_entries_for_task(engine=engine, task_id=queued.task_id) == 0
     assert await _count_entries_for_task(engine=engine, task_id=survivor.task_id) == 1
 
@@ -797,7 +797,7 @@ async def test_recover_interrupted_tasks_across_restart_lifetime(
         ]
         assert running_page.entries[1].event_type == EventLogEntryType.ERROR
 
-        finished_reloaded = await db_2.get(finished.task_id)
+        finished_reloaded = await db_2.find(finished.task_id)
         assert finished_reloaded is not None
         assert finished_reloaded.state == TaskState.SUCCEEDED
         finished_page = await db_2.get_event_log_page(finished.task_id)
@@ -887,9 +887,9 @@ async def test_sqlalchemy_errors_wrap_as_base_database_error():
     with pytest.raises(BaseDatabaseError):
         await db.create(agent_id=agent_id, command="ping", arguments={}, channels={})
     with pytest.raises(BaseDatabaseError):
-        await db.get(task_id)
+        await db.find(task_id)
     with pytest.raises(BaseDatabaseError):
-        await db.get_with_event_log_page(task_id)
+        await db.find_with_event_log_page(task_id)
     with pytest.raises(BaseDatabaseError):
         await db.get_all()
     with pytest.raises(BaseDatabaseError):
@@ -1003,7 +1003,7 @@ async def test_corrupt_task_json_columns_translate_to_base_database_error(
                 {"raw": raw_value, "id": task.task_id.hex},
             )
         with pytest.raises(BaseDatabaseError):
-            await database.get(task.task_id)
+            await database.find(task.task_id)
         async with engine.begin() as conn:
             await conn.execute(
                 text("DELETE FROM tasks WHERE task_id = :id"),
@@ -1065,7 +1065,7 @@ async def test_get_event_log_page_detects_delete_between_header_and_entries(
         session_factory=Mock(begin=lambda: _WrappingBegin()),
     )
 
-    assert await wrapped_db.get_with_event_log_page(task.task_id) is None
+    assert await wrapped_db.find_with_event_log_page(task.task_id) is None
 
 
 async def test_complete_task_clear_started_clears_timestamp_and_reports_queued(
@@ -1204,7 +1204,7 @@ async def test_a_stored_task_can_always_be_sent_to_a_client(database: TasksDatab
         entry_data=bad,
     )
 
-    result = await database.get_with_event_log_page(task.task_id)
+    result = await database.find_with_event_log_page(task.task_id)
     assert result is not None
     stored, page = result
     model = TaskModel.model_validate(stored.to_json(event_log_page=page))

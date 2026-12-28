@@ -365,7 +365,7 @@ async def test_saved_metadata_records_the_whole_name(
 ):
     f = await service.create_file(content="data", name="report.tar.gz")
 
-    record = await repository_database.get(
+    record = await repository_database.find(
         repository=service.repository_name,
         resource_id=f.resource_id,
     )

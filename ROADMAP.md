@@ -78,7 +78,7 @@ Support live unloading, loading, and reloading of HTTP-owning extensions without
 3. **In-Flight Request Draining**
    * Track active requests per plugin registration. On unload/reload, immediately reject new requests to that plugin's paths with `503`, wait for in-flight HTTP/SSE/WebSocket requests to drain (with a configurable timeout/force-cancel), and only then exit the plugin's lifespan and run `on_teardown()`.
 4. **OpenAPI & Middleware Consistency**
-   * Invalidate and rebuild the OpenAPI schema (`/openapi.json`, `/docs`) when plugin routes change, and ensure the lookup `ExtensionDispatcher` makes for each request (`get_registration_for_path`) reads from a consistent snapshot during swaps.
+   * Invalidate and rebuild the OpenAPI schema (`/openapi.json`, `/docs`) when plugin routes change, and ensure the lookup `ExtensionDispatcher` makes for each request (`find_registration_for_path`) reads from a consistent snapshot during swaps.
 5. **Cross-Plugin Schema Consumers**
    * Handle plugins that snapshot the parent app's OpenAPI schema at startup (such as `consortium_mcp`, through `get_openapi_schema()`), either via a schema-change notification hook or coordinated re-sync/reload.
 6. **Transactional Rollback on Reload Failure**
