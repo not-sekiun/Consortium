@@ -187,9 +187,10 @@ class ListenerBridgeStub:
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
     INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
-    if an agent hook denies registration or a requested stage cannot be served (disabled,
-    exhausted, listener not allowed, or backing resource missing), and with NOT_FOUND if the
-    listener has no such agent or no stage matches.
+    if registration is denied or aborted or a requested stage cannot be served (disabled,
+    exhausted, listener not allowed, or backing resource missing), with NOT_FOUND if the
+    listener has no such agent or no stage matches, and with INTERNAL if reading or streaming
+    stage content from storage fails.
     """
 
     def __init__(self, channel):
@@ -231,9 +232,10 @@ class ListenerBridgeServicer:
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
     INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
-    if an agent hook denies registration or a requested stage cannot be served (disabled,
-    exhausted, listener not allowed, or backing resource missing), and with NOT_FOUND if the
-    listener has no such agent or no stage matches.
+    if registration is denied or aborted or a requested stage cannot be served (disabled,
+    exhausted, listener not allowed, or backing resource missing), with NOT_FOUND if the
+    listener has no such agent or no stage matches, and with INTERNAL if reading or streaming
+    stage content from storage fails.
     """
 
     def RegisterAgent(self, request, context):
@@ -260,7 +262,9 @@ class ListenerBridgeServicer:
 
     def ConsumeStage(self, request, context):
         """Consumes a registered stage for this listener and streams its bytes. The first part is
-        the header, and every later one a chunk of the stage content.
+        the header, and every later one a chunk of the stage content. The download count and
+        STAGE_SERVED event commit before the first byte is streamed; clients should verify the
+        total bytes received against StageHeader.size.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -308,9 +312,10 @@ class ListenerBridge:
 
     Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
     INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
-    if an agent hook denies registration or a requested stage cannot be served (disabled,
-    exhausted, listener not allowed, or backing resource missing), and with NOT_FOUND if the
-    listener has no such agent or no stage matches.
+    if registration is denied or aborted or a requested stage cannot be served (disabled,
+    exhausted, listener not allowed, or backing resource missing), with NOT_FOUND if the
+    listener has no such agent or no stage matches, and with INTERNAL if reading or streaming
+    stage content from storage fails.
     """
 
     @staticmethod

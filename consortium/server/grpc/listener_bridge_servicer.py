@@ -1,5 +1,6 @@
 import asyncio
 import json
+import math
 from typing import NoReturn
 
 import grpc
@@ -43,10 +44,18 @@ from consortium.server.remote.remote_listener_run import RemoteListenerRun
 from consortium.server.services.remote_providers_service import RemoteProvidersService
 
 _CHUNK_SIZE = 64 * 1024
+_MAX_STAGE_METADATA_BYTES = 64 * 1024
 
 
 def _reject_json_constant(token: str) -> NoReturn:
     raise ValueError(f"Unsupported JSON constant: {token}")
+
+
+def _parse_finite_float(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"Unsupported non-finite JSON number: {token}")
+    return value
 
 
 # `abort` raises, which ends the call.
@@ -66,16 +75,37 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
     ) -> pb2.RegisterAgentResponse:
         run = await self._get_run(run_id=request.run_id, context=context)
         try:
-            agent = await run.listener.services.connected_agents.register(
-                registration_message=RegistrationMessageModel.from_json(
-                    message_json=request.message_json
-                )
+            registration_message = RegistrationMessageModel.from_json(
+                message_json=request.message_json
             )
         except ValueError as exc:
             await context.abort(
                 grpc.StatusCode.INVALID_ARGUMENT,
                 f"The registration message is not valid: {exc}",
             )
+
+        registering = asyncio.create_task(
+            run.listener.services.connected_agents.register(
+                registration_message=registration_message
+            )
+        )
+        # Cancel in-flight ON_REGISTERED hooks if the listener run ends or the client
+        # disconnects so a stopped listener does not complete a registration.
+        try:
+            await asyncio.wait(
+                [registering, run.finished], return_when=asyncio.FIRST_COMPLETED
+            )
+        finally:
+            if not registering.done():
+                registering.cancel()
+            await asyncio.wait([registering])
+            if not registering.cancelled():
+                registering.exception()
+        if registering.cancelled():
+            await self._get_run(run_id=request.run_id, context=context)
+
+        try:
+            agent = registering.result()
         except AgentRegistrationDeniedError as exc:
             await context.abort(grpc.StatusCode.FAILED_PRECONDITION, exc.message)
         except AgentCreationError as exc:
@@ -227,12 +257,19 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
         run = await self._get_run(run_id=request.run_id, context=context)
         metadata = None
         if request.metadata_json:
+            if len(request.metadata_json) > _MAX_STAGE_METADATA_BYTES:
+                await context.abort(
+                    grpc.StatusCode.INVALID_ARGUMENT,
+                    f"The stage metadata can have at most {_MAX_STAGE_METADATA_BYTES} "
+                    "bytes.",
+                )
             try:
                 decoded_metadata = json.loads(
                     request.metadata_json.decode("utf-8"),
                     parse_constant=_reject_json_constant,
+                    parse_float=_parse_finite_float,
                 )
-            except (UnicodeDecodeError, ValueError) as exc:
+            except (UnicodeDecodeError, ValueError, RecursionError) as exc:
                 await context.abort(
                     grpc.StatusCode.INVALID_ARGUMENT,
                     f"The stage metadata is not valid JSON: {exc}",
@@ -244,14 +281,46 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
                 )
             metadata = decoded_metadata
 
-        try:
-            delivery = await run.listener.services.staging.consume(
+        consuming = asyncio.create_task(
+            run.listener.services.staging.consume(
                 identifier=request.identifier,
                 listener_id=run.listener.listener_id,
                 metadata=metadata,
             )
-        except StageNotFoundError as exc:
-            await context.abort(grpc.StatusCode.NOT_FOUND, exc.message)
+        )
+        # Cancel stage preparation if the listener run ends or the client disconnects
+        # so directory packing aborts and the reserved download slot is refunded.
+        try:
+            await asyncio.wait(
+                [consuming, run.finished], return_when=asyncio.FIRST_COMPLETED
+            )
+        except BaseException:
+            if not consuming.done():
+                consuming.cancel()
+            await asyncio.wait([consuming])
+            if not consuming.cancelled() and consuming.exception() is None:
+                consuming.result().close()
+            raise
+
+        if not consuming.done():
+            consuming.cancel()
+            await asyncio.wait([consuming])
+            if not consuming.cancelled() and consuming.exception() is None:
+                consuming.result().close()
+            await self._get_run(run_id=request.run_id, context=context)
+
+        if run.finished.done():
+            if not consuming.cancelled() and consuming.exception() is None:
+                consuming.result().close()
+            await self._get_run(run_id=request.run_id, context=context)
+
+        try:
+            delivery = consuming.result()
+        except StageNotFoundError:
+            await context.abort(
+                grpc.StatusCode.NOT_FOUND,
+                "No stage matches the provided identifier.",
+            )
         except InvalidStageDataError as exc:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, exc.message)
         except (
@@ -262,11 +331,7 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
         ) as exc:
             await context.abort(grpc.StatusCode.FAILED_PRECONDITION, exc.message)
         except RepositoryResourceFileSystemError:
-            logger.exception(
-                "Filesystem error while consuming stage '{}' for listener run '{}'.",
-                request.identifier,
-                request.run_id,
-            )
+            # StagingService already logged the underlying filesystem error.
             await context.abort(
                 grpc.StatusCode.INTERNAL,
                 "Failed to read the stage content.",
@@ -285,6 +350,8 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
             )
             try:
                 async for data in delivery:
+                    if run.finished.done():
+                        await self._get_run(run_id=request.run_id, context=context)
                     for offset in range(0, len(data), _CHUNK_SIZE):
                         yield pb2.StagePart(chunk=data[offset : offset + _CHUNK_SIZE])
             except RepositoryResourceFileSystemError:
