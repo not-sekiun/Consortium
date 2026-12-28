@@ -233,7 +233,7 @@ return Failure(task_output_message=header)  # wrap an existing message model
 | `self.mitre_attack_techniques` | `list`                           | Resolved MITRE ATT&CK technique objects                                |
 | `self.opsec_level`             | `OpSec \| None`                  | Declared OPSEC safety classification, or `None` if unspecified         |
 | `self.task_launch_message`     | `TaskLaunchMessageModel \| None` | Input snapshot captured by the most recent `execute()` before `on_launch()` |
-| `self.agent`                   | `Agent`                          | The agent this execution is running against                            |
+| `self.agent`                   | `AgentProtocol`                  | The agent this execution is running against                            |
 | `self.task`                    | `Task`                      | The task record for this execution, including its identity and task-scoped state       |
 | `self.services`                | `AgentCapabilityServicesProtocol`        | [Shared extension services](../../../reference/services/services-overview.md) plus `agent_file_manager_service` (`AgentFileManagerService`) for this agent |
 

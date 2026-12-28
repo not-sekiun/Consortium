@@ -23,8 +23,8 @@ class PayloadsServiceProtocol(Protocol):
 
         Reservations are required when the caller needs to know the resource ID before
         the payload file or directory has been created (e.g., to name the file after the
-        ID). The reserved ID must be provided as `resource_id` to `create_payload_file`
-        or `create_payload_directory`.
+        ID). The reserved ID must be provided as `resource_id` to one of the methods
+        that create or add a payload.
 
         Returns:
             The reserved resource ID.
@@ -77,8 +77,11 @@ class PayloadsServiceProtocol(Protocol):
                 function rejects the resolved options.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
             RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
             UnicodeDecodeError: If `content` is a text stream carrying content that
                 cannot be decoded.
         """
@@ -136,9 +139,12 @@ class PayloadsServiceProtocol(Protocol):
                 function rejects the resolved options.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but
                 has no corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
             RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
         """
 
     @abstractmethod
@@ -191,12 +197,14 @@ class PayloadsServiceProtocol(Protocol):
                 function rejects the resolved options.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             InvalidRepositoryDirectoryArchiveFileFormatError: If `content` cannot be
-                unpacked as `archive_file_format`, or if `archive_file_format` is not
-                set.
+                unpacked as `archive_file_format`.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 archive cannot be unpacked into it.
             RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
         """
 
     @abstractmethod
@@ -253,10 +261,13 @@ class PayloadsServiceProtocol(Protocol):
                 function rejects the resolved options.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but
                 has no corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
             RepositoryDatabaseError: If the payload metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
         """
 
     @abstractmethod
@@ -298,6 +309,7 @@ class PayloadsServiceProtocol(Protocol):
         Raises:
             ResourceNotFoundError: If no payload with the given ID exists.
             RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
             AgentTemplateIDNotFoundError: If `agent_template_id` is provided but no
                 agent template with that ID exists.
             MissingRequiredAgentTemplateOptionError: If `agent_template_id` is provided
@@ -315,10 +327,8 @@ class PayloadsServiceProtocol(Protocol):
     async def delete_payload_by_resource_id(self, resource_id: str | uuid.UUID) -> None:
         """Deletes a payload from disk and the repository.
 
-        A payload is "just" a repository resource whose `data` field carries the payload
-        metadata, so deleting the resource removes the payload in full. The payload's JSON
-        is snapshotted before removal so it can be carried on the emitted `PAYLOAD_DELETED`
-        event, then the resource is deleted from disk and deregistered.
+        Emits a `PAYLOAD_DELETED` event that carries the payload as it was before it was
+        deleted.
 
         Args:
             resource_id: The ID of the payload to delete.
@@ -355,6 +365,5 @@ class PayloadsServiceProtocol(Protocol):
         """Returns every payload currently tracked by the payloads service.
 
         Returns:
-            A list of all payloads, covering both file and directory payloads, each
-                wrapping its repository resource. Empty if no payloads exist.
+            All payloads, both files and directories. Empty if no payloads exist.
         """

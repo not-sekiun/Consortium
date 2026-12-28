@@ -70,8 +70,8 @@ class ChannelsServiceProtocol(Protocol):
         """Release a peer's attachment, so another peer may attach. Idempotent.
 
         Detach once no operation of the peer is pending. This disposes the channel if it
-        is finished: the server closed its direction, the client received everything, and
-        nothing on the server reads what a client sends.
+        is finished: the server closed its direction, the client received everything,
+        and nothing on the server reads what a client sends.
 
         Args:
             peer: The peer that `attach` returned.

@@ -83,6 +83,6 @@ class AuthorizationServiceProtocol(Protocol):
     def has_permission(self, role_id: uuid.UUID, permission: UserPermissions) -> bool:
         """Returns whether the role grants the permission.
 
-        A role that no longer exists, or did not exist at the last `load_roles`, grants
-        nothing.
+        A role that no longer exists, or that another process created since the server
+        started, grants nothing.
         """

@@ -28,7 +28,8 @@ class RepositoryResourceProtocol(Protocol):
         datetime_created: When the resource was created, in UTC.
         data: What the repository records about where the resource came from.
         exists_on_disk: Whether the content is on disk.
-        size: The size in bytes, or `None` if the content is not on disk.
+        size: The size in bytes, or `None` if the content is not on disk or part of a
+            directory cannot be read.
         datetime_modified: When the content was last modified, in UTC, or `None` if it is
             not on disk.
     """
@@ -65,7 +66,10 @@ class RepositoryResourceProtocol(Protocol):
         Raises:
             AttributeError: If the resource is a directory.
             RepositoryFileDoesNotExistError: If the file is not on disk.
-            RepositoryResourceFileSystemError: If the file cannot be read.
+            RepositoryResourceFileSystemError: If the file cannot be read. When
+                `chunk_size` is given, this and the errors below are raised while
+                iterating.
+            LookupError: If `encoding` is not a known encoding.
             UnicodeDecodeError: If the file is not valid text in `encoding`.
         """
 
@@ -85,6 +89,8 @@ class RepositoryResourceProtocol(Protocol):
 
         Raises:
             RepositoryResourceFileSystemError: If the content cannot be read.
+            UserAccountsDatabaseError: If the resource is an asset and the account that
+                uploaded it cannot be read from the database.
         """
 
 
@@ -97,6 +103,9 @@ class AssetProtocol(RepositoryResourceProtocol, Protocol):
 
         Returns:
             The account, or `None` if the asset records none or it no longer exists.
+
+        Raises:
+            UserAccountsDatabaseError: If the account cannot be read from the database.
         """
 
 

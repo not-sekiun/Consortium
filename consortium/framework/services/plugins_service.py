@@ -28,8 +28,8 @@ class PluginsServiceProtocol(Protocol):
             PluginAlreadyRunningError: If the plugin is already running.
             PluginStartError: If the plugin fails to start, does not start within 30
                 seconds, or is being unloaded.
-            PluginFatalError: If an unhandled exception escapes the plugin's `on_started`
-                hook, leaving the plugin in a fatal state.
+            PluginFatalError: If an unhandled exception escapes the plugin's
+                `on_started` hook, leaving the plugin in a fatal state.
         """
 
     @abstractmethod
@@ -50,8 +50,8 @@ class PluginsServiceProtocol(Protocol):
             PluginNotRunningError: If the plugin is not running.
             PluginStopError: If the plugin fails to stop, or does not
                 stop within 30 seconds.
-            PluginFatalError: If an unhandled exception escapes the plugin's `on_stopped`
-                hook, leaving the plugin in a fatal state.
+            PluginFatalError: If an unhandled exception escapes the plugin's
+                `on_stopped` hook, leaving the plugin in a fatal state.
         """
 
     @abstractmethod
@@ -103,7 +103,8 @@ class PluginsServiceProtocol(Protocol):
 
         Raises:
             PluginNotFoundError: If no plugin with the given ID is registered.
-            PluginNotRunningError: If the plugin is not running.
+            PluginNotRunningError: If the plugin is not running, and its last run has
+                ended.
             PluginStopError: If the plugin does not end within 30 seconds of being
                 cancelled.
             PluginFatalError: If an unhandled exception escapes the plugin's

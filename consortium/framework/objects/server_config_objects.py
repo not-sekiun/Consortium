@@ -136,7 +136,7 @@ class ServerConfigProtocol(Protocol):
 
     @property
     def server_header(self) -> str | None:
-        """The `Server` header of responses."""
+        """The `Server` header of responses, or `None` to send none."""
 
     @property
     def rate_limiting(self) -> bool:

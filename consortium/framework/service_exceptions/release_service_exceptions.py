@@ -46,15 +46,8 @@ class ReleaseFileSystemError(ReleaseFileError):
 
     This covers every way the filesystem can refuse the operation: the file does not
     exist, the process lacks the required permissions, the configured path points at a
-    directory, the underlying storage fails. They share one type because no caller can
-    act differently on any of them: whatever the cause, the release information could
-    not be loaded, and the specific cause is carried in `message` and `detail` for
-    whoever has to fix it.
-
-    This is a server side fault or misconfiguration: the release JSON file path is fixed
-    at server startup and never taken from a client, so a failure here reflects the
-    state of the machine the server is running on, the path it was configured with, or a
-    bug in the code that supplied that path.
+    directory, the underlying storage fails. The specific cause is in `message` and
+    `detail`.
 
     A file the filesystem hands over successfully but whose contents are wrong is
     reported separately, through `ReleaseFileContentError`.

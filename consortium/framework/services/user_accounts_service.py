@@ -24,7 +24,8 @@ class UserAccountsServiceProtocol(Protocol):
 
         Raises:
             UserAccountIDNotFoundError: If no user account with the given ID exists.
-            UserAccountsDatabaseError: If retrieving the account from the database fails.
+            UserAccountsDatabaseError: If retrieving the account from the database
+                fails.
         """
 
     @abstractmethod
@@ -40,7 +41,8 @@ class UserAccountsServiceProtocol(Protocol):
         Raises:
             UserAccountUsernameNotFoundError: If no user account with the given username
                 exists.
-            UserAccountsDatabaseError: If retrieving the account from the database fails.
+            UserAccountsDatabaseError: If retrieving the account from the database
+                fails.
         """
 
     @abstractmethod
@@ -75,8 +77,8 @@ class UserAccountsServiceProtocol(Protocol):
             The newly created user account.
 
         Raises:
-            InvalidUserAccountUsernameError: If `username` is empty, starts or ends with a
-                space, or contains anything but printable ASCII characters.
+            InvalidUserAccountUsernameError: If `username` is empty, starts or ends with
+                a space, or contains anything but printable ASCII characters.
             EmptyUserAccountPasswordError: If `password` is empty.
             UserAccountPasswordTooLongError: If `password` is longer than
                 `MAX_PASSWORD_LENGTH`.
@@ -113,9 +115,9 @@ class UserAccountsServiceProtocol(Protocol):
         moment the update is applied, so a concurrent password change cannot be
         overwritten by a request that only knew the earlier password.
 
-        This method only mutates the account fields and does not revoke active
-        sessions; callers compose session revocation via `UsersService` according to
-        their own policy.
+        Active sessions of the account get the new username and role at once, but are
+        not revoked. To revoke them, call
+        `users_service.delete_users_by_user_account_id`.
 
         Args:
             user_account_id: The ID of the user account to update.
@@ -133,8 +135,8 @@ class UserAccountsServiceProtocol(Protocol):
             UserAccountAuthenticationError: If `current_password` is given and does not
                 match the account's password. Nothing is changed.
             UserAccountIDNotFoundError: If no user account with the given ID exists.
-            InvalidUserAccountUsernameError: If `username` is empty, starts or ends with a
-                space, or contains anything but printable ASCII characters.
+            InvalidUserAccountUsernameError: If `username` is empty, starts or ends with
+                a space, or contains anything but printable ASCII characters.
             EmptyUserAccountPasswordError: If `password` is an empty string.
             UserAccountPasswordTooLongError: If `password` is longer than
                 `MAX_PASSWORD_LENGTH`.
@@ -182,7 +184,8 @@ class UserAccountsServiceProtocol(Protocol):
             UserAccountAuthenticationError: If the username does not exist or the
                 password does not match, or the account was changed or deleted while
                 the password was being verified.
-            UserAccountsDatabaseError: If retrieving the account from the database fails.
+            UserAccountsDatabaseError: If retrieving or updating the account in the
+                database fails.
         """
 
     @abstractmethod

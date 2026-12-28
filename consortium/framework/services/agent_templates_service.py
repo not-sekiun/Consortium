@@ -68,5 +68,5 @@ class AgentTemplatesServiceProtocol(Protocol):
         included.
 
         Returns:
-            A list of all available agent templates. Empty if there are none.
+            All available agent templates. Empty if there are none.
         """

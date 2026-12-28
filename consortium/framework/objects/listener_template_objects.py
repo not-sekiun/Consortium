@@ -60,7 +60,7 @@ class ListenerTemplateProtocol(Protocol):
         """Creates a listener, without adding it to the server.
 
         To add it too, use
-        `ListenersServiceProtocol.create_listener_from_listener_template_by_listener_template_id`.
+        `listeners_service.create_listener_from_listener_template_by_listener_template_id`.
 
         Args:
             name: The display name of the listener. When `None`, a random name is

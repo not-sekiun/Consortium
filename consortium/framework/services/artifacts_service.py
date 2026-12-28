@@ -67,6 +67,8 @@ class ArtifactsServiceProtocol(Protocol):
                 registered.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
             RepositoryDatabaseError: If the artifact metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
@@ -114,6 +116,8 @@ class ArtifactsServiceProtocol(Protocol):
                 registered.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
             RepositoryDatabaseError: If the artifact metadata cannot be persisted to SQL.
@@ -165,6 +169,8 @@ class ArtifactsServiceProtocol(Protocol):
                 registered.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             InvalidRepositoryDirectoryArchiveFileFormatError: If `content` is archive
                 content that cannot be unpacked as `archive_file_format`, or if
                 `archive_file_format` is not set.
@@ -215,6 +221,8 @@ class ArtifactsServiceProtocol(Protocol):
                 registered.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
@@ -286,8 +294,7 @@ class ArtifactsServiceProtocol(Protocol):
         """Returns every artifact currently tracked by the artifacts service.
 
         Returns:
-            A list of all artifacts, covering both file and directory artifacts, each
-                wrapping its repository resource. Empty if no artifacts exist.
+            All artifacts, both files and directories. Empty if no artifacts exist.
         """
 
     @abstractmethod

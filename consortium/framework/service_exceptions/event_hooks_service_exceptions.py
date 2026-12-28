@@ -10,11 +10,7 @@ Exception hierarchy:
             - [`EventHookTeardownError`][consortium.framework.service_exceptions.event_hooks_service_exceptions.EventHookTeardownError]
 
 The errors of loading an event hook (an invalid manifest, a missing dependency, a
-duplicate label, ...) are the generic errors of `extensions_service_exceptions`: one
-extension loader serves every kind of extension. Only the not-found error and the errors
-of operating on an event hook are event hook specific. The operation errors are raised
-directly by the event hook kind with a bespoke message, so they define their own
-constructor.
+duplicate label, ...) are the generic errors of `extensions_service_exceptions`.
 """
 
 from pydantic import JsonValue

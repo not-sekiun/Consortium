@@ -16,7 +16,7 @@ from consortium.framework.service_exceptions.base_service_exception import (
 
 
 class RepositoryServiceError(BaseServiceError):
-    """Base exception for all errors that occur within the repository service.
+    """Base exception for all errors of the assets, artifacts and payloads services.
 
     Attributes:
         code: A stable machine-readable string identifying the specific error.
@@ -30,7 +30,7 @@ class RepositoryServiceError(BaseServiceError):
 
 
 class ResourceNotFoundError(RepositoryServiceError):
-    """Raised when the requested resource was not found in the repository service."""
+    """Raised when no asset, artifact or payload has the requested resource ID."""
 
     code = "RESOURCE_NOT_FOUND_ERROR"
 
@@ -45,9 +45,7 @@ class ResourceNotFoundError(RepositoryServiceError):
 
 
 class ResourceAlreadyExistsError(RepositoryServiceError):
-    """Raised when a resource with the provided resource ID already exists in the
-    repository service.
-    """
+    """Raised when an asset, artifact or payload already has the resource ID."""
 
     code = "RESOURCE_ALREADY_EXISTS_ERROR"
 
@@ -63,8 +61,8 @@ class ResourceAlreadyExistsError(RepositoryServiceError):
 
 
 class ResourceIDReservationNotFoundError(RepositoryServiceError):
-    """Raised when a resource ID passed to create_file or create_directory has no
-    matching reservation.
+    """Raised when an asset, artifact or payload is created with a resource ID that was
+    not reserved.
     """
 
     code = "RESOURCE_ID_RESERVATION_NOT_FOUND_ERROR"

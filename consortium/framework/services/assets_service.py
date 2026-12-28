@@ -66,8 +66,12 @@ class AssetsServiceProtocol(Protocol):
         Raises:
             UserAccountIDNotFoundError: If `user_account_id` is provided but no user
                 account with that ID exists.
+            UserAccountsDatabaseError: If `user_account_id` is provided but the user
+                account cannot be read from the database.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
             RepositoryDatabaseError: If the asset metadata cannot be persisted to SQL.
             UnicodeDecodeError: If `content` is a text stream carrying content that
@@ -112,8 +116,12 @@ class AssetsServiceProtocol(Protocol):
         Raises:
             UserAccountIDNotFoundError: If `user_account_id` is provided but no user
                 account with that ID exists.
+            UserAccountsDatabaseError: If `user_account_id` is provided but the user
+                account cannot be read from the database.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
             RepositoryDatabaseError: If the asset metadata cannot be persisted to SQL.
@@ -163,8 +171,12 @@ class AssetsServiceProtocol(Protocol):
         Raises:
             UserAccountIDNotFoundError: If `user_account_id` is provided but no user
                 account with that ID exists.
+            UserAccountsDatabaseError: If `user_account_id` is provided but the user
+                account cannot be read from the database.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             InvalidRepositoryDirectoryArchiveFileFormatError: If `content` is archive
                 content that cannot be unpacked as `archive_file_format`, or if
                 `archive_file_format` is not set.
@@ -212,8 +224,12 @@ class AssetsServiceProtocol(Protocol):
         Raises:
             UserAccountIDNotFoundError: If `user_account_id` is provided but no user
                 account with that ID exists.
+            UserAccountsDatabaseError: If `user_account_id` is provided but the user
+                account cannot be read from the database.
             ResourceIDReservationNotFoundError: If `resource_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `resource_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
@@ -253,6 +269,8 @@ class AssetsServiceProtocol(Protocol):
             ResourceNotFoundError: If no asset with the given ID exists.
             UserAccountIDNotFoundError: If `user_account_id` is provided but no user
                 account with that ID exists.
+            UserAccountsDatabaseError: If `user_account_id` is provided but the user
+                account cannot be read from the database.
             RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
         """
 
@@ -283,8 +301,7 @@ class AssetsServiceProtocol(Protocol):
         """Returns every asset currently tracked by the assets service.
 
         Returns:
-            A list of all assets, covering both file and directory assets, each wrapping
-                its repository resource. Empty if no assets exist.
+            All assets, both files and directories. Empty if no assets exist.
         """
 
     @abstractmethod

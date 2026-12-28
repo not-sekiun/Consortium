@@ -70,7 +70,7 @@ class Task:
 
     @property
     def status_text(self) -> str:
-        """A human-readable summary of the state, with the message of the error if any."""
+        """A human-readable summary of the state, with the error message if any."""
         if self.error is not None:
             return f"{self.state}: {self.error.message}"
         return str(self.state)

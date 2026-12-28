@@ -13,9 +13,7 @@ if TYPE_CHECKING:
 class ExtensionHttpAuthProtocol(Protocol):
     """Consortium JWT authentication and RBAC helpers for extension HTTP endpoints.
 
-    Works on both `include_router()` routes and mounted FastAPI sub-applications
-    without requiring extensions to import internal JWT configuration or rely on
-    `request.app.state.services`.
+    Works on both `include_router()` routes and mounted FastAPI sub-applications.
     """
 
     @abstractmethod
@@ -192,8 +190,8 @@ class ExtensionAppServiceProtocol(Protocol):
                 `"application"` delegates auth to the mounted app.
             lifespan: Optional explicit ASGI lifespan context manager entered with
                 `app` during server HTTP startup and exited in reverse registration
-                order on shutdown. If it raises, the error is logged and requests under
-                this mount get HTTP 503.
+                order on shutdown. If it raises, or does not start within 60 seconds,
+                the error is logged and requests under this mount get HTTP 503.
 
         Raises:
             AppNotPreparedError: If the HTTP application has not been prepared yet.

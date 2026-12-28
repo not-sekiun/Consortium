@@ -13,10 +13,8 @@ class ReleaseServiceProtocol(Protocol):
     def release(self) -> ReleaseFileModel:
         """Loads and returns the release information from the release JSON file.
 
-        The result is cached after the first access so the file is only read once.
-        Because the property is cached, a failure here occurs on first access rather
-        than at construction: a caller only sees it at the point the release
-        information is first used.
+        The result is cached, so the file is not read again once it was read
+        successfully.
 
         Returns:
             A parsed model containing the release metadata (e.g. version).

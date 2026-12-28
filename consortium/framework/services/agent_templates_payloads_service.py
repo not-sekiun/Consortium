@@ -9,7 +9,11 @@ if TYPE_CHECKING:
 
 
 class AgentTemplatesPayloadsServiceProtocol(Protocol):
-    """Manages the payloads of the agent template that created the generator."""
+    """Manages payloads for the agent template that created the generator.
+
+    Every payload it creates is attributed to that agent template. Reads and deletes are
+    not limited to it.
+    """
 
     @abstractmethod
     def reserve_payload_id(self) -> uuid.UUID:
@@ -67,8 +71,13 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
                 function rejects the resolved options.
             ResourceIDReservationNotFoundError: If `payload_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `payload_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If the file cannot be written to disk.
             RepositoryDatabaseError: If the metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
+            UnicodeDecodeError: If `content` is a text stream carrying content that
+                cannot be decoded.
         """
 
     @abstractmethod
@@ -119,9 +128,14 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
                 function rejects the resolved options.
             ResourceIDReservationNotFoundError: If `payload_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `payload_id` failed
+                and its content could not be removed from the repository.
+            InvalidRepositoryDirectoryArchiveFileFormatError: If `content` cannot be
+                unpacked as `archive_file_format`.
             RepositoryResourceFileSystemError: If the directory cannot be created or the
                 archive cannot be unpacked into it.
             RepositoryDatabaseError: If the metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
         """
 
     @abstractmethod
@@ -171,9 +185,12 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
                 function rejects the resolved options.
             ResourceIDReservationNotFoundError: If `payload_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `payload_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If no file exists at `path`, or the file
                 cannot be moved or copied into the repository.
             RepositoryDatabaseError: If the metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
         """
 
     @abstractmethod
@@ -224,20 +241,21 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
                 function rejects the resolved options.
             ResourceIDReservationNotFoundError: If `payload_id` is provided but has no
                 corresponding reservation.
+            ResourceAlreadyExistsError: If an earlier attempt with `payload_id` failed
+                and its content could not be removed from the repository.
             RepositoryResourceFileSystemError: If no directory exists at `path`, or the
                 directory or any file within it cannot be moved or copied into the
                 repository.
             RepositoryDatabaseError: If the metadata cannot be persisted to SQL.
+            TypeError: If `payload_data` is not JSON serializable.
         """
 
     @abstractmethod
     async def delete_payload_by_payload_id(self, payload_id: str | uuid.UUID) -> None:
-        """Deletes a payload's repository resource.
+        """Deletes a payload by its ID, whichever agent template it was built from.
 
-        Forwards to `payloads_service.delete_payload_by_resource_id`. A payload is just a
-        repository resource whose `data` field carries its metadata, so deleting the
-        resource removes the payload in full and a `PAYLOAD_DELETED` event is emitted
-        unconditionally on success.
+        Forwards to `payloads_service.delete_payload_by_resource_id`, which emits a
+        `PAYLOAD_DELETED` event.
 
         Args:
             payload_id: The ID of the payload to delete.
@@ -246,7 +264,7 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
             ResourceNotFoundError: If no payload with the given ID exists.
             RepositoryResourceFileSystemError: If the resource cannot be removed from
                 disk.
-            RepositoryDatabaseError: If the metadata cannot be persisted to SQL.
+            RepositoryDatabaseError: If the metadata cannot be deleted from SQL.
         """
 
     @abstractmethod

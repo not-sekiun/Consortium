@@ -65,6 +65,8 @@ class ListenersServiceProtocol(Protocol):
                 or constraint validation.
             ListenerTemplateValidatingFunctionError: If the template's validating
                 function rejects the resolved option set.
+            ListenerCreationParameterTypeError: If `name` or `description` is not a
+                string.
 
         Note that every option validation error above is raised by the template before
         the listener is instantiated, so nothing is registered and no
@@ -90,8 +92,8 @@ class ListenersServiceProtocol(Protocol):
     def remove_listener_by_listener_id(self, listener_id: str | uuid.UUID) -> None:
         """Removes a registered listener from the service.
 
-        The listener must not be running, starting or stopping, and its last run must have
-        ended. Emits a `LISTENER_REMOVED` event.
+        The listener must not be running, starting or stopping, and its last run must
+        have ended. Emits a `LISTENER_REMOVED` event.
 
         Args:
             listener_id: The ID of the listener to remove.
@@ -138,6 +140,9 @@ class ListenersServiceProtocol(Protocol):
                 parameter for the creating listener template.
             InvalidListenerParameterValueError: If a value in `parameters` fails
                 validation against the creating listener template.
+            MissingRequiredListenerTemplateOptionError: If the listener has no value for
+                a required option that a remote provider added to the template after the
+                listener was created, and `parameters` does not give one.
             ListenerTemplateValidatingFunctionError: If the creating listener template's
                 validating function rejects the updated set of parameters.
         """
@@ -149,8 +154,8 @@ class ListenersServiceProtocol(Protocol):
         """Starts a registered listener by its ID.
 
         Emits a `LISTENER_STARTED` event after starting. When its run later ends without
-        being stopped or cancelled, a `LISTENER_COMPLETED`, `LISTENER_RUNTIME_ERRORED` or
-        `LISTENER_FATAL` event is emitted.
+        being stopped or cancelled, a `LISTENER_COMPLETED`, `LISTENER_RUNTIME_ERRORED`
+        or `LISTENER_FATAL` event is emitted.
 
         Args:
             listener_id: The ID of the listener to start.
@@ -213,7 +218,8 @@ class ListenersServiceProtocol(Protocol):
 
         Raises:
             ListenerNotFoundError: If no listener with the given ID exists.
-            ListenerNotRunningError: If the listener is not currently running.
+            ListenerNotRunningError: If the listener is not currently running, and its
+                last run has ended.
             ListenerStopError: If the listener does not end within 30 seconds of being
                 cancelled.
             ListenerFatalError: If an unhandled exception escapes the listener's

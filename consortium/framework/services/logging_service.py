@@ -67,11 +67,11 @@ class LoggingServiceProtocol(Protocol):
 
         All additional keyword arguments are forwarded directly to `loguru.logger.add`.
 
-        Messages are escaped for every sink. Tracebacks are only escaped by the service's
-        default formatter, which shows the values of variables when
+        Messages are escaped for every sink. Tracebacks are only escaped by the
+        service's default formatter, which shows the values of variables when
         `log_traceback_variables` is enabled. A sink with a `format` of its own has the
-        tracebacks of loguru, where `diagnose` decides on the values and follows the same
-        setting unless it is given.
+        tracebacks of loguru, where `diagnose` decides on the values and follows the
+        same setting unless it is given.
 
         Args:
             sink: The sink target, for example `sys.stdout`, a file path, or a
@@ -123,23 +123,15 @@ class LoggingServiceProtocol(Protocol):
 
     @abstractmethod
     def modify_sink(self, label: str, sink: Any = ..., **overrides) -> None:
-        """Modifies an existing log sink in-place by rebuilding it with updated
-        parameters.
+        """Modifies an existing log sink by rebuilding it with updated parameters.
 
-        Because loguru provides no update API, the existing sink is torn down and
-        reconstructed with the merged configuration. Successive calls layer correctly
-        because `SinkInfo.sink_kwargs` is kept up to date after each modification.
+        The sink is removed from loguru and added again with the merged configuration,
+        so its handler ID changes. Later calls build on the result of earlier ones.
 
-        The existing handler is removed via `loguru.logger.remove` before the
-        replacement is added via `loguru.logger.add`. If rebuilding the replacement
-        fails, the sink is re-added with its previous configuration so that logging
-        through it continues uninterrupted, and the label keeps pointing at the
-        (restored) handler's current ID, before the typed error describing the
-        rebuild failure is raised. If that rollback itself fails, the sink is dropped
-        from this service's bookkeeping (it is no longer registered with loguru
-        either way) and the rollback failure is logged, while the original error is
-        still raised to the caller so the reason the modification failed is never
-        masked.
+        If loguru rejects the new configuration, the sink is added again with its
+        previous one before the error is raised. If that fails too, the failure is
+        logged and the sink is no longer registered. The error raised is still the one
+        about the new configuration.
 
         Args:
             label: The label of the sink to modify.

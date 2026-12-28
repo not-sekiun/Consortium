@@ -62,8 +62,8 @@ if TYPE_CHECKING:
 class ExtensionServicesProtocol(Protocol):
     """The services that every extension gets from the server as `self.services`.
 
-    `extension_app_service` and `extension_database_service` are scoped to the extension,
-    by its label. All objects created from the extension share them.
+    `extension_app_service` and `extension_database_service` are scoped to the
+    extension, by its label. All objects created from the extension share them.
     """
 
     @property

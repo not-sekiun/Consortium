@@ -15,8 +15,8 @@ class ExtensionDatabaseServiceProtocol(Protocol):
     persistent database, server restarts.
 
     Raises (from any method):
-        ExtensionStoreInvalidIdentifierError: If a collection name or key is empty or
-            longer than 255 characters.
+        ExtensionStoreInvalidIdentifierError: If a collection name or key is empty, is
+            not a string, or is longer than 255 characters.
         ExtensionStoreValueNotSerializableError: If a written value is not valid JSON.
         DatabaseNotStartedError: If the database has not been started.
         DatabaseOperationError: If the database operation fails.

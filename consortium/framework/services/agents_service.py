@@ -48,15 +48,16 @@ class AgentsServiceProtocol(Protocol):
         Args:
             listener_id: The ID of the listener this agent is connecting through.
             registration_message: The registration details reported by the agent. When
-                given, it supplies every reported field and the individual field
-                arguments below are ignored. Nothing an agent reports is verified by the
-                server, so treat the contents as claims rather than as facts.
+                given, it supplies every reported field and the individual arguments
+                below are ignored, except `name` and `description`. Nothing an agent
+                reports is verified by the server, so treat the contents as claims
+                rather than as facts.
             payload_id: The ID of the payload that generated this agent. When `None`, the
                 agent is not attributed to any payload.
             agent_type: The agent type name. When `None`, the server uses the type
                 recorded on the payload identified by `payload_id`.
-            name: A human-readable display name for the agent. When `None`,
-                a name is derived from the agent's identity later.
+            name: A human-readable display name for the agent. When `None`, a random
+                name is generated.
             description: A short human-readable description of the agent. Defaults
                 to an empty string when omitted.
             endpoint: A human-readable string identifying the agent's network endpoint.
@@ -159,14 +160,17 @@ class AgentsServiceProtocol(Protocol):
 
         Returns:
             The next task message produced by the task's capability, `None` if the timeout
-            elapsed before a message was produced (poll again), or END_OF_STREAM if the
-            capability has finished and its outbox is fully drained (move on).
+            elapsed before a message was produced (poll again), or
+            `consortium.framework.channels.END_OF_STREAM` if the capability has finished
+            and all its messages have been read, or the agent was removed (move on).
 
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found.
             AgentTaskNotFoundError: Raised if the task with the specified task ID is not
                 found on the agent.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -193,6 +197,8 @@ class AgentsServiceProtocol(Protocol):
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found, or is removed while waiting.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -203,8 +209,8 @@ class AgentsServiceProtocol(Protocol):
     ) -> TaskLaunchMessageModel | TaskInputMessageModel | None:
         """Get the next task message from any running capability of an agent.
 
-        Returns the first message produced by any running capability, interleaving
-        (muxing) messages across capabilities in the order they become available.
+        Does not wait for one capability to finish before reading from the next. When
+        several have messages waiting, those of the earliest started one come first.
 
         Args:
             agent_id: The agent ID of the agent to read the task message from.
@@ -219,6 +225,8 @@ class AgentsServiceProtocol(Protocol):
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found, or is removed while waiting.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -230,7 +238,7 @@ class AgentsServiceProtocol(Protocol):
         """Drain task messages from a specific running task of an agent until it completes.
 
         Yields each message produced by the task's capability in order, terminating when
-        the capability finishes.
+        the capability finishes or the agent is removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
@@ -244,6 +252,8 @@ class AgentsServiceProtocol(Protocol):
                 found.
             AgentTaskNotFoundError: Raised if the task with the specified task ID is not
                 found on the agent.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -266,6 +276,8 @@ class AgentsServiceProtocol(Protocol):
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -275,20 +287,22 @@ class AgentsServiceProtocol(Protocol):
     ) -> AsyncGenerator[TaskLaunchMessageModel | TaskInputMessageModel]:
         """Drain task messages from any running capability of an agent.
 
-        Yields messages from any running capability, interleaving (muxing) them in the
-        order they become available. Waits for new capabilities to start as needed, and
-        ends when the agent is removed.
+        Does not wait for one capability to finish before reading from the next. When
+        several have messages waiting, those of the earliest started one come first.
+        Waits for new capabilities to start as needed, and ends when the agent is
+        removed.
 
         Args:
             agent_id: The agent ID of the agent to drain task messages from.
 
         Yields:
-            Each task message, in the order it becomes available across all running
-            capabilities.
+            Each task message, from whichever running capability has one waiting.
 
         Raises:
             AgentNotFoundError: Raised if the agent with the specified agent ID is not
                 found.
+            TasksDatabaseError: Raised if the task cannot be read or updated in the
+                database. An unread message can still be read afterwards.
         """
 
     @abstractmethod
@@ -303,6 +317,8 @@ class AgentsServiceProtocol(Protocol):
         payload: Payload | bytes | bytearray | None = None,
     ) -> bool:
         """Dispatch a task output message for a running task on an agent.
+
+        Waits while the task has too many output messages that were not handled yet.
 
         Give the agent's reported result either as a whole `task_output_message` or as
         individual fields.
@@ -325,7 +341,7 @@ class AgentsServiceProtocol(Protocol):
         Returns:
             `True` if the output message was delivered to a running task, or `False` if
             it was logged and dropped because the task is not running (for example
-            completed, cancelled, or unknown).
+            not yet collected by the agent, completed, cancelled, or unknown).
 
         Raises:
             ValueError: Raised if neither `task_output_message` nor both of `task_id`
@@ -354,7 +370,7 @@ class AgentsServiceProtocol(Protocol):
         """Returns all registered agents.
 
         Returns:
-            A list of all registered agents. Empty if none are registered.
+            All registered agents. Empty if none are registered.
         """
 
     @abstractmethod
