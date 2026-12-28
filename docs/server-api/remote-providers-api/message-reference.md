@@ -165,3 +165,4 @@ Invalid template registrations do not terminate `Connect`; inspect
 | Maximum single gRPC message size        | 4 MiB      | Fixed (gRPC default)                    |
 | Start acknowledgement timeout           | 10 seconds | Fixed                                   |
 | Stop acknowledgement timeout            | 30 seconds | `server.extensions.timeouts.stop`       |
+| Agent hook timeout (per hook)           | 10 seconds | `server.extensions.timeouts.agent_hook` |
