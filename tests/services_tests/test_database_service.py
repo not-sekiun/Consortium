@@ -240,9 +240,8 @@ async def test_extension_database_service_isolates_namespaces_and_exposes_engine
         "start",
         "stop",
         "session_factory",
-        "extension_store_delete_namespace",
-        "get_namespace",
         "delete_namespace",
+        "list_namespaces",
     ):
         assert not hasattr(store_a, forbidden)
 

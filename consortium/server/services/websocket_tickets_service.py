@@ -79,7 +79,7 @@ class WebsocketTicketsService:
         # cap check below is made against genuinely live tickets rather than dead ones.
         # This is done instead of a background reaper task: a reaper would need a
         # startup/shutdown lifecycle hook that this service does not own.
-        self._reap_expired_tickets()
+        self._reap_expired()
 
         # Reject rather than evict: the cap is hit only after reaping live tickets, so
         # every remaining entry is a valid outstanding ticket belonging to someone. Silently
@@ -151,7 +151,7 @@ class WebsocketTicketsService:
         self._logger.debug("Redeemed a websocket ticket for user '{}'", user_id)
         return user_id
 
-    def _reap_expired_tickets(self) -> None:
+    def _reap_expired(self) -> None:
         # Drop every entry whose monotonic deadline has passed.
         now = time.monotonic()
         expired = [

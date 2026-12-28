@@ -18,8 +18,8 @@ A remote provider supports two independent capabilities. A single provider proce
 register agent templates, listener templates, or both:
 
 - **Remote agent generators** register agent templates (`RegisterAgentTemplate`), build agent
-  payloads when an operator starts a generator (`StartAgentGenerator`), and upload the resulting
-  artifacts to the server through `AgentGeneratorBridge`.
+  payloads when an operator starts a generator (`StartAgentGenerator`), and upload them
+  to the server through `AgentGeneratorBridge`.
 - **Remote listeners** register listener templates (`RegisterListenerTemplate`), accept
   incoming agent connections using any transport protocol when an operator starts a listener
   (`StartListener`), and relay agent registration, task messages, and task outputs through

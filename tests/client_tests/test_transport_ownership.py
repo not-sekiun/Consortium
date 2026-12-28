@@ -388,7 +388,7 @@ async def test_completions_are_served_while_connected_and_stop_on_disconnect(
     assert await session.completion_store.get(Autocomplete.ASSET_ID) == [asset_id]
     assert fake_server.calls("GET", "/assets") == 1
 
-    await client_sessions.remove(session.client_session_id)
+    await client_sessions.delete(session.client_session_id)
 
     assert not session.connected
     (socket,) = fake_server.sockets
@@ -409,7 +409,7 @@ async def test_removing_a_session_whose_logout_fails_still_removes_and_closes_it
     session = await connect_session(client_sessions)
 
     with pytest.raises(RestAPIOperationError):
-        await client_sessions.remove(session.client_session_id)
+        await client_sessions.delete(session.client_session_id)
 
     assert client_sessions.get_all() == []
     assert not session.connected

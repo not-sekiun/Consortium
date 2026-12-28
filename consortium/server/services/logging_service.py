@@ -65,7 +65,7 @@ class LoggingService(LoggingServiceProtocol):
             LoggerType.LISTENER_LOGGER: "<bold><blue>",
             LoggerType.AGENT_LOGGER: "<bold><red>",
             LoggerType.AGENT_TASK_LOGGER: "<bold><red>",
-            LoggerType.GENERATOR_LOGGER: "<bold><green>",
+            LoggerType.AGENT_GENERATOR_LOGGER: "<bold><green>",
             LoggerType.EVENT_HOOK_LOGGER: "<bold><yellow>",
             LoggerType.PLUGIN_LOGGER: "<bold><cyan>",
             LoggerType.REST_API_LOGGER: "<bold><magenta>",

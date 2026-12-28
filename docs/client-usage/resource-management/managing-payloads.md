@@ -1,6 +1,6 @@
 # Managing Payloads
 
-A **payload** is the concrete artifact an agent generator produces: the thing you
+A **payload** is what an agent generator produces: the thing you
 deliver to a target so that it runs and checks in as an agent. Payloads are one of the
 three repository resources managed by the `asset`, `artifact`, and `payload` commands,
 which are available in every connected interpreter under the **Resource Management

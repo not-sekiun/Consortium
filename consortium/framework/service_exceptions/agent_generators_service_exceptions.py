@@ -57,7 +57,7 @@ class AgentGeneratorAlreadyExistsError(AgentGeneratorsServiceError):
     def __init__(self, agent_generator_id: str):
         super().__init__(
             message=(
-                f"Failed to add the specified agent generator. An agent generator "
+                f"Failed to create the specified agent generator. An agent generator "
                 f"already exists with the agent generator ID '{agent_generator_id}'."
             ),
         )

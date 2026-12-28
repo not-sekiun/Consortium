@@ -632,7 +632,7 @@ async def client_sessions(fake_server):
     finally:
         for session in service.get_all():
             with contextlib.suppress(Exception):
-                await service.remove(client_session_id=session.client_session_id)
+                await service.delete(client_session_id=session.client_session_id)
 
 
 async def connect_session(service, username: str = "operator"):

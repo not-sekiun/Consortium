@@ -170,7 +170,7 @@ class Client:
         print_info("Disconnecting all client sessions...")
         for client_session in connected_sessions:
             try:
-                await self._client_sessions_service.remove(
+                await self._client_sessions_service.delete(
                     client_session_id=client_session.client_session_id
                 )
                 print_success(

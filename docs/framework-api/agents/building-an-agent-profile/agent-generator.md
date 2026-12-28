@@ -2,7 +2,7 @@
 
 The generator orchestrates a pipeline of `BaseAgentGeneratorBuildStep` classes that
 each perform one discrete stage of a build: writing a source template, compiling it,
-signing the binary, registering the output artifact. Steps execute sequentially and
+signing the binary, storing the payload. Steps execute sequentially and
 share state through a common `environment` `SimpleNamespace`.
 
 ## Build steps

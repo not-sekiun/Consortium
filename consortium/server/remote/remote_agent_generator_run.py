@@ -110,7 +110,7 @@ class RemoteAgentGeneratorRun:
             # The answer came after stop() had given up, so the run was not stopped.
             self.finish(
                 state=State.ERRORED,
-                error_message="The remote provider ended the generator.",
+                error_message="The remote provider ended the agent generator.",
             )
 
     def finish(self, state: State, error_message: str = "") -> None:
@@ -119,7 +119,8 @@ class RemoteAgentGeneratorRun:
         self.finished.set_result((state, error_message))
         if not self.start_answer.done():
             self.start_answer.set_result(
-                error_message or "The remote provider ended the generator at once."
+                error_message
+                or "The remote provider ended the agent generator at once."
             )
         # There is nothing left to stop.
         if self.stop_answer is not None and not self.stop_answer.done():
