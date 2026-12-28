@@ -78,6 +78,20 @@ class InvalidStageAllowedListenersError(StagingServiceError):
         )
 
 
+class InvalidStageDataError(StagingServiceError):
+    """Raised when stage fields or metadata cannot be encoded as JSON/UTF-8."""
+
+    code = "INVALID_STAGE_DATA_ERROR"
+
+    def __init__(self, field_name: str) -> None:
+        super().__init__(
+            message=(
+                f"Invalid stage field '{field_name}'. Value must be valid JSON "
+                "encodable as UTF-8."
+            ),
+        )
+
+
 class StageDisabledError(StagingServiceError):
     """Raised when consuming a stage that is currently disabled."""
 

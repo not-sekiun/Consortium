@@ -13,6 +13,7 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
 )
 from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCreationError,
+    AgentRegistrationDeniedError,
 )
 from consortium.framework.service_exceptions.agents_service_exceptions import (
     AgentNotFoundError,
@@ -58,6 +59,8 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
                 grpc.StatusCode.INVALID_ARGUMENT,
                 f"The registration message is not valid: {exc}",
             )
+        except AgentRegistrationDeniedError as exc:
+            await context.abort(grpc.StatusCode.FAILED_PRECONDITION, exc.message)
         except AgentCreationError as exc:
             await context.abort(grpc.StatusCode.INVALID_ARGUMENT, exc.message)
         return pb2.RegisterAgentResponse(agent_id=str(agent.agent_id))

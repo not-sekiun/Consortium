@@ -18,6 +18,9 @@ from consortium.framework.framework_exceptions.agent_handlers_framework_exceptio
     EmptyAgentTypeNameError,
     UndeclaredCapabilityReferenceDependencyError,
 )
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
+)
 
 
 class _AgentHandlerMetadataModel(ExtensionMetadataModel):
@@ -81,6 +84,15 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
             cls.hooks = list(cls.hooks)
         if cls.hooks is None:
             cls.hooks = []
+        # Reject unordered collections (such as sets) explicitly before Pydantic
+        # validation, which would otherwise coerce a set into an arbitrarily ordered list.
+        if not isinstance(cls.hooks, list):
+            raise InvalidExtensionConfigurationParameterTypeError(
+                extension_str=getattr(cls, "name", None)
+                or resolve_extension_filepath(cls),
+                parameter_name="hooks",
+                parameter_type=str(list[type[BaseAgentHook]]),
+            )
         cls.root_directory = pathlib.Path(
             resolve_extension_filepath(cls),
         ).parents[0]

@@ -28,7 +28,6 @@ from consortium.server.exceptions.api_exceptions.pydantic_validation_api_excepti
     InvalidUUIDError,
 )
 from consortium.server.models.union_response_models import (
-    RequestValidationErrorResponse,
     StageCreationNotFoundErrorResponse,
     StageCreationValidationErrorResponse,
     StageUpdateNotFoundErrorResponse,
@@ -232,7 +231,7 @@ async def update_stage(
     responses={
         204: {},
         404: {"model": _stage_not_found_error.to_pydantic_model()},
-        422: {"model": RequestValidationErrorResponse},
+        422: {"model": _invalid_uuid_error.to_pydantic_model()},
     },
     summary="Delete Stage",
     description="Delete the specified hosted stage.",

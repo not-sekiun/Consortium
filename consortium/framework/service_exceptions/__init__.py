@@ -172,6 +172,7 @@ from consortium.framework.service_exceptions.repository_service_exceptions impor
 from consortium.framework.service_exceptions.staging_service_exceptions import (
     DuplicateStageKeyError,
     InvalidStageAllowedListenersError,
+    InvalidStageDataError,
     InvalidStageKeyError,
     InvalidStageMaxDownloadsError,
     StageDisabledError,
@@ -346,6 +347,7 @@ __all__ = [
     "InvalidStageKeyError",
     "InvalidStageMaxDownloadsError",
     "InvalidStageAllowedListenersError",
+    "InvalidStageDataError",
     "StageDisabledError",
     "StageExhaustedError",
     "StageListenerNotAllowedError",

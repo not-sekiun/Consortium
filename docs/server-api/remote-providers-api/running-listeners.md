@@ -80,6 +80,9 @@ observes the agent's network peer address.
 
 Return the resulting `agent_id` to the agent. An `agent_id` remains valid across listener
 restarts, so agents do not need to re-register when a listener is stopped and started again.
+If an `ON_REGISTERED` hook on the agent's handler denies registration, the RPC fails with
+`FAILED_PRECONDITION` (distinct from `INVALID_ARGUMENT` for malformed messages and
+`PERMISSION_DENIED` when the listener run has ended).
 
 ### `GetNextTaskMessage`
 

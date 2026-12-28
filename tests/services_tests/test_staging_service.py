@@ -3,6 +3,7 @@ import io
 import os
 import pathlib
 import shutil
+import threading
 import uuid
 import zipfile
 from types import SimpleNamespace
@@ -14,6 +15,9 @@ from consortium.api.models.enums import EventType, StageSourceType, StageStatus
 from consortium.api.models.stage_models import StageModel
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.listeners import BaseListener, BaseListenerTemplate
+from consortium.framework.object_exceptions.repository_object_exceptions import (
+    RepositoryResourceFileSystemError,
+)
 from consortium.framework.service_exceptions.listeners_service_exceptions import (
     ListenerNotFoundError,
 )
@@ -23,6 +27,7 @@ from consortium.framework.service_exceptions.repository_service_exceptions impor
 from consortium.framework.service_exceptions.staging_service_exceptions import (
     DuplicateStageKeyError,
     InvalidStageAllowedListenersError,
+    InvalidStageDataError,
     InvalidStageKeyError,
     InvalidStageMaxDownloadsError,
     StageDisabledError,
@@ -34,6 +39,8 @@ from consortium.framework.service_exceptions.staging_service_exceptions import (
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
+from consortium.server.objects.stage_objects import pack_directory_to_spool
+from consortium.server.services import staging_service as staging_module
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.listeners_service import ListenersService
@@ -725,11 +732,6 @@ async def test_consume_rolls_back_download_count_when_delivery_build_fails(
     assets_service: AssetsService,
     monkeypatch: pytest.MonkeyPatch,
 ):
-    from consortium.framework.object_exceptions.repository_object_exceptions import (
-        RepositoryResourceFileSystemError,
-    )
-    from consortium.server.services import staging_service as staging_module
-
     asset = await assets_service.create_directory(
         content=_make_zip_bytes(entries={"stage.bin": b"payload"}),
         archive_file_format="zip",
@@ -745,7 +747,11 @@ async def test_consume_rolls_back_download_count_when_delivery_build_fails(
     # `exists_on_disk` pre-check and directory packing, so patch the packing helper to
     # verify the reserved download slot rolls back cleanly.
     def _fail_pack(_directory_path):
-        raise OSError("simulated disk read error")
+        raise RepositoryResourceFileSystemError(
+            operation="archive the staged directory",
+            path=str(_directory_path),
+            underlying_error="OSError: simulated disk read error",
+        )
 
     monkeypatch.setattr(staging_module, "pack_directory_to_spool", _fail_pack)
 
@@ -754,6 +760,222 @@ async def test_consume_rolls_back_download_count_when_delivery_build_fails(
 
     assert stage.download_count == 0
     assert stage.status is StageStatus.ACTIVE
+
+
+async def test_reset_download_count_during_inflight_pack_preserves_limit(
+    staging_service: StagingService,
+    assets_service: AssetsService,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    asset = await assets_service.create_directory(
+        content=_make_zip_bytes(entries={"stage.bin": b"payload"}),
+        archive_file_format="zip",
+        name="reset-race",
+    )
+    stage = staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        max_downloads=1,
+    )
+
+    # Deterministic synchronization seam to force reset_download_count mid-pack.
+    entered = threading.Event()
+    release = threading.Event()
+
+    def _blocking_fail_pack(directory_path):
+        entered.set()
+        release.wait(timeout=5)
+        raise RepositoryResourceFileSystemError(
+            operation="archive the staged directory",
+            path=str(directory_path),
+            underlying_error="OSError: boom",
+        )
+
+    monkeypatch.setattr(staging_module, "pack_directory_to_spool", _blocking_fail_pack)
+
+    failing = asyncio.create_task(
+        staging_service.consume(identifier=stage.stage_id)
+    )
+    await asyncio.to_thread(entered.wait, 5)
+    assert stage.download_count == 1
+
+    staging_service.update(
+        stage_id=stage.stage_id,
+        reset_download_count=True,
+    )
+    assert stage.download_count == 0
+    release.set()
+
+    with pytest.raises(RepositoryResourceFileSystemError):
+        await failing
+
+    # Rollback from before the reset must not drive download_count below zero.
+    assert stage.download_count == 0
+    assert stage.status is StageStatus.ACTIVE
+
+    # Now test pack succeeding after reset: the delivery counts toward the post-reset limit.
+    entered.clear()
+    release.clear()
+
+    def _blocking_ok_pack(directory_path):
+        entered.set()
+        release.wait(timeout=5)
+        return pack_directory_to_spool(directory_path=directory_path)
+
+    monkeypatch.setattr(staging_module, "pack_directory_to_spool", _blocking_ok_pack)
+
+    succeeding = asyncio.create_task(
+        staging_service.consume(identifier=stage.stage_id)
+    )
+    await asyncio.to_thread(entered.wait, 5)
+    staging_service.update(
+        stage_id=stage.stage_id,
+        reset_download_count=True,
+    )
+    release.set()
+
+    async with await succeeding as delivery:
+        assert delivery.size > 0
+    assert stage.download_count == 1
+    assert stage.status is StageStatus.EXHAUSTED
+
+
+async def test_delete_or_disable_during_inflight_pack_aborts_delivery(
+    staging_service: StagingService,
+    assets_service: AssetsService,
+    events_service: RecordingEventsService,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    asset = await assets_service.create_directory(
+        content=_make_zip_bytes(entries={"stage.bin": b"payload"}),
+        archive_file_format="zip",
+        name="mid-pack-state",
+    )
+
+    entered = threading.Event()
+    release = threading.Event()
+
+    # Deterministic seam to mutate stage state while directory packing is in flight.
+    def _blocking_pack(directory_path):
+        entered.set()
+        release.wait(timeout=5)
+        return pack_directory_to_spool(directory_path=directory_path)
+
+    monkeypatch.setattr(staging_module, "pack_directory_to_spool", _blocking_pack)
+
+    # Case 1: disabled mid-pack -> StageDisabledError, slot rolled back, no STAGE_SERVED.
+    stage_disabled = staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        max_downloads=1,
+    )
+    events_service.clear()
+    consume_disabled = asyncio.create_task(
+        staging_service.consume(identifier=stage_disabled.stage_id)
+    )
+    await asyncio.to_thread(entered.wait, 5)
+    staging_service.update(
+        stage_id=stage_disabled.stage_id,
+        enabled=False,
+    )
+    release.set()
+
+    with pytest.raises(StageDisabledError):
+        await consume_disabled
+    await flush_background_tasks()
+    assert stage_disabled.download_count == 0
+    assert events_service.events_of_type(EventType.STAGE_SERVED) == []
+
+    # Case 2: deleted mid-pack -> StageNotFoundError, no STAGE_SERVED after STAGE_DELETED.
+    entered.clear()
+    release.clear()
+    stage_deleted = staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        max_downloads=1,
+    )
+    events_service.clear()
+    consume_deleted = asyncio.create_task(
+        staging_service.consume(identifier=stage_deleted.stage_id)
+    )
+    await asyncio.to_thread(entered.wait, 5)
+    staging_service.delete(stage_id=stage_deleted.stage_id)
+    release.set()
+
+    with pytest.raises(StageNotFoundError):
+        await consume_deleted
+    await flush_background_tasks()
+    assert events_service.events_of_type(EventType.STAGE_SERVED) == []
+
+
+async def test_unencodable_fields_and_metadata_rejected_without_side_effects(
+    staging_service: StagingService,
+    assets_service: AssetsService,
+):
+    asset = await assets_service.create_file(content=b"bytes", name="enc.bin")
+
+    with pytest.raises(InvalidStageKeyError):
+        staging_service.create(
+            source_type=StageSourceType.ASSET,
+            resource_id=asset.resource_id,
+            key="bad-\ud800",
+        )
+    for bad_kwargs in (
+        {"name": "bad-\ud800"},
+        {"description": "bad-\ud800"},
+        {"stage_data": {"k": "bad-\ud800"}},
+    ):
+        with pytest.raises(InvalidStageDataError):
+            staging_service.create(
+                source_type=StageSourceType.ASSET,
+                resource_id=asset.resource_id,
+                **bad_kwargs,
+            )
+    assert staging_service.get_all() == []
+
+    stage = staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        max_downloads=1,
+    )
+    with pytest.raises(InvalidStageDataError):
+        await staging_service.consume(
+            identifier=stage.stage_id,
+            metadata={"bad": "surrogate-\ud800"},
+        )
+    assert stage.download_count == 0
+
+
+async def test_stage_delivery_close_does_not_block_while_read_is_active(
+    staging_service: StagingService,
+    assets_service: AssetsService,
+):
+    asset = await assets_service.create_directory(
+        content=_make_zip_bytes(entries={"stage.bin": b"x" * 1024}),
+        archive_file_format="zip",
+        name="close-test",
+    )
+    stage = staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+    )
+    delivery = await staging_service.consume(identifier=stage.stage_id)
+
+    # Hold the internal I/O lock to simulate a slow worker-thread read, confirming
+    # close() returns immediately without contending on I/O.
+    delivery._io_lock.acquire()
+    try:
+        read_task = asyncio.create_task(delivery.read())
+        await asyncio.sleep(0.02)
+        delivery.close()
+        assert delivery._closed is True
+    finally:
+        delivery._io_lock.release()
+
+    data = await read_task
+    assert len(data) == delivery.size
+    with pytest.raises(ValueError):
+        await delivery.read()
 
 
 async def test_stage_data_and_consume_metadata_are_copied_for_isolation(

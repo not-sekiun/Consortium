@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import functools
 import os
 import pathlib
 import tempfile
@@ -28,8 +29,14 @@ from consortium.framework.objects.stage_objects import (
     StageDeliveryProtocol,
     StageProtocol,
 )
+from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 
 _DEFAULT_CHUNK_SIZE = 64 * 1024
+_RESOURCE_MISSING_ERRORS = (FileNotFoundError, NotADirectoryError)
+_wrap_filesystem_errors = functools.partial(
+    wrap_filesystem_errors,
+    RepositoryResourceFileSystemError,
+)
 
 
 def _close_quietly(fileobj: tempfile.SpooledTemporaryFile) -> None:
@@ -44,7 +51,8 @@ def _is_link(entry: os.DirEntry) -> bool:
 
 
 def _open_binary_file(path: pathlib.Path) -> BinaryIO:
-    return open(path, "rb")
+    with _wrap_filesystem_errors(operation="open the staged file", path=path):
+        return open(path, "rb")
 
 
 def sanitize_stage_filename(name: str, resource_id: uuid.UUID) -> str:
@@ -56,6 +64,21 @@ def sanitize_stage_filename(name: str, resource_id: uuid.UUID) -> str:
     return download_name
 
 
+def stat_stage_file_size(path: pathlib.Path) -> int:
+    # Missing-resource errors pass through so StagingService maps them to
+    # StageResourceMissingError; all other filesystem errors convert here.
+    try:
+        return path.stat().st_size
+    except _RESOURCE_MISSING_ERRORS:
+        raise
+    except OSError as exc:
+        raise RepositoryResourceFileSystemError(
+            operation="stat the staged file",
+            path=str(path),
+            underlying_error=f"{type(exc).__name__}: {exc}",
+        ) from exc
+
+
 def pack_directory_to_spool(
     directory_path: pathlib.Path,
 ) -> tuple[tempfile.SpooledTemporaryFile, int]:
@@ -64,30 +87,39 @@ def pack_directory_to_spool(
     # directory can never pull host files into a staged archive.
     spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_TO_DISK_ABOVE)
     try:
-        with zipfile.ZipFile(
-            spool,
-            mode="w",
-            compression=zipfile.ZIP_DEFLATED,
-            strict_timestamps=False,
-        ) as archive:
-            stack = [directory_path]
-            while stack:
-                current_dir = stack.pop()
-                with os.scandir(current_dir) as entries:
-                    sorted_entries = sorted(entries, key=lambda entry: entry.name)
-                for entry in sorted_entries:
-                    if _is_link(entry=entry):
-                        continue
-                    entry_path = pathlib.Path(entry.path)
-                    arcname = entry_path.relative_to(directory_path)
-                    if entry.is_dir(follow_symlinks=False):
-                        archive.write(entry_path, arcname=arcname)
-                        stack.append(entry_path)
-                    elif entry.is_file(follow_symlinks=False):
-                        archive.write(entry_path, arcname=arcname)
-        size = spool.tell()
-        spool.seek(0)
-        return spool, size
+        try:
+            with zipfile.ZipFile(
+                spool,
+                mode="w",
+                compression=zipfile.ZIP_DEFLATED,
+                strict_timestamps=False,
+            ) as archive:
+                stack = [directory_path]
+                while stack:
+                    current_dir = stack.pop()
+                    with os.scandir(current_dir) as entries:
+                        sorted_entries = sorted(entries, key=lambda entry: entry.name)
+                    for entry in sorted_entries:
+                        if _is_link(entry=entry):
+                            continue
+                        entry_path = pathlib.Path(entry.path)
+                        arcname = entry_path.relative_to(directory_path)
+                        if entry.is_dir(follow_symlinks=False):
+                            archive.write(entry_path, arcname=arcname)
+                            stack.append(entry_path)
+                        elif entry.is_file(follow_symlinks=False):
+                            archive.write(entry_path, arcname=arcname)
+            size = spool.tell()
+            spool.seek(0)
+            return spool, size
+        except _RESOURCE_MISSING_ERRORS:
+            raise
+        except OSError as exc:
+            raise RepositoryResourceFileSystemError(
+                operation="archive the staged directory",
+                path=str(directory_path),
+                underlying_error=f"{type(exc).__name__}: {exc}",
+            ) from exc
     except BaseException:
         _close_quietly(fileobj=spool)
         raise
@@ -115,6 +147,9 @@ class Stage(StageProtocol):
         self.allowed_listener_ids: frozenset[uuid.UUID] | None = allowed_listener_ids
         self.max_downloads: int | None = max_downloads
         self.download_count: int = 0
+        # Bumped whenever `download_count` is reset so in-flight delivery rollbacks
+        # from before the reset never decrement the count below zero.
+        self._reset_generation: int = 0
         self.enabled: bool = enabled
         self.datetime_created: datetime = utc_now()
         self.datetime_last_served: datetime | None = None
@@ -202,7 +237,12 @@ class StageDelivery(StageDeliveryProtocol):
 
         self._file_path = file_path
         self._spool = spool
-        self._spool_lock = threading.Lock()
+        # `_state_lock` guards only fast in-memory state transitions so `close()` never
+        # blocks the event loop waiting on a worker thread's disk read. `_io_lock`
+        # serializes seek+read on the shared spool across concurrent worker threads.
+        self._state_lock = threading.Lock()
+        self._io_lock = threading.Lock()
+        self._active_readers = 0
         self._closed = False
         self._finalizer = (
             weakref.finalize(self, _close_quietly, spool) if spool is not None else None
@@ -212,31 +252,49 @@ class StageDelivery(StageDeliveryProtocol):
         if self._closed:
             raise ValueError("Cannot read from a closed StageDelivery.")
 
-    def _read_spool_fully(self) -> bytes:
-        with self._spool_lock:
+    def _acquire_spool_for_read(self) -> tempfile.SpooledTemporaryFile:
+        with self._state_lock:
             self._require_open()
             assert self._spool is not None
-            self._spool.seek(0)
-            return self._spool.read()
+            self._active_readers += 1
+            return self._spool
+
+    def _release_spool_after_read(self) -> None:
+        finalizer = None
+        with self._state_lock:
+            self._active_readers -= 1
+            if self._closed and self._active_readers == 0:
+                finalizer = self._finalizer
+                self._finalizer = None
+                self._spool = None
+        if finalizer is not None:
+            finalizer()
+
+    def _read_spool_fully(self) -> bytes:
+        spool = self._acquire_spool_for_read()
+        try:
+            with self._io_lock:
+                spool.seek(0)
+                return spool.read()
+        finally:
+            self._release_spool_after_read()
 
     def _read_spool_at(self, offset: int, size: int) -> bytes:
-        with self._spool_lock:
-            self._require_open()
-            assert self._spool is not None
-            self._spool.seek(offset)
-            return self._spool.read(size)
+        spool = self._acquire_spool_for_read()
+        try:
+            with self._io_lock:
+                spool.seek(offset)
+                return spool.read(size)
+        finally:
+            self._release_spool_after_read()
 
     def _read_file_fully(self) -> bytes:
         self._require_open()
         assert self._file_path is not None
-        try:
+        with _wrap_filesystem_errors(
+            operation="read the staged file", path=self._file_path
+        ):
             return self._file_path.read_bytes()
-        except OSError as exc:
-            raise RepositoryResourceFileSystemError(
-                operation="read the staged file",
-                path=str(self._file_path),
-                underlying_error=f"{type(exc).__name__}: {exc}",
-            ) from exc
 
     async def read(self) -> bytes:
         self._require_open()
@@ -251,27 +309,16 @@ class StageDelivery(StageDeliveryProtocol):
         self._require_open()
         if self._file_path is not None:
             path = self._file_path
-            try:
-                fileobj = await asyncio.to_thread(_open_binary_file, path)
-            except OSError as exc:
-                raise RepositoryResourceFileSystemError(
-                    operation="open the staged file",
-                    path=str(path),
-                    underlying_error=f"{type(exc).__name__}: {exc}",
-                ) from exc
+            fileobj = await asyncio.to_thread(_open_binary_file, path)
             try:
                 while True:
                     self._require_open()
-                    try:
+                    with _wrap_filesystem_errors(
+                        operation="read the staged file", path=path
+                    ):
                         chunk = await asyncio.to_thread(
                             fileobj.read, _DEFAULT_CHUNK_SIZE
                         )
-                    except OSError as exc:
-                        raise RepositoryResourceFileSystemError(
-                            operation="read the staged file",
-                            path=str(path),
-                            underlying_error=f"{type(exc).__name__}: {exc}",
-                        ) from exc
                     if not chunk:
                         break
                     yield chunk
@@ -292,18 +339,15 @@ class StageDelivery(StageDeliveryProtocol):
     async def to_payload(self) -> Payload:
         self._require_open()
         if self._file_path is not None:
-            try:
+            with _wrap_filesystem_errors(
+                operation="read the staged file into a payload",
+                path=self._file_path,
+            ):
                 return await Payload.from_file(
                     path=self._file_path,
                     filename=self.filename,
                     content_type=self.content_type,
                 )
-            except OSError as exc:
-                raise RepositoryResourceFileSystemError(
-                    operation="read the staged file into a payload",
-                    path=str(self._file_path),
-                    underlying_error=f"{type(exc).__name__}: {exc}",
-                ) from exc
         return await Payload.from_async_iterable(
             source=self,
             filename=self.filename,
@@ -311,13 +355,15 @@ class StageDelivery(StageDeliveryProtocol):
         )
 
     def close(self) -> None:
-        with self._spool_lock:
+        finalizer = None
+        with self._state_lock:
             if self._closed:
                 return
             self._closed = True
-            finalizer = self._finalizer
-            self._finalizer = None
-            self._spool = None
+            if self._active_readers == 0:
+                finalizer = self._finalizer
+                self._finalizer = None
+                self._spool = None
         if finalizer is not None:
             finalizer()
 
