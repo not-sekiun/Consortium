@@ -105,20 +105,20 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str
     ) -> AssetModel:
-        return await rest_api.get_asset_by_resource_id(resource_id=resource_id)
+        return await rest_api.get_asset(resource_id=resource_id)
 
     async def _update_resource_by_id(
         self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
     ) -> AssetModel:
-        return await rest_api.update_asset_by_resource_id(
+        return await rest_api.update_asset(
             resource_id=resource_id, new_asset_attributes=attributes
         )
 
     async def _delete_resource_by_id(self, rest_api: RestAPI, resource_id: str) -> None:
-        await rest_api.delete_asset_by_resource_id(resource_id=resource_id)
+        await rest_api.delete_asset(resource_id=resource_id)
 
     def _download_resource_by_id(self, rest_api: RestAPI, resource_id: str):
-        return rest_api.download_asset_by_resource_id(resource_id=resource_id)
+        return rest_api.download_asset(resource_id=resource_id)
 
     def _format_list_extra_column(self, resource: AssetModel) -> str:
         user_account = resource.data.user_account

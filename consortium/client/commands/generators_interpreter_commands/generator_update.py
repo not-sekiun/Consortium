@@ -25,10 +25,10 @@ class GeneratorUpdateCommand(BaseParameterUpdateCommand):
         rest_api: RestAPI,
         resource_id: str,
     ) -> dict[str, OptionModel]:
-        agent_generator = await rest_api.get_agent_generator_by_agent_generator_id(
+        agent_generator = await rest_api.get_agent_generator(
             agent_generator_id=resource_id,
         )
-        agent_template = await rest_api.get_agent_template_by_agent_template_id(
+        agent_template = await rest_api.get_agent_template(
             agent_template_id=str(
                 agent_generator.creating_agent_template.agent_template_id
             ),
@@ -42,7 +42,7 @@ class GeneratorUpdateCommand(BaseParameterUpdateCommand):
         parameter_name: str,
         parameter_value: Any,
     ) -> None:
-        await rest_api.update_agent_generator_by_agent_generator_id(
+        await rest_api.update_agent_generator(
             agent_generator_id=resource_id,
             new_agent_generator_attributes={
                 "parameters": {parameter_name: parameter_value},

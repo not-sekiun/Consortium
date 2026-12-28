@@ -43,16 +43,14 @@ Most `RestAPI` methods return the matching wire model (for example `ReleaseModel
 `AssetModel`, `ArtifactModel`, `PayloadModel`). There are two exceptions:
 
 - **Delete and action methods** that have no response payload (for example
-  `delete_asset_by_resource_id`, `delete_artifact_by_resource_id`,
-  `delete_payload_by_resource_id`) return `None`.
-- **Download methods** (`download_asset_by_resource_id`,
-  `download_artifact_by_resource_id`, `download_payload_by_resource_id`) are synchronous
-  methods that return an `AsyncGenerator[bytes]` streaming chunks from the server rather
-  than buffering the whole file in memory:
+  `delete_asset`, `delete_artifact`, `delete_payload`) return `None`.
+- **Download methods** (`download_asset`, `download_artifact`, `download_payload`) are
+  synchronous methods that return an `AsyncGenerator[bytes]` streaming chunks from the
+  server rather than buffering the whole file in memory:
 
 ```python
 with open("downloaded.bin", "wb") as output_file:
-    async for chunk in rest_api.download_artifact_by_resource_id(
+    async for chunk in rest_api.download_artifact(
         resource_id=artifact_id,
         maximum_chunk_size=65536,
     ):

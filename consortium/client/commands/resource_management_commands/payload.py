@@ -59,20 +59,20 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str
     ) -> PayloadModel:
-        return await rest_api.get_payload_by_resource_id(resource_id=resource_id)
+        return await rest_api.get_payload(resource_id=resource_id)
 
     async def _update_resource_by_id(
         self, rest_api: RestAPI, resource_id: str, attributes: dict[str, JsonValue]
     ) -> PayloadModel:
-        return await rest_api.update_payload_by_resource_id(
+        return await rest_api.update_payload(
             resource_id=resource_id, new_payload_attributes=attributes
         )
 
     async def _delete_resource_by_id(self, rest_api: RestAPI, resource_id: str) -> None:
-        await rest_api.delete_payload_by_resource_id(resource_id=resource_id)
+        await rest_api.delete_payload(resource_id=resource_id)
 
     def _download_resource_by_id(self, rest_api: RestAPI, resource_id: str):
-        return rest_api.download_payload_by_resource_id(resource_id=resource_id)
+        return rest_api.download_payload(resource_id=resource_id)
 
     def _format_list_extra_column(self, resource: PayloadModel) -> str:
         resolved_agent_template = resource.data.resolved_agent_template

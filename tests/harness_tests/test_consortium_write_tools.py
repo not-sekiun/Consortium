@@ -1539,17 +1539,17 @@ async def test_rest_api_rejects_path_traversal_segments_and_accepts_uuid_objects
                 with pytest.raises(
                     InvalidRestAPIPathParameterError, match="single path segment"
                 ) as exc_info:
-                    await api.delete_payload_by_resource_id(bad)
+                    await api.delete_payload(bad)
                 assert isinstance(exc_info.value, RestAPIError)
                 assert isinstance(exc_info.value, ValueError)
                 with pytest.raises(
                     InvalidRestAPIPathParameterError, match="single path segment"
                 ):
-                    api.download_payload_by_resource_id(bad)
+                    api.download_payload(bad)
             assert fake.calls == []
 
             # Passing a UUID object (such as model.resource_id) continues to work.
-            payload = await api.get_payload_by_resource_id(uuid.UUID(_PAYLOAD_ID))  # type: ignore[arg-type]
+            payload = await api.get_payload(uuid.UUID(_PAYLOAD_ID))  # type: ignore[arg-type]
             assert str(payload.resource_id) == _PAYLOAD_ID
 
 

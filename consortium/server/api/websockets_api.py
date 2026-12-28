@@ -174,7 +174,7 @@ async def get_all_channels(services: Services) -> list[ChannelModel]:
     summary="Get Channel By ID",
     description="Return the metadata of the specified open channel.",
 )
-async def get_channel_by_channel_id(
+async def get_channel(
     channel_id: UUID4,
     services: Services,
 ) -> ChannelModel:

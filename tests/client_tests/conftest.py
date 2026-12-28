@@ -732,13 +732,13 @@ def make_rest_stub(**overrides) -> SimpleNamespace:
             "get_all_artifacts",
             "get_all_payloads",
             "get_all_agents",
-            "get_all_agent_tasks",
+            "get_all_tasks",
             "get_all_channels",
             "get_all_listeners",
             "get_all_listener_templates",
             "get_all_agent_generators",
             "get_all_agent_templates",
-            "get_all_users_info",
+            "get_all_users",
             "get_all_user_accounts",
         )
     }

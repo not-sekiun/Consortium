@@ -31,7 +31,7 @@ class ListenerTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
         rest_api: RestAPI,
         template_id: str,
     ) -> ListenerTemplateModel:
-        return await rest_api.get_listener_template_by_listener_template_id(
+        return await rest_api.get_listener_template(
             listener_template_id=template_id,
         )
 

@@ -40,10 +40,10 @@ class GeneratorCancelCommand(BaseConnectedCommand):
 
         # If agent generator does not exist, a RESTAPIError is raised and caught by
         # the outer try-except block
-        agent_generator = await rest_api.get_agent_generator_by_agent_generator_id(
+        agent_generator = await rest_api.get_agent_generator(
             parsed_args.agent_generator_id[0],
         )
-        _ = await rest_api.cancel_agent_generator_by_agent_generator_id(
+        _ = await rest_api.cancel_agent_generator(
             agent_generator_id=parsed_args.agent_generator_id[0],
         )
         print_success(

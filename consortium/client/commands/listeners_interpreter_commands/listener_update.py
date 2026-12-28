@@ -25,15 +25,13 @@ class ListenerUpdateCommand(BaseParameterUpdateCommand):
         rest_api: RestAPI,
         resource_id: str,
     ) -> dict[str, OptionModel]:
-        listener = await rest_api.get_listener_by_listener_id(
+        listener = await rest_api.get_listener(
             listener_id=resource_id,
         )
-        listener_template = (
-            await rest_api.get_listener_template_by_listener_template_id(
-                listener_template_id=str(
-                    listener.creating_listener_template.listener_template_id
-                ),
-            )
+        listener_template = await rest_api.get_listener_template(
+            listener_template_id=str(
+                listener.creating_listener_template.listener_template_id
+            ),
         )
         return listener_template.options
 
@@ -44,7 +42,7 @@ class ListenerUpdateCommand(BaseParameterUpdateCommand):
         parameter_name: str,
         parameter_value: Any,
     ) -> None:
-        await rest_api.update_listener_by_listener_id(
+        await rest_api.update_listener(
             listener_id=resource_id,
             new_listener_attributes={
                 "parameters": {parameter_name: parameter_value},

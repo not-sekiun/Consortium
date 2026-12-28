@@ -79,7 +79,7 @@ async def get_all_agents(
     summary="Get Agent By ID",
     description="Return the specified agent.",
 )
-async def get_agent_by_agent_id(
+async def get_agent(
     agent_id: UUID4,
     services: Services,
 ):
@@ -104,7 +104,7 @@ async def get_agent_by_agent_id(
     summary="Task Agent",
     description="Queue a command with the supplied arguments for the specified agent.",
 )
-async def task_agent_by_agent_id(
+async def task_agent(
     agent_id: UUID4,
     agent_task_request_body: AgentTaskRequestBodyModel,
     services: Services,
@@ -157,7 +157,7 @@ async def task_agent_by_agent_id(
     summary="Update Agent",
     description="Update the name or description of the specified agent.",
 )
-async def update_agent_by_agent_id(
+async def update_agent(
     agent_id: UUID4,
     services: Services,
     update_agent_request_body: UpdateAgentRequestBodyModel,
@@ -189,7 +189,7 @@ async def update_agent_by_agent_id(
     summary="Delete Agent",
     description="Delete the specified agent from the server.",
 )
-async def delete_agent_by_agent_id(
+async def delete_agent(
     agent_id: UUID4,
     services: Services,
 ) -> None:

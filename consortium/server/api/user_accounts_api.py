@@ -155,7 +155,7 @@ async def get_own_user_account(
     summary="Get User Account By ID",
     description="Return the specified user account.",
 )
-async def get_user_account_by_user_account_id(
+async def get_user_account(
     user_account_id: UUID4,
     services: Services,
 ) -> UserAccountModel:
@@ -319,7 +319,7 @@ async def update_own_user_account(
     summary="Update User Account",
     description="Update account credentials or role. Role changes revoke all account sessions; password changes revoke other sessions.",
 )
-async def update_user_account_by_user_account_id(
+async def update_user_account(
     user_account_id: UUID4,
     request_data: UpdateUserAccountByUserAccountIDRequestDataModel,
     user: Annotated[User, Depends(get_current_user)],
@@ -413,7 +413,7 @@ async def update_user_account_by_user_account_id(
     summary="Delete User Account",
     description="Delete the specified user account.",
 )
-async def delete_user_account_by_user_account_id(
+async def delete_user_account(
     user_account_id: UUID4,
     services: Services,
 ) -> None:

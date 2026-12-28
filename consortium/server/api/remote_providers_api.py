@@ -77,7 +77,7 @@ async def get_all_remote_providers(
         "Return the specified connected remote provider and its registered templates."
     ),
 )
-async def get_remote_provider_by_provider_id(
+async def get_remote_provider(
     provider_id: UUID4,
     services: Services,
 ) -> RemoteProviderModel:

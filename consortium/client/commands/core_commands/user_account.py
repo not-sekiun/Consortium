@@ -297,7 +297,7 @@ class UserAccountCommand(BaseConnectedCommand):
         if parsed_args.user_account_id is None:
             account = await rest_api.get_own_user_account()
         else:
-            account = await rest_api.get_user_account_by_user_account_id(
+            account = await rest_api.get_user_account(
                 user_account_id=parsed_args.user_account_id,
             )
 
@@ -423,7 +423,7 @@ class UserAccountCommand(BaseConnectedCommand):
                 if role_id is None:
                     return ContinueSignal()
             try:
-                updated_account = await rest_api.update_user_account_by_user_account_id(
+                updated_account = await rest_api.update_user_account(
                     user_account_id=parsed_args.user_account_id,
                     username=parsed_args.username,
                     password=cls._reveal_password(password=parsed_args.password),
@@ -461,7 +461,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        await context.client_session.rest_api.delete_user_account_by_user_account_id(
+        await context.client_session.rest_api.delete_user_account(
             user_account_id=parsed_args.user_account_id,
         )
         cls._invalidate_user_accounts_completion(context)
@@ -474,7 +474,7 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        await context.client_session.rest_api.logout_user_account_by_user_account_id(
+        await context.client_session.rest_api.logout_user_account(
             user_account_id=parsed_args.user_account_id,
         )
         print_success(
