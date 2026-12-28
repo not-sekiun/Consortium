@@ -236,18 +236,6 @@ class AgentsService(AgentsServiceProtocol):
                     hook_cls.name,
                     event,
                 )
-            except AgentRegistrationDeniedError as exc:
-                # Guard against a hook importing the object exception instead of the
-                # signal exception of the same name: still treat it as a denial during
-                # ON_REGISTERED rather than silently admitting the agent.
-                if event is AgentLifecycleEvent.ON_REGISTERED:
-                    raise
-                agent.logger.opt(exception=exc).error(
-                    "Agent hook '{}' raised AgentRegistrationDeniedError during {} "
-                    "(only valid during ON_REGISTERED). Ignored.",
-                    hook_cls.name,
-                    event,
-                )
             except TaskInterruptedError as exc:
                 agent.logger.error(
                     "Agent hook '{}' was interrupted during {} on agent {}: {}",

@@ -532,29 +532,27 @@ async def test_agent_removed_during_on_registered_is_not_announced(
     assert harness.events.events_of_type(EventType.AGENT_REGISTERED) == []
 
 
-async def test_object_registration_denied_error_also_denies_registration(
+async def test_a_denial_of_another_agent_does_not_deny_the_one_that_registered_it(
     harness: AgentHarness,
 ):
-    class _ObjectDenialHook(BaseAgentHook):
-        name = "object-denial"
+    denied: list[str] = []
+
+    class _RegisterAnotherHook(BaseAgentHook):
+        name = "register-another"
         execution_triggers = {AgentLifecycleEvent.ON_REGISTERED}
 
         async def on_execute(self, event: AgentLifecycleEvent) -> None:
-            raise AgentRegistrationDeniedError(
-                agent_type=self.agent.agent_type,
-                hook_name=self.name,
-                reason="Wrong import still denies.",
-            )
+            if len(harness.agents_service.get_all()) > 1:
+                denied.append(str(self.agent.agent_id))
+                raise SignalAgentRegistrationDeniedError(message="Only one.")
+            await harness.register_agent()
 
-    harness.agent_handler.hooks = (_ObjectDenialHook,)
-    harness.agent_handler._services = make_extension_services(
-        agents=harness.agents_service,
-    )
+    harness.agent_handler.hooks = (_RegisterAnotherHook,)
 
-    with pytest.raises(AgentRegistrationDeniedError, match="Wrong import still denies"):
-        await harness.register_agent()
+    agent = await harness.register_agent()
 
-    assert harness.agents_service.get_all() == []
+    assert len(denied) == 1
+    assert harness.agents_service.get_all() == [agent]
 
 
 async def test_on_checked_in_hooks_coalesce_and_cancel_on_removal(
