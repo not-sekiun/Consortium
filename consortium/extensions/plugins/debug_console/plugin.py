@@ -183,7 +183,7 @@ class Plugin(BasePlugin):
         sinks = self.services.logging.get_all_sinks()
         for sink in sinks:
             if sink.is_server_default and sink.label == "stdout":
-                self.services.logging.modify_sink(
+                self.services.logging.update_sink(
                     label=sink.label,
                     sink=StdoutProxy(raw=True),
                 )

@@ -53,7 +53,7 @@ class SinkNotFoundError(LoggingServiceError):
 
     @classmethod
     def _during_modification(cls, label: str) -> SinkNotFoundError:
-        return cls(operation="modify the sink", label=label)
+        return cls(operation="update the sink", label=label)
 
 
 class SinkLabelAlreadyExistsError(LoggingServiceError):

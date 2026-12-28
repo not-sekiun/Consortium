@@ -50,7 +50,7 @@ class ExtensionDatabaseServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def list_collections(self) -> list[str]:
+    async def get_all_collections(self) -> list[str]:
         """Returns the names of this extension's non-empty collections."""
 
     @abstractmethod

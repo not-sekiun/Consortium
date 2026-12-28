@@ -85,7 +85,7 @@ def test_sink_operations_that_cannot_apply_are_errors(operation, error):
         elif operation == "remove unknown":
             service.remove_sink("nonexistent")
         else:
-            service.modify_sink("nonexistent", level="INFO")
+            service.update_sink("nonexistent", level="INFO")
 
 
 def test_modifying_a_sink_layers_on_its_current_configuration():
@@ -93,9 +93,9 @@ def test_modifying_a_sink_layers_on_its_current_configuration():
     old_sink, new_sink = io.StringIO(), io.StringIO()
     service.add_sink(sink=old_sink, level="DEBUG", label="test", colorize=False)
 
-    service.modify_sink("test", level="INFO")
-    service.modify_sink("test", sink=new_sink)
-    service.modify_sink("test", level="WARNING")
+    service.update_sink("test", level="INFO")
+    service.update_sink("test", sink=new_sink)
+    service.update_sink("test", level="WARNING")
     _log("INFO", "info message")
     _log("WARNING", "warning message")
 
@@ -108,7 +108,7 @@ def test_modifying_a_sink_layers_on_its_current_configuration():
     assert "\x1b[" not in new_sink.getvalue()
 
 
-def test_modify_sink_rollback_on_rebuild_failure_restores_original_sink():
+def test_update_sink_rollback_on_rebuild_failure_restores_original_sink():
     # Forcing logger.add to fail during the rebuild (an invalid level string) must
     # raise the typed configuration error while restoring the sink to its previous,
     # working configuration rather than leaving it removed.
@@ -117,7 +117,7 @@ def test_modify_sink_rollback_on_rebuild_failure_restores_original_sink():
     service.add_sink(sink=sink, level="DEBUG", label="test")
 
     with pytest.raises(SinkConfigurationError):
-        service.modify_sink("test", level="NOT_A_REAL_LEVEL")
+        service.update_sink("test", level="NOT_A_REAL_LEVEL")
 
     info = service.get_all_sinks()[0]
     # The sink is still registered under its original configuration, not stale: its
