@@ -235,15 +235,12 @@ class ArtifactsServiceProtocol(Protocol):
         resource_id: str | uuid.UUID,
         name: str | None = None,
         description: str | None = None,
-        agent_id: str | uuid.UUID | None = ...,
     ) -> ArtifactProtocol:
         """Updates an artifact's mutable metadata.
 
-        `name` and `description` are updated in place when provided. The artifact's stored
-        `data` is only rebuilt when `agent_id` is passed, mirroring the attribution
-        parameter of the artifact creation methods: the given agent is resolved into a
-        stored reference exactly as it would be on creation. When `agent_id` is omitted the
-        existing `data` is left untouched. An `ARTIFACT_UPDATED` event is emitted.
+        `name` and `description` are updated in place when provided. The producing agent
+        recorded when the artifact was created cannot be changed. An `ARTIFACT_UPDATED`
+        event is emitted.
 
         Args:
             resource_id: The ID of the artifact to update.
@@ -251,17 +248,12 @@ class ArtifactsServiceProtocol(Protocol):
                 existing name is preserved.
             description: A new description for the artifact. When `None`, the existing
                 description is preserved.
-            agent_id: When provided, rebuilds the artifact's attribution data from this
-                agent ID (or clears attribution when `None`). When omitted entirely, the
-                artifact's existing data is left unchanged.
 
         Returns:
             The updated artifact resource.
 
         Raises:
             ResourceNotFoundError: If no artifact with the given ID exists.
-            AgentNotFoundError: If `agent_id` is provided but no agent with that ID is
-                registered.
             RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
         """
 
