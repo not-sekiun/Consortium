@@ -507,7 +507,7 @@ async def test_cancelling_ends_a_task_as_cancelled(harness, agent, launched):
     if launched:
         await harness.launch(agent, task, capability)
 
-    await harness.task_execution_service.cancel_task(task_id=task.task_id)
+    await harness.agents_service.cancel_task_by_task_id(task_id=task.task_id)
     cancelled = await harness.wait_for_terminal(task.task_id)
 
     assert cancelled.state == TaskState.CANCELLED
@@ -554,7 +554,7 @@ async def test_cancelling_during_a_delivery_keeps_the_launch_from_the_agent(
 
 async def test_cancelling_an_unknown_task_is_not_found(harness):
     with pytest.raises(TaskNotFoundError):
-        await harness.task_execution_service.cancel_task(task_id=uuid.uuid4())
+        await harness.agents_service.cancel_task_by_task_id(task_id=uuid.uuid4())
 
 
 async def test_cancelling_a_finished_task_is_refused(harness, agent):
@@ -564,7 +564,7 @@ async def test_cancelling_a_finished_task_is_refused(harness, agent):
     await harness.wait_for_terminal(task.task_id)
 
     with pytest.raises(TaskNotCancellableError):
-        await harness.task_execution_service.cancel_task(task_id=task.task_id)
+        await harness.agents_service.cancel_task_by_task_id(task_id=task.task_id)
 
 
 # A result the capability produced before the cancellation request stands.

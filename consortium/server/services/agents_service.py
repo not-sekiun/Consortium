@@ -458,6 +458,10 @@ class AgentsService(AgentsServiceProtocol):
         return task
 
     @log_and_propagate_error_on_service_method
+    async def cancel_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
+        await self._task_execution_service.cancel_task(task_id=task_id)
+
+    @log_and_propagate_error_on_service_method
     def update_agent_by_agent_id(
         self,
         agent_id: str | uuid.UUID,

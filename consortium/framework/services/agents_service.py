@@ -412,6 +412,23 @@ class AgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
+    async def cancel_task_by_task_id(self, task_id: str | uuid.UUID) -> None:
+        """Cancels a queued or running task so it ends as `CANCELLED`.
+
+        The task's capability is stopped, and the task ends shortly after this returns. A
+        result that the capability produced before the cancellation still wins. The agent
+        is not told, so work it has already begun goes on.
+
+        Args:
+            task_id: The ID of the task to cancel.
+
+        Raises:
+            TaskNotFoundError: If no task with the given ID exists.
+            TaskNotCancellableError: If the task has already finished.
+            TasksDatabaseError: If looking the task up fails.
+        """
+
+    @abstractmethod
     def update_agent_by_agent_id(
         self,
         agent_id: str | uuid.UUID,
