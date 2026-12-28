@@ -36,10 +36,10 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
         # artifact written through this facade is attributed to the owning agent by
         # threading its agent ID into the artifacts service, which resolves it into a
         # stored agent reference.
-        # Not an isolation boundary: writes are attributed to the owning agent but reads
-        # are unscoped, so any agent can read every asset and artifact. Authorization is
-        # flat role-based across peer operators with no per-resource ownership checks;
-        # ownership metadata is recorded for attribution only.
+        # Not an isolation boundary: new artifacts are attributed to the owning agent but
+        # any agent can read every asset, and read, update and delete every artifact.
+        # Authorization is flat role-based across peer operators with no per-resource
+        # ownership checks; ownership metadata is recorded for attribution only.
         self._agent = agent
         self._assets_service = assets_service
         self._artifacts_service = artifacts_service
@@ -96,6 +96,25 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
                 f"Asset '{asset_id}' is a directory and cannot be read as a file"
             )
         return asset.read(
+            binary=binary,
+            encoding=encoding,
+            chunk_size=chunk_size,
+        )
+
+    @log_and_propagate_error_on_service_method
+    def read_artifact(
+        self,
+        artifact_id: str | uuid.UUID,
+        binary: bool = False,
+        encoding: str = "utf-8",
+        chunk_size: int | None = None,
+    ) -> str | bytes | Generator[str | bytes]:
+        artifact = self.get_artifact(artifact_id=artifact_id)
+        if artifact.is_directory:
+            raise IsADirectoryError(
+                f"Artifact '{artifact_id}' is a directory and cannot be read as a file"
+            )
+        return artifact.read(
             binary=binary,
             encoding=encoding,
             chunk_size=chunk_size,
@@ -163,3 +182,20 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
             copy=copy,
             agent_id=self._agent.agent_id,
         )
+
+    @log_and_propagate_error_on_service_method
+    async def update_artifact(
+        self,
+        artifact_id: str | uuid.UUID,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> Artifact:
+        return await self._artifacts_service.update(
+            resource_id=artifact_id,
+            name=name,
+            description=description,
+        )
+
+    @log_and_propagate_error_on_service_method
+    async def delete_artifact(self, artifact_id: str | uuid.UUID) -> None:
+        await self._artifacts_service.delete(resource_id=artifact_id)

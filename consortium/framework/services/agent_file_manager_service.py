@@ -12,10 +12,11 @@ if TYPE_CHECKING:
 
 
 class AgentFileManagerServiceProtocol(Protocol):
-    """Reads assets and stores artifacts for the agent that a capability runs for.
+    """Reads assets and manages artifacts for the agent that a capability runs for.
 
     Every artifact it stores is attributed to that agent and emits an `ARTIFACT_CREATED`
-    event. Reads are not limited to it: any agent can read every asset and artifact.
+    event. Nothing else is limited to the agent: it can read every asset, and read,
+    update and delete every artifact.
     """
 
     @abstractmethod
@@ -105,6 +106,58 @@ class AgentFileManagerServiceProtocol(Protocol):
             RepositoryFileDoesNotExistError: If the asset is a file but no longer exists
                 on disk. Raised immediately, even when `chunk_size` is set, unless the
                 file is removed before the returned generator is first iterated.
+            RepositoryResourceFileSystemError: If reading the file from disk fails for a
+                reason other than it being missing (for example a permissions error).
+                Raised immediately when `chunk_size` is `None`. When `chunk_size` is
+                set, the file is not opened until the returned generator is first
+                iterated, so this is raised while iterating instead, not when this
+                method is called.
+            LookupError: If `encoding` names an encoding Python does not recognize.
+                Never raised when `binary` is `True`, since `encoding` is then ignored.
+                Same timing as `RepositoryResourceFileSystemError` above.
+            UnicodeDecodeError: If the file's content cannot be decoded using
+                `encoding`. Never raised when `binary` is `True`. Same timing as
+                `RepositoryResourceFileSystemError` above.
+        """
+
+    @abstractmethod
+    def read_artifact(
+        self,
+        artifact_id: str | uuid.UUID,
+        binary: bool = False,
+        encoding: str = "utf-8",
+        chunk_size: int | None = None,
+    ) -> str | bytes | Generator[str | bytes]:
+        """Reads the content of a file artifact by its ID.
+
+        Retrieves the artifact and reads its content from disk. Content can be read as
+        text or as raw bytes, and either eagerly (the whole content at once) or lazily as
+        a generator of chunks for streaming large artifacts without loading them fully
+        into memory.
+
+        Args:
+            artifact_id: The ID of the artifact to read.
+            binary: When `True`, the content is read as raw bytes; when `False` (default)
+                it is decoded to text using `encoding`.
+            encoding: The text encoding used to decode the content when `binary` is
+                `False`. Ignored when `binary` is `True`.
+            chunk_size: When `None` (default) the entire content is read and returned in
+                one piece. When set to a positive integer, a generator is returned that
+                yields the content in chunks of at most this many bytes (binary) or
+                characters (text), for streaming.
+
+        Returns:
+            The artifact's content: a `str` (text) or `bytes` (binary) when `chunk_size`
+                is `None`, otherwise a generator yielding successive `str` or `bytes`
+                chunks.
+
+        Raises:
+            ResourceNotFoundError: If no artifact with the given ID exists.
+            IsADirectoryError: If the artifact is a directory, which has no readable file
+                content.
+            RepositoryFileDoesNotExistError: If the artifact is a file but no longer
+                exists on disk. Raised immediately, even when `chunk_size` is set, unless
+                the file is removed before the returned generator is first iterated.
             RepositoryResourceFileSystemError: If reading the file from disk fails for a
                 reason other than it being missing (for example a permissions error).
                 Raised immediately when `chunk_size` is `None`. When `chunk_size` is
@@ -262,4 +315,48 @@ class AgentFileManagerServiceProtocol(Protocol):
                 directory or any file within it cannot be moved or copied into the
                 artifacts repository.
             RepositoryDatabaseError: If the artifact metadata cannot be persisted to SQL.
+        """
+
+    @abstractmethod
+    async def update_artifact(
+        self,
+        artifact_id: str | uuid.UUID,
+        name: str | None = None,
+        description: str | None = None,
+    ) -> ArtifactProtocol:
+        """Updates an artifact's name and description.
+
+        The producing agent recorded when the artifact was created cannot be changed. An
+        `ARTIFACT_UPDATED` event is emitted.
+
+        Args:
+            artifact_id: The ID of the artifact to update.
+            name: A new human-readable display name for the artifact. When `None`, the
+                existing name is preserved.
+            description: A new description for the artifact. When `None`, the existing
+                description is preserved.
+
+        Returns:
+            The updated artifact resource.
+
+        Raises:
+            ResourceNotFoundError: If no artifact with the given ID exists.
+            RepositoryDatabaseError: If the updated metadata cannot be persisted to SQL.
+        """
+
+    @abstractmethod
+    async def delete_artifact(self, artifact_id: str | uuid.UUID) -> None:
+        """Deletes an artifact from disk and the repository.
+
+        An `ARTIFACT_DELETED` event is emitted. An artifact whose file or directory is
+        already missing from disk is deleted successfully.
+
+        Args:
+            artifact_id: The ID of the artifact to delete.
+
+        Raises:
+            ResourceNotFoundError: If no artifact with the given ID exists.
+            RepositoryResourceFileSystemError: If the artifact's file or directory exists
+                on disk but cannot be deleted.
+            RepositoryDatabaseError: If the metadata cannot be deleted from SQL.
         """

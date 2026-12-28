@@ -112,7 +112,9 @@ class DownloadCapability(BaseAgentCapability):
     `self.services.agent_file_manager`: `create_artifact_file(...)` for in-memory or
     streamed content, `add_artifact_file(...)` to register an existing file on disk
     (useful for large downloads streamed into a temporary file), or
-    `add_artifact_directory(...)` for directories.
+    `add_artifact_directory(...)` for directories. `read_artifact(...)`,
+    `update_artifact(...)` and `delete_artifact(...)` work on artifacts that are already
+    stored, whichever agent produced them.
 
 ## on_launch
 
