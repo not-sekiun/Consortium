@@ -296,7 +296,7 @@ async def test_collecting_launch_while_fast_success_is_saving_preserves_datetime
     paused, resume = _pause(
         monkeypatch=monkeypatch,
         target=harness.tasks_database,
-        name="complete_task",
+        name="complete",
         before=True,
     )
     task, _ = await harness.submit(agent=agent, capability=_FastSuccessWithLaunch)
@@ -451,7 +451,7 @@ async def test_an_agent_removed_during_submission_leaves_no_unfinished_task(
         instances = []
 
     paused, resume = _pause(
-        monkeypatch, harness.tasks_database, "create_task", before=before_insert
+        monkeypatch, harness.tasks_database, "create", before=before_insert
     )
     submission = asyncio.create_task(harness.task(agent, _Tracked))
     await paused.wait()
@@ -470,7 +470,7 @@ async def test_an_agent_removed_during_submission_leaves_no_unfinished_task(
 async def test_a_result_that_came_before_the_stop_is_kept(harness, monkeypatch):
     agent = harness.register_agent()
     task, capability = await harness.submit(agent, _FinishesWhenTold)
-    paused, resume = _pause(monkeypatch, harness.tasks_database, "complete_task")
+    paused, resume = _pause(monkeypatch, harness.tasks_database, "complete")
     capability.finish.set()
     await paused.wait()
 
@@ -570,7 +570,7 @@ async def test_a_result_that_came_before_the_cancel_is_kept(
     harness, agent, monkeypatch
 ):
     task, capability = await harness.submit(agent, _FinishesWhenTold)
-    paused, resume = _pause(monkeypatch, harness.tasks_database, "complete_task")
+    paused, resume = _pause(monkeypatch, harness.tasks_database, "complete")
     capability.finish.set()
     await paused.wait()
 
@@ -675,7 +675,7 @@ async def test_stopping_every_task_gives_up_on_a_database_that_is_down(
 ):
     task, capability = await harness.submit(agent)
     with monkeypatch.context() as patch:
-        _fail_first_calls(patch, harness.tasks_database, "complete_task", 10**9)
+        _fail_first_calls(patch, harness.tasks_database, "complete", 10**9)
         async with asyncio.timeout(2):
             await harness.task_execution_service.stop_all(timeout=0.1)
         # Lets the abandoned execution end while the database is still down.
@@ -701,7 +701,7 @@ async def test_a_submitter_that_gives_up_does_not_stop_the_task(
         async def on_execute(self):
             return None
 
-    paused, resume = _pause(monkeypatch, harness.tasks_database, "create_task")
+    paused, resume = _pause(monkeypatch, harness.tasks_database, "create")
     submission = asyncio.create_task(harness.task(agent, _Instant))
     await paused.wait()
     submission.cancel()
@@ -727,7 +727,7 @@ async def test_a_task_that_cannot_be_recorded_is_not_run(harness, agent, monkeyp
         instances = []
 
     with monkeypatch.context() as patch:
-        _fail_first_calls(patch, harness.tasks_database, "create_task", 1)
+        _fail_first_calls(patch, harness.tasks_database, "create", 1)
         with pytest.raises(TasksDatabaseError):
             await harness.task(agent, _Tracked)
 
@@ -748,7 +748,7 @@ async def test_cancelling_execution_during_create_task_settles_submitter_and_cle
     paused, resume = _pause(
         monkeypatch=monkeypatch,
         target=harness.tasks_database,
-        name="create_task",
+        name="create",
     )
     submission = asyncio.create_task(
         harness.task(agent=agent, capability=ParkedCapability)
@@ -821,7 +821,7 @@ async def test_cancelling_execution_before_it_starts_settles_submitter_and_unblo
 async def test_a_database_outage_never_strands_a_finished_task(
     harness: AgentHarness, agent, monkeypatch, quick_save_retries, failures
 ):
-    _fail_first_calls(monkeypatch, harness.tasks_database, "complete_task", failures)
+    _fail_first_calls(monkeypatch, harness.tasks_database, "complete", failures)
     task, capability = await harness.submit(agent, _FinishesWhenTold)
     await harness.launch(agent, task, capability)
     capability.finish.set()
@@ -877,7 +877,7 @@ async def test_an_agent_can_be_removed_during_a_database_outage(
     agent = harness.register_agent()
     task, capability = await harness.submit(agent)
     await harness.launch(agent, task, capability)
-    _fail_first_calls(monkeypatch, harness.tasks_database, "complete_task", 5)
+    _fail_first_calls(monkeypatch, harness.tasks_database, "complete", 5)
 
     remove = getattr(harness.agents_service, removal)
     await remove(agent_id=agent.agent_id)
@@ -918,7 +918,7 @@ async def test_a_message_whose_delivery_fails_is_delivered_on_the_next_poll(
         _fail_first_calls(
             monkeypatch=patch,
             target=harness.tasks_database,
-            name="get_task_by_task_id",
+            name="get",
             failures=10,
         )
         assert await outboxes.get_next_task_message_sequential(timeout=0) == live_input
@@ -931,7 +931,7 @@ async def test_a_message_whose_delivery_fails_is_delivered_on_the_next_poll(
         _fail_first_calls(
             monkeypatch=patch,
             target=harness.tasks_database,
-            name="get_task_by_task_id",
+            name="get",
             failures=1,
         )
         with pytest.raises(TasksDatabaseError):
@@ -961,7 +961,7 @@ async def test_drain_task_messages_by_task_id_validates_task_only_once(
             _fail_first_calls(
                 monkeypatch=patch,
                 target=harness.tasks_database,
-                name="get_task_by_task_id",
+                name="get",
                 failures=10,
             )
             assert await asyncio.wait_for(anext(generator), timeout=1) == messages[1]
@@ -1101,7 +1101,7 @@ async def test_no_sequence_of_events_leaves_a_task_unfinished(
     harness: AgentHarness, monkeypatch, quick_save_retries, seed
 ):
     rng = random.Random(seed)
-    for name in ("complete_task", "mark_running"):
+    for name in ("complete", "mark_running"):
         original = getattr(harness.tasks_database, name)
 
         async def _unreliable(*args, _original=original, **kwargs):

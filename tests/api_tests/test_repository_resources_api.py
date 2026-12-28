@@ -192,7 +192,7 @@ async def test_a_repository_database_failure_is_hidden_by_api(
         with monkeypatch.context() as patch:
             patch.setattr(
                 services.assets_repository._repository_database,
-                "update_resource_by_resource_id",
+                "update",
                 AsyncMock(
                     side_effect=BaseDatabaseError(message="Internal database fault.")
                 ),

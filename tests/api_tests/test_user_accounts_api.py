@@ -385,11 +385,11 @@ async def test_own_username_change_keeps_the_session_and_updates_the_user_view(
 @pytest.mark.parametrize(
     ("method", "path", "database_method", "kwargs", "expected_status"),
     [
-        ("GET", "/api/user-accounts", "get_all_user_accounts", {}, 500),
+        ("GET", "/api/user-accounts", "get_all", {}, 500),
         (
             "POST",
             "/api/login",
-            "get_user_account_by_username",
+            "get_by_username",
             {"data": {"username": "admin", "password": "admin"}},
             401,
         ),

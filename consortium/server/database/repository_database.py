@@ -26,7 +26,7 @@ class RepositoryDatabase(BaseDatabase):
     shared `repository_resources` table partitioned by `repository`.
     """
 
-    async def get_all_resources(
+    async def get_all(
         self, repository: RepositoryName
     ) -> list[RepositoryResourceRecord]:
         statement = (
@@ -41,7 +41,7 @@ class RepositoryDatabase(BaseDatabase):
             result = await session.scalars(statement)
             return [row.to_record() for row in result.all()]
 
-    async def get_resource_by_resource_id(
+    async def get(
         self, repository: RepositoryName, resource_id: uuid.UUID
     ) -> RepositoryResourceRecord | None:
         async with self._session(action="get the repository resource by ID") as session:
@@ -50,7 +50,7 @@ class RepositoryDatabase(BaseDatabase):
             )
             return row.to_record() if row is not None else None
 
-    async def create_resource(
+    async def create(
         self, repository: RepositoryName, record: RepositoryResourceRecord
     ) -> RepositoryResourceRecord:
         _require_json_serializable(record.data)
@@ -62,7 +62,7 @@ class RepositoryDatabase(BaseDatabase):
             await session.flush()
             return row.to_record()
 
-    async def update_resource_by_resource_id(
+    async def update(
         self,
         repository: RepositoryName,
         resource_id: uuid.UUID,
@@ -93,9 +93,7 @@ class RepositoryDatabase(BaseDatabase):
         except StaleDataError:
             return None
 
-    async def delete_resource_by_resource_id(
-        self, repository: RepositoryName, resource_id: uuid.UUID
-    ) -> bool:
+    async def delete(self, repository: RepositoryName, resource_id: uuid.UUID) -> bool:
         async with self._session(action="delete the repository resource") as session:
             result = cast(
                 CursorResult[Any],

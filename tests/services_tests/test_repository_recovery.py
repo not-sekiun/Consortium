@@ -50,7 +50,7 @@ async def _fail_db(*args, **kwargs):
 
 
 async def _read_metadata(repository_database: RepositoryDatabase):
-    records = await repository_database.get_all_resources(RepositoryName.ASSETS)
+    records = await repository_database.get_all(RepositoryName.ASSETS)
     return {str(record.resource_id): record for record in records}
 
 
@@ -151,7 +151,7 @@ async def test_failed_create_restores_memory_and_reservation(
     create = service.create_directory if directory else service.create_file
     kwargs = {} if directory else {"content": "new"}
     with monkeypatch.context() as patch:
-        patch.setattr(repository_database, "create_resource", _fail_db)
+        patch.setattr(repository_database, "create", _fail_db)
         with pytest.raises(RepositoryDatabaseError):
             await create(resource_id=resource_id, **kwargs)
 
@@ -189,7 +189,7 @@ async def test_failed_cleanup_keeps_orphan_out_of_index_and_survivors_loadable(
         raise OSError("injected cleanup failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(repository_database, "create_resource", _fail_db)
+        patch.setattr(repository_database, "create", _fail_db)
         patch.setattr(RepositoryFile, "delete", fail_cleanup)
         with pytest.raises(RepositoryDatabaseError):
             await service.create_file(content="orphan", resource_id=reserved)
@@ -278,7 +278,7 @@ async def test_failed_ingest_restores_source_and_reservation(
     reserved = service.reserve_id()
     add = service.add_directory if directory else service.add_file
     with monkeypatch.context() as patch:
-        patch.setattr(repository_database, "create_resource", _fail_db)
+        patch.setattr(repository_database, "create", _fail_db)
         with pytest.raises(RepositoryDatabaseError):
             await add(path=source, resource_id=reserved, copy=copy)
 
@@ -319,7 +319,7 @@ async def test_failed_move_back_preserves_bytes_and_logs_both_paths(
         await _fail_db()
 
     with monkeypatch.context() as patch:
-        patch.setattr(repository_database, "create_resource", fail_save)
+        patch.setattr(repository_database, "create", fail_save)
         if failure == "move_back":
             patch.setattr(shutil, "move", fail_move_back)
         add = service.add_directory if directory else service.add_file
@@ -371,9 +371,7 @@ async def test_failed_update_restores_live_fields_and_persisted_record(
     )
     with monkeypatch.context() as patch:
         if failure == "write":
-            patch.setattr(
-                repository_database, "update_resource_by_resource_id", _fail_db
-            )
+            patch.setattr(repository_database, "update", _fail_db)
         new_data = (
             {"value": object()} if failure == "serialization" else {"value": "new"}
         )
@@ -397,7 +395,7 @@ async def test_resource_whose_row_delete_failed_can_be_deleted_after_a_reload(
     missing = await service.create_directory()
     survivor = await service.create_file(content="survivor")
     with monkeypatch.context() as patch:
-        patch.setattr(repository_database, "delete_resource_by_resource_id", _fail_db)
+        patch.setattr(repository_database, "delete", _fail_db)
         with pytest.raises(RepositoryDatabaseError):
             await service.delete(missing.resource_id)
     assert service.get_all() == [survivor]
@@ -420,7 +418,7 @@ async def test_repeated_load_replaces_previous_index(
     service: RepositoryService, repository_database: RepositoryDatabase
 ):
     old = await service.create_file(content="old")
-    await repository_database.delete_resource_by_resource_id(
+    await repository_database.delete(
         repository=service.repository_name, resource_id=old.resource_id
     )
     await service.load_repository_metadata()
@@ -433,7 +431,7 @@ async def test_failed_load_preserves_previous_live_index(
     service: RepositoryService, repository_database: RepositoryDatabase, monkeypatch
 ):
     resource = await service.create_file(content="old")
-    monkeypatch.setattr(repository_database, "get_all_resources", _fail_db)
+    monkeypatch.setattr(repository_database, "get_all", _fail_db)
     with pytest.raises(RepositoryDatabaseError):
         await service.load_repository_metadata()
     assert service.get_all() == [resource]
@@ -591,7 +589,7 @@ async def test_cancelled_move_during_sql_persistence_undoes_db_and_disk(
     source = _source(tmp_path, directory=False)
     reserved = service.reserve_id()
     destination = service.repository_directory_path / str(reserved)
-    original_create_resource = repository_database.create_resource
+    original_create_resource = repository_database.create
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -601,7 +599,7 @@ async def test_cancelled_move_during_sql_persistence_undoes_db_and_disk(
         await release.wait()
         return await original_create_resource(*args, **kwargs)
 
-    monkeypatch.setattr(repository_database, "create_resource", slow_create_resource)
+    monkeypatch.setattr(repository_database, "create", slow_create_resource)
     task = asyncio.create_task(
         service.add_file(path=source, resource_id=reserved, copy=False)
     )
@@ -627,7 +625,7 @@ async def test_cancelled_create_retains_consistent_resource_when_sql_undo_fails(
 ):
     reserved = service.reserve_id()
     destination = service.repository_directory_path / str(reserved)
-    original_create_resource = repository_database.create_resource
+    original_create_resource = repository_database.create
 
     entered = asyncio.Event()
     release = asyncio.Event()
@@ -637,8 +635,8 @@ async def test_cancelled_create_retains_consistent_resource_when_sql_undo_fails(
         await release.wait()
         return await original_create_resource(*args, **kwargs)
 
-    monkeypatch.setattr(repository_database, "create_resource", slow_create_resource)
-    monkeypatch.setattr(repository_database, "delete_resource_by_resource_id", _fail_db)
+    monkeypatch.setattr(repository_database, "create", slow_create_resource)
+    monkeypatch.setattr(repository_database, "delete", _fail_db)
     task = asyncio.create_task(
         service.create_file(content="persisted", resource_id=reserved)
     )

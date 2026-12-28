@@ -131,9 +131,7 @@ def _repository_records(context_factory, repository: str = "assets"):
         async with context_factory() as context:
             services = await context.open_database()
             service = getattr(services, f"{repository}_repository")
-            return await service._repository_database.get_all_resources(
-                service.repository_name
-            )
+            return await service._repository_database.get_all(service.repository_name)
 
     return asyncio.run(_read())
 

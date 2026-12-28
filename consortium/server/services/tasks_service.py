@@ -212,7 +212,7 @@ class TasksService(TasksServiceProtocol):
                 return []
 
         try:
-            tasks = await self._tasks_database.get_all_tasks(
+            tasks = await self._tasks_database.get_all(
                 agent_id=parsed_agent_id,
                 status=status,
             )
@@ -255,7 +255,7 @@ class TasksService(TasksServiceProtocol):
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
         try:
-            result = await self._tasks_database.get_task_with_event_log_page(
+            result = await self._tasks_database.get_with_event_log_page(
                 task_id=parsed_task_id,
                 limit=limit,
                 offset=offset,
@@ -308,9 +308,7 @@ class TasksService(TasksServiceProtocol):
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
         try:
-            deletion = await self._tasks_database.delete_task_by_task_id(
-                task_id=parsed_task_id
-            )
+            deletion = await self._tasks_database.delete(task_id=parsed_task_id)
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
                 operation="delete the task",
@@ -360,7 +358,7 @@ class TasksService(TasksServiceProtocol):
                 return None
 
         try:
-            return await self._tasks_database.get_task_by_task_id(
+            return await self._tasks_database.get(
                 task_id=parsed_task_id,
                 agent_id=parsed_agent_id,
                 status=status,
@@ -383,7 +381,7 @@ class TasksService(TasksServiceProtocol):
         # Internal, like the two transitions below: only a TaskExecution creates and
         # finishes tasks.
         try:
-            task = await self._tasks_database.create_task(
+            task = await self._tasks_database.create(
                 agent_id=agent_id,
                 command=command,
                 arguments=arguments,
@@ -421,7 +419,7 @@ class TasksService(TasksServiceProtocol):
         clear_started: bool = False,
     ) -> TaskCompletionResult | None:
         try:
-            return await self._tasks_database.complete_task(
+            return await self._tasks_database.complete(
                 task_id=task_id,
                 state=state,
                 error=error,
@@ -440,7 +438,7 @@ class TasksService(TasksServiceProtocol):
     async def recover_interrupted(self) -> list[Task]:
         """Marks leftover QUEUED/RUNNING tasks as ERRORED after a server restart."""
         try:
-            recovered = await self._tasks_database.recover_interrupted_tasks()
+            recovered = await self._tasks_database.recover_interrupted()
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
                 operation="recover interrupted tasks",

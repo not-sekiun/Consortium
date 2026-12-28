@@ -142,7 +142,7 @@ async def test_artifact_filesystem_and_metadata_failures_propagate(
 
     monkeypatch.setattr(
         repository_database,
-        "update_resource_by_resource_id",
+        "update",
         AsyncMock(side_effect=BaseDatabaseError(message="injected db failure")),
     )
     with pytest.raises(RepositoryDatabaseError):

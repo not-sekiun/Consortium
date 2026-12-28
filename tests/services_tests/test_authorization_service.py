@@ -162,7 +162,7 @@ async def test_delete_role_held_by_an_account_raises(
     role = await service.create_role(name="AUDITOR", description="", permissions=[])
     await UserAccountsDatabase(
         session_factory=create_session_factory(engine=engine)
-    ).create_user_account(username="alice", password_hash="pw", role_id=role.role_id)
+    ).create(username="alice", password_hash="pw", role_id=role.role_id)
 
     with pytest.raises(RoleInUseError):
         await service.delete_role(role_id=role.role_id)

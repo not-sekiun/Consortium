@@ -171,7 +171,7 @@ async def test_created_resources_are_stored_under_their_id_and_recorded(
     assert service.get_all() == [resource]
     assert service.get(resource_id=str(resource.resource_id)) is resource
     assert not (repo_dir / ".repository.json").exists()
-    persisted = await repository_database.get_all_resources(service.repository_name)
+    persisted = await repository_database.get_all(service.repository_name)
     assert [str(record.resource_id) for record in persisted] == [
         str(resource.resource_id)
     ]
@@ -327,7 +327,7 @@ async def test_deleted_resources_are_gone(
 
     assert service.get_all() == []
     assert not resource.path.exists()
-    assert await repository_database.get_all_resources(service.repository_name) == []
+    assert await repository_database.get_all(service.repository_name) == []
     with pytest.raises(ResourceNotFoundError):
         service.get(resource_id=str(resource.resource_id))
     with pytest.raises(ResourceNotFoundError):
@@ -365,7 +365,7 @@ async def test_saved_metadata_records_the_whole_name(
 ):
     f = await service.create_file(content="data", name="report.tar.gz")
 
-    record = await repository_database.get_resource_by_resource_id(
+    record = await repository_database.get(
         repository=service.repository_name,
         resource_id=f.resource_id,
     )
@@ -402,7 +402,7 @@ async def test_load_repository_metadata_falls_back_to_the_resource_id_for_an_unn
     # resource ID the object already fell back to is kept rather than overwritten.
     resource_id = uuid.uuid4()
     (repo_dir / str(resource_id)).write_text("content")
-    await repository_database.create_resource(
+    await repository_database.create(
         repository=service.repository_name,
         record=_resource_record(resource_id, name=""),
     )
@@ -439,7 +439,7 @@ async def test_load_repository_metadata_database_error_is_a_service_error(
     async def fail_read(*args, **kwargs):
         raise database_error
 
-    monkeypatch.setattr(repository_database, "get_all_resources", fail_read)
+    monkeypatch.setattr(repository_database, "get_all", fail_read)
 
     with pytest.raises(RepositoryDatabaseError, match="database unavailable") as raised:
         await service.load_repository_metadata()
@@ -459,7 +459,7 @@ async def test_load_repository_metadata_retains_missing_records(
     present = await service.create_file(content="ok", name="present.txt")
     missing = await service.create_file(content="gone", name="missing.txt")
     missing.path.unlink()
-    before = await repository_database.get_all_resources(service.repository_name)
+    before = await repository_database.get_all(service.repository_name)
 
     inspector = RepositoryService(
         repository_directory_path=repo_dir,
@@ -474,9 +474,7 @@ async def test_load_repository_metadata_retains_missing_records(
     assert resources_by_id[str(missing.resource_id)].exists_on_disk is False
     assert resources_by_id[str(missing.resource_id)].size is None
     assert resources_by_id[str(missing.resource_id)].datetime_modified is None
-    assert (
-        await repository_database.get_all_resources(service.repository_name) == before
-    )
+    assert await repository_database.get_all(service.repository_name) == before
 
 
 async def test_delete_preserves_unrelated_missing_record(
@@ -498,7 +496,7 @@ async def test_delete_preserves_unrelated_missing_record(
     await inspector.load_repository_metadata()
     await inspector.delete(resource_id=target.resource_id)
 
-    persisted = await repository_database.get_all_resources(service.repository_name)
+    persisted = await repository_database.get_all(service.repository_name)
     assert [str(record.resource_id) for record in persisted] == [
         str(unrelated_missing.resource_id)
     ]
