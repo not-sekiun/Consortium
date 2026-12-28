@@ -11,7 +11,7 @@ from consortium.cli.output import CLIUsageError
 from consortium.terminal.support import ColorSetting, SymbolsSetting
 
 # Stored by argparse when a password option is given without a value.
-PASSWORD_FROM_INPUT = object()
+PASSWORD_FROM_INPUT = sentinel("PASSWORD_FROM_INPUT")
 PASSWORD_HELP = (
     "With no value, reads the password from standard input (a hidden prompt in a "
     "terminal). A value given here is visible in shell history and process listings."

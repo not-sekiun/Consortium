@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from loguru import logger
 
 from consortium.framework._core.logger_type import LoggerType
+from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
     Payload,
     RegistrationMessageModel,
@@ -116,7 +117,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         agent_id: str | uuid.UUID,
         task_id: str | uuid.UUID,
         timeout: float | None = None,
-    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | object:
+    ) -> TaskLaunchMessageModel | TaskInputMessageModel | None | END_OF_STREAM:
         self._validate_agent_connected_to_listener(agent_id=agent_id)
         self._agents_service.check_in(agent_id=agent_id)
         return await self._agents_service.get_next_task_message(

@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.14"
+          python-version: "3.15"
       - uses: pre-commit/action@v3.0.1
 
   # The gitleaks pre-commit hook only reads staged changes, and CI has none. This job scans

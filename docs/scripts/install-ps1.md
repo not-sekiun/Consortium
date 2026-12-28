@@ -84,7 +84,7 @@ is missing the script explains where to get it and stops without touching anythi
 
 | Requirement    | Included when         | How it is detected                                                                    |
 |----------------|-----------------------|---------------------------------------------------------------------------------------|
-| Python 3.14+   | Always                | `py -3.14`, `py -3`, `python`, then `python3`, falling back to a `uv` managed interpreter |
+| Python 3.15+   | Always                | `py -3.15`, `py -3`, `python`, then `python3`, falling back to a `uv` managed interpreter |
 | Git            | Always                | `git --version`                                                                       |
 | uv             | Always                | `uv --version`                                                                        |
 | PostgreSQL     | `-WithPostgres`       | `psql --version`, or `psql.exe` under `C:\Program Files\PostgreSQL\*\bin`. The server has to be installed as a `postgresql*` service or answering as well, not only the client |
@@ -94,7 +94,7 @@ is missing the script explains where to get it and stops without touching anythi
 
 Details on the Python check:
 
-- A version older than 3.14 is reported as missing, and the version that was found is
+- A version older than 3.15 is reported as missing, and the version that was found is
   named in the report so it is clear why.
 - `python.exe` and `python3.exe` under `WindowsApps` are app execution aliases. When the
   Microsoft Store Python is not installed they are stubs that open the Store rather than
@@ -112,7 +112,7 @@ single question before running any of it:
 
 | Requirement    | winget package ID                                               |
 |----------------|-----------------------------------------------------------------|
-| Python 3.14+   | `Python.Python.3.14`                                            |
+| Python 3.15+   | `Python.Python.3.15`                                            |
 | Git            | `Git.Git`                                                       |
 | uv             | `astral-sh.uv`                                                  |
 | PostgreSQL     | `PostgreSQL.PostgreSQL.18` (with `-WithPostgres`)               |

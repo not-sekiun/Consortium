@@ -1,7 +1,6 @@
 import asyncio
 import uuid
 from collections.abc import AsyncIterator
-from typing import cast
 
 from pydantic import JsonValue
 
@@ -191,7 +190,7 @@ class OpenChannel:
         if self.is_disposed:
             raise ChannelClosedError(channel_id=self.channel_id)
 
-    async def get(self) -> bytes | object:
+    async def get(self) -> bytes | END_OF_STREAM:
         """Receive the next message the client sent.
 
         Blocks until a message is available.
@@ -223,7 +222,7 @@ class OpenChannel:
             ChannelDirectionError: If the channel carries no client to server direction.
         """
         while (message := await self.get()) is not END_OF_STREAM:
-            yield cast(bytes, message)
+            yield message
 
     async def close(self) -> None:
         """End the server to client direction.
@@ -310,7 +309,7 @@ class ChannelPeer:
         outbound = self._require_outbound(operation="wait for a message")
         return await outbound.wait_readable()
 
-    async def receive(self) -> bytes | object:
+    async def receive(self) -> bytes | END_OF_STREAM:
         """Take the next message the server sent.
 
         Blocks until a message is available.

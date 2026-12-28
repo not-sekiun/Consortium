@@ -197,7 +197,7 @@ class TaskMessagesQueue[T: TaskMessage]:
         # shutdown while it runs still drops the message. It runs holding this queue's
         # lock, so it must not touch this queue.
         before_dequeue: Callable[[Any], Awaitable[None]] | None = None,
-    ) -> T | object:
+    ) -> T | END_OF_STREAM:
         loop = asyncio.get_running_loop()
         deadline = None if timeout is None else loop.time() + timeout
 

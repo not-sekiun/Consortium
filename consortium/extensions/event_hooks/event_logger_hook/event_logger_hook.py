@@ -10,7 +10,7 @@ from consortium.framework.event_hooks import BaseEventHook, Event, EventType
 _CONFIG_FILE_NAME = "config.json"
 # Sentinel pushed onto the queue by `on_teardown` to wake the writer and tell it to stop
 # once it has drained everything queued ahead of the sentinel.
-_STOP = object()
+_STOP = sentinel("_STOP")
 
 
 class EventLoggerHookConfigModel(BaseModel):

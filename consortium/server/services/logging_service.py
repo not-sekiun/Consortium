@@ -28,8 +28,7 @@ from consortium.server.utils.filesystem_utils import wrap_filesystem_errors
 from consortium.terminal.text import escape_message
 
 # Sentinel used to distinguish "not passed" from None in update_sink's sink argument.
-# TODO: Transition to using Sentinel() in python 3.15
-_UNSET = object()
+_UNSET = sentinel("_UNSET")
 
 
 class LoggingService(LoggingServiceProtocol):
