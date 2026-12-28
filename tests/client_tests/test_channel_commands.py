@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import sys
 import uuid
 
 import pytest
@@ -287,17 +288,18 @@ async def test_channel_attach_sends_each_line_and_leaves_on_ctrl_d_or_ctrl_c(
     assert socket.state is not State.OPEN
 
 
-# Windows hands over an emoji as two surrogates. Elsewhere one stands for a byte that is
-# not UTF-8. A half that is left alone, as after deleting the other, cannot be sent.
+# A half that is left alone, as after deleting the other, cannot be sent.
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="only Windows hands over an emoji as two halves"
+)
 @pytest.mark.parametrize(
     ("typed", "sent"),
     [
         ("\ud83d\ude00", "\U0001f600\n".encode()),
-        ("caf\udce9", b"caf\xe9\n"),
         ("a\ud83d", "a\ufffd\n".encode()),
     ],
 )
-async def test_a_line_of_any_characters_is_sent(
+async def test_a_line_with_an_emoji_in_halves_is_sent(
     session, fake_server, terminal, typed, sent
 ):
     channel_id = _serve_channel(fake_server=fake_server, label="in", direction="INPUT")
@@ -313,6 +315,27 @@ async def test_a_line_of_any_characters_is_sent(
         await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
 
     assert socket.received == [sent]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="Windows hands over characters, not bytes"
+)
+async def test_a_line_that_is_not_utf_8_is_sent_as_it_is(
+    session, fake_server, terminal
+):
+    channel_id = _serve_channel(fake_server=fake_server, label="in", direction="INPUT")
+
+    async with _running(
+        _home(session=session), f"channel attach {channel_id}"
+    ) as type_lines:
+        await _wait_until(predicate=lambda: fake_server.channel_sockets)
+        [socket] = fake_server.channel_sockets
+        get_app_session().input.send_bytes(b"caf\xe9\r")
+        await _wait_until(predicate=lambda: socket.received)
+        type_lines(_CTRL_C)
+        await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+
+    assert socket.received == [b"caf\xe9\n"]
 
 
 async def test_a_terminal_that_goes_away_detaches(session, fake_server, terminal):
@@ -413,21 +436,44 @@ async def test_a_terminal_channel_gets_every_key_as_it_is_pressed(
             await _wait_until(
                 predicate=lambda expected=sent: b"".join(socket.received) == expected
             )
-        # The two halves of an emoji, as Windows may hand them over.
-        for half in "\ud83d\ude00":
-            keyboard.send_text(half)
-            await asyncio.sleep(0.02)
-        sent += "\U0001f600".encode()
-        await _wait_until(predicate=lambda: b"".join(socket.received) == sent)
         # Ctrl-] in a paste is text.
-        keyboard.send_text(f"\x1b[200~{_CTRL_SQUARE_CLOSE}\x1b[201~")
-        await _wait_until(predicate=lambda: socket.received[-1].endswith(b"\x1b[201~"))
+        paste = f"\x1b[200~{_CTRL_SQUARE_CLOSE}\x1b[201~"
+        keyboard.send_text(paste)
+        sent += paste.encode()
+        await _wait_until(predicate=lambda: b"".join(socket.received) == sent)
         assert socket.close_code is None
         keyboard.send_text(f"q{_CTRL_SQUARE_CLOSE}")
         await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
 
     assert socket.received[-1] == b"q"
     assert socket.close_code == 1001
+
+
+@pytest.mark.skipif(
+    sys.platform != "win32", reason="only Windows hands over an emoji as two halves"
+)
+async def test_a_terminal_channel_gets_an_emoji_typed_in_halves(
+    session, fake_server, terminal
+):
+    channel_id = _serve_channel(
+        fake_server=fake_server,
+        label="screen",
+        direction="BIDIRECTIONAL",
+        content_type="TERMINAL",
+    )
+
+    async with _running(_home(session=session), f"channel attach {channel_id}"):
+        await _wait_until(predicate=lambda: fake_server.channel_sockets)
+        [socket] = fake_server.channel_sockets
+        keyboard = get_app_session().input
+        for half in "\ud83d\ude00":
+            keyboard.send_text(half)
+            await asyncio.sleep(0.02)
+        await _wait_until(predicate=lambda: socket.received)
+        keyboard.send_text(_CTRL_SQUARE_CLOSE)
+        await _wait_until(predicate=lambda: _DETACHED in _shown(terminal=terminal))
+
+    assert b"".join(socket.received) == "\U0001f600".encode()
 
 
 # How terminals spell out Ctrl-] once a program asked for it, the second with Num Lock on.
