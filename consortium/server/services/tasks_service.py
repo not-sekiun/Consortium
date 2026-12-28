@@ -407,6 +407,8 @@ class TasksService(TasksServiceProtocol):
                 underlying_error=exc.message,
             ) from exc
 
+    # Records how a task ended, whichever way: `state` is any final state, not only
+    # success. Returns `None` if the task had already ended or was deleted.
     @log_and_propagate_error_on_service_method
     async def complete(
         self,
