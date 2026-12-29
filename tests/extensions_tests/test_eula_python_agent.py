@@ -1058,6 +1058,7 @@ async def test_head_and_tail_capabilities(harness, tmp_path, monkeypatch):
     sample.write_text(
         "".join(f"line-{i}\n" for i in range(1, 16)),
         encoding="utf-8",
+        newline="\n",
     )
     monkeypatch.setenv("EULA_HT_DIR", str(tmp_path))
     env_path = (
