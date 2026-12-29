@@ -53,17 +53,24 @@ custom ones.
 ## Features
 
 - **Asynchronous multiplayer/multiserver support**: Multiple clients can connect to the
-  same server to share agent sessions, with RBAC permissions controlled via user roles.
-- **External and native extensibility**: Automate externally through the **REST API**,
-  **WebSocket events API**, or **`consortium.api` Python client**, or write **plugins**
-  and **event hooks** that use the [services exposed to extensions](https://not-sekiun.github.io/Consortium/reference/services/services-overview/).
+  same server to share agent sessions, with [RBAC permissions](https://not-sekiun.github.io/Consortium/server-usage/roles-and-permissions/)
+  controlled via user roles and [client sessions](https://not-sekiun.github.io/Consortium/client-usage/client-sessions/managing-client-sessions/)
+  across multiple servers.
+- **External and native extensibility**: Automate externally through the
+  [**REST API**](https://not-sekiun.github.io/Consortium/server-api/rest-api/rest-api-overview/),
+  [**WebSocket events API**](https://not-sekiun.github.io/Consortium/server-api/events-websockets-api/events-websocket-api-overview/),
+  or [**`consortium.api` Python client**](https://not-sekiun.github.io/Consortium/server-api/python-client/python-client-overview/),
+  or write [**plugins**](https://not-sekiun.github.io/Consortium/framework-api/plugins/plugins-overview/)
+  and [**event hooks**](https://not-sekiun.github.io/Consortium/framework-api/event-hooks/event-hooks-overview/)
+  that use the [services exposed to extensions](https://not-sekiun.github.io/Consortium/reference/services/services-overview/).
 - **Language-agnostic modular listener-agent design**: Ships with built-in listeners and
-  agents while supporting custom agents in any language and custom listeners natively in
-  Python or over the REST API.
+  agents while supporting [custom agents](https://not-sekiun.github.io/Consortium/framework-api/agents/agents-overview/)
+  and [custom listeners](https://not-sekiun.github.io/Consortium/framework-api/listeners/listeners-overview/)
+  natively in Python or in any language over [gRPC remote providers](https://not-sekiun.github.io/Consortium/server-api/remote-providers-api/remote-providers-grpc-api-overview/).
 - **Agentic harness with human-in-the-loop control**: Drive operations through the
   bundled [agentic harness](https://not-sekiun.github.io/Consortium/harness-usage/harness-usage-overview/)
-  with configurable LLM providers, permission policies, interactive approval prompts, and
-  an audit log.
+  with configurable LLM providers, [permission policies](https://not-sekiun.github.io/Consortium/harness-usage/permissions/),
+  interactive approval prompts, and an [audit log](https://not-sekiun.github.io/Consortium/harness-usage/audit-log/).
 
 ## Getting Started
 
