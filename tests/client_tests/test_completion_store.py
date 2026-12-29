@@ -43,6 +43,10 @@ class _Events:
                 await self.on_subscribe(event_type)
         return permitted
 
+    async def update_permitted_subscriptions(self, event_handlers, subscribed):
+        self.handlers.clear()
+        return await self.subscribe_to_permitted_events(event_handlers)
+
     async def unsubscribe_from_events(self, event_handlers):
         for event_type, handler in event_handlers.items():
             if self.handlers.get(event_type) is handler:
@@ -429,4 +433,26 @@ async def test_completions_that_may_not_be_listed_are_requested_only_once(comple
 
     assert await store.get(Autocomplete.ASSET_ID) == []
     assert await store.get(Autocomplete.ASSET_ID) == []
+    rest.get_all_assets.assert_awaited_once()
+
+
+async def test_completions_follow_the_events_the_role_can_read(completion):
+    store, rest, events, _ = completion
+    rest.get_all_assets.return_value = [_row(resource_id="asset-1")]
+    await store.start()
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+
+    # Its changes are no longer reported, so it is fetched every time.
+    events.forbidden = {"ASSET_CREATED", "ASSET_DELETED"}
+    await events.emit("USER_UPDATED")
+    for asset_id in ("asset-2", "asset-3"):
+        rest.get_all_assets.return_value = [_row(resource_id=asset_id)]
+        assert await store.get(Autocomplete.ASSET_ID) == [asset_id]
+
+    # They are reported again, so it is fetched once more and then only after an event.
+    events.forbidden = set()
+    await events.emit("USER_UPDATED")
+    rest.get_all_assets.reset_mock()
+    await store.get(Autocomplete.ASSET_ID)
+    await store.get(Autocomplete.ASSET_ID)
     rest.get_all_assets.assert_awaited_once()

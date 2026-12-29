@@ -215,6 +215,8 @@ class CompletionStore:
         self._unwatched: set[_Source] = set()
         self._in_flight: dict[_Source, asyncio.Task[bool]] = {}
         self._handlers: dict[str, EventHandler] = {}
+        # Those of `_handlers` whose events the user's role can read.
+        self._permitted: dict[str, EventHandler] = {}
         self._active = False
 
     @staticmethod
@@ -263,6 +265,29 @@ class CompletionStore:
 
         return handle_event
 
+    # The role may have gained or lost permissions, which decide what it can list and
+    # which events it receives.
+    async def _handle_user_updated(self, _event: EventMessageModel) -> None:
+        if not self._active:
+            return
+        permitted = await self._websockets_api.update_permitted_subscriptions(
+            event_handlers=self._handlers, subscribed=self._permitted
+        )
+        if self._active:
+            self._watch(permitted)
+
+    # Fetches everything again on the next completion, and what no permitted event
+    # reports on every one.
+    def _watch(self, permitted: dict[str, EventHandler]) -> None:
+        self._permitted = permitted
+        self._dirty = set(_SOURCES)
+        self._unwatched = {
+            source for source in _SOURCES if not permitted.keys() >= set(source.events)
+        }
+
+    def stop_watching(self) -> None:
+        self._watch({})
+
     async def start(self) -> None:
         if self._active:
             return
@@ -271,6 +296,7 @@ class CompletionStore:
             for source in _SOURCES
             for event_type in source.events
         }
+        handlers["USER_UPDATED"] = self._handle_user_updated
         self._handlers = handlers
         try:
             permitted = (
@@ -283,10 +309,7 @@ class CompletionStore:
             raise
 
         self._active = True
-        self._dirty = set(_SOURCES)
-        self._unwatched = {
-            source for source in _SOURCES if not permitted.keys() >= set(source.events)
-        }
+        self._watch(permitted)
 
     async def stop(self) -> None:
         self._active = False

@@ -66,6 +66,10 @@ Subscribing to an event requires
 none of them. To continue without the forbidden events, use
 `subscribe_to_permitted_events()`, which returns the handlers it subscribed.
 
+The server sends `USER_UPDATED` when your permissions change. Call
+`update_permitted_subscriptions()` from its handler to subscribe to the events you can now
+read and unsubscribe from those you no longer can.
+
 ## Direct construction (without `rest_api`)
 
 You can also construct `WebsocketsEventsAPI` directly with `remote_host` and `remote_port`

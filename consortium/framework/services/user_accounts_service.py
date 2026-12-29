@@ -119,6 +119,9 @@ class UserAccountsServiceProtocol(Protocol):
         not revoked. To revoke them, call
         `users.delete_all_by_user_account_id`.
 
+        Emits a `USER_UPDATED` event for each of those sessions if the username or role
+        changed.
+
         Args:
             user_account_id: The ID of the user account to update.
             username: The new username. When `None`, the username is not changed.

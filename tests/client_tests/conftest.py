@@ -330,7 +330,7 @@ class FakeServerSocket:
         self.closed = False
         self._send_error = send_error
         self._rejected_actions = rejected_actions
-        self._forbidden_events = forbidden_events
+        self.forbidden_events = forbidden_events
 
     async def recv(self) -> str:
         frame = await self.incoming.get()
@@ -357,7 +357,7 @@ class FakeServerSocket:
                 }
             )
             return
-        forbidden = self._forbidden_events.intersection(message.get("events", ()))
+        forbidden = self.forbidden_events.intersection(message.get("events", ()))
         if message["action"] == "subscribe" and forbidden:
             self.incoming.put_nowait(
                 {

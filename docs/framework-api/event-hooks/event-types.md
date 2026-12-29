@@ -76,6 +76,7 @@ Each event carries the channel metadata returned by `GET /api/ws/channels/{chann
 | EventType         | Fires when                                             |
 |-------------------|--------------------------------------------------------|
 | `USER_LOGGED_IN`  | A user successfully authenticates and begins a session |
+| `USER_UPDATED`    | A session's display name, username, role or permissions change |
 | `USER_LOGGED_OUT` | A user's session ends                                  |
 
 ## Resource events

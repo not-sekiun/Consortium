@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from datetime import datetime
 
@@ -6,10 +7,12 @@ from pydantic import SecretStr
 
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import (
+    RestAPIError,
     RestAPINotLoggedInError,
     RestAPIOperationError,
     WebsocketsAPIFailedToObtainTicketError,
     WebsocketsAPITicketRejectedError,
+    WebsocketsEventsAccessRevokedError,
 )
 from consortium.api.rest import RestAPI
 from consortium.client.exceptions.client_session_exceptions import (
@@ -42,6 +45,7 @@ class ClientSession:
         self.tls_ca_file = tls_ca_file
         self.connected = False
         self.datetime_connected = None
+        self._live_updates_lost = False
 
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.CLIENT_SESSION_LOGGER
@@ -171,12 +175,42 @@ class ClientSession:
         except WebsocketsAPITicketRejectedError:
             pass
         else:
+            self._live_updates_lost = False
             return
+        self._live_updates_lost = True
+        self._warn_live_updates_are_off()
+
+    @staticmethod
+    def _warn_live_updates_are_off() -> None:
         print_warning(
             "Live updates are off: the server refused the events connection, which "
             "requires the USE_EVENTS_WEBSOCKET permission. New agents, task results and "
             "finished listeners and agent generators will not be announced."
         )
+
+    # Returns or raises like the events websocket's own method, except that a role that
+    # only loses the permission for it goes on without it.
+    async def wait_until_disconnected(self) -> None:
+        if self._live_updates_lost:
+            await asyncio.get_running_loop().create_future()
+        try:
+            await self.websockets_api.wait_until_disconnected()
+        except WebsocketsEventsAccessRevokedError:
+            if not await self._is_logged_in():
+                raise
+            await self.websockets_api.disconnect()
+            self.completion_store.stop_watching()
+            self._live_updates_lost = True
+            self._warn_live_updates_are_off()
+
+    async def _is_logged_in(self) -> bool:
+        try:
+            await self.rest_api.get_own_user()
+        except RestAPIOperationError as exc:
+            return exc.status_code != 401
+        except RestAPIError:
+            return False
+        return True
 
     async def disconnect(self) -> None:
         if not self.connected:
