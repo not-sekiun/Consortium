@@ -23,7 +23,7 @@ def ls_capability(context):
                         st.st_mtime,
                         tz=timezone.utc,  # noqa: UP017 (the agent supports Python 3.6+)
                     ).isoformat()
-                except OSError, OverflowError, ValueError:
+                except (OSError, OverflowError, ValueError):  # fmt: skip
                     mod_time = datetime.fromtimestamp(
                         0,
                         tz=timezone.utc,  # noqa: UP017 (the agent supports Python 3.6+)

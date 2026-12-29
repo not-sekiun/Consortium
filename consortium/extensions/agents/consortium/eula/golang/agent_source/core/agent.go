@@ -37,16 +37,28 @@ func NewAgent() *Agent {
 		debug.LogErr(err)
 	}
 
-	conn := connection.NewConnection(
-		cfg.RemoteHost,
-		cfg.RemotePort,
-		cfg.SleepTime,
-		cfg.SleepTimeJitter,
-		cfg.TasksUrlPaths,
-		cfg.ResultsUrlPaths,
-		cfg.RegistrationUrlPaths,
-		cfg.ExtraHeaders,
-	)
+	var conn AgentConnection
+	if cfg.Transport == "ws" {
+		conn = connection.NewWSConnection(
+			cfg.RemoteHost,
+			cfg.RemotePort,
+			cfg.SleepTime,
+			cfg.SleepTimeJitter,
+			cfg.WsUrlPaths,
+			cfg.ExtraHeaders,
+		)
+	} else {
+		conn = connection.NewConnection(
+			cfg.RemoteHost,
+			cfg.RemotePort,
+			cfg.SleepTime,
+			cfg.SleepTimeJitter,
+			cfg.TasksUrlPaths,
+			cfg.ResultsUrlPaths,
+			cfg.RegistrationUrlPaths,
+			cfg.ExtraHeaders,
+		)
+	}
 
 	return NewAgentWithConnection(conn, DefaultCapabilities())
 }
@@ -60,6 +72,19 @@ func NewAgentWithConnection(conn AgentConnection, dispatch map[string]capabiliti
 
 func (a *Agent) Run() {
 	a.RunContext(context.Background())
+}
+
+func (a *Agent) closeConnection() {
+	if closer, ok := a.conn.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
+}
+
+func (a *Agent) isPushConnection() bool {
+	if pusher, ok := a.conn.(interface{ IsPush() bool }); ok {
+		return pusher.IsPush()
+	}
+	return false
 }
 
 func (a *Agent) RunContext(runCtx context.Context) {
@@ -97,7 +122,11 @@ func (a *Agent) RunContext(runCtx context.Context) {
 					if errors.Is(err, context.Canceled) {
 						return
 					}
-					if isUnauthorized(err) {
+					if isUnauthorized(err) || errors.Is(err, connection.ErrWSDisconnected) {
+						a.closeConnection()
+						if errors.Is(err, connection.ErrWSDisconnected) {
+							a.conn.Sleep()
+						}
 						break
 					}
 					debug.LogErr(err)
@@ -120,9 +149,14 @@ func (a *Agent) RunContext(runCtx context.Context) {
 					continue
 				}
 				if errors.Is(err, capabilities.ErrDisconnect) {
+					a.closeConnection()
 					break
 				}
-				if isUnauthorized(err) {
+				if isUnauthorized(err) || errors.Is(err, connection.ErrWSDisconnected) {
+					a.closeConnection()
+					if errors.Is(err, connection.ErrWSDisconnected) {
+						a.conn.Sleep()
+					}
 					break
 				}
 				if isTransportError(err) {
@@ -137,7 +171,8 @@ func (a *Agent) RunContext(runCtx context.Context) {
 						},
 					)
 					if postErr != nil {
-						if isUnauthorized(postErr) {
+						if isUnauthorized(postErr) || errors.Is(postErr, connection.ErrWSDisconnected) {
+							a.closeConnection()
 							break
 						}
 						debug.LogErr(postErr)
@@ -145,7 +180,9 @@ func (a *Agent) RunContext(runCtx context.Context) {
 				}
 			}
 
-			a.conn.Sleep()
+			if !a.isPushConnection() {
+				a.conn.Sleep()
+			}
 		}
 	}
 }
