@@ -311,6 +311,21 @@ def test_a_call_that_became_riskier_after_it_was_let_through_is_refused(
 # What the file tools do.
 
 
+def test_a_path_that_names_the_workspace_itself_is_answered_with_the_right_one(
+    tmp_path, workspace
+):
+    write = {"path": "workspace/a.txt", "content": "x"}
+    refused = _call(tmp_path, "write_file", **write)
+    assert refused.status == "error"
+    assert "'a.txt'" in refused.text
+    assert not (workspace / "workspace").exists()
+
+    # A folder that really has that name can be used.
+    (workspace / "workspace").mkdir()
+    assert _call(tmp_path, "write_file", **write).status == "success"
+    assert (workspace / "workspace" / "a.txt").read_text(encoding="utf-8") == "x"
+
+
 def test_a_forbidden_write_changes_nothing(tmp_path, workspace):
     result = _call(tmp_path, "write_file", path="../out.txt", content="x")
     assert result.status == "error"
