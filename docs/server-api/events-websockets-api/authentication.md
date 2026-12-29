@@ -205,13 +205,18 @@ from continuing.
 When a check fails, the server removes the connection's subscriptions and closes it
 with code `1008` (policy violation), without processing the received action or sending
 the queued frame. An idle connection can remain open until the next incoming message
-or queued outgoing frame triggers a check.
+or queued outgoing frame triggers a check. A connection subscribed to `USER_UPDATED`
+closes as soon as its role loses `USE_EVENTS_WEBSOCKET`.
 
 Most events also require
 [permission to read their object](../../server-usage/roles-and-permissions.md#events-websocket-api).
 The server checks it when you subscribe and again before sending each event. If a role
 loses it, connections using that role stay open and keep their subscriptions, but no
 longer receive those events.
+
+To learn of such changes, subscribe to `USER_UPDATED`. The server sends it to a session
+when its display name, username, role or permissions change, whatever permissions it has.
+Its data holds only the session's `user_id`.
 
 To reconnect, the account must have the required permission. Log in again if the session
 was revoked, obtain a fresh ticket, and recreate the subscriptions. See

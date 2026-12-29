@@ -191,3 +191,57 @@ async def test_an_events_connection_that_fails_for_another_reason_stops_the_logi
 
     with pytest.raises(WebsocketsAPIFailedToObtainTicketError):
         await connect_session(client_sessions)
+
+
+async def test_a_permission_change_updates_what_is_announced(
+    client_sessions, fake_server, capsys
+):
+    session = await connect_session(client_sessions)
+    socket = fake_server.sockets_of("operator")[0]
+    task = wire_payload(
+        TaskModel,
+        event_log={"total_count": 1, "entries": [{"message": "task output"}]},
+    )
+
+    async with running(_build_interpreter(InteractAgentInterpreter, session)):
+        socket.forbidden_events = frozenset({"TASK_COMPLETED"})
+        socket.push_event("USER_UPDATED")
+        await _printed_line(capsys, "READ_TASK")
+
+        # Another change that leaves the task results as they were says nothing.
+        socket.push_event("USER_UPDATED")
+        socket.push_event("LISTENER_COMPLETED")
+        assert "Task results" not in await _printed_line(capsys, "LISTENER_COMPLETED")
+
+        socket.forbidden_events = frozenset()
+        socket.push_event("USER_UPDATED")
+        await _printed_line(capsys, "Task results will now be shown")
+        socket.push_event("TASK_COMPLETED", {"agent_id": _AGENT_ID, "task": task})
+        await _printed_line(capsys, "task output")
+
+
+async def test_losing_only_the_events_websocket_keeps_the_session(
+    client_sessions, fake_server, capsys
+):
+    session = await connect_session(client_sessions)
+    interpreter = _build_interpreter(InteractAgentInterpreter, session)
+
+    async with running(interpreter) as outcome:
+        assert await completions_for(interpreter, "info ") == set()
+        fake_server.sockets_of("operator")[0].revoke()
+        await _printed_line(capsys, "Live updates are off")
+
+        fake_server.respond(
+            "GET", "/agents", body=[wire_payload(AgentModel, agent_id="agent-1")]
+        )
+        assert await completions_for(interpreter, "info ") == {"agent-1"}
+        fake_server.respond("GET", "/agents", body=[])
+        assert await completions_for(interpreter, "info ") == set()
+
+    assert isinstance(outcome.signal, ExitClientSignal)
+    assert client_sessions.get_all() == [session]
+    # The next prompt does not repeat the warning.
+    capsys.readouterr()
+    async with running(_build_interpreter(HomeInterpreter, session)):
+        pass
+    assert "Live updates" not in capsys.readouterr().out

@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from typing import TYPE_CHECKING
 
 from loguru import logger
 
@@ -26,9 +27,15 @@ from consortium.server.utils.error_utils import (
 )
 from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
 
+if TYPE_CHECKING:
+    from consortium.server.services.users_service import UsersService
+
 
 class AuthorizationService(AuthorizationServiceProtocol):
-    def __init__(self, roles_database: RolesDatabase) -> None:
+    def __init__(
+        self, users_service: UsersService, roles_database: RolesDatabase
+    ) -> None:
+        self._users_service = users_service
         self._roles_database = roles_database
         self._role_permissions: dict[uuid.UUID, frozenset[UserPermissions]] = {}
         # Serializes role writes so the permissions copy is updated in the same order
@@ -142,6 +149,7 @@ class AuthorizationService(AuthorizationServiceProtocol):
             if role is None:
                 raise RoleIDNotFoundError(role_id=normalize_uuid(value=role_id))
             self._role_permissions[role.role_id] = frozenset(role.permissions)
+        self._publish_users_updated(role_id=role.role_id)
         self._logger.info("Updated role: {}", role)
         return role
 
@@ -164,7 +172,18 @@ class AuthorizationService(AuthorizationServiceProtocol):
             if not deleted:
                 raise RoleIDNotFoundError(role_id=normalize_uuid(value=role_id))
             self._role_permissions.pop(parsed_role_id, None)
+        # Sessions without an account can still hold the role.
+        self._publish_users_updated(role_id=parsed_role_id)
         self._logger.info("Deleted role: {}", normalize_uuid(value=role_id))
+
+    def _publish_users_updated(self, role_id: uuid.UUID) -> None:
+        self._users_service.publish_updated(
+            users=[
+                user
+                for user in self._users_service.get_all()
+                if user.role.role_id == role_id
+            ]
+        )
 
     def has_permission(self, role_id: uuid.UUID, permission: UserPermissions) -> bool:
         granted = self._role_permissions.get(role_id, frozenset())

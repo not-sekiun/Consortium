@@ -228,18 +228,22 @@ Subscribing to an event also requires the permission to read the object it is ab
 | `AGENT_REGISTERED`, `AGENT_CHECKED_IN`, `AGENT_UPDATED`, `AGENT_DEREGISTERED` and `AGENT_DELETED` | `READ_AGENT`             |
 | `AGENT_TASKED` and `TASK_*`                                                                      | `READ_TASK`              |
 | `CHANNEL_*`                                                                                      | `USE_CHANNELS_WEBSOCKET` |
-| `USER_*`                                                                                         | `READ_USER`              |
+| `USER_*`                                                                                         | `READ_USER` (see below)  |
 | `PAYLOAD_*`                                                                                      | `READ_PAYLOAD`           |
 | `ASSET_*`                                                                                        | `READ_ASSET`             |
 | `ARTIFACT_*`                                                                                     | `READ_ARTIFACT`          |
 | `STAGE_*`                                                                                        | `READ_STAGE`             |
 
+Everyone can subscribe to `USER_UPDATED`, which a session receives when its own display
+name, username, role or permissions change. Receiving it for other sessions requires
+`READ_USER`.
+
 By default, `SPECTATOR` can subscribe to every event except `CHANNEL_*`.
 
 Users without `USE_EVENTS_WEBSOCKET` can still log in with the interactive client, but it
 does not announce new agents, task results or finished listeners and agent generators. If a
-role loses the permission while its users are connected, their client sessions end, and
-they can log in again without live updates.
+role loses the permission while its users are connected, their client sessions continue
+without live updates. If it gains the permission, they have to reconnect to get them.
 
 ### Channels WebSocket API
 

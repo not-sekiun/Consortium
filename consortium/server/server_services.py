@@ -305,9 +305,6 @@ def build_server_services(
         server_config_service=server_config_service,
         show_query_values=logging_config.log_traceback_variables,
     )
-    authorization_service = AuthorizationService(
-        roles_database=RolesDatabase(session_factory=database_service.session_factory),
-    )
     extension_store_service = ExtensionStoreService(database_service=database_service)
     user_accounts_database = UserAccountsDatabase(
         session_factory=database_service.session_factory,
@@ -322,6 +319,10 @@ def build_server_services(
         session_lifetime=datetime.timedelta(
             hours=server_config.sessions.lifetime_hours
         ),
+    )
+    authorization_service = AuthorizationService(
+        users_service=users_service,
+        roles_database=RolesDatabase(session_factory=database_service.session_factory),
     )
     user_accounts_service = UserAccountsService(
         users_service=users_service,

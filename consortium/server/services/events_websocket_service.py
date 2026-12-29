@@ -73,6 +73,7 @@ _EVENT_PERMISSIONS: dict[EventType, UserPermissions | None] = {
     EventType.CHANNEL_OPENED: UserPermissions.USE_CHANNELS_WEBSOCKET,
     EventType.CHANNEL_DISPOSED: UserPermissions.USE_CHANNELS_WEBSOCKET,
     EventType.USER_LOGGED_IN: UserPermissions.READ_USER,
+    EventType.USER_UPDATED: UserPermissions.READ_USER,
     EventType.USER_LOGGED_OUT: UserPermissions.READ_USER,
     EventType.PAYLOAD_CREATED: UserPermissions.READ_PAYLOAD,
     EventType.PAYLOAD_UPDATED: UserPermissions.READ_PAYLOAD,
@@ -220,6 +221,14 @@ class _EventsWebsocketHandler:
             role_id=self._user.role.role_id, permission=permission
         )
 
+    # Everyone hears of changes to their own session, or a role that loses its
+    # permissions would not hear that it did.
+    def _can_receive_event(self, event: EventMessageModel) -> bool:
+        is_own_update = event.event_type is EventType.USER_UPDATED and (
+            event.data["user_id"] == str(self._user.user_id)
+        )
+        return is_own_update or self._can_read_event(event_type=event.event_type)
+
     async def _close(self, code: int) -> None:
         try:
             await self._websocket.close(code=code)
@@ -264,7 +273,8 @@ class _EventsWebsocketHandler:
                 detail={"event": event},
             )
             for event in action_message.events
-            if not self._can_read_event(event_type=EventType(event))
+            if event != EventType.USER_UPDATED
+            and not self._can_read_event(event_type=EventType(event))
         ]
         if errors:
             return _errors_response(errors=errors)
@@ -349,8 +359,8 @@ class _EventsWebsocketHandler:
             if not self._is_authorized():
                 raise _ConnectionRevoked
             # The role can lose the permission after subscribing.
-            if isinstance(frame, EventMessageModel) and not self._can_read_event(
-                event_type=frame.event_type
+            if isinstance(frame, EventMessageModel) and not self._can_receive_event(
+                event=frame
             ):
                 continue
             text = json.dumps(frame.model_dump(mode="json"), ensure_ascii=False)

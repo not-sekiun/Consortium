@@ -186,6 +186,7 @@ class EventType(StrEnum):
         CHANNEL_OPENED: A channel is opened.
         CHANNEL_DISPOSED: A channel is disposed.
         USER_LOGGED_IN: A user signs in.
+        USER_UPDATED: A session's display name, username, role or permissions change.
         USER_LOGGED_OUT: A user signs out.
         PAYLOAD_CREATED: A payload is created.
         PAYLOAD_UPDATED: A payload is updated.
@@ -238,6 +239,7 @@ class EventType(StrEnum):
     CHANNEL_DISPOSED = "CHANNEL_DISPOSED"
 
     USER_LOGGED_IN = "USER_LOGGED_IN"
+    USER_UPDATED = "USER_UPDATED"
     USER_LOGGED_OUT = "USER_LOGGED_OUT"
 
     PAYLOAD_CREATED = "PAYLOAD_CREATED"

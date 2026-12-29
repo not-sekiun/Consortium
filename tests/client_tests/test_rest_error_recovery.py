@@ -170,6 +170,8 @@ async def test_a_closed_events_websocket_says_why_and_removes_the_session(
     with typed_input():
         run = asyncio.create_task(_command_interpreter(session).run())
         await asyncio.sleep(0)
+        if failure == "revoke":
+            fake_server.fail("GET", "/users/me", 401, "UNAUTHORIZED_ERROR", "Ended")
         getattr(fake_server.sockets_of("operator")[0], failure)()
         signal = await asyncio.wait_for(run, 5)
 

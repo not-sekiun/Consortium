@@ -128,15 +128,16 @@ async def stack():
 
     events_service = EventsService()
     logging_service = LoggingService()
-    authorization_service = AuthorizationService(
-        roles_database=RolesDatabase(session_factory=session_factory)
-    )
-    await authorization_service.load_roles()
     users_service = UsersService(
         events_service=events_service,
         logging_service=logging_service,
         session_lifetime=datetime.timedelta(hours=24),
     )
+    authorization_service = AuthorizationService(
+        users_service=users_service,
+        roles_database=RolesDatabase(session_factory=session_factory),
+    )
+    await authorization_service.load_roles()
     events_websocket_service = EventsWebsocketService(
         events_service=events_service,
         users_service=users_service,
@@ -635,10 +636,121 @@ async def test_each_permission_allows_only_the_events_of_its_objects(
     }
     forbidden = {error["detail"]["event"] for error in rejection["errors"]}
     assert set(EventType) - forbidden == {
-        event for event in EventType if event.startswith(("SERVER_", *prefixes))
+        event
+        for event in EventType
+        # Any session can subscribe to `USER_UPDATED`, for the changes to itself.
+        if event.startswith(("SERVER_", "USER_UPDATED", *prefixes))
     }
     # One forbidden event rejects the whole command.
     assert subscribed["data"] == []
 
     await ws.push_disconnect()
     await asyncio.wait_for(task, timeout=2.0)
+
+
+@pytest.mark.anyio
+async def test_a_session_always_hears_of_its_own_changes_and_others_need_permission(
+    stack,
+):
+    spectated = await stack.accounts.create(
+        username="spectated", password="pw", role_id=OPERATOR_ID
+    )
+    reader_role = await stack.authorization.create_role(
+        name="READER",
+        description="",
+        permissions=[UserPermissions.USE_EVENTS_WEBSOCKET, UserPermissions.READ_USER],
+    )
+    own_user = _attach_session(stack.users, spectated)
+    other_user = stack.users.create(username="other", role=own_user.role)
+    reader = stack.users.create(username="reader", role=reader_role.to_reference())
+    sockets = {user.user_id: FakeWebSocket() for user in (own_user, other_user, reader)}
+    tasks = [
+        await _open_and_subscribe(
+            stack.websockets, user, sockets[user.user_id], EventType.USER_UPDATED
+        )
+        for user in (own_user, other_user, reader)
+    ]
+
+    stack.users.update(user_id=own_user.user_id, display_name="renamed")
+    await stack.accounts.update(
+        user_account_id=spectated.user_account_id, username="renamed"
+    )
+    # Reaches both sessions of the role.
+    await stack.authorization.update_role(
+        role_id=OPERATOR_ID, permissions=[UserPermissions.USE_EVENTS_WEBSOCKET]
+    )
+
+    def updated_users(user):
+        return [
+            frame["data"]["user_id"]
+            for frame in sockets[user.user_id].sent_json
+            if frame["type"] == "event"
+        ]
+
+    # Each socket also got the response to its subscription.
+    await sockets[reader.user_id].wait_for_sent_count(5)
+    await sockets[own_user.user_id].wait_for_sent_count(4)
+    await sockets[other_user.user_id].wait_for_sent_count(2)
+    own_id, other_id = str(own_user.user_id), str(other_user.user_id)
+    assert updated_users(own_user) == [own_id] * 3
+    assert updated_users(other_user) == [other_id]
+    assert sorted(updated_users(reader)) == sorted([own_id] * 3 + [other_id])
+
+    for user in (own_user, other_user, reader):
+        await sockets[user.user_id].push_disconnect()
+    await asyncio.wait_for(asyncio.gather(*tasks), timeout=2.0)
+
+
+@pytest.mark.anyio
+async def test_changes_that_leave_a_session_as_it_was_are_not_sent(stack):
+    account = await stack.accounts.create(
+        username="op1", password="pw", role_id=OPERATOR_ID
+    )
+    user = _attach_session(stack.users, account)
+    ws = FakeWebSocket()
+    task = await _open_and_subscribe(stack.websockets, user, ws, EventType.USER_UPDATED)
+
+    stack.users.update(user_id=user.user_id, display_name=user.display_name)
+    await stack.accounts.update(
+        user_account_id=account.user_account_id,
+        username="op1",
+        password="new-password",
+        role_id=OPERATOR_ID,
+    )
+    await stack.authorization.update_role(
+        role_id=SPECTATOR_ID, permissions=OPERATOR_PERMISSIONS
+    )
+    await stack.events.trigger(
+        event_type=EventType.USER_UPDATED,
+        message="last",
+        data={"user_id": str(user.user_id)},
+    )
+
+    await ws.wait_for_sent_count(2)
+    assert [frame["message"] for frame in ws.sent_json[1:]] == ["last"]
+    await ws.push_disconnect()
+    await asyncio.wait_for(task, timeout=2.0)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("change", ["role edited", "account moved"])
+async def test_losing_the_events_websocket_closes_an_idle_connection(stack, change):
+    account = await stack.accounts.create(
+        username="op1", password="pw", role_id=OPERATOR_ID
+    )
+    user = _attach_session(stack.users, account)
+    ws = FakeWebSocket()
+    task = await _open_and_subscribe(stack.websockets, user, ws, EventType.USER_UPDATED)
+
+    if change == "role edited":
+        await stack.authorization.update_role(
+            role_id=OPERATOR_ID, permissions=[UserPermissions.READ_OWN_USER]
+        )
+    else:
+        await stack.accounts.update(
+            user_account_id=account.user_account_id, role_id=SPECTATOR_ID
+        )
+
+    await asyncio.wait_for(task, timeout=2.0)
+    assert ws.closed_codes == [status.WS_1008_POLICY_VIOLATION]
+    assert all(frame["type"] != "event" for frame in ws.sent_json)

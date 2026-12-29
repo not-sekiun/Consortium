@@ -125,7 +125,22 @@ class UsersService(UsersServiceProtocol):
             old_display_name,
             display_name,
         )
+        if display_name != old_display_name:
+            self.publish_updated(users=[user])
         return user
+
+    # Also called by the services that change a session's username, role or permissions.
+    # Everyone with an events connection may receive this about their own session, so it
+    # holds nothing that needs a permission to read.
+    def publish_updated(self, users: list[User]) -> None:
+        for user in users:
+            run_async_background_task(
+                coroutine=self._events_service.trigger(
+                    event_type=EventType.USER_UPDATED,
+                    message=f"User updated: {user}",
+                    data={"user_id": str(user.user_id)},
+                )
+            )
 
     @log_and_propagate_error_on_service_method
     def create(
