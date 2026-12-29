@@ -7,7 +7,7 @@ HTTP POST endpoints.
 |--------------------|-------|
 | Label              | `consortium.event_hooks.webhook_sender` |
 | Extension path     | `event_hooks/webhook_sender` |
-| Enabled by default | Yes |
+| Enabled by default | No |
 
 ## Behavior
 
@@ -78,11 +78,16 @@ editing `config.json`.
 
 ## Enabling and disabling
 
-The hook is enabled by default and degrades cleanly when `config.json` is absent. To enable
-or disable it explicitly:
+The hook ships disabled because it needs your webhook URLs before it can forward anything.
+Create `config.json`, then enable the hook and restart the server:
 
 ```shell
 uv run consortium.py extension enable event_hooks/webhook_sender
+```
+
+To stop forwarding events, disable it and restart the server:
+
+```shell
 uv run consortium.py extension disable event_hooks/webhook_sender
 ```
 
