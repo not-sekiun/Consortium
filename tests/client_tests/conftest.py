@@ -762,6 +762,8 @@ def make_rest_stub(**overrides) -> SimpleNamespace:
             "get_all_agent_templates",
             "get_all_users",
             "get_all_user_accounts",
+            "get_all_roles",
+            "get_all_remote_providers",
         )
     }
     methods.update(overrides)
