@@ -393,6 +393,134 @@ Settle a convention for each and apply it across the suite and call sites, rathe
 * Keep `self.services` as the only way to reach the server.
 * This is about stability, not security. Extensions are fully trusted.
 
+### Tunneling and Pivoting Service
+
+**Status:** something to consider, not decided.
+
+**Touches:** `consortium/framework` (`TunnelsServiceProtocol`, `OpenTunnel`, tunnel frames and objects, `ExtensionServicesProtocol`); `consortium/server` (`TunnelsService`, `AgentsService` cleanup on deregister/delete, REST routes and permissions); `consortium/api`; `consortium/client`; `consortium/harness`; agent extensions.
+
+#### Current State & Limitations
+
+`ChannelsService` provides low-level bidirectional streams between server-side code and an attached client, and `prototype/peer-routing` explores C2-layer agent-to-agent routing. There is no shared framework service for network pivoting: SOCKS4/5 proxies, local port forwards (operator to one fixed internal target) and reverse port forwards (internal target back to a server-side destination):
+
+* **Duplicated networking in every agent profile:** Without a shared service, each agent handler would have to implement its own RFC 1928 SOCKS5 server, `asyncio` TCP accept loops, half-close handling, backpressure and reverse-forward dialers.
+* **No central port ownership or cleanup:** Server listening ports are a shared host resource. Tunnels buried inside individual capabilities risk port collisions across agents and operators, lack bind-address policy enforcement and can leak bound sockets if an agent disconnects or is deleted.
+* **No shared visibility or RBAC:** Operators, plugins and the harness cannot list, inspect or close active tunnels uniformly across different agent types, nor gate port binding with dedicated permissions.
+
+#### Goal
+
+Provide a transport-agnostic `TunnelsService` on `self.services.tunnels` that owns server-side sockets, SOCKS5 handshakes, stream multiplexing, accounting, RBAC and teardown, while agent capabilities only shuttle multiplexed stream frames to and from the remote agent.
+
+#### What It Will Take
+
+1. **Multiplexed Frame Vocabulary**
+   * Define a small set of stream frames shared across all tunnel modes: `StreamOpen(stream_id, host, port)`, `StreamOpened(stream_id, ok, error)`, `StreamData(stream_id, data)` and `StreamClose(stream_id)`.
+   * Agents never need to implement SOCKS5: local forwards and SOCKS5 use the same remote dialer primitive, and reverse forwards add a remote listener that emits `StreamOpen` frames inbound.
+2. **Service Protocol and Capability Handle**
+   * Expose `open_socks5()`, `open_local_forward()` and `open_reverse_forward()` on `TunnelsServiceProtocol`, each returning an `OpenTunnel` handle with `next_outbound()`, `push_inbound()` and `close()`.
+   * Expose `get()`, `get_all()`, `close()` and `close_for_agent()` for management over the REST API, REPL, plugins and harness, emitting `TUNNEL_OPENED` and `TUNNEL_CLOSED` events.
+3. **Backpressure and Lifecycle Ownership**
+   * Bound per-stream data buffers (similar to `ChannelsService`'s `MemoryBoundedBuffer`) so fast local tools pause reading rather than exhausting server memory over slow beacons.
+   * Close all tunnels owned by an agent automatically when that agent deregisters or is deleted, and on server shutdown.
+4. **Optional Client-Side Binding**
+   * Allow a tunnel's multiplexed stream to terminate either at a server-bound TCP socket or over a `ChannelsService` WebSocket channel so an operator can bind the SOCKS or local forward port directly on their own machine.
+
+#### Decide at the Same Time
+
+* Whether each tunnel is owned by its own running capability task (cancelling the task closes the tunnel and closing the tunnel ends the task) or whether an agent can also multiplex multiple tunnels through a single long-lived control task.
+
+### Hosts and Targets Inventory Service
+
+**Status:** something to consider, not decided.
+
+**Touches:** `consortium/framework` (`HostsServiceProtocol`, host/service objects, `ExtensionServicesProtocol`); `consortium/server` (`HostsService`, SQL persistence, REST routes and permissions); `consortium/api`; `consortium/client`; `consortium/harness`.
+
+#### Current State & Limitations
+
+Host information (`hostname`, `local_ip`, `remote_ip`, `os`, `arch`) currently lives only on live `Agent` objects and disappears when an agent is deregistered or deleted. `CredentialsService` records only a free-form `host: str | None` on sightings, and recon capabilities (such as port scans, ARP or directory enumeration) have no shared durable place to store discovered hosts or open services.
+
+#### Goal
+
+Provide a deduplicated, SQL-backed `HostsService` (a sibling to `CredentialsService`) so agent registration hooks, recon capabilities, lateral-movement capabilities, external imports and the harness share one durable view of discovered hosts, interfaces and open ports/services.
+
+#### What It Will Take
+
+1. **Flat Deduplicated Domain Model**
+   * Model `Host` records (identifiers, OS/arch metadata, tags and free-form `host_data`), associated network interfaces and open ports/services, and provenance sightings (`agent_id`, `task_id`, `artifact_id`, `origin`).
+   * Keep the model flat and focused on host/service inventory rather than building a full graph or Active Directory attack-path engine, which belongs in a plugin or external tool.
+2. **Service, Persistence and Events**
+   * Add SQL tables, deduplicating ingest (`create` / `create_many`), filtering (`get_all`), updates and deletion, emitting `HOST_CREATED`, `HOST_UPDATED` and `HOST_DELETED` events.
+3. **API, Client and Harness Exposure**
+   * Expose CRUD and search over REST, the REPL client and the agentic harness.
+
+### Indicators and Host Footprints Service
+
+**Status:** something to consider, not decided.
+
+**Touches:** `consortium/framework` (`IndicatorsServiceProtocol`, indicator objects, `ExtensionServicesProtocol`); `consortium/server` (`IndicatorsService`, SQL persistence, REST routes and permissions); `consortium/api`; `consortium/client`; `consortium/harness`.
+
+#### Current State & Limitations
+
+Consortium tracks operator actions through durable task history (with MITRE ATT&CK techniques on capabilities) and tracks collected files through `ArtifactsService`, but it has no structured record of what was left behind or modified on target hosts: dropped files (path, host, SHA-256, optional `payload_id`/`asset_id`), registry keys, scheduled tasks, created services or accounts and persistence hooks. Reconstructing a cleanup checklist or purple-team IOC table requires reading raw task logs.
+
+#### Goal
+
+Provide a durable `IndicatorsService` where upload, staging, persistence and lateral-movement capabilities (as well as operators) record host modifications with provenance and cleanup state.
+
+#### What It Will Take
+
+1. **Indicator Model and Lifecycle**
+   * Record indicator kind (file, registry key, scheduled task, service, account, persistence hook or custom), target host, locator/value, optional hash, provenance (`agent_id`, `task_id`, `payload_id`, `asset_id`, MITRE ATT&CK techniques), free-form metadata and status (`ACTIVE`, `CLEANED_UP`, `VERIFIED_REMOVED`).
+2. **Service, Persistence and Events**
+   * Store records in SQL with filtering by host, agent, kind and status, emitting lifecycle events so plugins and reporting hooks can react or export IOC tables.
+3. **API and Client Exposure**
+   * Expose listing, manual creation, status transitions and export over REST and the REPL client.
+
+### Scope and Guardrails Service
+
+**Status:** something to consider, not decided.
+
+**Touches:** `consortium/framework` (`ScopeServiceProtocol`, scope rule objects, `ExtensionServicesProtocol`); `consortium/server` (`ScopeService`, SQL persistence, REST routes and permissions); `consortium/api`; `consortium/client`; `consortium/harness`.
+
+#### Current State & Limitations
+
+Engagement boundaries (allowed and excluded CIDRs, hostnames/domains, active operational time windows and default kill-dates) are not stored anywhere on the server. Each extension, generator or operator enforces scope ad hoc, and the harness's permission rules can filter by tool and ATT&CK technique but have no shared engagement scope to check targets against.
+
+#### Goal
+
+Provide an opt-in, queryable `ScopeService` that holds the engagement's scope rules and kill-date defaults so extensions and clients can check targets against one source of truth without hardcoding enforcement policy into the core.
+
+#### What It Will Take
+
+1. **Scope Rules and Query Helpers**
+   * Store allowed and excluded CIDRs, IP ranges, domains/hostnames, operational time windows and default kill-dates, with query helpers such as `is_in_scope()` and `is_within_window()`.
+   * Keep consumption opt-in (consistent with separating mechanism from policy): `ON_REGISTERED` agent hooks can auto-deny out-of-scope callbacks, agent generators can read default kill-dates, and capabilities or the harness can check targets before acting.
+2. **Persistence, Events and API**
+   * Persist rules in SQL, emit change events and expose management over REST and the REPL client with dedicated RBAC permissions.
+
+### Peer Routing Service
+
+**Status:** something to consider, not decided. Explored in the `prototype/peer-routing` worktree.
+
+**Touches:** `consortium/framework` (routing service protocol and peer link objects, `ExtensionServicesProtocol`); `consortium/server` (`AgentsService`, `ListenersService`, routing service, REST routes and events); `consortium/api`; `consortium/client`; listener and agent extensions.
+
+#### Current State & Limitations
+
+Every registered agent currently communicates directly through a single server-side listener. Chained peer-to-peer agents (for example an internal SMB, TCP or named-pipe agent relaying traffic through an egress agent) have no shared routing table or link graph in the framework; `prototype/peer-routing` is an early standalone prototype of that model.
+
+#### Goal
+
+Promote the peer-routing design into a first-class service on `self.services` so any listener or agent handler can participate in multi-hop agent routing and clients, UIs and the harness can inspect the parent-child link topology uniformly.
+
+#### What It Will Take
+
+1. **Routing Table and Link Lifecycle**
+   * Track parent-child links between agents, hop paths and route updates when intermediate agents disconnect or re-link, emitting topology events.
+2. **Listener and Agent Handler Integration**
+   * Define how egress listeners and parent agents forward wrapped task/output messages for child peers without coupling listeners to a single agent family.
+3. **API and Client Exposure**
+   * Expose peer links and topology inspection over REST, the REPL client and the harness.
+
 _Cross-cutting items that reach `consortium/framework` are listed under their owning area and name it in **Touches** (for example, Terminal Task Event-Log Immutability)._
 
 ---
