@@ -842,7 +842,7 @@ async def test_a_database_outage_never_strands_a_finished_task(
     ids=["non-json-data", "non-string-message"],
 )
 async def test_a_result_that_cannot_be_saved_ends_its_task_as_errored(
-    harness: AgentHarness, agent, outcome
+    harness: AgentHarness, agent, monkeypatch, outcome
 ):
     class _LaunchesThenReturnsInvalid(ParkedCapability):
         async def on_execute(self):
@@ -855,8 +855,10 @@ async def test_a_result_that_cannot_be_saved_ends_its_task_as_errored(
 
     # Deterministically rejected before opening a transaction: must fall back immediately
     # without sleeping and discard the uncollected launch so the agent never starts an
-    # errored task.
-    async with asyncio.timeout(0.4):
+    # errored task. Use a long retry delay with a generous timeout so slow CI SQLite
+    # writes never flake while any accidental retry sleep still fails deterministically.
+    monkeypatch.setattr(task_execution, "_SAVE_RETRY_DELAYS", (60.0,))
+    async with asyncio.timeout(5.0):
         task, _ = await harness.submit(
             agent=agent, capability=_LaunchesThenReturnsInvalid
         )
