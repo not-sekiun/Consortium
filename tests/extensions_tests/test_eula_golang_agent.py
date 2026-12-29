@@ -409,7 +409,9 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             assert any("wired-in e2e check" in e.message for e in entries)
 
             multiline = tmp_path / "lines.txt"
-            multiline.write_text("alpha\nbeta\ngamma\ndelta\n", encoding="utf-8")
+            multiline.write_text(
+                "alpha\nbeta\ngamma\ndelta\n", encoding="utf-8", newline="\n"
+            )
 
             t, entries = await _run_task("head", {"path": str(multiline), "lines": 2})
             assert t.state == TaskState.SUCCEEDED
