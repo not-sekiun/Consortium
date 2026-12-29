@@ -1,3 +1,4 @@
+import datetime
 import uuid
 from collections.abc import AsyncIterator
 
@@ -15,6 +16,9 @@ from consortium.server.database.engine import create_session_factory
 from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.services.authorization_service import AuthorizationService
+from consortium.server.services.events_service import EventsService
+from consortium.server.services.logging_service import LoggingService
+from consortium.server.services.users_service import UsersService
 from tests.database_helpers import create_in_memory_test_engine
 
 pytestmark = pytest.mark.anyio
@@ -33,11 +37,21 @@ async def engine() -> AsyncIterator[AsyncEngine]:
 
 
 @pytest.fixture
-def service(engine: AsyncEngine) -> AuthorizationService:
+def users_service() -> UsersService:
+    return UsersService(
+        events_service=EventsService(),
+        logging_service=LoggingService(),
+        session_lifetime=datetime.timedelta(hours=24),
+    )
+
+
+@pytest.fixture
+def service(engine: AsyncEngine, users_service: UsersService) -> AuthorizationService:
     return AuthorizationService(
+        users_service=users_service,
         roles_database=RolesDatabase(
             session_factory=create_session_factory(engine=engine)
-        )
+        ),
     )
 
 
@@ -170,12 +184,13 @@ async def test_delete_role_held_by_an_account_raises(
 
 
 async def test_load_roles_picks_up_roles_written_by_another_process(
-    service: AuthorizationService, engine: AsyncEngine
+    service: AuthorizationService, engine: AsyncEngine, users_service: UsersService
 ):
     other_process = AuthorizationService(
+        users_service=users_service,
         roles_database=RolesDatabase(
             session_factory=create_session_factory(engine=engine)
-        )
+        ),
     )
     role = await other_process.create_role(
         name="AUDITOR", description="", permissions=[READ_ALL_USERS]

@@ -62,6 +62,8 @@ class AuthorizationServiceProtocol(Protocol):
         Only fields that are not `None` are changed. Permission changes apply to every
         session holding the role from its next request.
 
+        Emits a `USER_UPDATED` event for each session holding the role.
+
         Raises:
             EmptyRoleNameError: If `name` is empty or only whitespace.
             RoleIDNotFoundError: If no role has the given ID.
@@ -72,6 +74,9 @@ class AuthorizationServiceProtocol(Protocol):
     @abstractmethod
     async def delete_role(self, role_id: str | uuid.UUID) -> None:
         """Deletes a role that no user account holds.
+
+        Emits a `USER_UPDATED` event for each session without an account that holds the
+        role.
 
         Raises:
             RoleIDNotFoundError: If no role has the given ID.

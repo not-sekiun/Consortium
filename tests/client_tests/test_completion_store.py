@@ -29,12 +29,23 @@ class _Events:
     def __init__(self):
         self.handlers = {}
         self.on_subscribe = None
+        self.forbidden = set()
 
-    async def subscribe_to_events(self, event_handlers):
-        for event_type, handler in event_handlers.items():
+    async def subscribe_to_permitted_events(self, event_handlers):
+        permitted = {
+            event_type: handler
+            for event_type, handler in event_handlers.items()
+            if event_type not in self.forbidden
+        }
+        for event_type, handler in permitted.items():
             self.handlers[event_type] = handler
             if self.on_subscribe is not None:
                 await self.on_subscribe(event_type)
+        return permitted
+
+    async def update_permitted_subscriptions(self, event_handlers, subscribed):
+        self.handlers.clear()
+        return await self.subscribe_to_permitted_events(event_handlers)
 
     async def unsubscribe_from_events(self, event_handlers):
         for event_type, handler in event_handlers.items():
@@ -396,3 +407,95 @@ async def test_user_and_user_account_completion_sources(completion):
     store.invalidate(Autocomplete.USER_ACCOUNT_ID)
     assert await store.get(Autocomplete.USER_ACCOUNT_ID) == ["ua-1", "ua-2"]
     await store.stop()
+
+
+async def test_completions_without_change_events_are_fetched_every_time(completion):
+    store, rest, events, _ = completion
+    events.forbidden = {"ASSET_CREATED"}
+    rest.get_all_assets.return_value = [_row(resource_id="asset-1")]
+    await store.start()
+
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+    rest.get_all_assets.return_value = [_row(resource_id="asset-2")]
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-2"]
+
+    # The events of the other sources still arrive, so those stay cached.
+    await store.get(Autocomplete.AGENT_ID)
+    await store.get(Autocomplete.AGENT_ID)
+    rest.get_all_agents.assert_awaited_once()
+
+
+@pytest.mark.parametrize("watched", [True, False])
+async def test_completions_that_may_no_longer_be_listed_are_withdrawn_until_they_may(
+    completion, watched
+):
+    store, rest, events, errors = completion
+    if not watched:
+        events.forbidden = {"ASSET_CREATED", "ASSET_DELETED"}
+    rest.get_all_assets.return_value = [_row(resource_id="asset-1")]
+    await store.start()
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+
+    rest.get_all_assets.side_effect = RestAPIOperationError(
+        403, "FORBIDDEN_ERROR", "Forbidden", None
+    )
+    await events.emit("USER_UPDATED")
+    assert await store.get(Autocomplete.ASSET_ID) == []
+    assert await store.get(Autocomplete.ASSET_ID) == []
+    errors.assert_called_once()
+
+    rest.get_all_assets.side_effect = None
+    if watched:
+        await events.emit("USER_UPDATED")
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+
+
+@pytest.mark.parametrize(
+    ("sentinel", "listing", "id_field"),
+    [
+        (Autocomplete.ROLE_ID, "get_all_roles", "role_id"),
+        (Autocomplete.USER_ACCOUNT_ID, "get_all_user_accounts", "user_account_id"),
+        (
+            Autocomplete.LISTENER_TEMPLATE_ID,
+            "get_all_listener_templates",
+            "listener_template_id",
+        ),
+        (
+            Autocomplete.AGENT_TEMPLATE_ID,
+            "get_all_agent_templates",
+            "agent_template_id",
+        ),
+        (Autocomplete.REMOTE_PROVIDER_ID, "get_all_remote_providers", "provider_id"),
+    ],
+)
+async def test_completions_that_no_event_reports_on_are_fetched_every_time(
+    completion, sentinel, listing, id_field
+):
+    store, rest, _, _ = completion
+    await store.start()
+
+    for identifier in ("first", "second"):
+        getattr(rest, listing).return_value = [_row(**{id_field: identifier})]
+        assert await store.get(sentinel) == [identifier]
+
+
+async def test_completions_follow_the_events_the_role_can_read(completion):
+    store, rest, events, _ = completion
+    rest.get_all_assets.return_value = [_row(resource_id="asset-1")]
+    await store.start()
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+
+    # Its changes are no longer reported, so it is fetched every time.
+    events.forbidden = {"ASSET_CREATED", "ASSET_DELETED"}
+    await events.emit("USER_UPDATED")
+    for asset_id in ("asset-2", "asset-3"):
+        rest.get_all_assets.return_value = [_row(resource_id=asset_id)]
+        assert await store.get(Autocomplete.ASSET_ID) == [asset_id]
+
+    # They are reported again, so it is fetched once more and then only after an event.
+    events.forbidden = set()
+    await events.emit("USER_UPDATED")
+    rest.get_all_assets.reset_mock()
+    await store.get(Autocomplete.ASSET_ID)
+    await store.get(Autocomplete.ASSET_ID)
+    rest.get_all_assets.assert_awaited_once()

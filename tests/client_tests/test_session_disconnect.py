@@ -305,11 +305,11 @@ async def test_session_info_shows_the_server_release_and_hides_the_password(
     [
         # Operation errors surface the server's message and any detail it sent.
         (
-            403,
+            503,
             {
                 "error": {
-                    "code": "FORBIDDEN",
-                    "message": "Denied",
+                    "code": "UNAVAILABLE",
+                    "message": "Try later",
                     "detail": {"field": "token"},
                 }
             },
@@ -324,12 +324,13 @@ async def test_session_info_shows_the_server_release_and_hides_the_password(
         (200, ValueError("not JSON"), "RestAPIProtocolError"),
     ],
 )
-async def test_session_info_reports_rest_errors_without_propagating(
+async def test_session_info_reports_rest_errors_of_another_session_without_propagating(
     client_sessions, fake_server, capsys, status, body, expected_output
 ):
     session = await connect_session(client_sessions, "operator")
-    fake_server.respond("GET", "/users/me", status or 200, body)
-    command, context = _info_context(session)
+    current_session = await connect_session(client_sessions, "current")
+    fake_server.respond("GET", "/users/me", status or 200, body, user="operator")
+    command, context = _info_context(current_session, str(session.client_session_id))
     capsys.readouterr()
 
     assert isinstance(await command.run(context), ContinueSignal)

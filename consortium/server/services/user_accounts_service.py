@@ -281,10 +281,13 @@ class UserAccountsService(UserAccountsServiceProtocol):
                     raise UserAccountIDNotFoundError(
                         user_account_id=normalize_uuid(value=user_account_id),
                     )
-                for active_user in self._users_service.get_all_by_user_account_id(
+                active_users = self._users_service.get_all_by_user_account_id(
                     user_account_id=updated_user_account.user_account_id,
-                ):
+                )
+                for active_user in active_users:
                     active_user.user_account = updated_user_account
+                if username_changed or role_changed:
+                    self._users_service.publish_updated(users=active_users)
 
         if username_changed:
             self._logger.info(

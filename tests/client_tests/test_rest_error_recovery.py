@@ -12,6 +12,7 @@ from consortium.api.models.repository_models import AssetModel
 from consortium.client.commands.core_commands.exit import ExitCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
 from consortium.client.interpreters.generators_interpreter import GeneratorsInterpreter
+from consortium.client.interpreters.home_interpreter import HomeInterpreter
 from consortium.client.interpreters.listeners_interpreter import ListenersInterpreter
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.interpreter_signal_models import (
@@ -170,6 +171,8 @@ async def test_a_closed_events_websocket_says_why_and_removes_the_session(
     with typed_input():
         run = asyncio.create_task(_command_interpreter(session).run())
         await asyncio.sleep(0)
+        if failure == "revoke":
+            fake_server.fail("GET", "/users/me", 401, "UNAUTHORIZED_ERROR", "Ended")
         getattr(fake_server.sockets_of("operator")[0], failure)()
         signal = await asyncio.wait_for(run, 5)
 
@@ -314,3 +317,27 @@ async def test_ctrl_d_exits_the_client():
         pipe.send_text("\x04")
         signal = await asyncio.wait_for(interpreter.run(), 5)
     assert isinstance(signal, ExitClientSignal)
+
+
+async def test_session_info_leaves_only_the_current_session_when_it_has_ended(
+    client_sessions, fake_server, capsys
+):
+    ended = await connect_session(client_sessions, "ended")
+    current = await connect_session(client_sessions, "current")
+    fake_server.fail(
+        "GET", "/users/me", 401, "UNAUTHORIZED_ERROR", "Logged out", user="ended"
+    )
+
+    # Another session's end says nothing about the current one.
+    with typed_input(f"session info {ended.client_session_id}", "exit"):
+        interpreter = HomeInterpreter(client_session=current, repl_state=ReplState())
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+    assert isinstance(signal, ExitClientSignal)
+    assert current in client_sessions.get_all()
+
+    with typed_input("session info"):
+        interpreter = HomeInterpreter(client_session=ended, repl_state=ReplState())
+        signal = await asyncio.wait_for(interpreter.run(), 5)
+    assert isinstance(signal, ExitClientSessionSignal)
+    assert client_sessions.get_all() == [current]
+    assert capsys.readouterr().out.count("remotely revoked") == 1

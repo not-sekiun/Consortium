@@ -123,6 +123,19 @@ async def test_no_agents_still_fetches_and_displays_historical_tasks(
     assert "Disconnected / Historical Agent" in shown
 
 
+async def test_an_agents_tasks_are_listed_without_permission_to_read_the_agent(
+    session, fake_server, terminal
+):
+    _serve(fake_server, [], [_task("t-1", "a-1", "SUCCEEDED")])
+    agent_id = _id("a-1")
+    fake_server.fail("GET", f"/agents/{agent_id}", 403, "FORBIDDEN_ERROR", "Forbidden")
+
+    shown = await _list_tasks(session, terminal, agent_id)
+
+    assert _id("t-1") in shown
+    assert "Unknown Agent" in shown
+
+
 async def test_a_removed_agents_tasks_can_be_listed_by_its_id_from_both_prompts(
     session, fake_server, terminal
 ):

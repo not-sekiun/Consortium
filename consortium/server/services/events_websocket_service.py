@@ -39,6 +39,57 @@ _client_action_message_adapter: TypeAdapter[ClientActionMessageModel] = TypeAdap
     ClientActionMessageModel,
 )
 
+# The permission to read the object that each event carries, which is the one its REST
+# route requires. The events of the server itself carry nothing.
+_EVENT_PERMISSIONS: dict[EventType, UserPermissions | None] = {
+    EventType.SERVER_STARTED: None,
+    EventType.SERVER_STOPPING: None,
+    EventType.LISTENER_CREATED: UserPermissions.READ_LISTENER,
+    EventType.LISTENER_UPDATED: UserPermissions.READ_LISTENER,
+    EventType.LISTENER_DELETED: UserPermissions.READ_LISTENER,
+    EventType.LISTENER_STARTED: UserPermissions.READ_LISTENER,
+    EventType.LISTENER_STOPPED: UserPermissions.READ_LISTENER,
+    EventType.LISTENER_CANCELLED: UserPermissions.READ_LISTENER,
+    EventType.LISTENER_COMPLETED: UserPermissions.READ_LISTENER,
+    EventType.LISTENER_RUNTIME_ERRORED: UserPermissions.READ_LISTENER,
+    EventType.LISTENER_FATAL: UserPermissions.READ_LISTENER,
+    EventType.AGENT_GENERATOR_CREATED: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_GENERATOR_UPDATED: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_GENERATOR_DELETED: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_GENERATOR_STARTED: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_GENERATOR_STOPPED: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_GENERATOR_CANCELLED: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_GENERATOR_COMPLETED: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_GENERATOR_RUNTIME_ERRORED: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_GENERATOR_FATAL: UserPermissions.READ_AGENT_GENERATOR,
+    EventType.AGENT_REGISTERED: UserPermissions.READ_AGENT,
+    EventType.AGENT_CHECKED_IN: UserPermissions.READ_AGENT,
+    EventType.AGENT_UPDATED: UserPermissions.READ_AGENT,
+    EventType.AGENT_DEREGISTERED: UserPermissions.READ_AGENT,
+    EventType.AGENT_DELETED: UserPermissions.READ_AGENT,
+    EventType.AGENT_TASKED: UserPermissions.READ_TASK,
+    EventType.TASK_COMPLETED: UserPermissions.READ_TASK,
+    EventType.TASK_DELETED: UserPermissions.READ_TASK,
+    EventType.CHANNEL_OPENED: UserPermissions.USE_CHANNELS_WEBSOCKET,
+    EventType.CHANNEL_DISPOSED: UserPermissions.USE_CHANNELS_WEBSOCKET,
+    EventType.USER_LOGGED_IN: UserPermissions.READ_USER,
+    EventType.USER_UPDATED: UserPermissions.READ_USER,
+    EventType.USER_LOGGED_OUT: UserPermissions.READ_USER,
+    EventType.PAYLOAD_CREATED: UserPermissions.READ_PAYLOAD,
+    EventType.PAYLOAD_UPDATED: UserPermissions.READ_PAYLOAD,
+    EventType.PAYLOAD_DELETED: UserPermissions.READ_PAYLOAD,
+    EventType.ASSET_CREATED: UserPermissions.READ_ASSET,
+    EventType.ASSET_UPDATED: UserPermissions.READ_ASSET,
+    EventType.ASSET_DELETED: UserPermissions.READ_ASSET,
+    EventType.ARTIFACT_CREATED: UserPermissions.READ_ARTIFACT,
+    EventType.ARTIFACT_UPDATED: UserPermissions.READ_ARTIFACT,
+    EventType.ARTIFACT_DELETED: UserPermissions.READ_ARTIFACT,
+    EventType.STAGE_CREATED: UserPermissions.READ_STAGE,
+    EventType.STAGE_UPDATED: UserPermissions.READ_STAGE,
+    EventType.STAGE_DELETED: UserPermissions.READ_STAGE,
+    EventType.STAGE_SERVED: UserPermissions.READ_STAGE,
+}
+
 type _ServerFrame = (
     EventMessageModel | SuccessResponseMessageModel | ErrorResponseMessageModel
 )
@@ -164,6 +215,20 @@ class _EventsWebsocketHandler:
             permission=UserPermissions.USE_EVENTS_WEBSOCKET,
         )
 
+    def _can_read_event(self, event_type: EventType) -> bool:
+        permission = _EVENT_PERMISSIONS[event_type]
+        return permission is None or self._authorization_service.has_permission(
+            role_id=self._user.role.role_id, permission=permission
+        )
+
+    # Everyone hears of changes to their own session, or a role that loses its
+    # permissions would not hear that it did.
+    def _can_receive_event(self, event: EventMessageModel) -> bool:
+        is_own_update = event.event_type is EventType.USER_UPDATED and (
+            event.data["user_id"] == str(self._user.user_id)
+        )
+        return is_own_update or self._can_read_event(event_type=event.event_type)
+
     async def _close(self, code: int) -> None:
         try:
             await self._websocket.close(code=code)
@@ -198,7 +263,19 @@ class _EventsWebsocketHandler:
         errors = _validate_event_types(
             events=action_message.events,
             action_verb="subscribe to",
-        )
+        ) or [
+            _error_item(
+                code=EventsWebsocketErrorCode.FORBIDDEN_EVENT_TYPE_ERROR,
+                message=(
+                    f"Failed to subscribe to event. The event type '{event}' requires "
+                    f"the {_EVENT_PERMISSIONS[EventType(event)]} permission."
+                ),
+                detail={"event": event},
+            )
+            for event in action_message.events
+            if event != EventType.USER_UPDATED
+            and not self._can_read_event(event_type=EventType(event))
+        ]
         if errors:
             return _errors_response(errors=errors)
 
@@ -281,6 +358,11 @@ class _EventsWebsocketHandler:
             frame = await self._outbox.get()
             if not self._is_authorized():
                 raise _ConnectionRevoked
+            # The role can lose the permission after subscribing.
+            if isinstance(frame, EventMessageModel) and not self._can_receive_event(
+                event=frame
+            ):
+                continue
             text = json.dumps(frame.model_dump(mode="json"), ensure_ascii=False)
             # Names and the data of extensions can hold text that UTF-8 cannot encode,
             # which would end the connection.
@@ -366,7 +448,9 @@ class EventsWebsocketService:
         and queues the response for the connection's writer task. Before every send and
         on every receive, the handler verifies that the user's session is still active
         and still holds `USE_EVENTS_WEBSOCKET`; if not, it unsubscribes and closes the
-        socket with `1008` without delivering the frame.
+        socket with `1008` without delivering the frame. An event also requires the
+        permission to read the object it carries: subscribing without it is an error, and
+        the event is left out if the role loses it later.
 
         The caller is responsible for authenticating, authorizing and accepting the
         websocket before calling this method.

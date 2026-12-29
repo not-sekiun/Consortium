@@ -322,6 +322,7 @@ class FakeServerSocket:
         username: str | None,
         send_error: BaseException | None = None,
         rejected_actions: frozenset[str] = frozenset(),
+        forbidden_events: frozenset[str] = frozenset(),
     ) -> None:
         self.username = username
         self.incoming: asyncio.Queue = asyncio.Queue()
@@ -329,6 +330,7 @@ class FakeServerSocket:
         self.closed = False
         self._send_error = send_error
         self._rejected_actions = rejected_actions
+        self.forbidden_events = forbidden_events
 
     async def recv(self) -> str:
         frame = await self.incoming.get()
@@ -351,6 +353,23 @@ class FakeServerSocket:
                             "message": "Action rejected",
                             "detail": None,
                         }
+                    ],
+                }
+            )
+            return
+        forbidden = self.forbidden_events.intersection(message.get("events", ()))
+        if message["action"] == "subscribe" and forbidden:
+            self.incoming.put_nowait(
+                {
+                    "type": "response",
+                    "success": False,
+                    "errors": [
+                        {
+                            "code": "FORBIDDEN_EVENT_TYPE_ERROR",
+                            "message": "Permission required",
+                            "detail": {"event": event},
+                        }
+                        for event in sorted(forbidden)
                     ],
                 }
             )
@@ -459,10 +478,11 @@ class FakeServer:
         self.responses: list[FakeResponse] = []
         self.request_kwargs: list[tuple[str, str, dict]] = []
         # Socket failure modes: refuse the handshake, fail every send, or reply with an
-        # error to the named control actions.
+        # error to the named control actions or to subscribing to the named events.
         self.socket_open_error: BaseException | None = None
         self.socket_send_error: BaseException | None = None
         self.rejected_socket_actions: frozenset[str] = frozenset()
+        self.forbidden_events: frozenset[str] = frozenset()
         self._overrides: dict[tuple[str, str, str | None], tuple[int, object]] = {}
         self._tokens: dict[str, str] = {}
         self._tickets: dict[str, str] = {}
@@ -603,6 +623,7 @@ class FakeServer:
             self._tickets.pop(query["ticket"][0], None),
             send_error=self.socket_send_error,
             rejected_actions=self.rejected_socket_actions,
+            forbidden_events=self.forbidden_events,
         )
         self.sockets.append(socket)
         return socket
@@ -741,6 +762,8 @@ def make_rest_stub(**overrides) -> SimpleNamespace:
             "get_all_agent_templates",
             "get_all_users",
             "get_all_user_accounts",
+            "get_all_roles",
+            "get_all_remote_providers",
         )
     }
     methods.update(overrides)
