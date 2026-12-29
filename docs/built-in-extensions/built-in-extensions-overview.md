@@ -1,8 +1,28 @@
 # Built-in Extensions Overview
 
-Consortium ships with bundled plugins and event hooks under `consortium/extensions/`.
-Manage them (list, inspect, enable, or disable) using the
+Consortium ships with bundled listeners, agents, agent handlers, plugins, and event hooks
+under `consortium/extensions/`. Manage them (list, inspect, enable, or disable) using the
 [`consortium extension`](../cli-usage/managing-extensions.md) CLI commands.
+
+## Listeners
+
+| Listener | Label | Enabled by default | Summary |
+|----------|-------|--------------------|---------|
+| [Consortium HTTP Listener](listeners/http-listener.md) | `consortium.listeners.http_consortium` | Yes | Polling-based HTTP listener with a JSON protocol and optional HTTP GET staging. |
+| [Consortium WebSocket Listener](listeners/ws-listener.md) | `consortium.listeners.ws_consortium` | Yes | Push-based WebSocket listener over persistent JSON and binary frames with optional staging. |
+
+## Agents
+
+| Agent | Label | Enabled by default | Summary |
+|-------|-------|--------------------|---------|
+| [Consortium Python Eula Agent](agents/eula-python.md) | `consortium.agents.eula_python` | Yes | Pure-Python Eula agent (Python 3.6+) supporting HTTP and WebSocket transports. |
+| [Consortium Golang Eula Agent](agents/eula-golang.md) | `consortium.agents.eula_golang` | Yes | Cross-compiled Go Eula agent for Windows, macOS, and Linux over HTTP or WebSocket. |
+
+## Agent Handlers
+
+| Agent Handler | Label | Enabled by default | Summary |
+|---------------|-------|--------------------|---------|
+| [Consortium Eula Agent Handler](agent-handlers/eula-handler.md) | `consortium.handlers.eula` | Yes | Shared capability and command handler for all `eula_multi` agents. |
 
 ## Plugins
 

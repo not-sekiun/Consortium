@@ -85,6 +85,17 @@ nav = [
         ] },
         { "Built-in Extensions" = [
             "built-in-extensions/built-in-extensions-overview.md",
+            { "Listeners" = [
+                "built-in-extensions/listeners/http-listener.md",
+                "built-in-extensions/listeners/ws-listener.md"
+            ] },
+            { "Agents" = [
+                "built-in-extensions/agents/eula-python.md",
+                "built-in-extensions/agents/eula-golang.md"
+            ] },
+            { "Agent Handlers" = [
+                "built-in-extensions/agent-handlers/eula-handler.md"
+            ] },
             { "Plugins" = [
                 "built-in-extensions/plugins/auto-updater.md",
                 "built-in-extensions/plugins/consortium-mcp.md",
