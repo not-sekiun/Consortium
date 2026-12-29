@@ -8,6 +8,7 @@ listeners, agents, agent handlers, plugins and event hooks. For guides, see the
 |---|---|
 | [Agents](agents-reference.md) | Agent templates, handlers, generators, capabilities, capability references and the messages agents exchange with listeners |
 | [Channels](channels-reference.md) | Channel specs and open channels, typed message queues between server-side code and an attached client |
+| [Crypto](crypto-reference.md) | Encryption, signing, key and certificate generation, and pipelines that pack and unpack bytes |
 | [Event Hooks](event-hooks-reference.md) | Event hooks, which react to server events |
 | [Event Logger](event-logger-reference.md) | `EventLogger`, the structured event log every runnable writes to, and the records read back from it |
 | [Framework Types](framework-types-reference.md) | Shared type aliases such as `JSON` and `Primitive` |
