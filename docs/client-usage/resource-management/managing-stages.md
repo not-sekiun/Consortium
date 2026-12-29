@@ -6,8 +6,15 @@ enabled (as well as agent capabilities and hooks) serve a stage by its opaque ke
 stage ID, enforcing enabled state, allowed listener restrictions, and optional download
 limits.
 
-See [Staging](../../framework-api/staging.md) for how stages relate to listeners and
-agent sessions, and what counts as a download.
+A listener only serves stages when it has staging turned on. The bundled HTTP listener
+does so through its `enable_staging` option, and serves each stage under the URL prefixes
+in `staging_url_path_prefixes` (`/stage` by default). Set these options when you create
+the listener from its template; see
+[Using Listener Templates](../listeners/using-listener-templates.md).
+
+See [Staging](../../framework-api/agents/staging.md) for how stages relate to listeners
+and agent sessions, how to implement staging in extensions, and what counts as a
+download.
 
 The `stage` command is available in every connected interpreter under the
 **Resource Management Commands** group in `help`.
@@ -117,3 +124,10 @@ or asset untouched):
 ```text
 stage delete 123e4567-e89b-12d3-a456-426614174000
 ```
+
+## Persistence
+
+Stages live in the server's memory for the current run. They are not written to the
+database, so a stage and its download count do not survive a server restart. The backing
+payload or asset is stored in the repository and is unaffected; recreate the stages that
+pointed at it after a restart.

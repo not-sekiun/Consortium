@@ -139,7 +139,6 @@ nav = [
         "framework-api/framework-api-overview.md",
         "framework-api/runnable-lifecycle.md",
         "framework-api/persisting-extension-data.md",
-        "framework-api/staging.md",
         { "Listeners" = [
             "framework-api/listeners/listeners-overview.md",
             { "Building a Listener Profile" = [
@@ -167,6 +166,7 @@ nav = [
                 "framework-api/agents/building-an-agent-profile/complete-agent-profile.md"
             ] },
             "framework-api/agents/common-agent-capability-patterns.md",
+            "framework-api/agents/staging.md",
             "framework-api/agents/agent-protocol.md"
         ] },
         { "Plugins" = [
