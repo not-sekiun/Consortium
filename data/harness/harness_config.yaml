@@ -23,6 +23,9 @@ llm:
     # `history.summarize_at_tokens`: the tool descriptions and the reply need room too.
     # Lower both if the model does not fit in memory.
     num_ctx: 32768
+  # What the model is told before every conversation. null is the built-in prompt, which
+  # explains Consortium to it. Your own text replaces that.
+  system_prompt: null
 
 # The Consortium servers the harness can log in to, each under a name you choose. It
 # connects to the first at startup, or to the one named with --server, and to the others
@@ -85,8 +88,8 @@ permissions:
   # Every call that runs or is refused, and every answer at the review prompt, is
   # logged as one JSON line in <folder>/audit-<date>.jsonl. null turns the log off.
   audit_log: data/harness/logs
-  # A turn that makes more tool calls than this is ended, so a model stuck in a loop
-  # stops by itself.
+  # A model that has used up this many tool calls in a turn has to answer without tools,
+  # so one stuck in a loop stops by itself.
   max_tool_calls_per_turn: 50
 
 # The folder the agent's file tools are kept to. Shell commands start in it but can reach everything your account can, which is why they
@@ -98,7 +101,7 @@ workspace:
 
 # How long the conversation can grow. Once it reaches about `summarize_at_tokens`, the
 # model summarizes its older part and the summary replaces it, keeping the most recent
-# `keep_tokens` word for word. Set the limit below the model's context window (for
+# `keep_tokens` and your own earlier messages word for word. Set the limit below the model's context window (for
 # Ollama, `num_ctx` in llm.options); null keeps every message.
 history:
   summarize_at_tokens: 24000

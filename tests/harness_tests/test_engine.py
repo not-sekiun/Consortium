@@ -38,6 +38,7 @@ from consortium.harness.permissions.review import (
 )
 from consortium.harness.permissions.tagging import risk
 from consortium.harness.start_harness import HARNESS_CONFIG_YAML_FILE
+from consortium.harness.system_prompt import DEFAULT_SYSTEM_PROMPT
 from tests.harness_tests.fakes import (
     ScriptedModel,
     act,
@@ -650,6 +651,36 @@ def test_a_long_conversation_is_summarized() -> None:
     assert [message.text for message in answer_prompt] == [
         message.text for message in history[:-1]
     ]
+
+
+def test_the_operators_messages_survive_every_summary() -> None:
+    model = ScriptedModel.replying(
+        _LONG * 3, "SUMMARY A", _LONG * 3, "SUMMARY B", "Third."
+    )
+    engine = _engine_with_history(model, summarize_at_tokens=1500, keep_tokens=300)
+
+    for prompt in ("The ticket is T-1.", "The contact is Kim.", "Which ticket?"):
+        asyncio.run(engine.arun(prompt, _approve))
+
+    answer_prompt = "\n".join(message.text for message in model.prompts[-1])
+    assert "SUMMARY B" in answer_prompt and "SUMMARY A" not in answer_prompt
+    for said in ("The ticket is T-1.", "The contact is Kim.", "Which ticket?"):
+        assert answer_prompt.count(said) == 1
+
+
+@pytest.mark.parametrize("system_prompt", [None, "Be brief."])
+def test_the_built_in_system_prompt_can_be_replaced(system_prompt: str | None) -> None:
+    config = harness_config()
+    config.llm.system_prompt = system_prompt
+    model = ScriptedModel.replying("Hi.")
+    with (
+        patch("consortium.harness.engine.load_config", return_value=config),
+        patch("consortium.harness.engine.load_model", return_value=model),
+    ):
+        engine = Engine(config_path="config.yaml")
+    asyncio.run(engine.arun("Hello.", _approve))
+
+    assert model.system_prompts == [system_prompt or DEFAULT_SYSTEM_PROMPT]
 
 
 def test_a_summary_is_only_reported_for_the_turn_that_made_it() -> None:

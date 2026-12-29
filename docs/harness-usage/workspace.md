@@ -25,6 +25,8 @@ The file tools treat these paths as forbidden:
 - anything outside `root`, including through `..`, an absolute path or a link
 - a file inside `root` by any path other than its plain one from `root`, such as an
   absolute path or one through a link: the agent is told which path to use
+- a path that starts with `workspace/`, unless `root` has a folder of that name: the agent is
+  told which path to use
 - the harness's own config file and audit log folder
 - for writing, anything in a `.git` folder and any file with more than one hard link
 - on Windows, names with a special meaning, such as `NUL` or `file.txt:stream`, and

@@ -569,7 +569,7 @@ The agentic harness (`consortium harness`) supports multi-server Consortium tool
 
 Several gaps remain before the harness is comfortable for extended day-to-day operations:
 
-* **No system prompt:** `Engine` constructs the LangGraph agent without a `system_prompt`, leaving the model with no built-in guidance on Consortium workflows, multi-server conventions, OPSEC discipline, background jobs, or workspace boundaries.
+* **Basic system prompt:** The built-in prompt explains servers, agents, capabilities and the workspace, but gives no guidance on multi-server conventions, OPSEC discipline or background jobs.
 * **Opaque turn execution:** `Engine.arun()` blocks on `ainvoke()` while the UI shows only a generic `Thinking…` spinner. Safe tool calls execute silently without surfacing progress or failures until the turn completes, and assistant replies are not streamed incrementally.
 * **No MCP client integration:** Permission rules already anticipate `mcp_*` tool patterns, but the harness cannot yet configure or load external MCP servers.
 * **In-memory-only conversation state:** Conversation history lives only in memory (`InMemorySaver` and `Engine._history`) and is lost on exit, with no way to resume sessions, manually compact context, or view token usage.
@@ -583,8 +583,8 @@ Turn the harness from an early prototype into a transparent, extensible, session
 #### What It Will Take
 
 1. **System Prompt & Operator Instructions**
-   * Add a built-in Consortium operator system prompt covering multi-server usage, OPSEC/tasking conventions, background jobs, and workspace/transfer rules.
-   * Support optional user-configured custom instructions or prompt files in `harness_config.yaml`.
+   * Extend the built-in system prompt to multi-server usage, OPSEC/tasking conventions, background jobs, and transfer rules.
+   * Support custom instructions that add to the built-in prompt instead of replacing it, and prompt files.
 2. **Live Tool-Call Visibility & Response Streaming**
    * Stream LangGraph execution events from `Engine` so the UI displays active tool calls, tool outcomes/errors, and incremental assistant output instead of a static `Thinking…` spinner.
 3. **MCP Server Integration**

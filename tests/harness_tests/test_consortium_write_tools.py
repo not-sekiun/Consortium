@@ -1346,7 +1346,7 @@ async def test_engine_wires_workspace_into_consortium_tools_and_enforces_review(
                 "list_stages",
                 "create_stage",
             } <= tool_names
-            assert len(engine.tools) == 48
+            assert len(engine.tools) == 49
 
             reviewed: list[str] = []
 

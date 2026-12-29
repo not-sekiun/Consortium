@@ -9,6 +9,7 @@ how the harness handles each risk level.
 | `list_servers` | List the servers by name, and whether each is connected. | safe |
 | `connect_server` | Connect to a server. The approval prompt shows its address and username. | risky, or forbidden for an unknown name |
 | `disconnect_server` | Disconnect from a server. | safe |
+| `find` | Say what a name, a hostname, a label or an ID (at least its first 4 characters) refers to, on all connected servers. It searches agents, listeners, agent generators, templates, tasks, stages, assets, artifacts and payloads. | safe |
 
 These tools read from a connected server, and are all **safe**: `get_server_info`,
 `get_server_config`, `list_agents`, `get_agent`, `list_tasks`, `get_task`,
@@ -38,7 +39,7 @@ local directory into a ZIP archive automatically (up to 10,000 entries and 500 M
 while skipping links, hard-linked files, `.git`, and protected paths, and refuses to
 bundle potential secret files inside a directory upload.
 
-Every server tool except `list_servers` takes the server's name as its `server`
+Every server tool except `list_servers` and `find` takes the server's name as its `server`
 argument, so a permission rule can treat servers or resource types differently. For
 example, this lets the agent connect to `lab` and start listeners on `lab` without
 asking:

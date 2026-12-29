@@ -17,7 +17,7 @@ that. The mode then decides whether a call runs, waits for your approval, or is 
 | `mode`  | `allow_all`, `ask_risky` or `ask_all`. `--permission-mode` overrides it, and `/permissions` changes it while the harness runs. | `ask_risky` |
 | `rules` | The tool checks the call first. If it forbids the call, rules cannot change that. Otherwise the first matching rule sets the risk. With no match, the tool's classification stands. | `[]` |
 | `audit_log` | The folder for the [audit log](audit-log.md), relative to the project root unless absolute. `null` turns the log off. | `data/harness/logs` |
-| `max_tool_calls_per_turn` | End a turn that makes more tool calls than this, so a model stuck in a loop stops by itself. Refused and rejected calls count too. | `50` |
+| `max_tool_calls_per_turn` | How many tool calls a turn can make, so a model stuck in a loop stops by itself. A model that has used them up has to answer without tools, and a turn that asks for more is ended. Refused and rejected calls count too. | `50` |
 
 ## Permission rules
 
@@ -112,6 +112,14 @@ are rejected.
 | **Session** | Remember this exact tool and argument combination for the current harness run. A forbidden call is still refused. |
 | **Edit** | Submit revised arguments as a JSON object. The harness checks them again. A forbidden edit returns you to the review prompt. |
 | **Reject** | Decline the call and optionally give the model a reason. |
+
+If the model makes a call that you rejected again in the same turn, the harness refuses it
+without asking you, and the model has to answer without using more tools. Your next prompt can
+ask for the call again.
+
+!!! warning
+    A model can still say that something was done when it was not. Check an important result
+    yourself, for example in the [audit log](audit-log.md).
 
 Changing permission mode or clearing the conversation leaves session approvals in
 place. For `task_agent`, an approval also depends on the server session and the
