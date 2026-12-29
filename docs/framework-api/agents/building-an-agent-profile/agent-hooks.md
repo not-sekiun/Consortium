@@ -4,8 +4,8 @@ An agent hook runs for agents owned by one [handler](agent-handler.md). For exam
 it can log when an agent registers or leaves. [Event hooks](../../event-hooks/event-hooks-overview.md)
 are a separate extension type that subscribes to server events.
 
-For the difference between a stager registering and a stage being served, see
-[Staging](../../staging.md).
+For how agent hooks and capabilities implement session-level staging (and how that
+differs from transport-level staging in a listener), see [Staging](../staging.md).
 
 ## Declare a hook
 
@@ -16,6 +16,11 @@ calls `async def on_execute(self, event)` with the event that triggered the hook
 Inside `on_execute`, `self.agent` is the live agent, `self.services` gives you the
 handler's server services and `self.logger` records messages with the hook and agent
 already identified.
+
+An `ON_REGISTERED` hook can also deny the registration, by raising
+`AgentRegistrationDeniedError` imported from `consortium.framework.agents`. This is the
+exception hook authors raise; the one the listener receives is a separate class of the
+same name. See [Registration failures and rollback](#registration-failures-and-rollback).
 
 This handler logs registrations and removals.
 
@@ -82,6 +87,24 @@ An `ON_REGISTERED` hook signals denial by raising `AgentRegistrationDeniedError`
 `consortium.framework.agents`. The server skips the remaining hooks, removes the agent,
 cancels any check-in run and stops unfinished tasks queued by earlier hooks. It never
 emits `AGENT_REGISTERED` for that registration.
+
+```python
+from consortium.framework.agents import (
+    AgentLifecycleEvent,
+    AgentRegistrationDeniedError,
+    BaseAgentHook,
+)
+
+
+class RequireLinux(BaseAgentHook):
+    name = "require_linux"
+    description = "Reject agents that do not report a Linux host."
+    execution_triggers = {AgentLifecycleEvent.ON_REGISTERED}
+
+    async def on_execute(self, event: AgentLifecycleEvent) -> None:
+        if self.agent.os != "linux":
+            raise AgentRegistrationDeniedError(f"Unsupported OS: {self.agent.os!r}.")
+```
 
 The listener receives a different exception with the same name,
 `consortium.framework.object_exceptions.AgentRegistrationDeniedError`, with the hook's
