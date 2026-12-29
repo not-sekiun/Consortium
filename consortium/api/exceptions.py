@@ -2,6 +2,7 @@
 
 from pydantic import JsonValue
 
+from consortium.api.models.enums import UserPermissions
 from consortium.api.models.event_models import EventsWebsocketErrorModel
 
 
@@ -158,6 +159,16 @@ class WebsocketsAPIFailedToObtainTicketError(WebsocketsAPIConnectionError):
             "connection is authenticated with could not be obtained from the server's "
             "REST API (Check that the client session is still logged in to the server): "
             f"{error_message}",
+        )
+
+
+class WebsocketsAPIForbiddenError(WebsocketsAPIConnectionError):
+    """Raised when the user's role lacks the permission for the connection."""
+
+    def __init__(self, permission: UserPermissions):
+        super().__init__(
+            "Failed to connect to the server over its websockets API. Your role lacks "
+            f"the {permission} permission.",
         )
 
 

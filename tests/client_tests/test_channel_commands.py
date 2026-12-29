@@ -556,6 +556,29 @@ async def test_a_channel_that_cannot_be_attached_to_is_reported_and_keeps_the_se
     assert client_sessions.get_all() == [session]
 
 
+# Without either websocket permission the ticket is refused, and with only the one for
+# events the channel is.
+@pytest.mark.parametrize("refused", ["ticket", "channel"])
+async def test_attaching_without_permission_names_the_permission(
+    session, fake_server, terminal, client_sessions, refused
+):
+    task_id = _serve_task(
+        fake_server=fake_server, label="task", channels={"out": ("out", "OUTPUT")}
+    )
+    method, path = {
+        "ticket": ("POST", "/ws/tickets"),
+        "channel": ("GET", f"/ws/channels/{_id(label='out')}"),
+    }[refused]
+    fake_server.fail(method, path, 403, "FORBIDDEN_ERROR", "Forbidden")
+
+    async with _running(_agents(session=session), f"task attach {task_id}"):
+        pass
+
+    shown = " ".join(_shown(terminal=terminal).split())
+    assert "Your role lacks the USE_CHANNELS_WEBSOCKET permission." in shown
+    assert client_sessions.get_all() == [session]
+
+
 async def test_task_attach_prefixes_each_channel_and_sends_input_to_the_input_channel(
     session, fake_server, terminal
 ):
