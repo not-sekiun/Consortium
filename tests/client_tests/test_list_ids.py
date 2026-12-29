@@ -14,6 +14,7 @@ from consortium.api.models.repository_models import (
     PayloadModel,
 )
 from consortium.api.models.role_models import RoleModel
+from consortium.api.models.stage_models import StageModel
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
@@ -94,6 +95,13 @@ async def _shown(session, terminal, interpreter_type, command: str) -> str:
             "/payloads",
             PayloadModel,
             {"resource_id": _ID},
+        ),
+        (
+            HomeInterpreter,
+            "stage list",
+            "/stages",
+            StageModel,
+            {"stage_id": _ID},
         ),
         (HomeInterpreter, "role list", "/roles", RoleModel, {"role_id": _ID}),
         (HomeInterpreter, "user list", "/users", UserModel, {"user_id": _ID}),

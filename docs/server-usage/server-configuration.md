@@ -26,6 +26,7 @@ server:
       cancel: 30
       teardown: 10
       shutdown: 10
+      agent_hook: 10
   ssl:
     keyfile: null
     certfile: null
@@ -88,6 +89,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `extensions.timeouts.cancel` | Seconds it has to end once an operator cancels it. | `30` |
 | `extensions.timeouts.teardown` | Seconds a plugin or event hook has to tear down. | `10` |
 | `extensions.timeouts.shutdown` | Seconds each one has to stop when the server shuts down. | `10` |
+| `extensions.timeouts.agent_hook` | Seconds each [agent hook](../framework-api/agents/building-an-agent-profile/agent-hooks.md) has to run. | `10` |
 | `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
 | `ssl.certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `sessions.lifetime_hours` | How many hours after its login a session ends. See [Session lifetime](#session-lifetime). | `24`    |
@@ -242,6 +244,7 @@ server:
   extensions:
     timeouts:
       setup: 300
+      agent_hook: 15
 ```
 
 | Limit | Covers | When it runs out |
@@ -252,6 +255,7 @@ server:
 | `cancel` | Ending after an operator cancels it. | The cancel is reported as failed. It still ends as cancelled if it finishes later. |
 | `teardown` | `on_teardown()` of a plugin or event hook. | It is cancelled. An unload is refused, and a shutdown goes on. |
 | `shutdown` | Each one stopping when the server shuts down. It is also how long the server waits for a start, a load or an event handler that is still under way. | It is cancelled, and has the same time again to end. A load is refused and cleans up after itself. |
+| `agent_hook` | Each call to an agent hook's `on_execute()`. | The server logs the timeout and continues with the remaining hooks. A timeout does not deny registration. |
 
 There is no separate limit for loading and unloading. A load is a setup and a start, and an
 unload is a stop and a teardown. The time that importing an extension takes is not limited.

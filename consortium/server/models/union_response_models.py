@@ -30,6 +30,8 @@ from consortium.framework.service_exceptions import (
     agent_generators_service_exceptions,
     authorization_service_exceptions,
     listeners_service_exceptions,
+    repository_service_exceptions,
+    staging_service_exceptions,
     user_accounts_service_exceptions,
 )
 from consortium.server.exceptions.api_exceptions import (
@@ -40,6 +42,7 @@ from consortium.server.exceptions.api_exceptions import (
     listeners_api_exceptions,
     repository_api_exceptions,
     roles_api_exceptions,
+    stages_api_exceptions,
     user_accounts_api_exceptions,
 )
 from consortium.server.exceptions.api_exceptions.base_api_exception import BaseAPIError
@@ -310,6 +313,47 @@ _empty_role_name_error = (
     )
 )
 
+# Stages.
+_stage_not_found_error = (
+    stages_api_exceptions.StageNotFoundError.from_consortium_exception(
+        consortium_exception=staging_service_exceptions.StageNotFoundError(
+            identifier="<stage_id>",
+        ),
+    )
+)
+_stage_resource_not_found_error = (
+    repository_api_exceptions.RepositoryResourceNotFoundError.from_consortium_exception(
+        consortium_exception=repository_service_exceptions.ResourceNotFoundError(
+            resource_id="<resource_id>",
+        ),
+    )
+)
+_stage_listener_not_found_error = (
+    listeners_api_exceptions.ListenerNotFoundError.from_consortium_exception(
+        consortium_exception=listeners_service_exceptions.ListenerNotFoundError(
+            listener_id="<listener_id>",
+        ),
+    )
+)
+_invalid_stage_key_error = (
+    stages_api_exceptions.InvalidStageKeyError.from_consortium_exception(
+        consortium_exception=staging_service_exceptions.InvalidStageKeyError(
+            key="<key>",
+            reason="<reason>",
+        ),
+    )
+)
+_invalid_stage_max_downloads_error = (
+    stages_api_exceptions.InvalidStageMaxDownloadsError.from_consortium_exception(
+        consortium_exception=staging_service_exceptions.InvalidStageMaxDownloadsError(
+            max_downloads=0,
+        ),
+    )
+)
+_invalid_stage_allowed_listeners_error = stages_api_exceptions.InvalidStageAllowedListenersError.from_consortium_exception(
+    consortium_exception=staging_service_exceptions.InvalidStageAllowedListenersError(),
+)
+
 # Assets (directory upload archive validation).
 _archive_file_format_not_specified_error = (
     repository_api_exceptions.RepositoryDirectoryArchiveFileFormatNotSpecifiedError()
@@ -494,5 +538,46 @@ AssetUploadArchiveFormatErrorResponse = _create_union_response_model(
         _archive_file_format_not_specified_error,
         _invalid_archive_file_format_error,
         _directory_file_not_archive_file_error,
+    ),
+)
+
+# Creating a stage: the backing payload/asset or an allowed listener may not exist.
+StageCreationNotFoundErrorResponse = _create_union_response_model(
+    "StageCreationNotFoundErrorResponse",
+    (
+        _stage_resource_not_found_error,
+        _stage_listener_not_found_error,
+    ),
+)
+
+# Creating a stage: invalid key, max_downloads, allowed_listener_ids, or request body.
+StageCreationValidationErrorResponse = _create_union_response_model(
+    "StageCreationValidationErrorResponse",
+    (
+        _invalid_stage_key_error,
+        _invalid_stage_max_downloads_error,
+        _invalid_stage_allowed_listeners_error,
+        _unprocessable_entity_error,
+    ),
+)
+
+# Updating a stage: the stage itself or an allowed listener may not exist.
+StageUpdateNotFoundErrorResponse = _create_union_response_model(
+    "StageUpdateNotFoundErrorResponse",
+    (
+        _stage_not_found_error,
+        _stage_listener_not_found_error,
+    ),
+)
+
+# Updating a stage: invalid UUID path parameter, field validation, or request body.
+StageUpdateValidationErrorResponse = _create_union_response_model(
+    "StageUpdateValidationErrorResponse",
+    (
+        _invalid_uuid_error,
+        _invalid_stage_key_error,
+        _invalid_stage_max_downloads_error,
+        _invalid_stage_allowed_listeners_error,
+        _unprocessable_entity_error,
     ),
 )

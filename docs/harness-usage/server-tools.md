@@ -14,8 +14,8 @@ These tools read from a connected server, and are all **safe**: `get_server_info
 `get_server_config`, `list_agents`, `get_agent`, `list_tasks`, `get_task`,
 `wait_for_task`, `list_listeners`, `get_listener`, `list_listener_templates`,
 `get_listener_template`, `list_agent_templates`, `get_agent_template`,
-`list_agent_generators`, `get_agent_generator`, `list_resources` and `get_resource` (the
-last two take `resource: payload | artifact | asset`).
+`list_agent_generators`, `get_agent_generator`, `list_resources`, `get_resource` (the
+last two take `resource: payload | artifact | asset`), `list_stages` and `get_stage`.
 
 These tools modify state on a connected server, and are all **risky**:
 
@@ -26,6 +26,7 @@ These tools modify state on a connected server, and are all **risky**:
 - **Agents and tasks:** `update_agent`, `delete_agent`, `task_agent`, `delete_task`
 - **Repository metadata:** `update_resource`, `delete_resource`
   (`resource: payload | artifact | asset`)
+- **Stages:** `create_stage`, `update_stage`, `delete_stage`
 
 When a [`workspace` section](workspace.md) is configured, the agent also gets two repository transfer
 tools: `download_resource` (`resource: payload | artifact | asset`) and `upload_asset`.

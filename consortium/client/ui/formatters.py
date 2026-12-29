@@ -392,6 +392,21 @@ def format_agent_status_string_with_color(
     )
 
 
+def format_stage_status_string_with_color(
+    status_str: str,
+) -> str:
+    status_string_to_colored_status_string_map = {
+        "ACTIVE": "[bold green]ACTIVE[/]",
+        "DISABLED": "[bold yellow]DISABLED[/]",
+        "EXHAUSTED": "[bold red]EXHAUSTED[/]",
+        "RESOURCE_MISSING": "[bold red]RESOURCE_MISSING[/]",
+    }
+
+    return status_string_to_colored_status_string_map.get(
+        status_str, escape(status_str)
+    )
+
+
 def format_agent_task_event_type_string_with_color(
     event_type_str: str,
 ) -> str:

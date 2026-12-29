@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import pathlib
 import tempfile
 from argparse import Namespace, RawDescriptionHelpFormatter
@@ -164,6 +165,12 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
                 print_containerized_missing_path_notice(path=asset_path)
                 return ContinueSignal()
 
+            # The absolute path, because `.` and `..` have no name of their own.
+            asset_name = (
+                parsed_args.name
+                if parsed_args.name
+                else os.path.basename(os.path.abspath(asset_path))
+            )
             if asset_path.is_dir():
                 print_info(f"Uploading asset directory: '{asset_path}'")
                 with tempfile.TemporaryDirectory() as temp_dir_path:
@@ -180,11 +187,7 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
                             asset = await rest_api.upload_asset(
                                 file_object=upload_file_object,
                                 is_directory=True,
-                                name=(
-                                    parsed_args.name
-                                    if parsed_args.name
-                                    else asset_path.name
-                                ),
+                                name=asset_name,
                                 description=parsed_args.description,
                                 asset_directory_archive_file_format=".zip",
                             )
@@ -202,9 +205,7 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
                         asset = await rest_api.upload_asset(
                             file_object=upload_file_object,
                             is_directory=False,
-                            name=parsed_args.name
-                            if parsed_args.name
-                            else asset_path.name,
+                            name=asset_name,
                             description=parsed_args.description,
                         )
                 print_success(

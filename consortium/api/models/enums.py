@@ -143,6 +143,13 @@ class UserPermissions(StrEnum):
     UPDATE_PAYLOAD = "UPDATE_PAYLOAD"
     DELETE_PAYLOAD = "DELETE_PAYLOAD"
 
+    # Permissions for the /api/stages endpoint
+    CREATE_STAGE = "CREATE_STAGE"
+    READ_ALL_STAGES = "READ_ALL_STAGES"
+    READ_STAGE = "READ_STAGE"
+    UPDATE_STAGE = "UPDATE_STAGE"
+    DELETE_STAGE = "DELETE_STAGE"
+
 
 class EventType(StrEnum):
     """Event identifiers shared by WebSocket subscriptions and framework event hooks.
@@ -189,6 +196,10 @@ class EventType(StrEnum):
         ARTIFACT_CREATED: An artifact is created.
         ARTIFACT_UPDATED: An artifact is updated.
         ARTIFACT_DELETED: An artifact is deleted.
+        STAGE_CREATED: A stage is created.
+        STAGE_UPDATED: A stage is updated.
+        STAGE_DELETED: A stage is deleted.
+        STAGE_SERVED: A stage is served to a consumer.
     """
 
     SERVER_STARTED = "SERVER_STARTED"
@@ -240,6 +251,11 @@ class EventType(StrEnum):
     ARTIFACT_CREATED = "ARTIFACT_CREATED"
     ARTIFACT_UPDATED = "ARTIFACT_UPDATED"
     ARTIFACT_DELETED = "ARTIFACT_DELETED"
+
+    STAGE_CREATED = "STAGE_CREATED"
+    STAGE_UPDATED = "STAGE_UPDATED"
+    STAGE_DELETED = "STAGE_DELETED"
+    STAGE_SERVED = "STAGE_SERVED"
 
 
 class EventLogEntryType(StrEnum):
@@ -379,3 +395,25 @@ class ChannelInboundState(StrEnum):
     OPEN = "OPEN"
     CLOSED = "CLOSED"
     RECEIVER_GONE = "RECEIVER_GONE"
+
+
+class StageSourceType(StrEnum):
+    """Repository that backs a hosted stage."""
+
+    PAYLOAD = "PAYLOAD"
+    ASSET = "ASSET"
+
+
+class StageStatus(StrEnum):
+    """Current availability of a hosted stage.
+
+    `ACTIVE` serves deliveries normally. `DISABLED` is paused by an operator.
+    `EXHAUSTED` has reached its `max_downloads` limit and refuses further deliveries
+    until updated or deleted. `RESOURCE_MISSING` has lost its payload or asset, which was
+    deleted or is missing on disk. It takes precedence over the other statuses.
+    """
+
+    ACTIVE = "ACTIVE"
+    DISABLED = "DISABLED"
+    EXHAUSTED = "EXHAUSTED"
+    RESOURCE_MISSING = "RESOURCE_MISSING"

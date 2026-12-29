@@ -1,0 +1,357 @@
+# Hosted stage tools for Consortium servers.
+
+from collections.abc import Mapping
+from typing import Annotated, Any, Literal
+
+from langchain.tools import BaseTool, tool
+from pydantic import Field, StrictBool
+
+from consortium.api.models.enums import StageSourceType
+from consortium.api.rest import RestAPI
+from consortium.harness.permissions.policy import Classification, Risk
+from consortium.harness.permissions.tagging import risk
+from consortium.harness.servers import Servers
+from consortium.harness.tools._consortium_helpers import (
+    ServerArgument,
+    classify_id_call,
+    error_json,
+    is_valid_uuid,
+    run_api,
+    server_phrase,
+    summarize_stage,
+)
+
+type StageSourceArgument = Literal["PAYLOAD", "ASSET"]
+
+_VALID_SOURCE_TYPES = frozenset(source_type.value for source_type in StageSourceType)
+
+
+def _validate_allowed_listener_ids(raw_listener_ids: Any) -> str | None:
+    if raw_listener_ids is None:
+        return None
+    if not isinstance(raw_listener_ids, list) or not raw_listener_ids:
+        return "'allowed_listener_ids' must be a non-empty list of valid UUIDs."
+    for listener_id in raw_listener_ids:
+        if not is_valid_uuid(listener_id):
+            return "Every entry in 'allowed_listener_ids' must be a valid UUID."
+    return None
+
+
+def _classify_create_stage(args: Mapping[str, Any]) -> Classification:
+    source_type = args.get("source_type")
+    if not isinstance(source_type, str) or source_type not in _VALID_SOURCE_TYPES:
+        return Classification(
+            Risk.FORBIDDEN,
+            "'source_type' must be 'PAYLOAD' or 'ASSET'.",
+        )
+    resource_id = args.get("resource_id")
+    if not is_valid_uuid(resource_id):
+        return Classification(Risk.FORBIDDEN, "'resource_id' must be a valid UUID.")
+    listener_ids_error = _validate_allowed_listener_ids(
+        raw_listener_ids=args.get("allowed_listener_ids")
+    )
+    if listener_ids_error is not None:
+        return Classification(Risk.FORBIDDEN, listener_ids_error)
+    server = args.get("server")
+    server_name = server if isinstance(server, str) else None
+    return Classification(
+        Risk.RISKY,
+        f"It creates a stage backed by {source_type.lower()} '{resource_id}'"
+        f"{server_phrase(server=server_name)}.",
+    )
+
+
+def _classify_update_stage(args: Mapping[str, Any]) -> Classification:
+    stage_id = args.get("stage_id")
+    if not is_valid_uuid(stage_id):
+        return Classification(Risk.FORBIDDEN, "'stage_id' must be a valid UUID.")
+    listener_ids_error = _validate_allowed_listener_ids(
+        raw_listener_ids=args.get("allowed_listener_ids")
+    )
+    if listener_ids_error is not None:
+        return Classification(Risk.FORBIDDEN, listener_ids_error)
+    server = args.get("server")
+    server_name = server if isinstance(server, str) else None
+    return Classification(
+        Risk.RISKY,
+        f"It updates stage '{stage_id}'{server_phrase(server=server_name)}.",
+    )
+
+
+def build_staging_tools(servers: Servers) -> list[BaseTool]:
+    @risk(Risk.SAFE)
+    @tool
+    async def list_stages(server: ServerArgument) -> str:
+        """List all hosted stages on the Consortium server (compact summaries)."""
+
+        async def _op(rest_api: RestAPI) -> list[dict[str, Any]]:
+            stages = await rest_api.get_all_stages()
+            return [summarize_stage(stage=stage) for stage in stages]
+
+        return await run_api(servers=servers, server=server, operation=_op)
+
+    @risk(
+        classify_id_call(
+            "stage_id",
+            Risk.SAFE,
+            lambda s, sid: f"It reads stage '{sid}'{server_phrase(server=s)}.",
+        )
+    )
+    @tool
+    async def get_stage(server: ServerArgument, stage_id: str) -> str:
+        """Return full metadata for one hosted stage on the Consortium server."""
+
+        async def _op(rest_api: RestAPI) -> dict[str, Any]:
+            stage = await rest_api.get_stage(stage_id=stage_id)
+            return stage.model_dump(mode="json")
+
+        return await run_api(
+            servers=servers,
+            server=server,
+            operation=_op,
+            uuids={"stage_id": stage_id},
+        )
+
+    @risk(_classify_create_stage)
+    @tool
+    async def create_stage(
+        server: ServerArgument,
+        source_type: Annotated[
+            StageSourceArgument,
+            Field(
+                description="Backing repository type: 'PAYLOAD' or 'ASSET'.",
+            ),
+        ],
+        resource_id: Annotated[
+            str,
+            Field(description="UUID of the backing payload or asset."),
+        ],
+        key: Annotated[
+            str | None,
+            Field(
+                description="Optional unique opaque key for addressing this stage.",
+            ),
+        ] = None,
+        name: Annotated[
+            str | None,
+            Field(
+                description="Display name for the stage. Generated by the server if omitted.",
+            ),
+        ] = None,
+        description: str = "",
+        allowed_listener_ids: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "Optional non-empty list of listener UUIDs permitted to serve "
+                    "this stage. Omit to allow any staging-enabled listener."
+                ),
+            ),
+        ] = None,
+        max_downloads: Annotated[
+            int | None,
+            Field(
+                ge=1,
+                description=(
+                    "Optional positive integer cap on deliveries before the stage "
+                    "becomes EXHAUSTED."
+                ),
+            ),
+        ] = None,
+        enabled: StrictBool = True,
+        stage_data: Annotated[
+            dict[str, Any] | None,
+            Field(description="Optional free-form JSON metadata object."),
+        ] = None,
+    ) -> str:
+        """Create a hosted stage backed by an existing payload or asset."""
+        if source_type not in _VALID_SOURCE_TYPES:
+            return error_json(message="'source_type' must be 'PAYLOAD' or 'ASSET'.")
+        listener_ids_error = _validate_allowed_listener_ids(
+            raw_listener_ids=allowed_listener_ids
+        )
+        if listener_ids_error is not None:
+            return error_json(message=listener_ids_error)
+
+        async def _op(rest_api: RestAPI) -> dict[str, Any]:
+            stage = await rest_api.create_stage(
+                source_type=StageSourceType(source_type),
+                resource_id=resource_id,
+                key=key,
+                name=name,
+                description=description,
+                allowed_listener_ids=allowed_listener_ids,
+                max_downloads=max_downloads,
+                enabled=enabled,
+                stage_data=stage_data,
+            )
+            return stage.model_dump(mode="json")
+
+        return await run_api(
+            servers=servers,
+            server=server,
+            operation=_op,
+            uuids={"resource_id": resource_id},
+        )
+
+    @risk(_classify_update_stage)
+    @tool
+    async def update_stage(
+        server: ServerArgument,
+        stage_id: str,
+        name: str | None = None,
+        description: str | None = None,
+        key: Annotated[
+            str | None,
+            Field(description="New unique opaque key. Omit to keep the current value."),
+        ] = None,
+        clear_key: Annotated[
+            StrictBool,
+            Field(description="Set True to clear the stage's opaque key."),
+        ] = False,
+        allowed_listener_ids: Annotated[
+            list[str] | None,
+            Field(
+                description=(
+                    "Replacement non-empty list of allowed listener UUIDs. Omit to "
+                    "keep the current value."
+                ),
+            ),
+        ] = None,
+        clear_allowed_listeners: Annotated[
+            StrictBool,
+            Field(
+                description=(
+                    "Set True to clear listener restrictions so any staging-enabled "
+                    "listener may serve this stage."
+                ),
+            ),
+        ] = False,
+        max_downloads: Annotated[
+            int | None,
+            Field(
+                ge=1,
+                description="New positive delivery cap. Omit to keep the current value.",
+            ),
+        ] = None,
+        clear_max_downloads: Annotated[
+            StrictBool,
+            Field(description="Set True to remove the delivery cap (unlimited)."),
+        ] = False,
+        enabled: Annotated[
+            StrictBool | None,
+            Field(description="Enable (True) or disable (False) the stage."),
+        ] = None,
+        reset_download_count: Annotated[
+            StrictBool,
+            Field(description="Set True to reset download_count to 0."),
+        ] = False,
+        stage_data: Annotated[
+            dict[str, Any] | None,
+            Field(description="Replacement free-form JSON metadata object."),
+        ] = None,
+    ) -> str:
+        """Update a hosted stage's metadata, key, listener restrictions, limits, or state."""
+        if key is not None and clear_key:
+            return error_json(message="Cannot provide both 'key' and 'clear_key'.")
+        if allowed_listener_ids is not None and clear_allowed_listeners:
+            return error_json(
+                message=(
+                    "Cannot provide both 'allowed_listener_ids' and "
+                    "'clear_allowed_listeners'."
+                )
+            )
+        if max_downloads is not None and clear_max_downloads:
+            return error_json(
+                message=(
+                    "Cannot provide both 'max_downloads' and 'clear_max_downloads'."
+                )
+            )
+        listener_ids_error = _validate_allowed_listener_ids(
+            raw_listener_ids=allowed_listener_ids
+        )
+        if listener_ids_error is not None:
+            return error_json(message=listener_ids_error)
+
+        nullable_updates: dict[str, Any] = {}
+        if clear_key:
+            nullable_updates["key"] = None
+        elif key is not None:
+            nullable_updates["key"] = key
+        if clear_allowed_listeners:
+            nullable_updates["allowed_listener_ids"] = None
+        elif allowed_listener_ids is not None:
+            nullable_updates["allowed_listener_ids"] = allowed_listener_ids
+        if clear_max_downloads:
+            nullable_updates["max_downloads"] = None
+        elif max_downloads is not None:
+            nullable_updates["max_downloads"] = max_downloads
+
+        if (
+            name is None
+            and description is None
+            and not nullable_updates
+            and enabled is None
+            and not reset_download_count
+            and stage_data is None
+        ):
+            return error_json(
+                message=(
+                    "Provide at least one field to update ('name', 'description', "
+                    "'key', 'clear_key', 'allowed_listener_ids', "
+                    "'clear_allowed_listeners', 'max_downloads', "
+                    "'clear_max_downloads', 'enabled', 'reset_download_count', or "
+                    "'stage_data')."
+                )
+            )
+
+        async def _op(rest_api: RestAPI) -> dict[str, Any]:
+            stage = await rest_api.update_stage(
+                stage_id=stage_id,
+                name=name,
+                description=description,
+                **nullable_updates,
+                enabled=enabled,
+                reset_download_count=reset_download_count,
+                stage_data=stage_data,
+            )
+            return stage.model_dump(mode="json")
+
+        return await run_api(
+            servers=servers,
+            server=server,
+            operation=_op,
+            uuids={"stage_id": stage_id},
+        )
+
+    @risk(
+        classify_id_call(
+            "stage_id",
+            Risk.RISKY,
+            lambda s, sid: (
+                f"It permanently deletes stage '{sid}'{server_phrase(server=s)}."
+            ),
+        )
+    )
+    @tool
+    async def delete_stage(server: ServerArgument, stage_id: str) -> str:
+        """Permanently delete a hosted stage from the Consortium server."""
+
+        async def _op(rest_api: RestAPI) -> dict[str, Any]:
+            await rest_api.delete_stage(stage_id=stage_id)
+            return {"deleted": True, "stage_id": stage_id}
+
+        return await run_api(
+            servers=servers,
+            server=server,
+            operation=_op,
+            uuids={"stage_id": stage_id},
+        )
+
+    return [
+        list_stages,
+        get_stage,
+        create_stage,
+        update_stage,
+        delete_stage,
+    ]

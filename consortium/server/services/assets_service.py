@@ -267,3 +267,9 @@ class AssetsService(AssetsServiceProtocol):
         asset = self._repository_service.get(resource_id=resource_id)
         self._logger.debug("Retrieved asset: {!r}", asset)
         return Asset(resource=asset, user_accounts_service=self._user_accounts_service)
+
+    def find(self, resource_id: str | uuid.UUID) -> Asset | None:
+        asset = self._repository_service.find(resource_id=resource_id)
+        if asset is None:
+            return None
+        return Asset(resource=asset, user_accounts_service=self._user_accounts_service)

@@ -77,6 +77,7 @@ declares:
 |----------------|-----------------|----------|--------------------------------------------------------------------------------------------------------------------------------------|
 | `agent_type`   | `str` or `None` | Yes      | The agent type this handler owns, a non-empty name, or `None` for a [handler that only shares capabilities](#sharing-capabilities-without-an-agent-type) |
 | `capabilities` | `set`           | No       | The capability classes agents of this type support, and [references](#reusing-capabilities-from-another-handler) to those of other handlers |
+| `hooks`        | `list`          | No       | [Agent hook](agent-hooks.md) classes in execution order. Each must have a unique name within the handler. |
 
 Only one loaded handler can own a given agent type. Any number of handlers can declare
 `agent_type = None`.
