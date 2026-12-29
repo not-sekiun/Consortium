@@ -1,0 +1,6 @@
+[project]
+name = "consortium.listeners.ws_consortium"
+version = "0.1.0"
+dependencies = [
+    "aiohttp",
+]

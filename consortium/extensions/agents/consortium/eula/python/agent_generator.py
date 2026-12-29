@@ -40,6 +40,7 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
         )
 
         replacements = {
+            'TRANSPORT = "http"': f"TRANSPORT = {repr(parameters.get('transport', 'http'))}",
             'REMOTE_HOST = "127.0.0.1"': f"REMOTE_HOST = {repr(parameters['remote_host'])}",
             "REMOTE_PORT = 1337": f"REMOTE_PORT = {repr(parameters['remote_port'])}",
             "SLEEP_TIME = 1.0": f"SLEEP_TIME = {repr(parameters['sleep_time'])}",
@@ -47,6 +48,7 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
             'TASKS_URL_PATHS = ["/tasks"]': f"TASKS_URL_PATHS = {repr(parameters['tasks_url_paths'])}",
             'RESULTS_URL_PATHS = ["/results"]': f"RESULTS_URL_PATHS = {repr(parameters['results_url_paths'])}",
             'REGISTRATION_URL_PATHS = ["/register"]': f"REGISTRATION_URL_PATHS = {repr(parameters['registration_url_paths'])}",
+            'WS_URL_PATHS = ["/ws"]': f"WS_URL_PATHS = {repr(parameters.get('ws_url_paths', ['/ws']))}",
             'EXTRA_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0)"}': f"EXTRA_HEADERS = {repr(parameters['extra_headers'])}",
         }
         lines = [

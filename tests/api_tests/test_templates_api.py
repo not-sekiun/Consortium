@@ -208,12 +208,14 @@ async def test_created_names_are_explicit_or_generated_never_from_options(
 
 
 async def test_creating_a_listener_without_a_required_option_returns_422(
-    admin_client, load_mock_listener_profiles
+    admin_client, load_mock_listener_profiles, services, monkeypatch
 ):
     # Only the mock listener templates declare required options.
     kind = _KINDS["listener"]
     templates = (await admin_client.get(f"{kind.path}")).json()
     template = next(t for t in templates if t["label"] == kind.label)
+    listener_template = services.listener_templates.get(template[kind.template_id_key])
+    monkeypatch.setattr(listener_template.options["timeout"], "default_value", None)
     options = _defaults(template)
     del options["timeout"]
 
@@ -232,4 +234,31 @@ async def test_creating_a_listener_without_a_required_option_returns_422(
             >= {"listener_template_str", "option_str"}
         ),
         expected_status_code=422,
+    )
+
+
+async def test_creating_a_listener_omitting_required_option_with_default_uses_default(
+    admin_client, load_mock_listener_profiles
+):
+    kind = _KINDS["listener"]
+    templates = (await admin_client.get(f"{kind.path}")).json()
+    template = next(t for t in templates if t["label"] == kind.label)
+    options = _defaults(template)
+    del options["timeout"]
+
+    created = validate_response(
+        test_response=await admin_client.post(
+            kind.created_path,
+            json=build_create_request_body(
+                template_id_key=kind.template_id_key,
+                template_id=template[kind.template_id_key],
+                options=options,
+            ),
+        ),
+        expected_model=kind.created_model,
+        expected_status_code=201,
+    ).json()
+    assert (
+        created["parameters"]["timeout"]
+        == template["options"]["timeout"]["default_value"]
     )

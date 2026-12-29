@@ -55,6 +55,9 @@ def encode_build_config(parameters: dict) -> str:
         "registration_url_paths": parameters["registration_url_paths"],
         "extra_headers": parameters["extra_headers"],
     }
+    if parameters.get("transport") == "ws":
+        payload["transport"] = "ws"
+        payload["ws_url_paths"] = parameters.get("ws_url_paths", ["/ws"])
     raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 

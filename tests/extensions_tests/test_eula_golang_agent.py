@@ -29,9 +29,6 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
     AgentTemplateOptionValueValidationError,
     AgentTemplateValidatingFunctionError,
 )
-from consortium.framework.service_exceptions.agents_service_exceptions import (
-    AgentNotFoundError,
-)
 from tests.extension_services_helpers import make_extension_services
 from tests.framework_tests.agents_framework_tests.conftest import running_harness
 
@@ -319,41 +316,6 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             assets=assets_service,
         )
 
-        registered_event = asyncio.Event()
-        registered_agents = []
-        listener_id = uuid.uuid4()
-
-        class _ConnectedAgentsBridge:
-            async def register(self, registration_message):
-                agent = await harness.agents_service.register(
-                    listener_id=listener_id,
-                    agent_type=registration_message.agent_type,
-                )
-                registered_agents.append(agent)
-                registered_event.set()
-                return agent
-
-            async def get_next_task_message_sequential(self, agent_id, timeout=0):
-                try:
-                    agent_uuid = uuid.UUID(str(agent_id))
-                except ValueError as exc:
-                    raise AgentNotFoundError(agent_id=agent_id) from exc
-                if not any(a.agent_id == agent_uuid for a in registered_agents):
-                    raise AgentNotFoundError(agent_id=agent_id)
-                return await harness.task_execution_service.get_outboxes(
-                    agent_id=agent_uuid
-                ).get_next_task_message_sequential(timeout=timeout)
-
-            async def submit_task_message(self, agent_id, task_output_message):
-                try:
-                    agent_uuid = uuid.UUID(str(agent_id))
-                except ValueError as exc:
-                    raise AgentNotFoundError(agent_id=agent_id) from exc
-                await harness.agents_service.submit_task_message(
-                    agent_id=agent_uuid,
-                    task_output_message=task_output_message,
-                )
-
         listener = Listener(
             parameters={
                 "local_host": "127.0.0.1",
@@ -365,7 +327,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
                 "staging_url_path_prefixes": ["/stage"],
             }
         )
-        listener._services = SimpleNamespace(connected_agents=_ConnectedAgentsBridge())
+        harness.attach_listener(listener)
         await listener.start()
 
         proc = await asyncio.create_subprocess_exec(
@@ -387,7 +349,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             raise TimeoutError(f"Task {task_id} did not finish within {timeout}s")
 
         async def _run_task(cmd: str, args: dict | None = None):
-            agent = registered_agents[-1]
+            agent = harness.agents_service.get_all()[-1]
             task = await harness.agents_service.task(
                 agent_id=agent.agent_id,
                 command=cmd,
@@ -398,7 +360,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             return done, page.entries
 
         try:
-            await asyncio.wait_for(registered_event.wait(), timeout=10.0)
+            await harness.wait_for_agent(count=1)
 
             t, _ = await _run_task("pwd")
             assert t.state == TaskState.SUCCEEDED
@@ -498,12 +460,10 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             assert t.state == TaskState.SUCCEEDED
             assert uploaded_dest.read_bytes() == upload_src.read_bytes()
 
-            before_count = len(registered_agents)
-            registered_event.clear()
+            before_count = len(harness.agents_service.get_all())
             t, _ = await _run_task("disconnect")
             assert t.state == TaskState.SUCCEEDED
-            await asyncio.wait_for(registered_event.wait(), timeout=10.0)
-            assert len(registered_agents) == before_count + 1
+            await harness.wait_for_agent(count=before_count + 1)
 
             t, _ = await _run_task("kill")
             assert t.state == TaskState.SUCCEEDED
@@ -568,33 +528,6 @@ async def test_golang_conditional_compile_build_tags_and_e2e_subset(tmp_path):
             harness.offer(cap)
         harness.agent_handler.agent_type = "eula_multi"
 
-        registered_event = asyncio.Event()
-        registered_agents = []
-        listener_id = uuid.uuid4()
-
-        class _Bridge:
-            async def register(self, registration_message):
-                agent = await harness.agents_service.register(
-                    listener_id=listener_id,
-                    registration_message=registration_message,
-                )
-                registered_agents.append(agent)
-                registered_event.set()
-                return agent
-
-            async def get_next_task_message_sequential(self, agent_id, timeout=0):
-                agent_uuid = uuid.UUID(str(agent_id))
-                return await harness.task_execution_service.get_outboxes(
-                    agent_id=agent_uuid
-                ).get_next_task_message_sequential(timeout=timeout)
-
-            async def submit_task_message(self, agent_id, task_output_message):
-                agent_uuid = uuid.UUID(str(agent_id))
-                await harness.agents_service.submit_task_message(
-                    agent_id=agent_uuid,
-                    task_output_message=task_output_message,
-                )
-
         listener = Listener(
             parameters={
                 "local_host": "127.0.0.1",
@@ -606,45 +539,171 @@ async def test_golang_conditional_compile_build_tags_and_e2e_subset(tmp_path):
                 "staging_url_path_prefixes": ["/stage"],
             }
         )
-        listener._services = SimpleNamespace(connected_agents=_Bridge())
-        await listener.start()
+        async with harness.running_listener(listener):
+            proc = await asyncio.create_subprocess_exec(
+                str(binary),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                agent = await harness.wait_for_agent(count=1)
+                assert agent.supported_capabilities == frozenset(enabled)
 
-        proc = await asyncio.create_subprocess_exec(
-            str(binary),
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        try:
-            await asyncio.wait_for(registered_event.wait(), timeout=10.0)
-            agent = registered_agents[-1]
-            assert agent.supported_capabilities == frozenset(enabled)
+                # Tasking a disabled capability is denied server-side.
+                with pytest.raises(AgentCapabilityNotSupportedError):
+                    await harness.agents_service.task(
+                        agent_id=agent.agent_id,
+                        command="shell",
+                        arguments={"command": "echo nope"},
+                    )
 
-            # Tasking a disabled capability is denied server-side.
-            with pytest.raises(AgentCapabilityNotSupportedError):
-                await harness.agents_service.task(
+                # Tasking a compiled-in capability succeeds.
+                task = await harness.agents_service.task(
                     agent_id=agent.agent_id,
-                    command="shell",
-                    arguments={"command": "echo nope"},
+                    command="pwd",
+                    arguments={},
                 )
+                done = await harness.wait_for_terminal(task_id=task.task_id)
+                assert done.state == TaskState.SUCCEEDED
 
-            # Tasking a compiled-in capability succeeds.
-            task = await harness.agents_service.task(
-                agent_id=agent.agent_id,
-                command="pwd",
-                arguments={},
-            )
-            done = await harness.wait_for_terminal(task_id=task.task_id)
-            assert done.state == TaskState.SUCCEEDED
+                kill_task = await harness.agents_service.task(
+                    agent_id=agent.agent_id,
+                    command="kill",
+                    arguments={},
+                )
+                await harness.wait_for_terminal(task_id=kill_task.task_id)
+                assert await asyncio.wait_for(proc.wait(), timeout=5.0) == 0
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()
 
-            kill_task = await harness.agents_service.task(
-                agent_id=agent.agent_id,
-                command="kill",
-                arguments={},
+
+@pytest.mark.skipif(shutil.which("go") is None, reason="Go toolchain not installed")
+async def test_golang_agent_e2e_over_websocket_listener(tmp_path):
+    from consortium.extensions.listeners.consortium.ws.listener import (
+        Listener as WSListener,
+    )
+
+    port = _free_local_port()
+    parameters = {
+        "transport": "ws",
+        "remote_host": "127.0.0.1",
+        "remote_port": port,
+        "tasks_url_paths": ["/tasks"],
+        "results_url_paths": ["/results"],
+        "registration_url_paths": ["/register"],
+        "ws_url_paths": ["/ws-go"],
+        "sleep_time": 0.05,
+        "sleep_time_jitter": 0.0,
+        "extra_headers": {"User-Agent": "Consortium Go WS E2E"},
+        "debug": False,
+    }
+
+    binary = tmp_path / ("eula_ws.exe" if sys.platform == "win32" else "eula_ws")
+    build_cmd = build_go_command(parameters, compiler="go", output_path=str(binary))
+    build = subprocess.run(
+        build_cmd,
+        cwd=str(_GOLANG_AGENT_SOURCE),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert build.returncode == 0, build.stderr
+
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+    async with running_harness(tmp_path=db_dir) as harness:
+        for cap in AgentHandler.capabilities.values():
+            harness.offer(cap)
+        harness.agent_handler.agent_type = "eula_multi"
+
+        downloaded_artifacts: list[tuple[str, bytes]] = []
+
+        async def _capture_artifact(path, name, **kwargs):
+            downloaded_artifacts.append((name, pathlib.Path(path).read_bytes()))
+
+        artifacts_service = AsyncMock()
+        artifacts_service.add_file.side_effect = _capture_artifact
+
+        upload_src = tmp_path / "ws_go_upload.bin"
+        upload_src.write_bytes(b"ws-go-binary-payload!" * 64)
+        assets_service = MagicMock()
+        assets_service.get.return_value = SimpleNamespace(
+            name="ws_go_upload.bin",
+            is_directory=False,
+            path=upload_src,
+            size=upload_src.stat().st_size,
+        )
+        harness.agent_handler._services = make_extension_services(
+            artifacts=artifacts_service,
+            assets=assets_service,
+        )
+
+        listener = WSListener(
+            parameters={
+                "local_host": "127.0.0.1",
+                "local_port": port,
+                "ws_url_paths": ["/ws-go"],
+                "heartbeat": 0.0,
+                "enable_staging": False,
+                "staging_url_path_prefixes": ["/stage"],
+            }
+        )
+        async with harness.running_listener(listener):
+            proc = await asyncio.create_subprocess_exec(
+                str(binary),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
-            await harness.wait_for_terminal(task_id=kill_task.task_id)
-            assert await asyncio.wait_for(proc.wait(), timeout=5.0) == 0
-        finally:
-            if proc.returncode is None:
-                proc.kill()
-                await proc.wait()
-            await listener.stop()
+            try:
+                agent = await harness.wait_for_agent(count=1)
+
+                async def _run(cmd: str, args: dict | None = None):
+                    t = await harness.agents_service.task(
+                        agent_id=agent.agent_id,
+                        command=cmd,
+                        arguments=args or {},
+                    )
+                    done = await harness.wait_for_terminal(task_id=t.task_id)
+                    page = await harness.tasks_service.get_event_log_page(
+                        task_id=t.task_id
+                    )
+                    return done, page.entries
+
+                t, _ = await _run("pwd")
+                assert t.state == TaskState.SUCCEEDED
+
+                sample = tmp_path / "ws_go_sample.txt"
+                sample.write_bytes(b"ws-go-hello\n")
+                t, entries = await _run("cat", {"path": str(sample)})
+                assert t.state == TaskState.SUCCEEDED
+                assert any("ws-go-hello" in e.message for e in entries)
+
+                t, _ = await _run("ping", {"iterations": 2, "timeout": 5.0})
+                assert t.state == TaskState.SUCCEEDED
+
+                t, _ = await _run("download", {"source": str(sample)})
+                assert t.state == TaskState.SUCCEEDED
+                assert downloaded_artifacts == [("ws_go_sample.txt", b"ws-go-hello\n")]
+
+                upload_dest = tmp_path / "ws_go_uploaded.bin"
+                t, _ = await _run(
+                    "upload",
+                    {"source_asset": "asset-1", "destination": str(upload_dest)},
+                )
+                assert t.state == TaskState.SUCCEEDED
+                assert upload_dest.read_bytes() == upload_src.read_bytes()
+
+                before_count = len(harness.agents_service.get_all())
+                t, _ = await _run("disconnect", {"duration": 0.0})
+                assert t.state == TaskState.SUCCEEDED
+                agent = await harness.wait_for_agent(count=before_count + 1)
+
+                t, _ = await _run("kill")
+                assert t.state == TaskState.SUCCEEDED
+                assert await asyncio.wait_for(proc.wait(), timeout=5.0) == 0
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()

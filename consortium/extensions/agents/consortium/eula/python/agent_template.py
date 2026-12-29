@@ -203,6 +203,29 @@ class AgentTemplate(BaseAgentTemplate):
             default_value=dict.fromkeys(ALL_CAPABILITIES, True),
             required=False,
         ),
+        ChoiceValueOption(
+            name="transport",
+            description=(
+                "Listener transport protocol to use: 'http' (HTTP polling) or "
+                "'ws' (WebSocket push)."
+            ),
+            default_value="http",
+            available_values={"http", "ws"},
+            required=False,
+        ),
+        ListValueOption(
+            name="ws_url_paths",
+            description=(
+                "List of URL paths the agent randomly selects from when connecting "
+                "to a WebSocket listener (used when transport is 'ws')."
+            ),
+            default_value=["/ws"],
+            allow_duplicates=False,
+            minimum_elements=1,
+            value_type=str,
+            required=False,
+            validating_function=validate_is_url_path,
+        ),
     }
-    compatible_listener_types = {"http_consortium"}
+    compatible_listener_types = {"http_consortium", "ws_consortium"}
     validating_function = _check_all_url_endpoints_unique

@@ -41,6 +41,7 @@ _EULA_HANDLER_DIR = _EXTENSIONS_ROOT / "handlers" / "consortium" / "eula"
 _EULA_PYTHON_DIR = _EXTENSIONS_ROOT / "agents" / "consortium" / "eula" / "python"
 _EULA_GOLANG_DIR = _EXTENSIONS_ROOT / "agents" / "consortium" / "eula" / "golang"
 _HTTP_LISTENER_DIR = _EXTENSIONS_ROOT / "listeners" / "consortium" / "http"
+_WS_LISTENER_DIR = _EXTENSIONS_ROOT / "listeners" / "consortium" / "ws"
 
 _EULA_CAPABILITY_NAMES = {
     "cat",
@@ -124,6 +125,7 @@ def env():
 
 async def test_bundled_eula_handler_and_profiles_load_together(env):
     await env.extensions.load_from_directory(_HTTP_LISTENER_DIR)
+    await env.extensions.load_from_directory(_WS_LISTENER_DIR)
     await env.extensions.load_from_directory(_EULA_HANDLER_DIR)
     await env.extensions.load_from_directory(_EULA_PYTHON_DIR)
     await env.extensions.load_from_directory(_EULA_GOLANG_DIR)
@@ -139,15 +141,22 @@ async def test_bundled_eula_handler_and_profiles_load_together(env):
     }
     for template in templates.values():
         assert template.agent_type == "eula_multi"
-        assert template.compatible_listener_types == {"http_consortium"}
+        assert template.compatible_listener_types == {
+            "http_consortium",
+            "ws_consortium",
+        }
         generator = template.create_agent_generator()
         assert generator.agent_type == "eula_multi"
-        assert generator.compatible_listener_types == {"http_consortium"}
+        assert generator.compatible_listener_types == {
+            "http_consortium",
+            "ws_consortium",
+        }
 
-    compatible = env.agent_templates.get_all_by_compatible_listener_type(
-        listener_type="http_consortium"
-    )
-    assert {template.label for template in compatible} == set(templates)
+    for listener_type in ("http_consortium", "ws_consortium"):
+        compatible = env.agent_templates.get_all_by_compatible_listener_type(
+            listener_type=listener_type
+        )
+        assert {template.label for template in compatible} == set(templates)
 
 
 async def test_framework_discovery_loads_bundled_eula_extensions_without_errors(env):
