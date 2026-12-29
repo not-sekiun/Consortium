@@ -195,7 +195,7 @@ class TasksDatabase(BaseDatabase):
     ) -> Task:
         arguments_copy = _storable_json(value=arguments)
         channels_copy = _storable_json(value=channels)
-        async with self._session(action="create the task") as session:
+        async with self._session(action="create the task", write=True) as session:
             row = TaskDBModel(
                 task_id=task_id if task_id is not None else uuid.uuid4(),
                 agent_id=agent_id,
@@ -278,7 +278,9 @@ class TasksDatabase(BaseDatabase):
             return [row.to_domain_model() for row in rows]
 
     async def mark_running(self, task_id: uuid.UUID) -> Task | None:
-        async with self._session(action="mark the task as running") as session:
+        async with self._session(
+            action="mark the task as running", write=True
+        ) as session:
             row = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -346,19 +348,18 @@ class TasksDatabase(BaseDatabase):
                 _storable_json(value=entry_data) if entry_data is not None else {}
             )
 
-        completed_at = utc_now()
+        async with self._session(action="complete the task", write=True) as session:
+            completed_at = utc_now()
+            update_values: dict[str, Any] = {
+                "state": state,
+                "error": error_snapshot,
+                "datetime_completed": completed_at,
+            }
+            if clear_started:
+                update_values["datetime_started"] = None
+            if event_type is not None:
+                update_values["last_sequence"] = TaskDBModel.last_sequence + 1
 
-        update_values: dict[str, Any] = {
-            "state": state,
-            "error": error_snapshot,
-            "datetime_completed": completed_at,
-        }
-        if clear_started:
-            update_values["datetime_started"] = None
-        if event_type is not None:
-            update_values["last_sequence"] = TaskDBModel.last_sequence + 1
-
-        async with self._session(action="complete the task") as session:
             updated_row = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -401,8 +402,10 @@ class TasksDatabase(BaseDatabase):
             )
 
     async def recover_interrupted(self) -> list[Task]:
-        completed_at = utc_now()
-        async with self._session(action="recover interrupted tasks") as session:
+        async with self._session(
+            action="recover interrupted tasks", write=True
+        ) as session:
+            completed_at = utc_now()
             updated_rows = list(
                 (
                     await session.scalars(
@@ -459,7 +462,9 @@ class TasksDatabase(BaseDatabase):
         payload = _storable_json(value=data) if data is not None else {}
         reported_at = utc_now()
 
-        async with self._session(action="append the task event log entry") as session:
+        async with self._session(
+            action="append the task event log entry", write=True
+        ) as session:
             next_sequence = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -504,7 +509,9 @@ class TasksDatabase(BaseDatabase):
             data=payload,
         )
 
-        async with self._session(action="update the task progress") as session:
+        async with self._session(
+            action="update the task progress", write=True
+        ) as session:
             updated_progress = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -521,7 +528,9 @@ class TasksDatabase(BaseDatabase):
             return updated_progress
 
     async def clear_progress(self, task_id: uuid.UUID) -> None:
-        async with self._session(action="clear the task progress") as session:
+        async with self._session(
+            action="clear the task progress", write=True
+        ) as session:
             updated_id = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -558,7 +567,7 @@ class TasksDatabase(BaseDatabase):
             )
 
     async def delete(self, task_id: uuid.UUID) -> TaskDeletionResult:
-        async with self._session(action="delete the task") as session:
+        async with self._session(action="delete the task", write=True) as session:
             # Under PostgreSQL READ COMMITTED the conditional claim and the diagnostic
             # read take separate statement snapshots, so a task can finish between them.
             # Re-read the task fresh and, if it has become terminal, re-issue the claim

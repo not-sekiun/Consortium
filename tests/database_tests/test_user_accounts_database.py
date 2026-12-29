@@ -1,17 +1,24 @@
 import dataclasses
+import pathlib
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import (
+    create_engine as create_sync_engine,
+    delete,
+    event,
+)
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.framework.objects.role_objects import RoleReference
 from consortium.framework.objects.user_account_objects import UserAccount
-from consortium.server.database.database_models import RoleDBModel
-from consortium.server.database.engine import create_session_factory
+from consortium.server.database.database_models import Base, RoleDBModel
+from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
@@ -424,3 +431,69 @@ async def test_update_returns_none_when_row_deleted_before_flush(
 
     assert result is None
     assert await database.get_all() == [stored_account]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("operation", ["create", "update"])
+async def test_a_role_cannot_be_deleted_between_its_check_and_the_write(
+    tmp_path: pathlib.Path, operation: str
+):
+    # The in-memory database has a single connection, so only a file can have two writers.
+    path = (tmp_path / "accounts.db").as_posix()
+    engine = create_engine(f"sqlite+aiosqlite:///{path}")
+    other_writer = create_sync_engine(f"sqlite:///{path}", connect_args={"timeout": 0})
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        session_factory = create_session_factory(engine=engine)
+        kept = RoleDBModel(name="KEPT", description="", permissions=[])
+        contested = RoleDBModel(name="CONTESTED", description="", permissions=[])
+        async with session_factory.begin() as session:
+            session.add_all([kept, contested])
+        database = UserAccountsDatabase(session_factory=session_factory)
+        account = await database.create(
+            username="existing", password_hash="hash", role_id=kept.role_id
+        )
+        attempts = []
+
+        # Tries to delete the role right after it was checked, before the account is
+        # written.
+        def _delete_role(_conn, _cursor, statement, _parameters, _context, _many):
+            if attempts or not (
+                "FROM roles" in statement or statement.startswith("UPDATE roles")
+            ):
+                return
+            try:
+                with other_writer.begin() as conn:
+                    conn.execute(
+                        delete(RoleDBModel).where(
+                            RoleDBModel.role_id == contested.role_id
+                        )
+                    )
+                attempts.append("deleted")
+            except OperationalError as exc:
+                if (
+                    isinstance(exc.orig, sqlite3.OperationalError)
+                    and exc.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                ):
+                    attempts.append("locked")
+                else:
+                    raise
+
+        event.listen(engine.sync_engine, "after_cursor_execute", _delete_role)
+
+        if operation == "create":
+            written = await database.create(
+                username="new", password_hash="hash", role_id=contested.role_id
+            )
+        else:
+            written = await database.update(
+                user_account_id=account.user_account_id, role_id=contested.role_id
+            )
+
+        assert attempts == ["locked"]
+        assert written is not None
+        assert written.role == contested.to_domain_reference()
+    finally:
+        other_writer.dispose()
+        await engine.dispose()

@@ -22,9 +22,10 @@ def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
 
 
 async def _require_role(session: AsyncSession, role_id: str | uuid.UUID) -> uuid.UUID:
-    # FOR KEY SHARE (ignored by SQLite, which serializes writers) makes a concurrent
-    # delete of the role wait for this transaction, then fail on the foreign key, so a
-    # role deleted after this check cannot surface as a constraint violation here.
+    # Write sessions acquire SQLite's write lock up front via BEGIN IMMEDIATE, while
+    # FOR KEY SHARE locks the role row on PostgreSQL. A concurrent delete of the role
+    # therefore waits for this transaction, then fails on the foreign key, so a role
+    # deleted after this check cannot surface as a constraint violation here.
     parsed_role_id = _parse_uuid(value=role_id)
     role = (
         None
@@ -47,7 +48,9 @@ class UserAccountsDatabase(BaseDatabase):
         password_hash: str,
         role_id: str | uuid.UUID,
     ) -> UserAccount:
-        async with self._session(action="create the user account") as session:
+        async with self._session(
+            action="create the user account", write=True
+        ) as session:
             account = UserAccountDBModel(
                 username=username,
                 password_hash=password_hash,
@@ -98,8 +101,17 @@ class UserAccountsDatabase(BaseDatabase):
             return None
 
         try:
-            async with self._session(action="update the user account") as session:
-                account = await session.get(UserAccountDBModel, user_account_id)
+            async with self._session(
+                action="update the user account", write=True
+            ) as session:
+                # Restrict FOR UPDATE to `user_accounts`: `role` is eagerly joined
+                # via LEFT OUTER JOIN, and PostgreSQL rejects unqualified FOR UPDATE
+                # on the nullable side of an outer join.
+                account = await session.get(
+                    UserAccountDBModel,
+                    user_account_id,
+                    with_for_update={"of": UserAccountDBModel},
+                )
                 if account is None:
                     return None
                 if username is not None:
@@ -124,7 +136,9 @@ class UserAccountsDatabase(BaseDatabase):
         if user_account_id is None:
             return False
 
-        async with self._session(action="delete the user account") as session:
+        async with self._session(
+            action="delete the user account", write=True
+        ) as session:
             result = await session.execute(
                 delete(UserAccountDBModel).where(
                     UserAccountDBModel.user_account_id == user_account_id
