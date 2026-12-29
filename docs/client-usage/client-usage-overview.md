@@ -283,7 +283,7 @@ Other core commands available across interpreters:
 | `exec <command>` | Execute a command in the system shell                        |
 | `exit`           | Exit the current interpreter or the client                   |
 
-Connected interpreters also expose server, remote provider, user, account, and role management commands
+Connected interpreters also expose server, remote provider, user, account, role, and credential management commands
 (subject to your role's permissions):
 
 | Command        | Description                                                                        |
@@ -293,6 +293,7 @@ Connected interpreters also expose server, remote provider, user, account, and r
 | `user`         | Inspect (`list`, `info`), `rename`, or force `logout` currently logged-in users    |
 | `user_account` | Manage user accounts (`list`, `info`, `create`, `update`, `delete`, `logout`)      |
 | `role`         | Manage roles and their permissions (`list`, `info`, `create`, `update`, `delete`)  |
+| `credential`   | Inspect (`list`, `info`, `sightings`), reveal (`secret`), `update`, or `delete` harvested credentials |
 
 ```text
 server release
@@ -303,6 +304,7 @@ user_account create alice secretpass OPERATOR
 user_account update -o oldpass -p newpass
 role list
 role info OPERATOR
+credential list --realm CORP --status VALID
 ```
 
 Use `<command> --help` or `<command> <sub-command> --help` for full syntax and examples.

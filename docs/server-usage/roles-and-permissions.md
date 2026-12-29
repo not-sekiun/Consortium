@@ -83,8 +83,8 @@ permission:
 | A domain and an action  | The permissions that are in both                | `listeners:read` |
 
 The action is the first word of a permission's name, in lowercase: `read`, `create`,
-`update`, `delete`, `start`, `stop`, `cancel`, `task`, `upload`, `download`, `logout` or
-`use`. The domains are:
+`update`, `delete`, `start`, `stop`, `cancel`, `task`, `upload`, `download`, `reveal`,
+`logout` or `use`. The domains are:
 
 | Domain             | Permissions                                                                 |
 |--------------------|-----------------------------------------------------------------------------|
@@ -101,6 +101,7 @@ The action is the first word of a permission's name, in lowercase: `read`, `crea
 | `assets`           | Assets                                                                      |
 | `artifacts`        | Artifacts                                                                   |
 | `payloads`         | Payloads                                                                    |
+| `credentials`      | Harvested credentials                                                       |
 
 A group is shorthand for typing its permissions. The role stores the permissions, not the
 group, so a permission added to the group in a later release is not added to the role. The
@@ -255,3 +256,17 @@ particular agent; there are no separate permissions for these agent filters.
 | `READ_PAYLOAD`      | Read a payload by its payload ID.   |
 | `UPDATE_PAYLOAD`    | Update a payload by its payload ID. |
 | `DELETE_PAYLOAD`    | Delete a payload by its payload ID. |
+
+### Credentials
+
+| Permission                 | Grants                                                               |
+|----------------------------|----------------------------------------------------------------------|
+| `CREATE_CREDENTIAL`        | Store credentials, one at a time or in bulk.                         |
+| `READ_ALL_CREDENTIALS`     | List credentials without their secrets.                              |
+| `READ_CREDENTIAL`          | Read a credential and its sightings by its ID, without its secret.   |
+| `REVEAL_CREDENTIAL_SECRET` | Read the plaintext secret of a credential.                           |
+| `UPDATE_CREDENTIAL`        | Update a credential's status, description, tags or data.             |
+| `DELETE_CREDENTIAL`        | Delete a credential and its sightings.                               |
+
+The `read` group does not include `REVEAL_CREDENTIAL_SECRET`. `ADMIN` and `OPERATOR`
+include it by default; `SPECTATOR` does not.

@@ -1239,8 +1239,8 @@ class RestAPI:
             username: The account the secret is for, or `None`.
             realm: The scope the secret is valid in, such as a domain, or `None`.
             status: The verification status; defaults to `UNVERIFIED`.
-            description: Free-form note, merged across sightings.
-            tags: Labels, merged across sightings.
+            description: Free-form note. Merging keeps an existing one.
+            tags: Labels. Merging adds the new ones to the existing ones.
             credential_data: Extra structured, JSON-serializable fields.
             agent_id: The agent that harvested the secret; attributed as a sighting.
             task_id: The task the secret was harvested by.
@@ -1258,6 +1258,8 @@ class RestAPI:
                 fails validation.
             RestAPIOperationError: 422 `UNKNOWN_CREDENTIAL_AGENT_ERROR` if `agent_id`
                 names no registered agent.
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if an argument has
+                the wrong type, such as an ID that is not a UUID.
         """
         return await self._request_model(
             "POST",
@@ -1302,6 +1304,8 @@ class RestAPI:
             RestAPIOperationError: 422 `EMPTY_CREDENTIAL_SECRET_ERROR`,
                 `INVALID_CREDENTIAL_FIELD_ERROR` or `UNKNOWN_CREDENTIAL_AGENT_ERROR` if
                 any item fails validation.
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if an item lacks a
+                required field or a field has the wrong type.
         """
         return await self._request_model(
             "POST",
@@ -1334,14 +1338,14 @@ class RestAPI:
             secret_type: Only credentials of this type.
             status: Only credentials in this status.
             tag: Only credentials carrying this tag.
-            secret_hash: Only the credential with this SHA-256 secret hash.
+            secret_hash: Only credentials whose secret has this SHA-256 hash.
             agent_id: Only credentials with a sighting attributed to this agent.
             artifact_id: Only credentials with a sighting from this artifact.
             limit: Maximum number of credentials to return. Unlimited when `None`.
             offset: Number of leading credentials to skip.
 
         Returns:
-            The matching credentials, newest first. Use `get_credential_secret` to read
+            The matching credentials, oldest first. Use `get_credential_secret` to read
             a secret.
         """
         params: dict[str, str | int] = {"offset": offset}
