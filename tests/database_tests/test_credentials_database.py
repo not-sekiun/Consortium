@@ -127,6 +127,8 @@ async def test_create_round_trips_metadata_and_secret(database: CredentialsDatab
     secret = await database.find_secret(credential_id=credential.credential_id)
     assert secret is not None
     assert secret.secret == "hunter2"
+    assert secret.secret_hash == credential.secret_hash
+    assert secret.secret_length == credential.secret_length
 
 
 async def test_whitespace_in_secret_is_preserved(database: CredentialsDatabase):

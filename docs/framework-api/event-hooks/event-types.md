@@ -96,8 +96,9 @@ Payload, asset, and artifact events all follow the same CRUD pattern.
 
 ## Credential events
 
-These events never carry a plaintext secret. Read it with
-`self.services.credentials.get_secret()`.
+Each event for a single credential carries the metadata returned by
+`GET /api/credentials/{credential_id}`: never the secret, its hash or its length. Read those
+with `self.services.credentials.get_secret()`.
 
 | EventType                   | Fires when                                                                 |
 |-----------------------------|----------------------------------------------------------------------------|

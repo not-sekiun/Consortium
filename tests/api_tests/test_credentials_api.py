@@ -157,12 +157,24 @@ async def test_reading_the_secret_requires_its_own_permission(
     create_response = await admin_client.post("/api/credentials", json=_body())
     credential_id = create_response.json()["credential"]["credential_id"]
     try:
-        # The spectator can read credential metadata but not the plaintext secret.
+        # The spectator can read credential metadata but not the plaintext secret, nor
+        # what a weak one can be guessed from.
         validate_response(
             test_response=await spectator_client.get(
                 f"/api/credentials/{credential_id}"
             ),
             expected_status_code=200,
+            validator_function=lambda r: (
+                not {"secret", "secret_hash", "secret_length"} & r.json().keys()
+            ),
+        )
+        # Filtering by hash would confirm a guess, whether or not it is right.
+        validate_response(
+            test_response=await spectator_client.get(
+                "/api/credentials", params={"secret_hash": "0" * 64}
+            ),
+            expected_error_code="FORBIDDEN_ERROR",
+            expected_status_code=403,
         )
         validate_response(
             test_response=await spectator_client.get(

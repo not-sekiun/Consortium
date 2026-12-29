@@ -357,7 +357,7 @@ class CredentialsService(CredentialsServiceProtocol):
                     f"{'Created' if created else 'Merged'} credential: "
                     f"{credential.credential_id}"
                 ),
-                data={"credential": credential.to_json()},
+                data=credential.to_json(),
             )
         )
         self._logger.debug(
@@ -632,7 +632,7 @@ class CredentialsService(CredentialsServiceProtocol):
                 coroutine=self._events_service.trigger(
                     event_type=EventType.CREDENTIAL_UPDATED,
                     message=f"Updated credential: {credential.credential_id}",
-                    data={"credential": credential.to_json()},
+                    data=credential.to_json(),
                 )
             )
             self._logger.debug("Updated credential {}", credential.credential_id)
@@ -661,7 +661,7 @@ class CredentialsService(CredentialsServiceProtocol):
             coroutine=self._events_service.trigger(
                 event_type=EventType.CREDENTIAL_DELETED,
                 message=f"Deleted credential: {deleted.credential_id}",
-                data={"credential": deleted.to_json()},
+                data=deleted.to_json(),
             )
         )
         self._logger.debug("Deleted credential {}", deleted.credential_id)

@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 from pydantic import UUID4
 
 from consortium.api.models.credential_models import (
@@ -49,7 +49,12 @@ from consortium.server.models.union_response_models import (
     CredentialUpdateValidationErrorResponse,
     RequestValidationErrorResponse,
 )
-from consortium.server.server_dependencies import Services, requires
+from consortium.server.objects.user_objects import User
+from consortium.server.server_dependencies import (
+    Services,
+    get_current_user,
+    requires,
+)
 
 # The largest value a database LIMIT/OFFSET clause accepts; a larger int overflows the
 # driver, so it is rejected at the boundary as a 422 rather than crashing as a 500.
@@ -91,10 +96,15 @@ def _map_validation_error(
         422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Credentials",
-    description="List harvested credentials, filtered by the supplied query parameters.",
+    description=(
+        "List harvested credentials, filtered by the supplied query parameters. "
+        "Filtering by `secret_hash` also requires the `REVEAL_CREDENTIAL_SECRET` "
+        "permission."
+    ),
 )
 async def get_all_credentials(
     services: Services,
+    user: Annotated[User, Depends(get_current_user)],
     realm: str | None = None,
     username: str | None = None,
     secret_type: CredentialType | None = None,
@@ -106,6 +116,12 @@ async def get_all_credentials(
     limit: Annotated[int | None, Query(gt=0, le=_MAX_PAGE_INTEGER)] = None,
     offset: Annotated[int, Query(ge=0, le=_MAX_PAGE_INTEGER)] = 0,
 ) -> list[CredentialModel]:
+    # The filter tells whether a guess at a secret is right.
+    if secret_hash is not None and not services.authorization.has_permission(
+        role_id=user.role.role_id,
+        permission=UserPermissions.REVEAL_CREDENTIAL_SECRET,
+    ):
+        raise ForbiddenError
     try:
         credentials = await services.credentials.get_all(
             realm=realm,

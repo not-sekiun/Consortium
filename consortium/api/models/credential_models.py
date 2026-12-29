@@ -21,8 +21,6 @@ class CredentialModel(BaseModel):
     realm: str | None
     username: str | None
     secret_type: CredentialType
-    secret_hash: str
-    secret_length: int
     status: CredentialStatus
     description: str
     tags: list[str]
@@ -34,7 +32,11 @@ class CredentialModel(BaseModel):
 
 
 class CredentialSecretModel(BaseModel):
-    """A credential's plaintext secret, returned only by the secret endpoint."""
+    """A credential's plaintext secret, returned only by the secret endpoint.
+
+    `secret_hash` is the SHA-256 hash of the secret. Credentials that share it hold the
+    same secret.
+    """
 
     # The error for a malformed response would otherwise show the secret.
     model_config = ConfigDict(hide_input_in_errors=True)
@@ -44,6 +46,8 @@ class CredentialSecretModel(BaseModel):
     username: str | None
     secret_type: CredentialType
     secret: str = Field(repr=False)
+    secret_hash: str
+    secret_length: int
 
 
 class CredentialSightingModel(BaseModel):

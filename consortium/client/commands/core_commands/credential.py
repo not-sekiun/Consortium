@@ -223,8 +223,6 @@ class CredentialCommand(BaseConnectedCommand):
         add_table_row(table, "Username", credential.username or "-")
         add_table_row(table, "Type", credential.secret_type.value)
         add_table_row(table, "Status", credential.status.value)
-        add_table_row(table, "Secret hash", credential.secret_hash)
-        add_table_row(table, "Secret length", str(credential.secret_length))
         add_table_row(table, "Tags", ", ".join(credential.tags) or "-")
         add_table_row(table, "Description", credential.description or "-")
         add_table_row(table, "Sightings", str(credential.sighting_count))
@@ -265,6 +263,8 @@ class CredentialCommand(BaseConnectedCommand):
         add_table_row(table, "Realm", secret.realm or "-")
         add_table_row(table, "Username", secret.username or "-")
         add_table_row(table, "Type", secret.secret_type.value)
+        add_table_row(table, "Secret hash", secret.secret_hash)
+        add_table_row(table, "Secret length", str(secret.secret_length))
         console.print(table, "")
         print_warning("Revealing a plaintext secret:")
         # Printed as it is and outside the table, which would cut off long lines, turn

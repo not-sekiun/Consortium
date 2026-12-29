@@ -539,6 +539,8 @@ class CredentialDBModel(Base):
             username=self.username,
             secret_type=self.secret_type,
             secret=self.secret,
+            secret_hash=self.secret_hash,
+            secret_length=self.secret_length,
         )
 
 

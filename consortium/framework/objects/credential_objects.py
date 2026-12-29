@@ -53,7 +53,8 @@ class Credential:
 
     Never carries the raw secret: only its `secret_hash` (used both as the deduplication
     key and to correlate the same secret seen across accounts) and its `secret_length`.
-    Request the plaintext explicitly as a `CredentialSecret`.
+    A weak secret can be guessed from these two, so `to_json` leaves them out. Request the
+    plaintext explicitly as a `CredentialSecret`.
     """
 
     credential_id: uuid.UUID
@@ -72,14 +73,16 @@ class Credential:
     datetime_updated: datetime
 
     def to_json(self) -> dict[str, JsonValue]:
-        """Serializes the credential to a JSON-compatible dictionary, never the secret."""
+        """Serializes the credential to a JSON-compatible dictionary.
+
+        Leaves out `secret_hash` and `secret_length`, as events carry this to users who
+        are not allowed to reveal the secret.
+        """
         return {
             "credential_id": str(self.credential_id),
             "realm": self.realm,
             "username": self.username,
             "secret_type": str(self.secret_type),
-            "secret_hash": self.secret_hash,
-            "secret_length": self.secret_length,
             "status": str(self.status),
             "description": self.description,
             "tags": list(self.tags),
@@ -103,6 +106,8 @@ class CredentialSecret:
     username: str | None
     secret_type: CredentialType
     secret: str = field(repr=False)
+    secret_hash: str
+    secret_length: int
 
     def __repr__(self) -> str:
         return (

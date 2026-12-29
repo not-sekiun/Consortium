@@ -1329,8 +1329,9 @@ class RestAPI:
     ) -> list[CredentialModel]:
         """List harvested credentials, without their secrets.
 
-        Requires the `READ_ALL_CREDENTIALS` permission. Every argument narrows the
-        result; omitted ones do not filter.
+        Requires the `READ_ALL_CREDENTIALS` permission, and `REVEAL_CREDENTIAL_SECRET`
+        to filter by `secret_hash`. Every argument narrows the result; omitted ones do not
+        filter.
 
         Args:
             realm: Only credentials in this realm.
@@ -1387,7 +1388,7 @@ class RestAPI:
         )
 
     async def get_credential_secret(self, credential_id: str) -> CredentialSecretModel:
-        """Return the specified credential's plaintext secret.
+        """Return the specified credential's plaintext secret, its hash and its length.
 
         Requires the `REVEAL_CREDENTIAL_SECRET` permission, which is distinct from, and
         more privileged than, `READ_CREDENTIAL`.

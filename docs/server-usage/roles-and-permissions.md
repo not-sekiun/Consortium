@@ -264,9 +264,10 @@ particular agent; there are no separate permissions for these agent filters.
 | `CREATE_CREDENTIAL`        | Store credentials, one at a time or in bulk.                         |
 | `READ_ALL_CREDENTIALS`     | List credentials without their secrets.                              |
 | `READ_CREDENTIAL`          | Read a credential and its sightings by its ID, without its secret.   |
-| `REVEAL_CREDENTIAL_SECRET` | Read the plaintext secret of a credential.                           |
+| `REVEAL_CREDENTIAL_SECRET` | Read a credential's plaintext secret, its hash and its length.       |
 | `UPDATE_CREDENTIAL`        | Update a credential's status, description, tags or data.             |
 | `DELETE_CREDENTIAL`        | Delete a credential and its sightings.                               |
 
 The `read` group does not include `REVEAL_CREDENTIAL_SECRET`. `ADMIN` and `OPERATOR`
-include it by default; `SPECTATOR` does not.
+include it by default; `SPECTATOR` does not. Filtering the credential list by secret hash
+requires it as well, because the filter shows whether a guessed secret is right.

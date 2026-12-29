@@ -25,7 +25,6 @@ async def test_credential_lifecycle_through_the_client(admin_api: RestAPI):
     credential = result.credential
     assert isinstance(credential, CredentialModel)
     assert credential.username == "root"
-    assert credential.secret_length == len("hunter2")
 
     credential_id = str(credential.credential_id)
     try:
@@ -45,6 +44,9 @@ async def test_credential_lifecycle_through_the_client(admin_api: RestAPI):
         secret = await admin_api.get_credential_secret(credential_id)
         assert isinstance(secret, CredentialSecretModel)
         assert secret.secret == "hunter2"
+        assert secret.secret_length == len("hunter2")
+        matching = await admin_api.get_all_credentials(secret_hash=secret.secret_hash)
+        assert [c.credential_id for c in matching] == [credential.credential_id]
 
         listed = await admin_api.get_all_credentials(realm="CORP")
         assert [c.credential_id for c in listed] == [credential.credential_id]

@@ -59,8 +59,6 @@ def credential_to_model(credential: Credential) -> CredentialModel:
         realm=credential.realm,
         username=credential.username,
         secret_type=credential.secret_type,
-        secret_hash=credential.secret_hash,
-        secret_length=credential.secret_length,
         status=credential.status,
         description=credential.description,
         tags=list(credential.tags),
@@ -79,6 +77,8 @@ def credential_secret_to_model(secret: CredentialSecret) -> CredentialSecretMode
         username=secret.username,
         secret_type=secret.secret_type,
         secret=secret.secret,
+        secret_hash=secret.secret_hash,
+        secret_length=secret.secret_length,
     )
 
 

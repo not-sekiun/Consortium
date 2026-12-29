@@ -94,9 +94,10 @@ async def test_create_new_emits_created_event_without_secret(
 
     created = events_service.events_of_type(EventType.CREDENTIAL_CREATED)
     assert len(created) == 1
-    assert "credential" in created[0].data
+    assert created[0].data == result.credential.to_json()
     assert _no_secret_leaked(events_service)
-    assert "secret" not in created[0].data["credential"]
+    # A weak secret can be guessed from its hash and length.
+    assert not {"secret", "secret_hash", "secret_length"} & created[0].data.keys()
 
 
 async def test_create_merges_and_emits_updated_event(
@@ -358,7 +359,7 @@ async def test_delete_emits_event_with_pre_delete_snapshot(
     await flush_background_tasks()
     deleted_events = events_service.events_of_type(EventType.CREDENTIAL_DELETED)
     assert len(deleted_events) == 1
-    assert deleted_events[0].data["credential"]["username"] == "admin"
+    assert deleted_events[0].data["username"] == "admin"
     assert _no_secret_leaked(events_service)
     with pytest.raises(CredentialNotFoundError):
         await service.get(credential_id=created.credential.credential_id)
