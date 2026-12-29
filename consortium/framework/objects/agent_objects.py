@@ -23,6 +23,8 @@ class AgentProtocol(Protocol):
         agent_id: The unique ID of the agent.
         agent_handler: The agent handler that runs the agent's tasks.
         agent_type: The name of the agent type the agent is registered as.
+        supported_capabilities: The resolved subset of capability names from
+            `agent_handler.capabilities` that this agent supports.
         payload_id: The ID of the payload the agent runs from, if it reported one.
         name: The human-readable name of the agent.
         description: A description of the agent.
@@ -47,6 +49,7 @@ class AgentProtocol(Protocol):
     agent_id: uuid.UUID
     agent_handler: BaseAgentHandler
     agent_type: str
+    supported_capabilities: frozenset[str]
     payload_id: str | None
     name: str
     description: str

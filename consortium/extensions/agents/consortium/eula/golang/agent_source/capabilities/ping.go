@@ -1,3 +1,5 @@
+//go:build !no_ping
+
 package capabilities
 
 import (
@@ -40,4 +42,8 @@ func Ping(ctx *Context) error {
 	}
 
 	return nil
+}
+
+func init() {
+	register("ping", Ping)
 }

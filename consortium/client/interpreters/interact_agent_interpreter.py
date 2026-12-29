@@ -91,7 +91,12 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
         )
 
     async def _register_agent_capability_commands(self) -> None:
-        agent_capabilities = self.agent.capabilities
+        supported = set(self.agent.supported_capabilities)
+        agent_capabilities = {
+            name: capability
+            for name, capability in self.agent.capabilities.items()
+            if name in supported
+        }
 
         for name in self._capability_command_names:
             self.unregister_command(name)

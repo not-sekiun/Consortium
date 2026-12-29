@@ -1,5 +1,6 @@
 from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCapabilityNotFoundError,
+    AgentCapabilityNotSupportedError,
     AgentCapabilityOptionNotFoundError,
     AgentCapabilityOptionValueValidationError,
     AgentCapabilityValidatingFunctionError,
@@ -31,6 +32,7 @@ __all__ = [
     "AgentTaskNotFoundError",
     "AgentTaskingError",
     "AgentCapabilityNotFoundError",
+    "AgentCapabilityNotSupportedError",
     "AgentCapabilityOptionNotFoundError",
     "AgentCapabilityValidatingFunctionError",
     "MissingRequiredAgentCapabilityOptionError",
