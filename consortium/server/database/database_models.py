@@ -478,7 +478,8 @@ class CredentialDBModel(Base):
         )
     )
     secret_hash: Mapped[str] = mapped_column(String(64))
-    secret: Mapped[str] = mapped_column(Text)
+    # Loaded only on request, so that reading metadata never fetches a secret.
+    secret: Mapped[str] = mapped_column(Text, deferred=True)
     secret_length: Mapped[int] = mapped_column(Integer)
     status: Mapped[CredentialStatus] = mapped_column(
         Enum(

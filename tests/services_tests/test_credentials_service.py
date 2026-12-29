@@ -71,7 +71,10 @@ def service(
 
 
 def _no_secret_leaked(events_service: RecordingEventsService) -> bool:
-    return all(_SECRET not in json.dumps(event.data) for event in events_service.events)
+    return all(
+        _SECRET not in event.message and _SECRET not in json.dumps(event.data)
+        for event in events_service.events
+    )
 
 
 async def test_create_new_emits_created_event_without_secret(
@@ -114,8 +117,11 @@ async def test_create_merges_and_emits_updated_event(
     await flush_background_tasks()
     assert result.created is False
     assert result.credential.tags == ("alpha", "beta")
-    assert len(events_service.events_of_type(EventType.CREDENTIAL_CREATED)) == 1
-    assert len(events_service.events_of_type(EventType.CREDENTIAL_UPDATED)) == 1
+    assert [event.event_type for event in events_service.events] == [
+        EventType.CREDENTIAL_CREATED,
+        EventType.CREDENTIAL_UPDATED,
+    ]
+    assert _no_secret_leaked(events_service)
 
 
 async def test_secret_whitespace_preserved_and_retrievable(
@@ -243,9 +249,10 @@ async def test_create_many_dedups_and_emits_one_event(
     assert result.created_count == 2
     assert result.merged_count == 1
     assert len(result.credentials) == 2
-    ingested = events_service.events_of_type(EventType.CREDENTIALS_BULK_INGESTED)
-    assert len(ingested) == 1
-    assert ingested[0].data == {
+    # The summary is the only event: none is emitted for each credential.
+    (ingested,) = events_service.events
+    assert ingested.event_type == EventType.CREDENTIALS_BULK_INGESTED
+    assert ingested.data == {
         "created_count": 2,
         "merged_count": 1,
         "total_count": 2,
@@ -442,9 +449,9 @@ async def test_update_detects_json_type_change(service: CredentialsService):
         credential_id=created.credential.credential_id,
         credential_data={"flag": True},
     )
-    assert updated.credential_data == {"flag": True}
+    assert updated.credential_data["flag"] is True
     reloaded = await service.get(credential_id=created.credential.credential_id)
-    assert reloaded.credential_data == {"flag": True}
+    assert reloaded.credential_data["flag"] is True
 
 
 @pytest.mark.parametrize("field", ["limit", "offset"])

@@ -1,15 +1,18 @@
 import json
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, cast
+from itertools import batched
+from typing import cast
 
 from pydantic import JsonValue
-from sqlalchemy import CursorResult, delete, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
+from sqlalchemy.orm.attributes import flag_modified
 
 from consortium.api.models.enums import CredentialStatus, CredentialType
 from consortium.framework._core.utils import utc_now
@@ -24,6 +27,9 @@ from consortium.server.database.database_models import (
     CredentialSightingDBModel,
 )
 from consortium.server.database.sessions import BaseDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    DatabaseIntegrityError,
+)
 
 
 # UTF-8 has no encoding for an unpaired surrogate, so one stored in a metadata column
@@ -107,10 +113,22 @@ class CredentialWrite:
         )
 
 
-def _identity(write: CredentialWrite) -> tuple[str | None, str | None, str, str]:
-    realm = _storable_text(write.realm)
-    username = _storable_text(write.username)
-    return realm, username, realm or "", username or ""
+# Identifies a credential: its realm key, username key, secret type and secret hash.
+_IdentityKey = tuple[str, str, CredentialType, str]
+# Identifies a sighting: its credential, then the keys that `_sighting_keys` returns.
+_SightingKey = tuple[uuid.UUID, str, str, str, str, str]
+
+# Keeps a lookup under the number of values that a database accepts in one query.
+_LOOKUP_SIZE = 500
+
+
+def _identity_key(write: CredentialWrite) -> _IdentityKey:
+    return (
+        _storable_text(write.realm) or "",
+        _storable_text(write.username) or "",
+        write.secret_type,
+        write.secret_hash,
+    )
 
 
 def _sighting_keys(write: CredentialWrite) -> tuple[str, str, str, str, str]:
@@ -131,18 +149,25 @@ class CredentialsDatabase(BaseDatabase):
     source as a sighting. Every write runs in one transaction.
     """
 
+    # A session for reading rows and then writing them, with no other writer in between.
+    # PostgreSQL locks the rows that are read with FOR UPDATE, which SQLite ignores. Its
+    # driver also begins no transaction for a SELECT, so one that locks out other writers
+    # is begun here.
+    @asynccontextmanager
+    async def _write_session(self, action: str) -> AsyncGenerator[AsyncSession]:
+        async with self._session(action=action) as session:
+            connection = await session.connection()
+            if connection.dialect.name == "sqlite":
+                await connection.exec_driver_sql("BEGIN IMMEDIATE")
+            yield session
+
     async def upsert(self, write: CredentialWrite) -> tuple[Credential, bool]:
         """Stores one credential, merging it into an existing identity if present.
 
         Returns the affected credential snapshot and whether it was newly created.
         """
-        now = utc_now()
-        async with self._session(action="store the credential") as session:
-            row, created = await self._upsert_in_session(
-                session=session, write=write, now=now
-            )
-            await session.flush()
-            return row.to_domain_model(), created
+        created_count, _, credentials = await self.upsert_many(writes=[write])
+        return credentials[0], created_count == 1
 
     async def upsert_many(
         self, writes: Sequence[CredentialWrite]
@@ -153,90 +178,123 @@ class CredentialsDatabase(BaseDatabase):
         created, the number merged, and the unique affected credential snapshots in the
         order they were first seen in the batch.
         """
-        now = utc_now()
-        created_count = 0
-        merged_count = 0
-        ordered_ids: list[uuid.UUID] = []
-        affected: dict[uuid.UUID, CredentialDBModel] = {}
-        async with self._session(action="store the credentials") as session:
+        try:
+            return await self._store(writes=writes)
+        except DatabaseIntegrityError:
+            # On PostgreSQL another writer can insert one of the new credentials first.
+            # Nothing was stored, and the second attempt finds that row and merges.
+            return await self._store(writes=writes)
+
+    async def _store(
+        self, writes: Sequence[CredentialWrite]
+    ) -> tuple[int, int, list[Credential]]:
+        async with self._write_session(action="store the credentials") as session:
+            rows = await self._find_rows(session=session, writes=writes)
+            sightings = await self._find_sightings(
+                session=session, rows=list(rows.values())
+            )
+            now = utc_now()
+            created_count = 0
+            affected: dict[uuid.UUID, CredentialDBModel] = {}
+            new_sightings: list[CredentialSightingDBModel] = []
             for write in writes:
-                row, created = await self._upsert_in_session(
-                    session=session, write=write, now=now
-                )
-                if created:
+                identity_key = _identity_key(write=write)
+                row = rows.get(identity_key)
+                if row is None:
+                    row = self._new_row(write=write, now=now)
+                    rows[identity_key] = row
+                    session.add(row)
                     created_count += 1
                 else:
-                    merged_count += 1
-                if row.credential_id not in affected:
-                    ordered_ids.append(row.credential_id)
+                    self._merge_into(row=row, write=write, now=now)
                 affected[row.credential_id] = row
+
+                if not write.has_provenance:
+                    continue
+                sighting_key = (row.credential_id, *_sighting_keys(write=write))
+                sighting = sightings.get(sighting_key)
+                if sighting is None:
+                    sighting = self._new_sighting(
+                        credential_id=row.credential_id, write=write, now=now
+                    )
+                    sightings[sighting_key] = sighting
+                    new_sightings.append(sighting)
+                    row.sighting_count += 1
+                else:
+                    sighting.datetime_last_seen = now
+            # The credentials go first, since the sightings refer to them.
             await session.flush()
-            credentials = [
-                affected[credential_id].to_domain_model()
-                for credential_id in ordered_ids
-            ]
-        return created_count, merged_count, credentials
+            session.add_all(new_sightings)
+            await session.flush()
+            return (
+                created_count,
+                len(writes) - created_count,
+                [row.to_domain_model() for row in affected.values()],
+            )
 
-    async def _upsert_in_session(
-        self, session: AsyncSession, write: CredentialWrite, now: datetime
-    ) -> tuple[CredentialDBModel, bool]:
-        row = await self._find_identity_row(session=session, write=write)
-        if row is None:
-            try:
-                # A SAVEPOINT isolates the insert so a concurrent insert of the same
-                # identity (possible on PostgreSQL READ COMMITTED; SQLite serializes
-                # writers and never hits it) rolls back to here, leaving the outer
-                # transaction usable, and we re-read and merge instead.
-                async with session.begin_nested():
-                    row = self._new_row(write=write, now=now)
-                    session.add(row)
-                    if write.has_provenance:
-                        row.sighting_count = 1
-                        session.add(
-                            self._new_sighting(
-                                credential_id=row.credential_id, write=write, now=now
-                            )
-                        )
-                    await session.flush()
-                return row, True
-            except IntegrityError:
-                row = await self._find_identity_row(session=session, write=write)
-                if row is None:
-                    # The conflict was not our identity constraint, or the winning row
-                    # was deleted again before the re-read. Re-raise so the session
-                    # layer converts it into a database error rather than crashing.
-                    raise
-        await self._merge_into(session=session, row=row, write=write, now=now)
-        return row, False
-
-    async def _find_identity_row(
-        self, session: AsyncSession, write: CredentialWrite
-    ) -> CredentialDBModel | None:
-        _, _, realm_key, username_key = _identity(write=write)
-        return (
-            await session.scalars(
+    async def _find_rows(
+        self, session: AsyncSession, writes: Sequence[CredentialWrite]
+    ) -> dict[_IdentityKey, CredentialDBModel]:
+        # Sorted, so that two batches lock the rows they share in the same order.
+        identity_keys = sorted({_identity_key(write=write) for write in writes})
+        rows: dict[_IdentityKey, CredentialDBModel] = {}
+        for chunk in batched(identity_keys, _LOOKUP_SIZE, strict=False):
+            found = await session.scalars(
                 select(CredentialDBModel)
                 .where(
-                    CredentialDBModel.realm_key == realm_key,
-                    CredentialDBModel.username_key == username_key,
-                    CredentialDBModel.secret_type == write.secret_type,
-                    CredentialDBModel.secret_hash == write.secret_hash,
+                    tuple_(
+                        CredentialDBModel.realm_key,
+                        CredentialDBModel.username_key,
+                        CredentialDBModel.secret_type,
+                        CredentialDBModel.secret_hash,
+                    ).in_(chunk)
                 )
-                # Serialize concurrent merges into the same credential on PostgreSQL so
-                # a sighting insert, sighting_count bump, and tag/data merge cannot race
-                # (SQLite ignores row locks and serializes writers anyway).
+                .order_by(
+                    CredentialDBModel.realm_key,
+                    CredentialDBModel.username_key,
+                    CredentialDBModel.secret_type,
+                    CredentialDBModel.secret_hash,
+                )
                 .with_for_update()
             )
-        ).one_or_none()
+            for row in found:
+                rows[
+                    row.realm_key, row.username_key, row.secret_type, row.secret_hash
+                ] = row
+        return rows
+
+    async def _find_sightings(
+        self, session: AsyncSession, rows: Sequence[CredentialDBModel]
+    ) -> dict[_SightingKey, CredentialSightingDBModel]:
+        sightings: dict[_SightingKey, CredentialSightingDBModel] = {}
+        for chunk in batched(rows, _LOOKUP_SIZE, strict=False):
+            found = await session.scalars(
+                select(CredentialSightingDBModel).where(
+                    CredentialSightingDBModel.credential_id.in_(
+                        [row.credential_id for row in chunk]
+                    )
+                )
+            )
+            for sighting in found:
+                sightings[
+                    sighting.credential_id,
+                    sighting.agent_id_key,
+                    sighting.task_id_key,
+                    sighting.artifact_id_key,
+                    sighting.host_key,
+                    sighting.origin,
+                ] = sighting
+        return sightings
 
     def _new_row(self, write: CredentialWrite, now: datetime) -> CredentialDBModel:
-        realm, username, realm_key, username_key = _identity(write=write)
+        realm = _storable_text(write.realm)
+        username = _storable_text(write.username)
         return CredentialDBModel(
             credential_id=uuid.uuid4(),
             realm=realm,
-            realm_key=realm_key,
+            realm_key=realm or "",
             username=username,
-            username_key=username_key,
+            username_key=username or "",
             secret_type=write.secret_type,
             secret_hash=write.secret_hash,
             secret=write.secret,
@@ -274,12 +332,8 @@ class CredentialsDatabase(BaseDatabase):
             datetime_last_seen=now,
         )
 
-    async def _merge_into(
-        self,
-        session: AsyncSession,
-        row: CredentialDBModel,
-        write: CredentialWrite,
-        now: datetime,
+    def _merge_into(
+        self, row: CredentialDBModel, write: CredentialWrite, now: datetime
     ) -> None:
         row.datetime_last_seen = max(row.datetime_last_seen, now)
         row.datetime_updated = now
@@ -295,38 +349,6 @@ class CredentialsDatabase(BaseDatabase):
             for key, value in _storable_data(write.credential_data).items():
                 merged_data.setdefault(key, value)
             row.credential_data = merged_data
-        if write.has_provenance:
-            await self._record_sighting(session=session, row=row, write=write, now=now)
-
-    async def _record_sighting(
-        self,
-        session: AsyncSession,
-        row: CredentialDBModel,
-        write: CredentialWrite,
-        now: datetime,
-    ) -> None:
-        agent_key, task_key, artifact_key, host_key, origin = _sighting_keys(
-            write=write
-        )
-        existing = (
-            await session.scalars(
-                select(CredentialSightingDBModel).where(
-                    CredentialSightingDBModel.credential_id == row.credential_id,
-                    CredentialSightingDBModel.agent_id_key == agent_key,
-                    CredentialSightingDBModel.task_id_key == task_key,
-                    CredentialSightingDBModel.artifact_id_key == artifact_key,
-                    CredentialSightingDBModel.host_key == host_key,
-                    CredentialSightingDBModel.origin == origin,
-                )
-            )
-        ).one_or_none()
-        if existing is not None:
-            existing.datetime_last_seen = now
-            return
-        session.add(
-            self._new_sighting(credential_id=row.credential_id, write=write, now=now)
-        )
-        row.sighting_count = row.sighting_count + 1
 
     async def find(self, credential_id: uuid.UUID) -> Credential | None:
         async with self._session(action="get the credential by ID") as session:
@@ -335,7 +357,11 @@ class CredentialsDatabase(BaseDatabase):
 
     async def find_secret(self, credential_id: uuid.UUID) -> CredentialSecret | None:
         async with self._session(action="get the credential secret") as session:
-            row = await session.get(CredentialDBModel, credential_id)
+            row = await session.get(
+                CredentialDBModel,
+                credential_id,
+                options=[undefer(CredentialDBModel.secret)],
+            )
             return row.to_secret() if row is not None else None
 
     async def get_sightings(
@@ -430,8 +456,10 @@ class CredentialsDatabase(BaseDatabase):
         tags: Sequence[str] | None = None,
         credential_data: dict[str, JsonValue] | None = None,
     ) -> tuple[Credential | None, bool]:
-        async with self._session(action="update the credential") as session:
-            row = await session.get(CredentialDBModel, credential_id)
+        async with self._write_session(action="update the credential") as session:
+            row = await session.get(
+                CredentialDBModel, credential_id, with_for_update=True
+            )
             if row is None:
                 return None, False
             changed = False
@@ -454,6 +482,8 @@ class CredentialsDatabase(BaseDatabase):
                 # 0 vs False) still counts as a change and is persisted.
                 if _json_key(row.credential_data) != _json_key(new_data):
                     row.credential_data = new_data
+                    # SQLAlchemy skips a value equal to the old one, as 1 is to True.
+                    flag_modified(row, "credential_data")
                     changed = True
             if changed:
                 row.datetime_updated = utc_now()
@@ -461,23 +491,17 @@ class CredentialsDatabase(BaseDatabase):
             return row.to_domain_model(), changed
 
     async def delete(self, credential_id: uuid.UUID) -> Credential | None:
-        async with self._session(action="delete the credential") as session:
-            row = await session.get(CredentialDBModel, credential_id)
+        async with self._write_session(action="delete the credential") as session:
+            row = await session.get(
+                CredentialDBModel, credential_id, with_for_update=True
+            )
             if row is None:
                 return None
             # Snapshot before deleting; `ON DELETE CASCADE` removes the sightings.
             snapshot = row.to_domain_model()
-            # A conditional DELETE reports how many rows it removed, so a credential
-            # deleted concurrently between the read and here returns not-found (0 rows)
-            # instead of reporting a second successful delete.
-            result = cast(
-                "CursorResult[Any]",
-                await session.execute(
-                    delete(CredentialDBModel).where(
-                        CredentialDBModel.credential_id == credential_id
-                    )
-                ),
+            await session.execute(
+                delete(CredentialDBModel).where(
+                    CredentialDBModel.credential_id == credential_id
+                )
             )
-            if result.rowcount == 0:
-                return None
             return snapshot

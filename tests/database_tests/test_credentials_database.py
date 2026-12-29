@@ -1,11 +1,13 @@
+import asyncio
 import hashlib
 import uuid
 from collections.abc import AsyncIterator
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from pydantic import JsonValue
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from consortium.api.models.enums import CredentialStatus, CredentialType
@@ -15,7 +17,13 @@ from consortium.server.database.credentials_database import (
     CredentialWrite,
 )
 from consortium.server.database.database_models import CredentialSightingDBModel
-from consortium.server.database.engine import create_session_factory
+from consortium.server.database.engine import (
+    create_session_factory,
+    initialize_database,
+)
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from tests.database_helpers import create_in_memory_test_engine
 
 pytestmark = pytest.mark.anyio
@@ -38,6 +46,18 @@ async def engine() -> AsyncIterator[AsyncEngine]:
 @pytest.fixture
 def database(engine: AsyncEngine) -> CredentialsDatabase:
     return CredentialsDatabase(session_factory=create_session_factory(engine=engine))
+
+
+# In a file, where unlike in memory several connections write at the same time.
+@pytest.fixture
+async def file_database(tmp_path: Path) -> AsyncIterator[CredentialsDatabase]:
+    engine = await initialize_database(
+        connection_string=f"sqlite+aiosqlite:///{(tmp_path / 'test.db').as_posix()}"
+    )
+    try:
+        yield CredentialsDatabase(session_factory=create_session_factory(engine=engine))
+    finally:
+        await engine.dispose()
 
 
 def make_write(
@@ -207,9 +227,15 @@ async def test_identical_source_updates_last_seen_without_bumping_count(
 ):
     write = make_write(host="DC01", origin="secretsdump")
     credential, _ = await database.upsert(write=write)
+    before = await database.get_sightings(credential_id=credential.credential_id)
+    await asyncio.sleep(0.05)
     again, _ = await database.upsert(write=write)
+    after = await database.get_sightings(credential_id=credential.credential_id)
     assert again.sighting_count == 1
     assert await _count_sightings(engine, credential.credential_id) == 1
+    assert before and after
+    assert after[0].datetime_first_seen == before[0].datetime_first_seen
+    assert after[0].datetime_last_seen > before[0].datetime_last_seen
 
 
 async def test_distinct_source_increments_count(
@@ -265,6 +291,75 @@ async def test_upsert_many_dedups_within_batch_and_against_existing(
     assert [credential.username for credential in credentials] == ["a", "existing", "b"]
     affected_a = next(c for c in credentials if c.username == "a")
     assert affected_a.sighting_count == 2
+
+
+async def test_failed_batch_stores_nothing(
+    database: CredentialsDatabase, engine: AsyncEngine
+):
+    existing, _ = await database.upsert(write=make_write(username="existing"))
+    async with engine.begin() as connection:
+        await connection.execute(
+            text(
+                "CREATE TRIGGER reject BEFORE INSERT ON credentials "
+                "WHEN NEW.username = 'rejected' "
+                "BEGIN SELECT RAISE(ABORT, 'rejected'); END"
+            )
+        )
+    with pytest.raises(BaseDatabaseError):
+        await database.upsert_many(
+            writes=[
+                make_write(username="a", host="H1"),
+                make_write(username="existing", host="H1", tags=("new",)),
+                make_write(username="rejected"),
+            ]
+        )
+    assert await database.get_all() == [existing]
+    assert await _count_sightings(engine, existing.credential_id) == 0
+
+
+async def test_concurrent_merges_keep_every_change(file_database: CredentialsDatabase):
+    names = {f"n{index}" for index in range(20)}
+    results = await asyncio.gather(
+        *(
+            file_database.upsert(
+                write=make_write(host=name, tags=(name,), credential_data={name: 1})
+            )
+            for name in names
+        )
+    )
+    assert [created for _, created in results].count(True) == 1
+    (credential,) = await file_database.get_all()
+    sightings = await file_database.get_sightings(
+        credential_id=credential.credential_id
+    )
+    assert sightings is not None
+    assert {sighting.host for sighting in sightings} == names
+    assert credential.sighting_count == len(names)
+    assert set(credential.tags) == names
+    assert set(credential.credential_data) == names
+
+
+async def test_concurrent_updates_and_delete_leave_nothing_behind(
+    file_database: CredentialsDatabase,
+):
+    # Each update either comes before the delete or finds no credential. A few rounds, as
+    # which one a round exercises is up to the scheduler.
+    for _ in range(5):
+        credential, _ = await file_database.upsert(write=make_write())
+        credential_id = credential.credential_id
+        *updates, deleted = await asyncio.gather(
+            *(
+                file_database.update(
+                    credential_id=credential_id, description=f"d{index}"
+                )
+                for index in range(8)
+            ),
+            file_database.delete(credential_id=credential_id),
+        )
+        assert deleted is not None
+        for updated, changed in updates:
+            assert changed is (updated is not None)
+        assert await file_database.find(credential_id=credential_id) is None
 
 
 async def test_get_all_filters_and_pagination(database: CredentialsDatabase):
