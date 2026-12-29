@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-<p align="center"><b>Modern C2 framework built for extensibility</b></p>
+<p align="center"><b>Collaborative, extensible, language-and-protocol agnostic C2 framework built for the agentic era.</b></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.15%2B-306998?logo=python&logoColor=FFD43B" alt="Python Version">
@@ -60,6 +60,10 @@ custom ones.
 - **Language-agnostic modular listener-agent design**: Ships with built-in listeners and
   agents while supporting custom agents in any language and custom listeners natively in
   Python or over the REST API.
+- **Agentic harness with human-in-the-loop control**: Drive operations through the
+  bundled [agentic harness](https://not-sekiun.github.io/Consortium/harness-usage/harness-usage-overview/)
+  with configurable LLM providers, permission policies, interactive approval prompts, and
+  an audit log.
 
 ## Getting Started
 
