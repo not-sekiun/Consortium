@@ -21,11 +21,22 @@ import (
 	"time"
 )
 
-const wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+const (
+	wsGUID                     = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+	maxWSMessageSize           = 101 * 1024 * 1024
+	defaultWSWriteTimeout      = defaultHTTPTimeout
+	defaultWSCloseWriteTimeout = 2 * time.Second
+)
 
 // ErrWSDisconnected indicates that the persistent WebSocket connection was
 // closed or dropped and the agent should reconnect and re-register.
 var ErrWSDisconnected = errors.New("websocket disconnected")
+
+type wsIncomingMessage struct {
+	opcode byte
+	data   []byte
+	err    error
+}
 
 // WSConnection is a minimal pure-stdlib RFC 6455 WebSocket client implementing
 // the same agent connection contract as the HTTP polling Connection.
@@ -37,10 +48,12 @@ type WSConnection struct {
 	wsURLPaths      []string
 	extraHeaders    map[string]string
 
-	mu      sync.Mutex
-	conn    net.Conn
-	reader  *bufio.Reader
-	agentID string
+	mu       sync.Mutex
+	conn     net.Conn
+	reader   *bufio.Reader
+	incoming chan wsIncomingMessage
+	done     chan struct{}
+	agentID  string
 }
 
 func NewWSConnection(
@@ -85,14 +98,36 @@ func (c *WSConnection) Close() error {
 
 func (c *WSConnection) closeLocked() error {
 	c.agentID = ""
+	if c.done != nil {
+		close(c.done)
+		c.done = nil
+	}
+	c.incoming = nil
 	if c.conn == nil {
 		return nil
 	}
-	_ = c.writeFrameLocked(0x8, nil)
+	_ = c.writeFrameLocked(0x8, nil, defaultWSCloseWriteTimeout)
 	err := c.conn.Close()
 	c.conn = nil
 	c.reader = nil
 	return err
+}
+
+func (c *WSConnection) dropConnIfCurrent(conn net.Conn) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.conn != conn {
+		return
+	}
+	c.agentID = ""
+	if c.done != nil {
+		close(c.done)
+		c.done = nil
+	}
+	c.incoming = nil
+	_ = c.conn.Close()
+	c.conn = nil
+	c.reader = nil
 }
 
 func (c *WSConnection) dialLocked() error {
@@ -164,7 +199,7 @@ func (c *WSConnection) dialLocked() error {
 	return nil
 }
 
-func (c *WSConnection) writeFrameLocked(opcode byte, payload []byte) error {
+func (c *WSConnection) writeFrameLocked(opcode byte, payload []byte, timeout time.Duration) error {
 	if c.conn == nil {
 		return ErrWSDisconnected
 	}
@@ -198,16 +233,14 @@ func (c *WSConnection) writeFrameLocked(opcode byte, payload []byte) error {
 		frame[headerLen+i] = payload[i] ^ mask[i&3]
 	}
 
+	_ = c.conn.SetWriteDeadline(time.Now().Add(timeout))
 	if _, err := c.conn.Write(frame); err != nil {
 		return fmt.Errorf("%w: %v", ErrWSDisconnected, err)
 	}
 	return nil
 }
 
-func (c *WSConnection) readMessage() (byte, []byte, error) {
-	c.mu.Lock()
-	reader := c.reader
-	c.mu.Unlock()
+func (c *WSConnection) readMessageFrom(conn net.Conn, reader *bufio.Reader) (byte, []byte, error) {
 	if reader == nil {
 		return 0, nil, ErrWSDisconnected
 	}
@@ -218,7 +251,6 @@ func (c *WSConnection) readMessage() (byte, []byte, error) {
 	for {
 		var hdr [2]byte
 		if _, err := io.ReadFull(reader, hdr[:]); err != nil {
-			_ = c.Close()
 			return 0, nil, fmt.Errorf("%w: %v", ErrWSDisconnected, err)
 		}
 
@@ -231,31 +263,34 @@ func (c *WSConnection) readMessage() (byte, []byte, error) {
 		case 126:
 			var ext [2]byte
 			if _, err := io.ReadFull(reader, ext[:]); err != nil {
-				_ = c.Close()
 				return 0, nil, fmt.Errorf("%w: %v", ErrWSDisconnected, err)
 			}
 			length = uint64(binary.BigEndian.Uint16(ext[:]))
 		case 127:
 			var ext [8]byte
 			if _, err := io.ReadFull(reader, ext[:]); err != nil {
-				_ = c.Close()
 				return 0, nil, fmt.Errorf("%w: %v", ErrWSDisconnected, err)
 			}
 			length = binary.BigEndian.Uint64(ext[:])
 		}
 
+		if length > maxWSMessageSize {
+			return 0, nil, fmt.Errorf("%w: frame length %d exceeds maximum", ErrWSDisconnected, length)
+		}
+		if opcode == 0x0 && uint64(len(fragments))+length > maxWSMessageSize {
+			return 0, nil, fmt.Errorf("%w: fragmented message size exceeds maximum", ErrWSDisconnected)
+		}
+
 		var mask [4]byte
 		if masked {
 			if _, err := io.ReadFull(reader, mask[:]); err != nil {
-				_ = c.Close()
 				return 0, nil, fmt.Errorf("%w: %v", ErrWSDisconnected, err)
 			}
 		}
 
-		payload := make([]byte, length)
+		payload := make([]byte, int(length))
 		if length > 0 {
 			if _, err := io.ReadFull(reader, payload); err != nil {
-				_ = c.Close()
 				return 0, nil, fmt.Errorf("%w: %v", ErrWSDisconnected, err)
 			}
 			if masked {
@@ -268,13 +303,14 @@ func (c *WSConnection) readMessage() (byte, []byte, error) {
 		switch opcode {
 		case 0x9: // Ping
 			c.mu.Lock()
-			_ = c.writeFrameLocked(0xA, payload)
+			if c.conn == conn {
+				_ = c.writeFrameLocked(0xA, payload, defaultWSWriteTimeout)
+			}
 			c.mu.Unlock()
 			continue
 		case 0xA: // Pong
 			continue
 		case 0x8: // Close
-			_ = c.Close()
 			return 0, nil, ErrWSDisconnected
 		case 0x0: // Continuation
 			fragments = append(fragments, payload...)
@@ -285,6 +321,31 @@ func (c *WSConnection) readMessage() (byte, []byte, error) {
 
 		if fin {
 			return msgOpcode, fragments, nil
+		}
+	}
+}
+
+func (c *WSConnection) readLoop(
+	conn net.Conn,
+	reader *bufio.Reader,
+	incoming chan wsIncomingMessage,
+	done chan struct{},
+) {
+	defer close(incoming)
+	for {
+		opcode, data, err := c.readMessageFrom(conn, reader)
+		if err != nil {
+			c.dropConnIfCurrent(conn)
+			select {
+			case incoming <- wsIncomingMessage{err: err}:
+			case <-done:
+			}
+			return
+		}
+		select {
+		case incoming <- wsIncomingMessage{opcode: opcode, data: data}:
+		case <-done:
+			return
 		}
 	}
 }
@@ -300,30 +361,45 @@ func (c *WSConnection) RegisterWithListener(agentData info.SystemInfo) (string, 
 		c.mu.Unlock()
 		return "", err
 	}
-	if err := c.writeFrameLocked(0x1, jsonData); err != nil {
+	if err := c.writeFrameLocked(0x1, jsonData, defaultWSWriteTimeout); err != nil {
 		_ = c.closeLocked()
 		c.mu.Unlock()
 		return "", err
 	}
+	conn := c.conn
+	reader := c.reader
 	c.mu.Unlock()
 
-	opcode, respBytes, err := c.readMessage()
+	opcode, respBytes, err := c.readMessageFrom(conn, reader)
 	if err != nil {
+		c.dropConnIfCurrent(conn)
 		return "", err
 	}
 	if opcode != 0x1 {
-		_ = c.Close()
+		c.dropConnIfCurrent(conn)
 		return "", errors.New("unexpected non-text registration response")
 	}
 
 	var regResp registrationResponse
 	if err := json.Unmarshal(respBytes, &regResp); err != nil {
-		_ = c.Close()
+		c.dropConnIfCurrent(conn)
 		return "", err
 	}
+
+	incoming := make(chan wsIncomingMessage, 64)
+	done := make(chan struct{})
 	c.mu.Lock()
+	if c.conn != conn {
+		c.mu.Unlock()
+		close(done)
+		return "", ErrWSDisconnected
+	}
 	c.agentID = regResp.AgentID
+	c.incoming = incoming
+	c.done = done
 	c.mu.Unlock()
+
+	go c.readLoop(conn, reader, incoming, done)
 	return regResp.AgentID, nil
 }
 
@@ -338,10 +414,11 @@ func parseWSTaskMessage(opcode byte, frame []byte) (any, error) {
 		if len(frame) < 4 {
 			return nil, errors.New("binary websocket frame missing JSON length prefix")
 		}
-		jsonLen := int(binary.BigEndian.Uint32(frame[:4]))
-		if 4+jsonLen > len(frame) {
+		rawJSONLen := binary.BigEndian.Uint32(frame[:4])
+		if uint64(rawJSONLen) > uint64(len(frame)-4) {
 			return nil, errors.New("binary websocket frame JSON length exceeds frame size")
 		}
+		jsonLen := int(rawJSONLen)
 		rawJSON = frame[4 : 4+jsonLen]
 		payload = frame[4+jsonLen:]
 	default:
@@ -384,11 +461,20 @@ func parseWSTaskMessage(opcode byte, frame []byte) (any, error) {
 }
 
 func (c *WSConnection) getTaskMessageFromListener() (any, error) {
-	opcode, frame, err := c.readMessage()
-	if err != nil {
-		return nil, err
+	c.mu.Lock()
+	incoming := c.incoming
+	c.mu.Unlock()
+	if incoming == nil {
+		return nil, ErrWSDisconnected
 	}
-	return parseWSTaskMessage(opcode, frame)
+	msg, ok := <-incoming
+	if !ok {
+		return nil, ErrWSDisconnected
+	}
+	if msg.err != nil {
+		return nil, msg.err
+	}
+	return parseWSTaskMessage(msg.opcode, msg.data)
 }
 
 func (c *WSConnection) GetTaskLaunchMessageFromListener() (TaskLaunchMessage, error) {
@@ -455,7 +541,7 @@ func (c *WSConnection) PostTaskMessageToListener(
 	}
 
 	if payload == nil {
-		if err := c.writeFrameLocked(0x1, jsonBytes); err != nil {
+		if err := c.writeFrameLocked(0x1, jsonBytes, defaultWSWriteTimeout); err != nil {
 			return err
 		}
 	} else {
@@ -463,7 +549,7 @@ func (c *WSConnection) PostTaskMessageToListener(
 		binary.BigEndian.PutUint32(frame[:4], uint32(len(jsonBytes)))
 		copy(frame[4:4+len(jsonBytes)], jsonBytes)
 		copy(frame[4+len(jsonBytes):], payload)
-		if err := c.writeFrameLocked(0x2, frame); err != nil {
+		if err := c.writeFrameLocked(0x2, frame, defaultWSWriteTimeout); err != nil {
 			return err
 		}
 	}

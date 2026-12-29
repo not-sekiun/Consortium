@@ -51,6 +51,11 @@ def test_ws_listener_template_validation_and_endpoint():
     assert listener.endpoint == "ws://127.0.0.1:8443"
     assert listener.parameters["ws_url_paths"] == ["/ws"]
 
+    ipv6_listener = template.create_listener(
+        parameters={"local_host": "::1", "local_port": 8443}
+    )
+    assert ipv6_listener.endpoint == "ws://[::1]:8443"
+
     with pytest.raises(ListenerTemplateOptionValueValidationError):
         template.create_listener(parameters={"heartbeat": -1.0})
 
