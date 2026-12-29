@@ -374,7 +374,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             stderr=asyncio.subprocess.PIPE,
         )
 
-        async def _wait_terminal(task_id: uuid.UUID, timeout: float = 15.0):
+        async def _wait_terminal(task_id: uuid.UUID, timeout: float = 75.0):
             deadline = asyncio.get_running_loop().time() + timeout
             while asyncio.get_running_loop().time() < deadline:
                 task = await harness.tasks_service.find(task_id=task_id)
@@ -410,6 +410,39 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             assert t.state == TaskState.SUCCEEDED
             assert any("wired-in e2e check" in e.message for e in entries)
 
+            multiline = tmp_path / "lines.txt"
+            multiline.write_text(
+                "alpha\nbeta\ngamma\ndelta\n", encoding="utf-8", newline="\n"
+            )
+
+            t, entries = await _run_task("head", {"path": str(multiline), "lines": 2})
+            assert t.state == TaskState.SUCCEEDED
+            assert any("alpha\nbeta\n" == e.message for e in entries)
+
+            t, entries = await _run_task("tail", {"path": str(multiline), "lines": 2})
+            assert t.state == TaskState.SUCCEEDED
+            assert any("gamma\ndelta\n" == e.message for e in entries)
+
+            t, entries = await _run_task(
+                "find", {"paths": [str(tmp_path)], "name": "*.txt", "type": "f"}
+            )
+            assert t.state == TaskState.SUCCEEDED
+            assert any(str(multiline) in e.message for e in entries)
+
+            t, entries = await _run_task(
+                "grep",
+                {
+                    "pattern": "GAMMA",
+                    "paths": [str(tmp_path)],
+                    "recursive": True,
+                    "ignore_case": True,
+                    "line_number": True,
+                    "include": ["*.txt"],
+                },
+            )
+            assert t.state == TaskState.SUCCEEDED
+            assert any(f"{multiline}:3:gamma" in e.message for e in entries)
+
             t, _ = await _run_task("ls", {"path": str(tmp_path)})
             assert t.state == TaskState.SUCCEEDED
 
@@ -434,7 +467,10 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             t, _ = await _run_task("cd", {"path": str(tmp_path)})
             assert t.state == TaskState.SUCCEEDED
 
-            t, entries = await _run_task("shell", {"command": "echo e2e_ok"})
+            # PowerShell can take over 10 seconds to start on a busy Windows CI machine.
+            t, entries = await _run_task(
+                "shell", {"command": "echo e2e_ok", "timeout": 60}
+            )
             assert t.state == TaskState.SUCCEEDED
             assert any("e2e_ok" in e.message for e in entries)
 
@@ -473,6 +509,138 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             assert t.state == TaskState.SUCCEEDED
             rc = await asyncio.wait_for(proc.wait(), timeout=5.0)
             assert rc == 0
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await proc.wait()
+            await listener.stop()
+
+
+@pytest.mark.skipif(shutil.which("go") is None, reason="Go toolchain not installed")
+async def test_golang_conditional_compile_build_tags_and_e2e_subset(tmp_path):
+    from consortium.extensions.agents.consortium.eula.golang.agent_generator import (
+        ALL_CAPABILITIES,
+    )
+    from consortium.framework.object_exceptions.agent_object_exceptions import (
+        AgentCapabilityNotSupportedError,
+    )
+
+    enabled = {"pwd", "cat", "kill"}
+    cap_map = {cap: (cap in enabled) for cap in ALL_CAPABILITIES}
+    port = _free_local_port()
+    parameters = {
+        "remote_host": "127.0.0.1",
+        "remote_port": port,
+        "tasks_url_paths": ["/tasks"],
+        "results_url_paths": ["/results"],
+        "registration_url_paths": ["/register"],
+        "sleep_time": 0.05,
+        "sleep_time_jitter": 0.0,
+        "extra_headers": {},
+        "debug": False,
+        "capabilities": cap_map,
+    }
+
+    binary = tmp_path / (
+        "eula_subset.exe" if sys.platform == "win32" else "eula_subset"
+    )
+    build_cmd = build_go_command(parameters, compiler="go", output_path=str(binary))
+    tags_arg = build_cmd[build_cmd.index("-tags") + 1].split(",")
+    assert "no_shell" in tags_arg
+    assert "no_ps" in tags_arg
+    assert "no_pwd" not in tags_arg
+    assert "no_cat" not in tags_arg
+    assert "no_kill" not in tags_arg
+
+    build = subprocess.run(
+        build_cmd,
+        cwd=str(_GOLANG_AGENT_SOURCE),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert build.returncode == 0, build.stderr
+
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+    async with running_harness(tmp_path=db_dir) as harness:
+        for cap in AgentHandler.capabilities.values():
+            harness.offer(cap)
+        harness.agent_handler.agent_type = "eula_multi"
+
+        registered_event = asyncio.Event()
+        registered_agents = []
+        listener_id = uuid.uuid4()
+
+        class _Bridge:
+            async def register(self, registration_message):
+                agent = await harness.agents_service.register(
+                    listener_id=listener_id,
+                    registration_message=registration_message,
+                )
+                registered_agents.append(agent)
+                registered_event.set()
+                return agent
+
+            async def get_next_task_message_sequential(self, agent_id, timeout=0):
+                agent_uuid = uuid.UUID(str(agent_id))
+                return await harness.task_execution_service.get_outboxes(
+                    agent_id=agent_uuid
+                ).get_next_task_message_sequential(timeout=timeout)
+
+            async def submit_task_message(self, agent_id, task_output_message):
+                agent_uuid = uuid.UUID(str(agent_id))
+                await harness.agents_service.submit_task_message(
+                    agent_id=agent_uuid,
+                    task_output_message=task_output_message,
+                )
+
+        listener = Listener(
+            parameters={
+                "local_host": "127.0.0.1",
+                "local_port": port,
+                "tasks_url_paths": parameters["tasks_url_paths"],
+                "results_url_paths": parameters["results_url_paths"],
+                "registration_url_paths": parameters["registration_url_paths"],
+            }
+        )
+        listener._services = SimpleNamespace(connected_agents=_Bridge())
+        await listener.start()
+
+        proc = await asyncio.create_subprocess_exec(
+            str(binary),
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            await asyncio.wait_for(registered_event.wait(), timeout=10.0)
+            agent = registered_agents[-1]
+            assert agent.supported_capabilities == frozenset(enabled)
+
+            # Tasking a disabled capability is denied server-side.
+            with pytest.raises(AgentCapabilityNotSupportedError):
+                await harness.agents_service.task(
+                    agent_id=agent.agent_id,
+                    command="shell",
+                    arguments={"command": "echo nope"},
+                )
+
+            # Tasking a compiled-in capability succeeds.
+            task = await harness.agents_service.task(
+                agent_id=agent.agent_id,
+                command="pwd",
+                arguments={},
+            )
+            done = await harness.wait_for_terminal(task_id=task.task_id)
+            assert done.state == TaskState.SUCCEEDED
+
+            kill_task = await harness.agents_service.task(
+                agent_id=agent.agent_id,
+                command="kill",
+                arguments={},
+            )
+            await harness.wait_for_terminal(task_id=kill_task.task_id)
+            assert await asyncio.wait_for(proc.wait(), timeout=5.0) == 0
         finally:
             if proc.returncode is None:
                 proc.kill()

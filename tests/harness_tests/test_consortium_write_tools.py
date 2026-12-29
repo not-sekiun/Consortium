@@ -90,6 +90,7 @@ def _sample_agent(**overrides: Any) -> dict[str, Any]:
         "endpoint": "10.0.0.5:443",
         "agent_type": _AGENT_TYPE,
         "capabilities": {},
+        "supported_capabilities": [],
         "user": "alice",
         "is_admin": False,
         "os": "linux",

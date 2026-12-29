@@ -260,3 +260,99 @@ async def test_update_agent_name_and_description(admin_client, mock_agent):
             expected_status_code=200,
             validator_function=lambda r, u=update: r.json().items() >= u.items(),
         )
+
+
+async def test_agent_supported_capabilities_subset_routing_and_invalid_logging(
+    admin_client, services, mock_agent
+):
+    from loguru import logger
+
+    logged_warnings: list[str] = []
+    sink_id = logger.add(
+        lambda msg: logged_warnings.append(str(msg)),
+        level="WARNING",
+    )
+    agent_type = services.agents.get(mock_agent["agent_id"]).agent_type
+    try:
+        agent = await services.agents.register(
+            listener_id=mock_agent["listener_id"],
+            registration_message=RegistrationMessageModel(
+                agent_type=agent_type,
+                supported_capabilities=["mock_cmd", "bogus_cap", "another_invalid"],
+            ),
+        )
+    finally:
+        logger.remove(sink_id)
+
+    try:
+        assert agent.supported_capabilities == frozenset({"mock_cmd"})
+        assert any(
+            "another_invalid" in entry and "bogus_cap" in entry
+            for entry in logged_warnings
+        )
+
+        # GET /api/agents/{id} exposes full capabilities catalog + resolved supported subset.
+        response = await admin_client.get(f"/api/agents/{agent.agent_id}")
+        validate_response(
+            test_response=response,
+            expected_model=AgentModel,
+            expected_status_code=200,
+        )
+        body = response.json()
+        assert "mock_cmd" in body["capabilities"]
+        assert "mock_blocking_cmd" in body["capabilities"]
+        assert body["supported_capabilities"] == ["mock_cmd"]
+
+        # Loaded capability succeeds.
+        ok = await admin_client.post(
+            f"/api/agents/{agent.agent_id}/tasks",
+            json={"command": "mock_cmd", "arguments": {}},
+        )
+        assert ok.status_code == 201, ok.text
+
+        # Capability on agent_type but not loaded on this agent is denied with 422.
+        validate_response(
+            test_response=await admin_client.post(
+                f"/api/agents/{agent.agent_id}/tasks",
+                json={"command": "mock_blocking_cmd", "arguments": {}},
+            ),
+            expected_error_code="AGENT_CAPABILITY_NOT_SUPPORTED_ERROR",
+            expected_status_code=422,
+        )
+
+        # Capability not on agent_type at all still returns NOT_FOUND.
+        validate_response(
+            test_response=await admin_client.post(
+                f"/api/agents/{agent.agent_id}/tasks",
+                json={"command": "totally_unknown_cmd", "arguments": {}},
+            ),
+            expected_error_code="AGENT_CAPABILITY_NOT_FOUND_ERROR",
+            expected_status_code=422,
+        )
+    finally:
+        await services.agents.deregister(agent_id=agent.agent_id)
+
+
+async def test_agent_with_empty_supported_capabilities_denies_all_tasking(
+    admin_client, services, mock_agent
+):
+    agent_type = services.agents.get(mock_agent["agent_id"]).agent_type
+    agent = await services.agents.register(
+        listener_id=mock_agent["listener_id"],
+        registration_message=RegistrationMessageModel(
+            agent_type=agent_type,
+            supported_capabilities=[],
+        ),
+    )
+    try:
+        assert agent.supported_capabilities == frozenset()
+        validate_response(
+            test_response=await admin_client.post(
+                f"/api/agents/{agent.agent_id}/tasks",
+                json={"command": "mock_cmd", "arguments": {}},
+            ),
+            expected_error_code="AGENT_CAPABILITY_NOT_SUPPORTED_ERROR",
+            expected_status_code=422,
+        )
+    finally:
+        await services.agents.deregister(agent_id=agent.agent_id)

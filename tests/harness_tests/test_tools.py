@@ -97,6 +97,7 @@ def _sample_agent() -> dict[str, Any]:
         "endpoint": "10.0.0.5:443",
         "agent_type": _AGENT_TYPE,
         "capabilities": _CAPABILITIES,
+        "supported_capabilities": sorted(_CAPABILITIES.keys()),
         "user": "alice",
         "is_admin": False,
         "os": "linux",

@@ -1,3 +1,5 @@
+//go:build !no_disconnect
+
 package capabilities
 
 import (
@@ -23,4 +25,8 @@ func Disconnect(ctx *Context) error {
 		time.Sleep(time.Duration(duration * float64(time.Second)))
 	}
 	return ErrDisconnect
+}
+
+func init() {
+	register("disconnect", Disconnect)
 }

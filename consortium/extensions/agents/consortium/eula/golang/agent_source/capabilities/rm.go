@@ -1,3 +1,5 @@
+//go:build !no_rm
+
 package capabilities
 
 import (
@@ -46,4 +48,8 @@ func Rm(ctx *Context) error {
 	}
 
 	return ctx.PostSuccess(fmt.Sprintf("Successfully removed '%s'.", path), nil, nil)
+}
+
+func init() {
+	register("rm", Rm)
 }

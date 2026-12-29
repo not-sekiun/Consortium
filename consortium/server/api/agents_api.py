@@ -120,6 +120,10 @@ async def task_agent(
         raise api_excs.AgentCapabilityNotFoundError.from_consortium_exception(
             consortium_exception=exc
         ) from None
+    except obj_excs.AgentCapabilityNotSupportedError as exc:
+        raise api_excs.AgentCapabilityNotSupportedError.from_consortium_exception(
+            consortium_exception=exc
+        ) from None
     except obj_excs.AgentCapabilityOptionNotFoundError as exc:
         raise api_excs.AgentCapabilityOptionNotFoundError.from_consortium_exception(
             consortium_exception=exc

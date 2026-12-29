@@ -1,3 +1,5 @@
+//go:build !no_mv
+
 package capabilities
 
 import (
@@ -78,4 +80,8 @@ func copyPath(source, target string, srcInfo os.FileInfo) error {
 		return copyDir(source, target)
 	}
 	return copyFile(source, target)
+}
+
+func init() {
+	register("mv", Mv)
 }

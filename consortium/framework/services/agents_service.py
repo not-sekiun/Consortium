@@ -40,6 +40,7 @@ class AgentsServiceProtocol(Protocol):
         local_ip: str | None = None,
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
+        supported_capabilities: list[str] | None = None,
     ) -> AgentProtocol:
         """Registers a new agent and emits an `AGENT_REGISTERED` event.
 

@@ -336,13 +336,21 @@ async def test_interact_agent_interpreter_resolves_capabilities_and_store_on_dem
                 "name": "whoami",
                 "description": "Print current user",
                 "options": {},
-            }
-        }
+            },
+            "shell": {
+                "name": "shell",
+                "description": "Run a shell command",
+                "options": {},
+            },
+        },
+        "supported_capabilities": ["whoami"],
     }
     interpreter = _build_interpreter(InteractAgentInterpreter, session, agent=agent)
 
     async with running(interpreter):
-        assert "whoami" in await completions_for(interpreter, "")
+        completions = await completions_for(interpreter, "")
+        assert "whoami" in completions
+        assert "shell" not in completions
         assert _fetches(fake_server, "/assets") == 0
 
         assert await completions_for(interpreter, "asset info ") == {_ASSET_ID}

@@ -120,6 +120,15 @@ _agent_capability_not_found_error = (
         ),
     )
 )
+_agent_capability_not_supported_error = (
+    agents_api_exceptions.AgentCapabilityNotSupportedError.from_consortium_exception(
+        consortium_exception=agent_object_exceptions.AgentCapabilityNotSupportedError(
+            command="<command>",
+            agent_str="<agent_str>",
+            agent_type_str="<agent_type_str>",
+        ),
+    )
+)
 _agent_capability_validating_function_error = agents_api_exceptions.AgentCapabilityValidatingFunctionError.from_consortium_exception(
     consortium_exception=agent_object_exceptions.AgentCapabilityValidatingFunctionError(
         agent_str="<agent_str>",
@@ -398,6 +407,7 @@ AgentTaskingValidationErrorResponse = _create_union_response_model(
         _missing_required_agent_capability_option_error,
         _agent_capability_option_not_found_error,
         _agent_capability_not_found_error,
+        _agent_capability_not_supported_error,
         _agent_capability_validating_function_error,
         _unprocessable_entity_error,
     ),

@@ -1,15 +1,11 @@
+//go:build !no_ps
+
 package capabilities
 
 import (
 	"fmt"
 	"sort"
 )
-
-type ProcessInfo struct {
-	PID  int    `json:"pid"`
-	PPID int    `json:"ppid"`
-	Name string `json:"name"`
-}
 
 func Ps(ctx *Context) error {
 	processes, err := listProcesses()
@@ -26,4 +22,8 @@ func Ps(ctx *Context) error {
 		map[string]any{"processes": processes},
 		nil,
 	)
+}
+
+func init() {
+	register("ps", Ps)
 }

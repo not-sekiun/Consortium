@@ -12,6 +12,31 @@ from consortium.framework.utils.container_utils import (
     ensure_container_runtime_available,
 )
 
+ALL_CAPABILITIES: tuple[str, ...] = (
+    "cat",
+    "cd",
+    "cp",
+    "delay",
+    "disconnect",
+    "download",
+    "find",
+    "grep",
+    "head",
+    "kill",
+    "ls",
+    "mv",
+    "open",
+    "ping",
+    "pkill",
+    "ps",
+    "pwd",
+    "rm",
+    "shell",
+    "sleep",
+    "tail",
+    "upload",
+)
+
 
 def encode_build_config(parameters: dict) -> str:
     """Encode generator build parameters into an unpadded base64url JSON string.
@@ -43,6 +68,18 @@ def build_ldflags(parameters: dict) -> str:
     return " ".join(flags)
 
 
+def build_go_tags(parameters: dict) -> list[str]:
+    tags: list[str] = []
+    if parameters.get("debug"):
+        tags.append("debug")
+    raw_capabilities = parameters.get("capabilities")
+    if isinstance(raw_capabilities, dict):
+        for cap in ALL_CAPABILITIES:
+            if not raw_capabilities.get(cap, False):
+                tags.append(f"no_{cap}")
+    return tags
+
+
 def build_go_command(
     parameters: dict,
     *,
@@ -54,9 +91,10 @@ def build_go_command(
     if not debug and compiler == "garble":
         command.append("-tiny")
     command.append("build")
-    if debug:
-        command.extend(["-tags", "debug"])
-    else:
+    tags = build_go_tags(parameters)
+    if tags:
+        command.extend(["-tags", ",".join(tags)])
+    if not debug:
         command.extend(["-trimpath", "-buildvcs=false"])
     command.extend(
         [
