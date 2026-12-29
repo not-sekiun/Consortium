@@ -2,15 +2,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete, func, select
-from sqlalchemy.orm.attributes import flag_modified
-from sqlalchemy.orm.exc import StaleDataError
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from consortium.server.database.database_models import ExtensionStoreEntryDBModel
 from consortium.server.database.sessions import BaseDatabase
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    BaseDatabaseError,
-    DatabaseIntegrityError,
-)
 
 # Returned by `get` when no entry exists, since `None` is a valid stored JSON value.
 MISSING = sentinel("MISSING")
@@ -31,46 +27,39 @@ class ExtensionStoreDatabase(BaseDatabase):
             return MISSING if entry is None else entry.value
 
     async def put(self, namespace: str, collection: str, key: str, value: Any) -> None:
-        # Two attempts, since a write can race another writer. If both insert the same
-        # new key, the loser hits a primary key violation and its retry updates instead;
-        # if the entry is deleted between this read and its update, the update matches
-        # no row and the retry inserts instead.
-        for attempt in range(2):
-            try:
-                async with self._session(
-                    action="write the extension store entry"
-                ) as session:
-                    entry = await session.get(
-                        ExtensionStoreEntryDBModel, (namespace, collection, key)
-                    )
-                    now = datetime.now(UTC)
-                    if entry is None:
-                        session.add(
-                            ExtensionStoreEntryDBModel(
-                                namespace=namespace,
-                                collection=collection,
-                                key=key,
-                                value=value,
-                                datetime_updated=now,
-                            )
-                        )
-                    else:
-                        entry.value = value
-                        # SQLAlchemy skips a value equal to the old one, as 1 is to True.
-                        flag_modified(entry, "value")
-                        entry.datetime_updated = now
-                return
-            except DatabaseIntegrityError:
-                if attempt == 1:
-                    raise
-            except StaleDataError as exc:
-                if attempt == 1:
-                    raise BaseDatabaseError(
-                        message="Failed to write the extension store entry."
-                    ) from exc
+        async with self._session(
+            action="write the extension store entry", write=True
+        ) as session:
+            now = datetime.now(UTC)
+            insert_fn = (
+                pg_insert
+                if session.get_bind().dialect.name == "postgresql"
+                else sqlite_insert
+            )
+            statement = insert_fn(ExtensionStoreEntryDBModel).values(
+                namespace=namespace,
+                collection=collection,
+                key=key,
+                value=value,
+                datetime_updated=now,
+            )
+            statement = statement.on_conflict_do_update(
+                index_elements=[
+                    ExtensionStoreEntryDBModel.namespace,
+                    ExtensionStoreEntryDBModel.collection,
+                    ExtensionStoreEntryDBModel.key,
+                ],
+                set_={
+                    "value": statement.excluded.value,
+                    "datetime_updated": statement.excluded.datetime_updated,
+                },
+            )
+            await session.execute(statement)
 
     async def delete(self, namespace: str, collection: str, key: str) -> bool:
-        async with self._session(action="delete the extension store entry") as session:
+        async with self._session(
+            action="delete the extension store entry", write=True
+        ) as session:
             result = await session.execute(
                 delete(ExtensionStoreEntryDBModel).where(
                     ExtensionStoreEntryDBModel.namespace == namespace,
@@ -125,7 +114,7 @@ class ExtensionStoreDatabase(BaseDatabase):
 
     async def clear_collection(self, namespace: str, collection: str) -> int:
         async with self._session(
-            action="clear the extension store collection"
+            action="clear the extension store collection", write=True
         ) as session:
             result = await session.execute(
                 delete(ExtensionStoreEntryDBModel).where(
@@ -137,7 +126,7 @@ class ExtensionStoreDatabase(BaseDatabase):
 
     async def delete_namespace(self, namespace: str) -> int:
         async with self._session(
-            action="delete the extension store namespace"
+            action="delete the extension store namespace", write=True
         ) as session:
             result = await session.execute(
                 delete(ExtensionStoreEntryDBModel).where(

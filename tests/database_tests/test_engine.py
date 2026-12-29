@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 from loguru import logger
-from sqlalchemy import delete, inspect, select, text
+from sqlalchemy import delete, event, inspect, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -23,6 +23,7 @@ from consortium.server.database.database_models import (
     UserAccountDBModel,
 )
 from consortium.server.database.engine import (
+    SQLITE_WRITE_TRANSACTION_OPTION,
     create_session_factory,
     initialize_database,
     is_in_memory_sqlite_url,
@@ -399,3 +400,48 @@ async def test_requiring_a_persistent_database_opens_file_backed_sqlite(
         assert await _get_role_names(engine=engine) == DEFAULT_ROLE_NAMES
     finally:
         await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_sqlite_uses_begin_for_reads_and_begin_immediate_for_writes(
+    tmp_path: pathlib.Path,
+):
+    connection_string = _sqlite_connection_string(path=tmp_path / "begin_modes.db")
+    engine = await initialize_database(connection_string=connection_string)
+    try:
+        begins: list[str] = []
+
+        def _record_begin(_conn, _cursor, statement, _parameters, _context, _many):
+            if statement.startswith("BEGIN"):
+                begins.append(statement)
+
+        event.listen(engine.sync_engine, "before_cursor_execute", _record_begin)
+        session_factory = create_session_factory(engine=engine)
+
+        async with session_factory.begin() as session:
+            await session.execute(select(RoleDBModel))
+
+        async with session_factory.begin() as session:
+            await session.connection(
+                execution_options={SQLITE_WRITE_TRANSACTION_OPTION: True}
+            )
+            await session.execute(select(RoleDBModel))
+
+        assert begins == ["BEGIN", "BEGIN IMMEDIATE"]
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.anyio
+async def test_concurrent_initialize_database_on_fresh_sqlite_succeeds(
+    tmp_path: pathlib.Path,
+):
+    connection_string = _sqlite_connection_string(path=tmp_path / "concurrent_init.db")
+    engines = await asyncio.gather(
+        *(initialize_database(connection_string=connection_string) for _ in range(4))
+    )
+    try:
+        assert await _get_role_names(engine=engines[0]) == DEFAULT_ROLE_NAMES
+    finally:
+        for engine in engines:
+            await engine.dispose()

@@ -25,7 +25,7 @@ class RolesDatabase(BaseDatabase):
     async def create(
         self, name: str, description: str, permissions: list[UserPermissions]
     ) -> Role:
-        async with self._session(action="create the role") as session:
+        async with self._session(action="create the role", write=True) as session:
             role = RoleDBModel(
                 name=name,
                 description=description,
@@ -43,8 +43,8 @@ class RolesDatabase(BaseDatabase):
         permissions: list[UserPermissions] | None = None,
     ) -> Role | None:
         try:
-            async with self._session(action="update the role") as session:
-                role = await session.get(RoleDBModel, role_id)
+            async with self._session(action="update the role", write=True) as session:
+                role = await session.get(RoleDBModel, role_id, with_for_update=True)
                 if role is None:
                     return None
                 if name is not None:
@@ -59,7 +59,7 @@ class RolesDatabase(BaseDatabase):
             return None
 
     async def delete(self, role_id: uuid.UUID) -> bool:
-        async with self._session(action="delete the role") as session:
+        async with self._session(action="delete the role", write=True) as session:
             result = await session.execute(
                 delete(RoleDBModel).where(RoleDBModel.role_id == role_id)
             )

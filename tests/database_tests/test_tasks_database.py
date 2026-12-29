@@ -1044,11 +1044,13 @@ async def test_get_event_log_page_detects_delete_between_header_and_entries(
             result = await self._inner.scalars(statement, *args, **kwargs)
             if not self._deleted and "task_event_log_entries" not in str(statement):
                 self._deleted = True
-                async with engine.begin() as conn:
-                    await conn.execute(
-                        text("DELETE FROM tasks WHERE task_id = :id"),
-                        {"id": task.task_id.hex},
-                    )
+                # Execute on the same session to simulate PostgreSQL READ COMMITTED
+                # visibility (SQLite explicit BEGIN holds a consistent WAL snapshot
+                # across both SELECTs, so an external delete is not visible mid-read).
+                await self._inner.execute(
+                    text("DELETE FROM tasks WHERE task_id = :id"),
+                    {"id": task.task_id.hex},
+                )
             return result
 
     class _WrappingBegin:
