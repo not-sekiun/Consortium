@@ -236,6 +236,11 @@ Subscribing to an event also requires the permission to read the object it is ab
 
 By default, `SPECTATOR` can subscribe to every event except `CHANNEL_*`.
 
+Users without `USE_EVENTS_WEBSOCKET` can still log in with the interactive client, but it
+does not announce new agents, task results or finished listeners and agent generators. If a
+role loses the permission while its users are connected, their client sessions end, and
+they can log in again without live updates.
+
 ### Channels WebSocket API
 
 | Permission               | Grants                                                         |
