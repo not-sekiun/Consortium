@@ -10,11 +10,16 @@ from consortium.framework._core.extensions import (
 )
 from consortium.framework._core.utils import resolve_extension_filepath
 from consortium.framework.agents.base_agent_capability import BaseAgentCapability
+from consortium.framework.agents.base_agent_hook import BaseAgentHook
 from consortium.framework.agents.capability_reference import CapabilityReference
 from consortium.framework.framework_exceptions.agent_handlers_framework_exceptions import (
     DuplicateAgentCapabilityNameError,
+    DuplicateAgentHookNameError,
     EmptyAgentTypeNameError,
     UndeclaredCapabilityReferenceDependencyError,
+)
+from consortium.framework.framework_exceptions.extensions_framework_exceptions import (
+    InvalidExtensionConfigurationParameterTypeError,
 )
 
 
@@ -23,6 +28,7 @@ class _AgentHandlerMetadataModel(ExtensionMetadataModel):
 
     agent_type: str | None
     capabilities: set[type[BaseAgentCapability] | CapabilityReference]
+    hooks: list[type[BaseAgentHook]]
 
 
 class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
@@ -46,6 +52,9 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
             dict when the handler loads, after `__init__`.
         capability_references: A frozenset of the references declared in `capabilities`,
             collected at class definition time.
+        hooks: An ordered list of `BaseAgentHook` subclasses that run on agent
+            lifecycle events for agents owned by this handler. Normalized to an
+            immutable tuple at class definition time.
         root_directory: Filesystem path to the project directory containing this agent
             handler's source code.
         services: Namespace providing programmatic access to server-level framework
@@ -56,6 +65,7 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
 
     agent_type: str | None
     capabilities: set[type[BaseAgentCapability] | CapabilityReference] | None = None
+    hooks: list[type[BaseAgentHook]] | tuple[type[BaseAgentHook], ...] | None = None
 
     def __init__(self):
         self.agent_handler_id: uuid.UUID = uuid.uuid4()
@@ -70,11 +80,25 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
                 set(cls.capabilities.values()) | cls.capability_references
             )
         cls.capabilities = cls.capabilities or set()
+        if "hooks" not in vars(cls) and isinstance(cls.hooks, tuple):
+            cls.hooks = list(cls.hooks)
+        if cls.hooks is None:
+            cls.hooks = []
+        # Reject unordered collections (such as sets) explicitly before Pydantic
+        # validation, which would otherwise coerce a set into an arbitrarily ordered list.
+        if not isinstance(cls.hooks, list):
+            raise InvalidExtensionConfigurationParameterTypeError(
+                extension_str=getattr(cls, "name", None)
+                or resolve_extension_filepath(cls),
+                parameter_name="hooks",
+                parameter_type=str(list[type[BaseAgentHook]]),
+            )
         cls.root_directory = pathlib.Path(
             resolve_extension_filepath(cls),
         ).parents[0]
 
         cls._validate_metadata()
+        assert cls.name is not None
 
         if cls.agent_type == "":
             raise EmptyAgentTypeNameError(agent_handler_str=cls.name)
@@ -104,6 +128,16 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
         cls.capabilities = capabilities
         cls.capability_references = frozenset(capability_references)
 
+        seen_hook_names: set[str] = set()
+        for hook in cls.hooks:
+            if hook.name in seen_hook_names:
+                raise DuplicateAgentHookNameError(
+                    agent_handler_str=cls.name,
+                    agent_hook_name=hook.name,
+                )
+            seen_hook_names.add(hook.name)
+        cls.hooks = tuple(cls.hooks)
+
         super().__init_subclass__(**kwargs)
 
     def __str__(self) -> str:
@@ -122,6 +156,7 @@ class BaseAgentHandler(ExtensionServicesMixin, ExtensionMetadata):
             f"extension_dependencies={self.extension_dependencies!r}, "
             f"third_party_dependencies={self.third_party_dependencies!r}, "
             f"agent_type={self.agent_type!r}, "
-            f"capabilities={self.capabilities!r}"
+            f"capabilities={self.capabilities!r}, "
+            f"hooks={self.hooks!r}"
             f")"
         )

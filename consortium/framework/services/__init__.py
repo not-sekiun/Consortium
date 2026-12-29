@@ -59,6 +59,7 @@ from consortium.framework.services.release_service import ReleaseServiceProtocol
 from consortium.framework.services.server_config_service import (
     ServerConfigServiceProtocol,
 )
+from consortium.framework.services.staging_service import StagingServiceProtocol
 from consortium.framework.services.tasks_service import TasksServiceProtocol
 from consortium.framework.services.user_accounts_service import (
     UserAccountsServiceProtocol,
@@ -95,6 +96,7 @@ __all__ = [
     "ReleaseServiceProtocol",
     "ServerConfigServiceProtocol",
     "SinkInfo",
+    "StagingServiceProtocol",
     "TasksServiceProtocol",
     "UserAccountsServiceProtocol",
     "UsersServiceProtocol",

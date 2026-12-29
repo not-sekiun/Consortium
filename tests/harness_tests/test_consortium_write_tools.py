@@ -56,6 +56,7 @@ _GENERATOR_ID = str(uuid.uuid4())
 _PAYLOAD_ID = str(uuid.uuid4())
 _ARTIFACT_ID = str(uuid.uuid4())
 _ASSET_ID = str(uuid.uuid4())
+_STAGE_ID = str(uuid.uuid4())
 
 _AGENT_TYPE = "consortium/eula/python"
 
@@ -245,6 +246,27 @@ def _sample_task(**overrides: Any) -> dict[str, Any]:
     return base
 
 
+def _sample_stage(**overrides: Any) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "stage_id": _STAGE_ID,
+        "key": "win-x64",
+        "name": "primary-stage",
+        "description": "Primary stage",
+        "source_type": "PAYLOAD",
+        "resource_id": _PAYLOAD_ID,
+        "allowed_listener_ids": [_LISTENER_ID],
+        "max_downloads": 5,
+        "download_count": 0,
+        "enabled": True,
+        "status": "ACTIVE",
+        "datetime_created": _NOW,
+        "datetime_last_served": None,
+        "stage_data": {},
+    }
+    base.update(overrides)
+    return base
+
+
 class _FullConsortiumServer(FakeConsortiumServer):
     """Fake loopback server covering all harness-exposed REST endpoints."""
 
@@ -317,6 +339,13 @@ class _FullConsortiumServer(FakeConsortiumServer):
         app.router.add_get("/api/assets/{resource_id}", self._get_asset)
         app.router.add_patch("/api/assets/{resource_id}", self._update_asset)
         app.router.add_delete("/api/assets/{resource_id}", self._delete_asset)
+
+        # Stages
+        app.router.add_post("/api/stages", self._create_stage)
+        app.router.add_get("/api/stages", self._list_stages)
+        app.router.add_get("/api/stages/{stage_id}", self._get_stage)
+        app.router.add_patch("/api/stages/{stage_id}", self._update_stage)
+        app.router.add_delete("/api/stages/{stage_id}", self._delete_stage)
         return app
 
     async def _server_config(self, request: web.Request) -> web.Response:
@@ -496,6 +525,50 @@ class _FullConsortiumServer(FakeConsortiumServer):
         return web.json_response(_sample_asset(**body))
 
     async def _delete_asset(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        self.calls.append(("DELETE", request.path, None))
+        return web.Response(status=204)
+
+    async def _create_stage(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        body = await request.json()
+        self.calls.append(("POST", request.path, body))
+        return web.json_response(
+            _sample_stage(
+                source_type=body["source_type"],
+                resource_id=body["resource_id"],
+                key=body.get("key"),
+                name=body.get("name") or "auto-stage",
+                description=body.get("description", ""),
+                allowed_listener_ids=body.get("allowed_listener_ids"),
+                max_downloads=body.get("max_downloads"),
+                enabled=body.get("enabled", True),
+                status="ACTIVE" if body.get("enabled", True) else "DISABLED",
+                stage_data=body.get("stage_data") or {},
+            ),
+            status=201,
+        )
+
+    async def _list_stages(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response([_sample_stage()])
+
+    async def _get_stage(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        return web.json_response(_sample_stage())
+
+    async def _update_stage(self, request: web.Request) -> web.Response:
+        self._check_auth(request)
+        body = await request.json()
+        self.calls.append(("PATCH", request.path, body))
+        overrides = {k: v for k, v in body.items() if k != "reset_download_count"}
+        if body.get("reset_download_count"):
+            overrides["download_count"] = 0
+        if "enabled" in body:
+            overrides["status"] = "ACTIVE" if body["enabled"] else "DISABLED"
+        return web.json_response(_sample_stage(**overrides))
+
+    async def _delete_stage(self, request: web.Request) -> web.Response:
         self._check_auth(request)
         self.calls.append(("DELETE", request.path, None))
         return web.Response(status=204)
@@ -1269,8 +1342,10 @@ async def test_engine_wires_workspace_into_consortium_tools_and_enforces_review(
                 "wait_for_task",
                 "delete_task",
                 "manage_shell_job",
+                "list_stages",
+                "create_stage",
             } <= tool_names
-            assert len(engine.tools) == 43
+            assert len(engine.tools) == 48
 
             reviewed: list[str] = []
 
@@ -3253,3 +3328,210 @@ async def test_401_near_deadline_still_discards_stale_login() -> None:
 
             assert res["error"]["status_code"] == 401
             assert not session.logged_in
+
+
+async def test_staging_tools_crud_and_nullable_clears() -> None:
+    fake = _FullConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+
+            created = json.loads(
+                await by_name["create_stage"].ainvoke(
+                    {
+                        "server": "lab",
+                        "source_type": "PAYLOAD",
+                        "resource_id": _PAYLOAD_ID,
+                        "key": "win-x64",
+                        "name": "drop-1",
+                        "description": "Primary payload",
+                        "allowed_listener_ids": [_LISTENER_ID],
+                        "max_downloads": 3,
+                        "enabled": False,
+                        "stage_data": {"campaign": "red"},
+                    }
+                )
+            )
+            assert created["name"] == "drop-1"
+            assert created["enabled"] is False
+            assert fake.calls[-1] == (
+                "POST",
+                "/api/stages",
+                {
+                    "source_type": "PAYLOAD",
+                    "resource_id": _PAYLOAD_ID,
+                    "key": "win-x64",
+                    "name": "drop-1",
+                    "description": "Primary payload",
+                    "allowed_listener_ids": [_LISTENER_ID],
+                    "max_downloads": 3,
+                    "enabled": False,
+                    "stage_data": {"campaign": "red"},
+                },
+            )
+
+            # Updating non-nullable fields leaves nullable fields omitted (kept).
+            updated = json.loads(
+                await by_name["update_stage"].ainvoke(
+                    {
+                        "server": "lab",
+                        "stage_id": _STAGE_ID,
+                        "name": "renamed-stage",
+                        "reset_download_count": True,
+                    }
+                )
+            )
+            assert updated["name"] == "renamed-stage"
+            assert fake.calls[-1] == (
+                "PATCH",
+                f"/api/stages/{_STAGE_ID}",
+                {"name": "renamed-stage", "reset_download_count": True},
+            )
+
+            # Clearing nullable fields sends explicit nulls.
+            cleared = json.loads(
+                await by_name["update_stage"].ainvoke(
+                    {
+                        "server": "lab",
+                        "stage_id": _STAGE_ID,
+                        "clear_key": True,
+                        "clear_allowed_listeners": True,
+                        "clear_max_downloads": True,
+                        "enabled": True,
+                    }
+                )
+            )
+            assert cleared["key"] is None
+            assert fake.calls[-1] == (
+                "PATCH",
+                f"/api/stages/{_STAGE_ID}",
+                {
+                    "key": None,
+                    "allowed_listener_ids": None,
+                    "max_downloads": None,
+                    "enabled": True,
+                },
+            )
+
+            # Conflicting set+clear pairs and empty updates fail locally without HTTP calls.
+            calls_before = len(fake.calls)
+            for bad_args in (
+                {"server": "lab", "stage_id": _STAGE_ID},
+                {
+                    "server": "lab",
+                    "stage_id": _STAGE_ID,
+                    "key": "a",
+                    "clear_key": True,
+                },
+                {
+                    "server": "lab",
+                    "stage_id": _STAGE_ID,
+                    "allowed_listener_ids": [_LISTENER_ID],
+                    "clear_allowed_listeners": True,
+                },
+                {
+                    "server": "lab",
+                    "stage_id": _STAGE_ID,
+                    "max_downloads": 2,
+                    "clear_max_downloads": True,
+                },
+            ):
+                err = json.loads(await by_name["update_stage"].ainvoke(bad_args))
+                assert "error" in err
+            assert len(fake.calls) == calls_before
+
+            deleted = json.loads(
+                await by_name["delete_stage"].ainvoke(
+                    {"server": "lab", "stage_id": _STAGE_ID}
+                )
+            )
+            assert deleted == {"deleted": True, "stage_id": _STAGE_ID}
+
+
+async def test_staging_tools_classify_invalid_ids_and_source_types_as_forbidden() -> (
+    None
+):
+    fake = _FullConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            policy = tool_policy(build_consortium_tools(servers=servers))
+
+            assert (
+                policy.classify("get_stage", {"server": "lab", "stage_id": "../x"}).risk
+                is Risk.FORBIDDEN
+            )
+            assert (
+                policy.classify(
+                    "delete_stage", {"server": "lab", "stage_id": "not-a-uuid"}
+                ).risk
+                is Risk.FORBIDDEN
+            )
+            assert (
+                policy.classify(
+                    "create_stage",
+                    {
+                        "server": "lab",
+                        "source_type": "ARTIFACT",
+                        "resource_id": _PAYLOAD_ID,
+                    },
+                ).risk
+                is Risk.FORBIDDEN
+            )
+            assert (
+                policy.classify(
+                    "create_stage",
+                    {
+                        "server": "lab",
+                        "source_type": "PAYLOAD",
+                        "resource_id": "../escape",
+                    },
+                ).risk
+                is Risk.FORBIDDEN
+            )
+            assert (
+                policy.classify(
+                    "create_stage",
+                    {
+                        "server": "lab",
+                        "source_type": "PAYLOAD",
+                        "resource_id": _PAYLOAD_ID,
+                        "allowed_listener_ids": [],
+                    },
+                ).risk
+                is Risk.FORBIDDEN
+            )
+            assert (
+                policy.classify(
+                    "create_stage",
+                    {
+                        "server": "lab",
+                        "source_type": "PAYLOAD",
+                        "resource_id": _PAYLOAD_ID,
+                        "allowed_listener_ids": ["bad-uuid"],
+                    },
+                ).risk
+                is Risk.FORBIDDEN
+            )
+            assert (
+                policy.classify(
+                    "update_stage",
+                    {
+                        "server": "lab",
+                        "stage_id": _STAGE_ID,
+                        "allowed_listener_ids": ["bad-uuid"],
+                    },
+                ).risk
+                is Risk.FORBIDDEN
+            )
+            assert (
+                policy.classify(
+                    "create_stage",
+                    {
+                        "server": "lab",
+                        "source_type": "ASSET",
+                        "resource_id": _ASSET_ID,
+                        "allowed_listener_ids": [_LISTENER_ID],
+                    },
+                ).risk
+                is Risk.RISKY
+            )

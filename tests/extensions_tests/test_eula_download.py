@@ -49,14 +49,14 @@ class _Artifacts:
 class _Download:
     """Runs the server's side of a download with the messages of an agent."""
 
-    def __init__(self, harness: AgentHarness, tmp_path: pathlib.Path) -> None:
+    def __init__(self, harness: AgentHarness, agent, tmp_path: pathlib.Path) -> None:
         self.harness = harness
         self.artifacts = _Artifacts(directory=tmp_path)
         self.harness.agent_handler._services = make_extension_services(
             artifacts=self.artifacts
         )
         self.harness.offer(DownloadCapability)
-        self.agent = self.harness.register_agent()
+        self.agent = agent
 
     async def run(self, agent_side, **arguments):
         agent_id = self.agent.agent_id
@@ -99,7 +99,8 @@ class _Download:
 @pytest.fixture
 async def download(tmp_path):
     async with running_harness(tmp_path=tmp_path) as harness:
-        yield _Download(harness=harness, tmp_path=tmp_path)
+        agent = await harness.register_agent()
+        yield _Download(harness=harness, agent=agent, tmp_path=tmp_path)
 
 
 # The messages the bundled Python agent sends for a download.

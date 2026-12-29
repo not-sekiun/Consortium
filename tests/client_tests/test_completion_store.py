@@ -65,6 +65,7 @@ async def test_start_and_events_do_not_fetch_until_get_is_requested(completion):
         "get_all_assets",
         "get_all_artifacts",
         "get_all_payloads",
+        "get_all_stages",
         "get_all_agents",
         "get_all_tasks",
         "get_all_channels",
@@ -256,6 +257,10 @@ _REFRESHING_EVENTS = [
         for event in ("PAYLOAD_CREATED", "PAYLOAD_DELETED")
     ),
     *(
+        (event, Autocomplete.STAGE_ID, "get_all_stages", "stage_id")
+        for event in ("STAGE_CREATED", "STAGE_DELETED")
+    ),
+    *(
         (event, Autocomplete.AGENT_ID, "get_all_agents", "agent_id")
         for event in ("AGENT_REGISTERED", "AGENT_DEREGISTERED", "AGENT_DELETED")
     ),
@@ -360,6 +365,7 @@ async def test_stop_cancels_all_in_flight_fetches_and_ignores_stale_handlers(
 
 def test_manages_distinguishes_store_sentinels_from_local_sentinels():
     assert CompletionStore.manages(Autocomplete.ASSET_ID)
+    assert CompletionStore.manages(Autocomplete.STAGE_ID)
     assert CompletionStore.manages(Autocomplete.LISTENER_ID_WITH_PARAMETERS)
     assert CompletionStore.manages(Autocomplete.USER_ID)
     assert CompletionStore.manages(Autocomplete.USER_ACCOUNT_ID)

@@ -22,8 +22,8 @@ register agent templates, listener templates, or both:
   to the server through `AgentGeneratorBridge`.
 - **Remote listeners** register listener templates (`RegisterListenerTemplate`), accept
   incoming agent connections using any transport protocol when an operator starts a listener
-  (`StartListener`), and relay agent registration, task messages, and task outputs through
-  `ListenerBridge`.
+  (`StartListener`), and relay agent registration, task messages, task outputs, and stage
+  downloads through `ListenerBridge`.
 
 ## Architecture
 
@@ -67,6 +67,7 @@ package `consortium.provider.v1` and exposes three services:
 | `ListenerBridge.RegisterAgent`       | Unary                   | Listener  | Registers an agent that connected to a running listener.                                             |
 | `ListenerBridge.GetNextTaskMessage`  | Server-streaming        | Listener  | Fetches the next queued task message and optional binary payload for an agent.                       |
 | `ListenerBridge.SubmitTaskMessage`   | Client-streaming        | Listener  | Submits task output and optional binary payload from an agent.                                       |
+| `ListenerBridge.ConsumeStage`        | Server-streaming        | Listener  | Consumes a registered stage and streams its header and bytes to a listener.                          |
 
 `ProviderControl.Connect` remains open for the lifetime of the provider session. Calls to
 `AgentGeneratorBridge` and `ListenerBridge` are short-lived and are accepted only while the

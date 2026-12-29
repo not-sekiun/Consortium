@@ -69,7 +69,10 @@ import socket
 from consortium.framework.signal_exceptions import ListenerStartError
 from consortium.framework.listeners import BaseListener
 from consortium.framework.service_exceptions import AgentNotFoundError
-from consortium.framework.object_exceptions import AgentTypeResolutionError
+from consortium.framework.object_exceptions import (
+    AgentRegistrationDeniedError,
+    AgentTypeResolutionError,
+)
 
 
 class Listener(BaseListener):
@@ -140,7 +143,7 @@ class Listener(BaseListener):
 
     async def _handle_registration(self, message, writer, remote_addr):
         try:
-            agent = self.services.connected_agents.register(
+            agent = await self.services.connected_agents.register(
                 payload_id=message.get("payload_id"),
                 agent_type=message.get("agent_type"),
                 endpoint=remote_addr,
@@ -150,7 +153,7 @@ class Listener(BaseListener):
                 os=message.get("os"),
                 hostname=message.get("hostname"),
             )
-        except AgentTypeResolutionError:
+        except AgentTypeResolutionError, AgentRegistrationDeniedError:
             writer.write(b'{"error": "unauthorized"}\n')
             await writer.drain()
             return

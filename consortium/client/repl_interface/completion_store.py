@@ -70,6 +70,15 @@ _SOURCES: tuple[_Source, ...] = (
         ("PAYLOAD_CREATED", "PAYLOAD_DELETED"),
     ),
     _Source(
+        "stages",
+        _fetch_rows(
+            lambda rest_api: rest_api.get_all_stages(),
+            lambda stage: stage.stage_id,
+        ),
+        Autocomplete.STAGE_ID,
+        ("STAGE_CREATED", "STAGE_DELETED"),
+    ),
+    _Source(
         "agents",
         _fetch_rows(
             lambda rest_api: rest_api.get_all_agents(), lambda agent: agent.agent_id

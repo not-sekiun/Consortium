@@ -1,3 +1,4 @@
+import asyncio
 import uuid
 from collections.abc import AsyncGenerator
 from typing import Any, get_type_hints
@@ -7,6 +8,7 @@ from pydantic import UUID4, BaseModel, JsonValue, ValidationError, field_validat
 from pydantic_core import to_json
 
 from consortium.api.models.enums import EventType
+from consortium.framework._core.extensions import construct_bound
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.utils import utc_now
 from consortium.framework.agents._task_messages_queue import END_OF_STREAM
@@ -18,8 +20,13 @@ from consortium.framework.agents.agent_message_models import (
     TaskOutputMessageModel,
 )
 from consortium.framework.agents.base_agent_handler import BaseAgentHandler
+from consortium.framework.agents.base_agent_hook import (
+    AgentLifecycleEvent,
+    BaseAgentHook,
+)
 from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCreationParameterTypeError,
+    AgentRegistrationDeniedError,
     AgentTypeResolutionError,
 )
 from consortium.framework.objects.task_objects import Task
@@ -35,13 +42,21 @@ from consortium.framework.service_exceptions.repository_service_exceptions impor
 from consortium.framework.services.agents_service import (
     AgentsServiceProtocol,
 )
+from consortium.framework.signal_exceptions.agent_hooks_signal_exceptions import (
+    AgentRegistrationDeniedError as AgentRegistrationDeniedSignalError,
+)
+from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
 from consortium.server.objects.agent_objects import Agent
 from consortium.server.services.agent_handlers_service import AgentHandlersService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.task_execution_service import TaskExecutionService
-from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.background_task_utils import (
+    TaskInterruptedError,
+    run_async_background_task,
+    run_with_time_limit,
+)
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -76,6 +91,21 @@ class _AgentParametersModel(BaseModel):
         return value
 
 
+def _instantiate_agent_hook(
+    hook_cls: type[BaseAgentHook],
+    agent: Agent,
+    hook_logger: Any,
+) -> BaseAgentHook:
+    return construct_bound(
+        cls=hook_cls,
+        bind=lambda _hook: {
+            "_services": agent.agent_handler._services,
+            "_hook_logger": hook_logger,
+        },
+        arguments={"agent": agent},
+    )
+
+
 class AgentsService(AgentsServiceProtocol):
     def __init__(
         self,
@@ -84,13 +114,17 @@ class AgentsService(AgentsServiceProtocol):
         listeners_service: ListenersService,
         payloads_service: PayloadsService,
         agent_handlers_service: AgentHandlersService,
+        extension_timeouts: ExtensionTimeoutsConfigModel,
     ) -> None:
         self._events_service = events_service
         self._task_execution_service = task_execution_service
         self._listeners_service = listeners_service
         self._payloads_service = payloads_service
         self._agent_handlers_service = agent_handlers_service
-        self._agents = {}
+        self._extension_timeouts = extension_timeouts
+        self._agents: dict[str, Agent] = {}
+        # The latest ON_CHECKED_IN hook run of each agent, cancelled on removal.
+        self._check_in_hook_tasks: dict[str, asyncio.Task] = {}
         self._logger = logger.bind(
             logger_name=str(self), logger_type=LoggerType.SERVICE_LOGGER
         )
@@ -130,8 +164,98 @@ class AgentsService(AgentsServiceProtocol):
                 agent_type_name=agent_type,
             ) from None
 
+    def _cancel_check_in_hooks(self, agent_id: uuid.UUID) -> None:
+        task = self._check_in_hook_tasks.pop(str(agent_id), None)
+        if task is not None:
+            task.cancel()
+
+    async def _finish_removal(
+        self,
+        agent: Agent,
+        error_message: str,
+        lifecycle_event: AgentLifecycleEvent,
+        event_type: EventType,
+        event_message: str,
+    ) -> None:
+        await self._task_execution_service.stop_for_removed_agent(
+            agent_id=agent.agent_id,
+            error_message=error_message,
+        )
+        await self._run_agent_hooks(agent=agent, event=lifecycle_event)
+
+        run_async_background_task(
+            coroutine=self._events_service.trigger(
+                event_type=event_type,
+                message=event_message,
+                data=agent.to_json(),
+            )
+        )
+        self._logger.info("{}", event_message)
+        self._logger.debug("- {!r}", agent)
+
+    async def _run_agent_hooks(
+        self,
+        agent: Agent,
+        event: AgentLifecycleEvent,
+    ) -> None:
+        agent_key = str(agent.agent_id)
+        assert agent.agent_handler.hooks is not None
+        for hook_cls in agent.agent_handler.hooks:
+            if event not in hook_cls.execution_triggers:
+                continue
+            if (
+                event is AgentLifecycleEvent.ON_REGISTERED
+                and agent_key not in self._agents
+            ):
+                return
+            hook_logger = logger.bind(
+                logger_name=f"Agent Hook '{hook_cls.name}' - {agent}",
+                logger_type=LoggerType.AGENT_LOGGER,
+            )
+            try:
+                hook = _instantiate_agent_hook(
+                    hook_cls=hook_cls,
+                    agent=agent,
+                    hook_logger=hook_logger,
+                )
+                await run_with_time_limit(
+                    coroutine=hook.on_execute(event=event),
+                    timeout=self._extension_timeouts.agent_hook,
+                )
+            except AgentRegistrationDeniedSignalError as exc:
+                if event is AgentLifecycleEvent.ON_REGISTERED:
+                    raise AgentRegistrationDeniedError(
+                        agent_type=agent.agent_type,
+                        hook_name=hook_cls.name,
+                        reason=exc.message,
+                        detail=exc.detail or None,
+                    ) from None
+                agent.logger.opt(exception=exc).error(
+                    "Agent hook '{}' raised AgentRegistrationDeniedError during {} "
+                    "(only valid during ON_REGISTERED). Ignored.",
+                    hook_cls.name,
+                    event,
+                )
+            except TaskInterruptedError as exc:
+                agent.logger.error(
+                    "Agent hook '{}' was interrupted during {} on agent {}: {}",
+                    hook_cls.name,
+                    event,
+                    agent,
+                    exc.message,
+                )
+            except Exception as exc:
+                agent.logger.opt(exception=exc).error(
+                    "Agent hook '{}' failed during {} on agent {}: {}: {}",
+                    hook_cls.name,
+                    event,
+                    agent,
+                    type(exc).__name__,
+                    exc,
+                )
+
     @log_and_propagate_error_on_service_method
-    def register(
+    async def register(
         self,
         listener_id: str | uuid.UUID,
         registration_message: RegistrationMessageModel | None = None,
@@ -230,7 +354,33 @@ class AgentsService(AgentsServiceProtocol):
             hostname=hostname,
             agent_data=agent_data,
         )
-        self._agents[str(agent.agent_id)] = agent
+        agent_key = str(agent.agent_id)
+        self._agents[agent_key] = agent
+        try:
+            await self._run_agent_hooks(
+                agent=agent,
+                event=AgentLifecycleEvent.ON_REGISTERED,
+            )
+        except AgentRegistrationDeniedError, asyncio.CancelledError:
+            self._agents.pop(agent_key, None)
+            self._cancel_check_in_hooks(agent_id=agent.agent_id)
+            await self._task_execution_service.stop_for_removed_agent(
+                agent_id=agent.agent_id,
+                error_message=(
+                    "The owning agent's registration was cancelled or denied before "
+                    "this task completed."
+                ),
+            )
+            raise
+
+        # If a hook or concurrent operator removed the agent while ON_REGISTERED hooks
+        # were awaiting, refuse to announce or return a dead agent.
+        if agent_key not in self._agents:
+            raise AgentRegistrationDeniedError(
+                agent_type=agent.agent_type,
+                hook_name=None,
+                reason="The agent was removed before its registration completed.",
+            )
 
         run_async_background_task(
             coroutine=self._events_service.trigger(
@@ -248,44 +398,45 @@ class AgentsService(AgentsServiceProtocol):
     async def deregister(self, agent_id: str | uuid.UUID) -> None:
         agent = self.get(agent_id=agent_id)
         del self._agents[str(agent.agent_id)]
+        self._cancel_check_in_hooks(agent_id=agent.agent_id)
 
-        await self._task_execution_service.stop_for_removed_agent(
-            agent_id=agent.agent_id,
-            error_message="The owning agent deregistered before this task completed.",
-        )
-
-        run_async_background_task(
-            coroutine=self._events_service.trigger(
-                event_type=EventType.AGENT_DEREGISTERED,
-                message=f"Deregistered agent: {agent}",
-                data=agent.to_json(),
+        # In a task of its own, because the caller can be a check-in hook or a capability
+        # of this agent, which are cancelled along with it.
+        await asyncio.shield(
+            run_async_background_task(
+                coroutine=self._finish_removal(
+                    agent=agent,
+                    error_message=(
+                        "The owning agent deregistered before this task completed."
+                    ),
+                    lifecycle_event=AgentLifecycleEvent.ON_DEREGISTERED,
+                    event_type=EventType.AGENT_DEREGISTERED,
+                    event_message=f"Deregistered agent: {agent}",
+                )
             )
         )
-        self._logger.info("Deregistered agent: {}", agent)
-        self._logger.debug("- {!r}", agent)
 
     @log_and_propagate_error_on_service_method
     async def delete(self, agent_id: str | uuid.UUID) -> None:
         agent = self.get(agent_id=agent_id)
         del self._agents[str(agent.agent_id)]
+        self._cancel_check_in_hooks(agent_id=agent.agent_id)
 
-        await self._task_execution_service.stop_for_removed_agent(
-            agent_id=agent.agent_id,
-            error_message=(
-                "The owning agent was deleted by an operator before this task "
-                "completed."
-            ),
-        )
-
-        run_async_background_task(
-            coroutine=self._events_service.trigger(
-                event_type=EventType.AGENT_DELETED,
-                message=f"Deleted agent: {agent}",
-                data=agent.to_json(),
+        # In a task of its own for the same reason as in `deregister`.
+        await asyncio.shield(
+            run_async_background_task(
+                coroutine=self._finish_removal(
+                    agent=agent,
+                    error_message=(
+                        "The owning agent was deleted by an operator before this task "
+                        "completed."
+                    ),
+                    lifecycle_event=AgentLifecycleEvent.ON_DELETED,
+                    event_type=EventType.AGENT_DELETED,
+                    event_message=f"Deleted agent: {agent}",
+                )
             )
         )
-        self._logger.info("Deleted agent: {}", agent)
-        self._logger.debug("- {!r}", agent)
 
     @log_and_propagate_error_on_service_method
     def check_in(self, agent_id: str | uuid.UUID) -> None:
@@ -301,6 +452,18 @@ class AgentsService(AgentsServiceProtocol):
                 data=agent.to_json(),
             )
         )
+        agent_key = str(agent.agent_id)
+        existing = self._check_in_hook_tasks.get(agent_key)
+        if (existing is None or existing.done()) and any(
+            AgentLifecycleEvent.ON_CHECKED_IN in hook_cls.execution_triggers
+            for hook_cls in agent.agent_handler.hooks
+        ):
+            self._check_in_hook_tasks[agent_key] = run_async_background_task(
+                coroutine=self._run_agent_hooks(
+                    agent=agent,
+                    event=AgentLifecycleEvent.ON_CHECKED_IN,
+                )
+            )
         self._logger.debug("Checked in agent {!r}", agent)
 
     @log_and_propagate_error_on_service_method

@@ -416,7 +416,7 @@ async def test_a_stop_ends_the_task_whatever_the_capability_does(
     # The real grace period would only make the unstoppable case slow.
     monkeypatch.setattr(task_execution, "_STOP_GRACE_PERIOD", 0.05)
     release = asyncio.Event()
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     task, _ = await harness.submit(agent, capability, release=release)
 
     # The unstoppable capability would hang the test runner if a failure left it running.
@@ -444,7 +444,7 @@ async def test_a_stop_ends_the_task_whatever_the_capability_does(
 async def test_an_agent_removed_during_submission_leaves_no_unfinished_task(
     harness: AgentHarness, monkeypatch, before_insert: bool, removal: str
 ):
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
 
     class _Tracked(ParkedCapability):
         name = "tracked"
@@ -468,7 +468,7 @@ async def test_an_agent_removed_during_submission_leaves_no_unfinished_task(
 
 
 async def test_a_result_that_came_before_the_stop_is_kept(harness, monkeypatch):
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     task, capability = await harness.submit(agent, _FinishesWhenTold)
     paused, resume = _pause(monkeypatch, harness.tasks_database, "complete")
     capability.finish.set()
@@ -489,7 +489,7 @@ async def test_a_capability_that_removes_its_own_agent_keeps_its_result(harness)
             await harness.agents_service.deregister(agent_id=self.task.agent_id)
             return Success(message="agent exited")
 
-    task, _ = await harness.submit(harness.register_agent(), _RemovesItsAgent)
+    task, _ = await harness.submit(await harness.register_agent(), _RemovesItsAgent)
 
     completed = await harness.wait_for_terminal(task.task_id)
     assert completed.state == TaskState.SUCCEEDED
@@ -584,7 +584,7 @@ async def test_a_result_that_came_before_the_cancel_is_kept(
 
 # The first stop wins: a cancel after the agent was removed keeps the removal outcome.
 async def test_cancel_after_removal_keeps_the_removal_outcome(harness):
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     task, _ = await harness.submit(agent)
     await harness.agents_service.deregister(agent_id=agent.agent_id)
 
@@ -604,7 +604,7 @@ async def test_cancel_after_removal_keeps_the_removal_outcome(harness):
 
 
 async def test_stopping_every_task_returns_once_their_ends_are_saved(harness):
-    agents = [harness.register_agent() for _ in range(2)]
+    agents = [await harness.register_agent() for _ in range(2)]
     submitted = [await harness.submit(agent) for agent in agents]
     await harness.launch(agents[0], *submitted[0])
 
@@ -874,7 +874,7 @@ async def test_a_result_that_cannot_be_saved_ends_its_task_as_errored(
 async def test_an_agent_can_be_removed_during_a_database_outage(
     harness: AgentHarness, monkeypatch, quick_save_retries, removal
 ):
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     task, capability = await harness.submit(agent)
     await harness.launch(agent, task, capability)
     _fail_first_calls(monkeypatch, harness.tasks_database, "complete", 5)
@@ -1074,7 +1074,7 @@ async def test_a_late_error_from_a_stopped_capability_is_logged(
         lambda message: logged.set() if "failed late" in message else None,
         level="ERROR",
     )
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     try:
         task, _ = await harness.submit(agent, _RaisesLongAfterStopped)
         await harness.agents_service.delete(agent_id=agent.agent_id)
@@ -1123,7 +1123,7 @@ async def test_no_sequence_of_events_leaves_a_task_unfinished(
             return await super().on_execute()
 
     submitted = []
-    agents = [harness.register_agent() for _ in range(3)]
+    agents = [await harness.register_agent() for _ in range(3)]
     for _ in range(60):
         action = rng.choice(["submit", "submit", "collect", "finish", "wait", "remove"])
         if action == "submit" and agents:

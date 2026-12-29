@@ -60,7 +60,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         return agent
 
     @log_and_propagate_error_on_service_method
-    def register(
+    async def register(
         self,
         registration_message: RegistrationMessageModel | None = None,
         payload_id: str | uuid.UUID | None = None,
@@ -80,7 +80,7 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
     ) -> Agent:
-        return self._agents_service.register(
+        return await self._agents_service.register(
             listener_id=self._listener.listener_id,
             registration_message=registration_message,
             payload_id=payload_id,

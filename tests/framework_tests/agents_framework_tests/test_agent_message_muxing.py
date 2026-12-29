@@ -181,8 +181,8 @@ async def test_reading_a_launch_message_transitions_the_task_to_running(harness,
 # has not finished. Anything else is a late or misaddressed result, is dropped, and
 # reports False.
 async def test_output_only_reaches_a_task_its_own_agent_is_running(harness):
-    first_agent = harness.register_agent()
-    second_agent = harness.register_agent()
+    first_agent = await harness.register_agent()
+    second_agent = await harness.register_agent()
     queued_task, queued = await harness.submit(first_agent)
     running_task, running = await harness.submit(first_agent, _GatedCapability)
     await harness.launch(first_agent, running_task, running)
@@ -440,7 +440,7 @@ async def test_a_validating_function_cannot_change_the_default_of_an_option(
 async def test_agent_removal_keeps_records_and_drops_waiting_messages(
     harness: AgentHarness, removal: str
 ):
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     finished_task, finished = await harness.submit(agent, _GatedCapability)
     await _complete(harness, finished, input_message(finished_task, buffered=True))
     unfinished_task, _ = await harness.submit(agent)
@@ -467,7 +467,7 @@ async def test_agent_removal_keeps_records_and_drops_waiting_messages(
 async def test_removing_an_agent_ends_a_read_waiting_for_its_next_task(
     harness: AgentHarness, mode: str
 ):
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     service = harness.agents_service
     read = asyncio.create_task(
         getattr(service, f"get_next_task_message_{mode}")(agent_id=agent.agent_id)
@@ -492,7 +492,7 @@ async def test_removing_an_agent_ends_a_read_waiting_for_its_next_task(
 async def test_a_removed_agent_is_not_retained_by_its_surviving_task_record(
     harness: AgentHarness,
 ):
-    agent = harness.register_agent()
+    agent = await harness.register_agent()
     task, capability = await harness.submit(agent, _GatedCapability)
     await _complete(harness, capability, input_message(task, buffered=True))
     agent_reference = weakref.ref(agent)

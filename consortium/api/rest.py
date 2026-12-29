@@ -9,7 +9,7 @@ import functools
 import ssl
 import time
 import urllib.parse
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Sequence
 from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import IO, Any, Literal, NoReturn, Self
@@ -35,6 +35,7 @@ from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.channel_models import ChannelModel
+from consortium.api.models.enums import StageSourceType
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.api.models.remote_provider_models import (
@@ -48,6 +49,7 @@ from consortium.api.models.repository_models import (
 )
 from consortium.api.models.role_models import RoleModel
 from consortium.api.models.server_models import ReleaseModel, ServerConfigResponseModel
+from consortium.api.models.stage_models import StageModel
 from consortium.api.models.task_models import TaskModel
 from consortium.api.models.user_account_models import UserAccountModel
 from consortium.api.models.user_models import UserModel
@@ -70,6 +72,9 @@ _ROLE_LIST = TypeAdapter(list[RoleModel])
 _ASSET_LIST = TypeAdapter(list[AssetModel])
 _ARTIFACT_LIST = TypeAdapter(list[ArtifactModel])
 _PAYLOAD_LIST = TypeAdapter(list[PayloadModel])
+_STAGE_LIST = TypeAdapter(list[StageModel])
+
+_UNSET = sentinel("_UNSET")
 
 
 @functools.cache
@@ -1915,6 +1920,145 @@ class RestAPI:
             path=f"/payloads/{_path_segment(resource_id, 'resource_id')}/download",
             maximum_chunk_size=maximum_chunk_size,
         )
+
+    async def create_stage(
+        self,
+        source_type: StageSourceType | str,
+        resource_id: str | UUID,
+        key: str | None = None,
+        name: str | None = None,
+        description: str = "",
+        allowed_listener_ids: Sequence[str | UUID] | None = None,
+        max_downloads: int | None = None,
+        enabled: bool = True,
+        stage_data: dict[str, JsonValue] | None = None,
+    ) -> StageModel:
+        """Create a hosted stage backed by a payload or asset.
+
+        Requires the `CREATE_STAGE` permission.
+
+        Args:
+            source_type: Whether `resource_id` refers to a `PAYLOAD` or `ASSET`.
+            resource_id: UUID of the backing payload or asset.
+            key: Optional unique opaque locator for addressing this stage.
+            name: Display name. When `None`, the server generates one.
+            description: Free-text description.
+            allowed_listener_ids: Optional non-empty list of listener IDs permitted to
+                serve this stage. When `None`, any staging-enabled listener may serve it.
+            max_downloads: Optional positive integer cap before the stage becomes
+                `EXHAUSTED`.
+            enabled: Whether the stage starts enabled.
+            stage_data: Optional free-form JSON metadata.
+
+        Returns:
+            The newly created stage's metadata.
+
+        Raises:
+            RestAPIOperationError: 404 `RESOURCE_NOT_FOUND_ERROR` or
+                `LISTENER_NOT_FOUND_ERROR` if the backing resource or an allowed
+                listener does not exist; 409 `DUPLICATE_STAGE_KEY_ERROR` if `key` is
+                already in use; 422 if `key`, `max_downloads`, or
+                `allowed_listener_ids` is invalid.
+        """
+        body: dict[str, Any] = {
+            "source_type": str(StageSourceType(source_type)),
+            "resource_id": str(resource_id),
+            "key": key,
+            "name": name,
+            "description": description,
+            "allowed_listener_ids": (
+                [str(listener_id) for listener_id in allowed_listener_ids]
+                if allowed_listener_ids is not None
+                else None
+            ),
+            "max_downloads": max_downloads,
+            "enabled": enabled,
+            "stage_data": stage_data,
+        }
+        return await self._request_model("POST", "/stages", StageModel, json=body)
+
+    async def get_all_stages(self) -> list[StageModel]:
+        """List all hosted stages.
+
+        Requires the `READ_ALL_STAGES` permission.
+        """
+        return await self._request_model("GET", "/stages", _STAGE_LIST)
+
+    async def get_stage(self, stage_id: str | UUID) -> StageModel:
+        """Return metadata for the specified stage.
+
+        Requires the `READ_STAGE` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `STAGE_NOT_FOUND_ERROR` if no stage has the
+                given ID.
+        """
+        return await self._request_model(
+            "GET",
+            f"/stages/{_path_segment(stage_id, 'stage_id')}",
+            StageModel,
+        )
+
+    async def update_stage(
+        self,
+        stage_id: str | UUID,
+        name: str | None = None,
+        description: str | None = None,
+        key: str | None | _UNSET = _UNSET,
+        allowed_listener_ids: Sequence[str | UUID] | None | _UNSET = _UNSET,
+        max_downloads: int | None | _UNSET = _UNSET,
+        enabled: bool | None = None,
+        reset_download_count: bool = False,
+        stage_data: dict[str, JsonValue] | None = None,
+    ) -> StageModel:
+        """Update a stage's configuration.
+
+        For nullable fields (`key`, `allowed_listener_ids`, `max_downloads`), omitting
+        the argument keeps the current value while passing `None` clears it.
+
+        Requires the `UPDATE_STAGE` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `STAGE_NOT_FOUND_ERROR` or
+                `LISTENER_NOT_FOUND_ERROR`; 409 `DUPLICATE_STAGE_KEY_ERROR`; 422 on
+                invalid field values.
+        """
+        body = _without_none(
+            name=name,
+            description=description,
+            enabled=enabled,
+            stage_data=stage_data,
+        )
+        if key is not _UNSET:
+            body["key"] = key
+        if allowed_listener_ids is not _UNSET:
+            body["allowed_listener_ids"] = (
+                [str(listener_id) for listener_id in allowed_listener_ids]
+                if allowed_listener_ids is not None
+                else None
+            )
+        if max_downloads is not _UNSET:
+            body["max_downloads"] = max_downloads
+        if reset_download_count:
+            body["reset_download_count"] = True
+
+        return await self._request_model(
+            "PATCH",
+            f"/stages/{_path_segment(stage_id, 'stage_id')}",
+            StageModel,
+            json=body,
+        )
+
+    async def delete_stage(self, stage_id: str | UUID) -> None:
+        """Delete the specified hosted stage.
+
+        Requires the `DELETE_STAGE` permission.
+
+        Raises:
+            RestAPIOperationError: 404 `STAGE_NOT_FOUND_ERROR` if no stage has the
+                given ID.
+        """
+        await self._delete(path=f"/stages/{_path_segment(stage_id, 'stage_id')}")
 
     @asynccontextmanager
     async def _request(

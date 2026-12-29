@@ -24,7 +24,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
     """
 
     @abstractmethod
-    def register(
+    async def register(
         self,
         registration_message: RegistrationMessageModel | None = None,
         payload_id: str | uuid.UUID | None = None,
@@ -82,6 +82,8 @@ class ConnectedAgentsServiceProtocol(Protocol):
             AgentCreationParameterTypeError: Raised if a parameter has an invalid type,
                 or holds text that UTF-8 cannot encode.
             ListenerNotFoundError: Raised if this listener has been deleted.
+            AgentRegistrationDeniedError: Raised if an `ON_REGISTERED` hook on the
+                agent's handler denies registration.
 
         Returns:
             The registered agent object.

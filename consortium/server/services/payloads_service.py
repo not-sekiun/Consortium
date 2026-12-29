@@ -322,6 +322,15 @@ class PayloadsService(PayloadsServiceProtocol):
             agent_templates_service=self._agent_templates_service,
         )
 
+    def find(self, resource_id: str | uuid.UUID) -> Payload | None:
+        resource = self._repository_service.find(resource_id=resource_id)
+        if resource is None:
+            return None
+        return Payload(
+            resource=resource,
+            agent_templates_service=self._agent_templates_service,
+        )
+
     @log_and_propagate_error_on_service_method
     def get_all(self) -> list[Payload]:
         payloads = self._repository_service.get_all()

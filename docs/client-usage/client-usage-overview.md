@@ -215,14 +215,17 @@ automating repeated command sequences.
 
 Assets, artifacts, and payloads are **repository resources**: they belong to the server
 rather than to any one interpreter. Each is managed through a single command whose
-operations are sub-commands, and all three are available in every connected interpreter,
-listed together under the **Resource Management Commands** group in `help`.
+operations are sub-commands. **Stages** make a payload or an asset available for listeners
+to deliver, and are managed in the same way. All four commands are available in every
+connected interpreter, listed together under the **Resource Management Commands** group in
+`help`.
 
 | Command    | Description                                                      |
 |------------|------------------------------------------------------------------|
 | `asset`    | List, inspect, upload, download, rename, describe, delete assets |
 | `artifact` | List, inspect, download, rename, describe, delete artifacts      |
 | `payload`  | List, inspect, download, rename, describe, delete payloads       |
+| `stage`    | List, inspect, create, upload, update, delete stages             |
 
 ```text
 asset list                   # run a sub-command
@@ -230,11 +233,12 @@ asset --help                 # list a command's sub-commands
 asset upload --help          # show one sub-command's arguments and examples
 ```
 
-Sub-command names and resource IDs tab complete, and the completions stay current as the
-server emits resource events. See
+Sub-command names, resource IDs and stage IDs tab complete, and the completions stay
+current as the server emits resource and stage events. See
 [Managing Assets](resource-management/managing-assets.md),
-[Managing Artifacts](resource-management/managing-artifacts.md), and
-[Managing Payloads](resource-management/managing-payloads.md).
+[Managing Artifacts](resource-management/managing-artifacts.md),
+[Managing Payloads](resource-management/managing-payloads.md), and
+[Managing Stages](resource-management/managing-stages.md).
 
 ## Where to go next
 
@@ -254,3 +258,5 @@ server emits resource events. See
   [Managing Artifacts](resource-management/managing-artifacts.md), and
   [Managing Payloads](resource-management/managing-payloads.md): work with the files
   that move between the client, the server, and your targets.
+- [Managing Stages](resource-management/managing-stages.md): host a payload or an asset for
+  listeners to deliver.

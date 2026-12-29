@@ -40,6 +40,8 @@ _SPECTATOR_PERMISSIONS = frozenset(
         UserPermissions.READ_ARTIFACT,
         UserPermissions.READ_ALL_PAYLOADS,
         UserPermissions.READ_PAYLOAD,
+        UserPermissions.READ_ALL_STAGES,
+        UserPermissions.READ_STAGE,
     }
 )
 _OPERATOR_PERMISSIONS = _SPECTATOR_PERMISSIONS | frozenset(
@@ -73,6 +75,9 @@ _OPERATOR_PERMISSIONS = _SPECTATOR_PERMISSIONS | frozenset(
         UserPermissions.DOWNLOAD_PAYLOAD,
         UserPermissions.UPDATE_PAYLOAD,
         UserPermissions.DELETE_PAYLOAD,
+        UserPermissions.CREATE_STAGE,
+        UserPermissions.UPDATE_STAGE,
+        UserPermissions.DELETE_STAGE,
     }
 )
 

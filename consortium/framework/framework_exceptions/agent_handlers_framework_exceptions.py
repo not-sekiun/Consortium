@@ -45,6 +45,23 @@ class DuplicateAgentCapabilityNameError(
         )
 
 
+class DuplicateAgentHookNameError(
+    ExtensionConfigurationError, AgentHandlersFrameworkError
+):
+    """Raised when two hook classes declared on a handler share a name."""
+
+    code = "DUPLICATE_AGENT_HOOK_NAME_ERROR"
+
+    def __init__(self, agent_handler_str: str, agent_hook_name: str):
+        super().__init__(
+            message=(
+                f"Failed to configure the agent handler '{agent_handler_str}'. Its "
+                f"`hooks` must not have duplicate names but the name "
+                f"'{agent_hook_name}' was duplicated."
+            ),
+        )
+
+
 class InvalidCapabilityReferenceError(
     ExtensionConfigurationError, AgentHandlersFrameworkError
 ):

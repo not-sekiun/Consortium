@@ -22,6 +22,7 @@ from consortium.harness.tools._consortium_helpers import (
 )
 from consortium.harness.tools._listener_tools import build_listener_tools
 from consortium.harness.tools._repository_tools import build_repository_tools
+from consortium.harness.tools._staging_tools import build_staging_tools
 from consortium.harness.tools.file_tools import Workspace
 
 
@@ -124,4 +125,5 @@ def build_consortium_tools(
         *build_listener_tools(servers=servers),
         *build_agent_generator_tools(servers=servers),
         *build_repository_tools(servers=servers, workspace=workspace),
+        *build_staging_tools(servers=servers),
     ]

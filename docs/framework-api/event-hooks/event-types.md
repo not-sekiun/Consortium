@@ -94,6 +94,15 @@ Payload, asset, and artifact events all follow the same CRUD pattern.
 | `ARTIFACT_UPDATED` | An artifact's properties are modified |
 | `ARTIFACT_DELETED` | An artifact is deleted                |
 
+## Stage events
+
+| EventType       | Fires when                                                       |
+|-----------------|------------------------------------------------------------------|
+| `STAGE_CREATED` | A hosted stage is created                                        |
+| `STAGE_UPDATED` | A hosted stage's configuration or download count is updated      |
+| `STAGE_DELETED` | A hosted stage is deleted                                        |
+| `STAGE_SERVED`  | A hosted stage is acquired for delivery to a listener or caller  |
+
 ## Usage examples
 
 Subscribe to a single event:
