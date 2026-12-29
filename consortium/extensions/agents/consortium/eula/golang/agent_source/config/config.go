@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	defaultTransport       = "http"
 	defaultRemoteHost      = "127.0.0.1"
 	defaultRemotePort      = 1337
 	defaultSleepTime       = 1.0
@@ -23,6 +24,7 @@ const (
 // without quoting hazards. Individual string vars remain supported for direct
 // manual builds.
 var (
+	Transport                = defaultTransport
 	RemoteHost               = defaultRemoteHost
 	RemotePort               = "1337"
 	SleepTime                = "1.0"
@@ -31,12 +33,14 @@ var (
 	TasksUrlPathsJson        = ""
 	ResultsUrlPathsJson      = ""
 	RegistrationUrlPathsJson = ""
+	WsUrlPathsJson           = ""
 	ExtraHeadersJson         = ""
 	BuildConfigBase64        = ""
 )
 
 // Resolved holds the parsed runtime configuration for an agent instance.
 type Resolved struct {
+	Transport            string
 	RemoteHost           string
 	RemotePort           int
 	SleepTime            float64
@@ -45,10 +49,12 @@ type Resolved struct {
 	TasksUrlPaths        []string
 	ResultsUrlPaths      []string
 	RegistrationUrlPaths []string
+	WsUrlPaths           []string
 	ExtraHeaders         map[string]string
 }
 
 type buildConfigPayload struct {
+	Transport            *string           `json:"transport"`
 	RemoteHost           *string           `json:"remote_host"`
 	RemotePort           *int              `json:"remote_port"`
 	SleepTime            *float64          `json:"sleep_time"`
@@ -57,6 +63,7 @@ type buildConfigPayload struct {
 	TasksUrlPaths        []string          `json:"tasks_url_paths"`
 	ResultsUrlPaths      []string          `json:"results_url_paths"`
 	RegistrationUrlPaths []string          `json:"registration_url_paths"`
+	WsUrlPaths           []string          `json:"ws_url_paths"`
 	ExtraHeaders         map[string]string `json:"extra_headers"`
 }
 
@@ -79,6 +86,7 @@ func decodeBase64Config(encoded string) ([]byte, error) {
 // and optional BuildConfigBase64 JSON payload.
 func Resolve() (Resolved, error) {
 	cfg := Resolved{
+		Transport:            defaultTransport,
 		RemoteHost:           defaultRemoteHost,
 		RemotePort:           defaultRemotePort,
 		SleepTime:            defaultSleepTime,
@@ -87,6 +95,7 @@ func Resolve() (Resolved, error) {
 		TasksUrlPaths:        []string{"/tasks"},
 		ResultsUrlPaths:      []string{"/results"},
 		RegistrationUrlPaths: []string{"/register"},
+		WsUrlPaths:           []string{"/ws"},
 		ExtraHeaders: map[string]string{
 			"User-Agent": defaultUserAgent,
 		},
@@ -99,6 +108,9 @@ func Resolve() (Resolved, error) {
 		}
 	}
 
+	if Transport != "" {
+		cfg.Transport = Transport
+	}
 	if RemoteHost != "" {
 		cfg.RemoteHost = RemoteHost
 	}
@@ -150,6 +162,14 @@ func Resolve() (Resolved, error) {
 			cfg.RegistrationUrlPaths = paths
 		}
 	}
+	if WsUrlPathsJson != "" {
+		var paths []string
+		if err := json.Unmarshal([]byte(WsUrlPathsJson), &paths); err != nil {
+			recordErr(fmt.Errorf("invalid WsUrlPathsJson: %w", err))
+		} else if len(paths) > 0 {
+			cfg.WsUrlPaths = paths
+		}
+	}
 	if ExtraHeadersJson != "" {
 		var headers map[string]string
 		if err := json.Unmarshal([]byte(ExtraHeadersJson), &headers); err != nil {
@@ -168,6 +188,9 @@ func Resolve() (Resolved, error) {
 			if err := json.Unmarshal(raw, &payload); err != nil {
 				recordErr(fmt.Errorf("invalid BuildConfigBase64 JSON: %w", err))
 			} else {
+				if payload.Transport != nil && *payload.Transport != "" {
+					cfg.Transport = *payload.Transport
+				}
 				if payload.RemoteHost != nil {
 					cfg.RemoteHost = *payload.RemoteHost
 				}
@@ -191,6 +214,9 @@ func Resolve() (Resolved, error) {
 				}
 				if len(payload.RegistrationUrlPaths) > 0 {
 					cfg.RegistrationUrlPaths = payload.RegistrationUrlPaths
+				}
+				if len(payload.WsUrlPaths) > 0 {
+					cfg.WsUrlPaths = payload.WsUrlPaths
 				}
 				if payload.ExtraHeaders != nil {
 					cfg.ExtraHeaders = payload.ExtraHeaders

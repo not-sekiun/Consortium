@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import pathlib
 import uuid
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -15,6 +16,7 @@ from consortium.framework.agents.agent_message_models import (
     TaskInputMessageModel,
     TaskLaunchMessageModel,
 )
+from consortium.framework.listeners import BaseListener
 from consortium.framework.objects.task_objects import Task
 from consortium.server.database.database_models import Base
 from consortium.server.database.engine import create_engine, create_session_factory
@@ -24,6 +26,7 @@ from consortium.server.objects.agent_objects import Agent
 from consortium.server.objects.agent_outboxes import AgentOutboxes
 from consortium.server.services.agents_service import AgentsService
 from consortium.server.services.channels_service import ChannelsService
+from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.services.task_execution_service import TaskExecutionService
 from consortium.server.services.tasks_service import TasksService
 from tests.extension_services_helpers import make_extension_services
@@ -114,14 +117,62 @@ class AgentHarness:
         )
         agent_handlers_service = MagicMock()
         agent_handlers_service.get_by_agent_type.return_value = self.agent_handler
+        self._attached_listeners: dict[uuid.UUID, BaseListener] = {}
+        self.listeners_service = MagicMock()
+        self.listeners_service.get.side_effect = self._get_listener
         self.agents_service = AgentsService(
             events_service=self.events,
             task_execution_service=self.task_execution_service,
-            listeners_service=MagicMock(),
+            listeners_service=self.listeners_service,
             payloads_service=MagicMock(),
             agent_handlers_service=agent_handlers_service,
             extension_timeouts=ExtensionTimeoutsConfigModel(),
         )
+
+    def _get_listener(self, listener_id: str | uuid.UUID) -> Any:
+        try:
+            key = uuid.UUID(str(listener_id))
+        except ValueError:
+            key = None
+        if key is not None and key in self._attached_listeners:
+            return self._attached_listeners[key]
+        return MagicMock(listener_id=listener_id)
+
+    def attach_listener(self, listener: BaseListener) -> ConnectedAgentsService:
+        """Bind a real listener to this harness using the real ConnectedAgentsService."""
+        if not hasattr(listener, "creating_listener_template"):
+            listener.creating_listener_template = MagicMock(
+                listener_type=type(listener).__name__
+            )
+        self._attached_listeners[listener.listener_id] = listener
+        listener._services = make_extension_services(
+            agents=self.agents_service,
+            listeners=self.listeners_service,
+            tasks=self.tasks_service,
+            channels=self.channels_service,
+            events=self.events,
+        )._for_listener(listener=listener)
+        return listener._services.connected_agents
+
+    @contextlib.asynccontextmanager
+    async def running_listener(self, listener: BaseListener):
+        """Attach, start, and cleanly stop a real listener around a test block."""
+        self.attach_listener(listener)
+        await listener.start()
+        try:
+            yield listener
+        finally:
+            try:
+                await listener.stop()
+            finally:
+                self._attached_listeners.pop(listener.listener_id, None)
+
+    async def wait_for_agent(self, count: int = 1, timeout: float = 10.0) -> Agent:
+        """Wait until at least ``count`` agents have registered and return the latest."""
+        async with asyncio.timeout(timeout):
+            while len(self.agents_service.get_all()) < count:
+                await asyncio.sleep(0.01)
+            return self.agents_service.get_all()[-1]
 
     async def register_agent(self) -> Agent:
         return await self.agents_service.register(
