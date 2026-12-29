@@ -29,12 +29,19 @@ class _Events:
     def __init__(self):
         self.handlers = {}
         self.on_subscribe = None
+        self.forbidden = set()
 
-    async def subscribe_to_events(self, event_handlers):
-        for event_type, handler in event_handlers.items():
+    async def subscribe_to_permitted_events(self, event_handlers):
+        permitted = {
+            event_type: handler
+            for event_type, handler in event_handlers.items()
+            if event_type not in self.forbidden
+        }
+        for event_type, handler in permitted.items():
             self.handlers[event_type] = handler
             if self.on_subscribe is not None:
                 await self.on_subscribe(event_type)
+        return permitted
 
     async def unsubscribe_from_events(self, event_handlers):
         for event_type, handler in event_handlers.items():
@@ -396,3 +403,30 @@ async def test_user_and_user_account_completion_sources(completion):
     store.invalidate(Autocomplete.USER_ACCOUNT_ID)
     assert await store.get(Autocomplete.USER_ACCOUNT_ID) == ["ua-1", "ua-2"]
     await store.stop()
+
+
+async def test_completions_without_change_events_are_fetched_every_time(completion):
+    store, rest, events, _ = completion
+    events.forbidden = {"ASSET_CREATED"}
+    rest.get_all_assets.return_value = [_row(resource_id="asset-1")]
+    await store.start()
+
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+    rest.get_all_assets.return_value = [_row(resource_id="asset-2")]
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-2"]
+
+    # The events of the other sources still arrive, so those stay cached.
+    await store.get(Autocomplete.AGENT_ID)
+    await store.get(Autocomplete.AGENT_ID)
+    rest.get_all_agents.assert_awaited_once()
+
+
+async def test_completions_that_may_not_be_listed_are_requested_only_once(completion):
+    store, rest, events, _ = completion
+    events.forbidden = {"ASSET_CREATED", "ASSET_DELETED"}
+    rest.get_all_assets.side_effect = RuntimeError("forbidden")
+    await store.start()
+
+    assert await store.get(Autocomplete.ASSET_ID) == []
+    assert await store.get(Autocomplete.ASSET_ID) == []
+    rest.get_all_assets.assert_awaited_once()

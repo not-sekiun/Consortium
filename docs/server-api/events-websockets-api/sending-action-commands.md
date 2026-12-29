@@ -104,6 +104,9 @@ succeeded.
 |--------------------------------|--------------------------------------------------------------------------------------------------------------|
 | `INVALID_MESSAGE_FORMAT_ERROR` | The action command JSON is malformed, missing required fields, includes unexpected fields, or contains duplicate entries in `events`. |
 | `INVALID_EVENT_TYPE_ERROR`     | An event string does not match any known event type.                                                         |
+| `FORBIDDEN_EVENT_TYPE_ERROR`   | A `subscribe` command names an event that the user's role has no [permission](../../server-usage/roles-and-permissions.md#events-websocket-api) to read. |
+
+For the last two codes, `detail` contains the rejected event as `event`.
 
 !!! note
     Repeated `subscribe` and `unsubscribe` commands are idempotent: subscribing to an event
@@ -122,7 +125,7 @@ Use the identifiers from the
 [framework event catalog](../../framework-api/event-hooks/event-types.md), including
 agent, listener, task, user-session and resource events. Event strings are uppercase
 and case-sensitive. Query `get_all_events` for the identifiers supported by the
-connected server.
+connected server. The list includes events that your role cannot subscribe to.
 
 ## Subscribing to Events
 

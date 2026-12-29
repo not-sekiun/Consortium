@@ -95,6 +95,7 @@ SPECTATOR_ID = uuid.uuid4()
 OPERATOR_PERMISSIONS = [
     UserPermissions.USE_EVENTS_WEBSOCKET,
     UserPermissions.READ_OWN_USER,
+    UserPermissions.READ_LISTENER,
 ]
 
 
@@ -117,6 +118,7 @@ async def stack():
                     [
                         UserPermissions.USE_EVENTS_WEBSOCKET,
                         UserPermissions.READ_ALL_USERS,
+                        UserPermissions.READ_LISTENER,
                     ],
                 ),
                 (OPERATOR_ID, "OPERATOR", OPERATOR_PERMISSIONS),
@@ -541,3 +543,102 @@ async def test_event_publisher_does_not_block_on_slow_revoked_socket_close(
     release_close.set()
     await asyncio.wait_for(conn_task, timeout=2.0)
     assert ws.closed_codes == [status.WS_1008_POLICY_VIOLATION]
+
+
+@pytest.mark.anyio
+async def test_losing_an_events_permission_withholds_it_and_keeps_the_connection(stack):
+    account = await stack.accounts.create(
+        username="op1", password="pw", role_id=OPERATOR_ID
+    )
+    user = _attach_session(stack.users, account)
+    ws = FakeWebSocket()
+    task = await _open_and_subscribe(stack.websockets, user, ws)
+    await ws.push_json({"action": "subscribe", "events": ["SERVER_STOPPING"]})
+    await ws.wait_for_sent_count(2)
+
+    await stack.authorization.update_role(
+        role_id=OPERATOR_ID, permissions=[UserPermissions.USE_EVENTS_WEBSOCKET]
+    )
+    await stack.events.trigger(
+        event_type=EventType.LISTENER_CREATED, message="withheld", data={}
+    )
+    await stack.events.trigger(
+        event_type=EventType.SERVER_STOPPING, message="needs nothing", data={}
+    )
+    await ws.wait_for_sent_count(3)
+
+    await stack.authorization.update_role(
+        role_id=OPERATOR_ID, permissions=OPERATOR_PERMISSIONS
+    )
+    await stack.events.trigger(
+        event_type=EventType.LISTENER_CREATED, message="allowed again", data={}
+    )
+    await ws.wait_for_sent_count(4)
+
+    assert [frame["message"] for frame in ws.sent_json[2:]] == [
+        "needs nothing",
+        "allowed again",
+    ]
+    assert ws.closed_codes == []
+
+    await ws.push_disconnect()
+    await asyncio.wait_for(task, timeout=2.0)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("permission", "prefixes"),
+    [
+        (UserPermissions.READ_OWN_USER, ()),
+        (UserPermissions.READ_LISTENER, ("LISTENER_",)),
+        (UserPermissions.READ_AGENT_GENERATOR, ("AGENT_GENERATOR_",)),
+        (
+            UserPermissions.READ_AGENT,
+            (
+                "AGENT_REGISTERED",
+                "AGENT_CHECKED_IN",
+                "AGENT_UPDATED",
+                "AGENT_DEREGISTERED",
+                "AGENT_DELETED",
+            ),
+        ),
+        (UserPermissions.READ_TASK, ("AGENT_TASKED", "TASK_")),
+        (UserPermissions.USE_CHANNELS_WEBSOCKET, ("CHANNEL_",)),
+        (UserPermissions.READ_USER, ("USER_",)),
+        (UserPermissions.READ_PAYLOAD, ("PAYLOAD_",)),
+        (UserPermissions.READ_ASSET, ("ASSET_",)),
+        (UserPermissions.READ_ARTIFACT, ("ARTIFACT_",)),
+        (UserPermissions.READ_STAGE, ("STAGE_",)),
+    ],
+)
+async def test_each_permission_allows_only_the_events_of_its_objects(
+    stack, permission, prefixes
+):
+    role = await stack.authorization.create_role(
+        name="LIMITED",
+        description="",
+        permissions=[UserPermissions.USE_EVENTS_WEBSOCKET, permission],
+    )
+    user = stack.users.create(username="limited", role=role.to_reference())
+    ws = FakeWebSocket()
+    task = asyncio.create_task(
+        stack.websockets.handle_connection(websocket=ws, user=user)
+    )
+
+    await ws.push_json({"action": "subscribe", "events": list(EventType)})
+    await ws.push_json({"action": "get_subscribed_events"})
+    await ws.wait_for_sent_count(2)
+    rejection, subscribed = ws.sent_json
+
+    assert {error["code"] for error in rejection["errors"]} == {
+        "FORBIDDEN_EVENT_TYPE_ERROR"
+    }
+    forbidden = {error["detail"]["event"] for error in rejection["errors"]}
+    assert set(EventType) - forbidden == {
+        event for event in EventType if event.startswith(("SERVER_", *prefixes))
+    }
+    # One forbidden event rejects the whole command.
+    assert subscribed["data"] == []
+
+    await ws.push_disconnect()
+    await asyncio.wait_for(task, timeout=2.0)

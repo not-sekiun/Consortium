@@ -2,6 +2,8 @@
 
 from pydantic import JsonValue
 
+from consortium.api.models.event_models import EventsWebsocketErrorModel
+
 
 class ConsortiumAPIError(Exception):
     """Base class for client errors defined by the REST and WebSocket APIs."""
@@ -242,9 +244,15 @@ class WebsocketsEventsAccessRevokedError(WebsocketsEventsReceiverError):
 
 
 class WebsocketsEventsErrorResponseError(WebsocketsEventsAPIError):
-    """Raised when the server answers a websocket request with an error response."""
+    """Raised when the server answers a websocket request with an error response.
 
-    def __init__(self, error_message: str):
+    Attributes:
+        errors: The errors in the response.
+    """
+
+    def __init__(self, errors: list[EventsWebsocketErrorModel]):
+        self.errors = errors
+        error_message = "\n".join(f"{error.code}: {error.message}" for error in errors)
         super().__init__(
             "Failed to perform the requested operation over the server's websockets "
             f"API. Server returned the following error response: {error_message}",

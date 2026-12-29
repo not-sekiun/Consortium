@@ -117,3 +117,32 @@ async def test_how_a_task_ended_decides_how_it_is_announced(
         )
         # The fake server sends the event type as the event's message.
         assert prefix in await _printed_line(capsys, "TASK_COMPLETED")
+
+
+async def test_events_the_role_cannot_read_leave_the_others_working(
+    client_sessions, fake_server, capsys
+):
+    fake_server.forbidden_events = frozenset({"LISTENER_COMPLETED", "ASSET_CREATED"})
+    session = await connect_session(client_sessions)
+    socket = fake_server.sockets_of("operator")[0]
+
+    async with running(_build_interpreter(HomeInterpreter, session)):
+        socket.push_event("AGENT_GENERATOR_COMPLETED")
+        await _printed_line(capsys, "AGENT_GENERATOR_COMPLETED")
+
+    # Leaving the interpreter keeps the subscriptions that tab completion uses.
+    subscribed = socket.subscribed_events()
+    assert "AGENT_GENERATOR_COMPLETED" not in subscribed
+    assert "ASSET_DELETED" in subscribed
+
+
+async def test_interacting_without_permission_to_read_tasks_says_so(
+    client_sessions, fake_server, capsys
+):
+    fake_server.forbidden_events = frozenset({"TASK_COMPLETED"})
+    session = await connect_session(client_sessions)
+
+    async with running(_build_interpreter(InteractAgentInterpreter, session)):
+        await _printed_line(capsys, "READ_TASK")
+        fake_server.sockets_of("operator")[0].push_event("LISTENER_COMPLETED")
+        await _printed_line(capsys, "LISTENER_COMPLETED")

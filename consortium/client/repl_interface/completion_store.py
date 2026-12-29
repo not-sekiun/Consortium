@@ -211,6 +211,8 @@ class CompletionStore:
             for sentinel in source.sentinels
         }
         self._dirty: set[_Source] = set()
+        # Sources with events that the user's role cannot read.
+        self._unwatched: set[_Source] = set()
         self._in_flight: dict[_Source, asyncio.Task[bool]] = {}
         self._handlers: dict[str, EventHandler] = {}
         self._active = False
@@ -234,6 +236,10 @@ class CompletionStore:
                 self._in_flight[source] = task
             # Shield so a cancelled keystroke completion does not abort a shared fetch.
             if not await asyncio.shield(task):
+                break
+            # No event reports its changes, so the next completion fetches it again.
+            if source in self._unwatched:
+                self._dirty.add(source)
                 break
         return self._resolutions[sentinel]
 
@@ -267,13 +273,18 @@ class CompletionStore:
         }
         self._handlers = handlers
         try:
-            await self._websockets_api.subscribe_to_events(handlers)
+            permitted = await self._websockets_api.subscribe_to_permitted_events(
+                handlers
+            )
         except BaseException:
             self._handlers = {}
             raise
 
         self._active = True
         self._dirty = set(_SOURCES)
+        self._unwatched = {
+            source for source in _SOURCES if not permitted.keys() >= set(source.events)
+        }
 
     async def stop(self) -> None:
         self._active = False
