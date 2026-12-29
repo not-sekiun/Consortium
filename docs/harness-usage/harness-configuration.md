@@ -128,9 +128,10 @@ See [Workspace and Background Jobs](workspace.md#workspace-section).
 The harness remembers the conversation and sends it with each prompt. So that a long
 session stays within the model's context window, the older part is summarized once the
 conversation reaches a size you set: the model writes a summary, which replaces those
-messages, and the most recent messages are kept word for word. A tool call is never
-parted from its result. The UI says when this happens, since details in the summarized
-part can be lost.
+messages, and the most recent messages are kept word for word. The summary also carries your
+own earlier messages word for word, the newest first if they do not all fit. A tool call is
+never parted from its result. The UI says when this happens, since details of the agent's
+replies and of tool results in the summarized part can be lost.
 
 If a turn fails or you cancel it, the harness keeps the tool calls it already made and
 their results, so that the agent does not repeat them. A turn that made none is forgotten.

@@ -8,7 +8,6 @@ from uuid import uuid4
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     AgentMiddleware,
-    SummarizationMiddleware,
     ToolCallLimitMiddleware,
     ToolCallRequest,
     ToolErrorMiddleware,
@@ -16,7 +15,6 @@ from langchain.agents.middleware import (
 from langchain.agents.middleware.human_in_the_loop import Decision as HITLDecision
 from langchain.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langchain.tools import BaseTool, ToolException
-from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
@@ -24,6 +22,7 @@ from loguru import logger
 
 from consortium.harness.config import HarnessConfig, load_config
 from consortium.harness.exceptions import AgentRunError, ModelConfigError
+from consortium.harness.history import OperatorMessagesSummarization, is_summary
 from consortium.harness.load_model import load_model
 from consortium.harness.permissions.audit import AuditLog
 from consortium.harness.permissions.capability import CapabilityResolver
@@ -201,7 +200,7 @@ class Engine:
         earlier = {message.id for message in self._history}
         self._history = list(messages)
         self.summarized = any(
-            _is_summary(message) and message.id not in earlier
+            is_summary(message) and message.id not in earlier
             for message in self._history
         )
 
@@ -390,8 +389,10 @@ def _history_middleware(
     if limit is None:
         return []
     return [
-        SummarizationMiddleware(
+        OperatorMessagesSummarization(
             model,
+            # A part of what a summary frees, or the next step would need another one.
+            max_operator_tokens=(limit - config.history.keep_tokens) // 4,
             trigger=("tokens", limit),
             keep=("tokens", config.history.keep_tokens),
             # Not trimmed: trimming cuts from the start, where the earlier summary
@@ -442,13 +443,6 @@ def _tool_error(error: Exception, request: ToolCallRequest) -> str | None:
     """What the model is told when a tool fails, so it can try something else. Any
     other error is a bug, and ends the turn."""
     return str(error) if isinstance(error, ToolException | OSError) else None
-
-
-def _is_summary(message: BaseMessage) -> bool:
-    return (
-        isinstance(message, HumanMessage)
-        and message.additional_kwargs.get("lc_source") == "summarization"
-    )
 
 
 def _audit_directory(config: HarnessConfig) -> Path | None:

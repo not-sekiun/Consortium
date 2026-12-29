@@ -101,7 +101,7 @@ workspace:
 
 # How long the conversation can grow. Once it reaches about `summarize_at_tokens`, the
 # model summarizes its older part and the summary replaces it, keeping the most recent
-# `keep_tokens` word for word. Set the limit below the model's context window (for
+# `keep_tokens` and your own earlier messages word for word. Set the limit below the model's context window (for
 # Ollama, `num_ctx` in llm.options); null keeps every message.
 history:
   summarize_at_tokens: 24000
