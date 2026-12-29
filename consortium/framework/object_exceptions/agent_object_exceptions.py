@@ -57,6 +57,23 @@ class AgentCapabilityNotFoundError(AgentTaskingError):
         )
 
 
+class AgentCapabilityNotSupportedError(AgentTaskingError):
+    """Raised when the agent tasking references a capability defined on the agent's
+    type that is not loaded/supported by this agent instance.
+    """
+
+    code = "AGENT_CAPABILITY_NOT_SUPPORTED_ERROR"
+
+    def __init__(self, command: str, agent_str: str, agent_type_str: str):
+        super().__init__(
+            message=(
+                f"Failed to task the agent {agent_str} with the capability "
+                f"'{command}'. That capability belongs to agent type "
+                f"'{agent_type_str}', but is not loaded on this agent."
+            ),
+        )
+
+
 class AgentCapabilityOptionNotFoundError(AgentTaskingError):
     """Raised when the agent tasking references an option that does not match any option
     of the agent capability.

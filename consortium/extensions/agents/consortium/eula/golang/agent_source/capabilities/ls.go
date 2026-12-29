@@ -1,3 +1,5 @@
+//go:build !no_ls
+
 package capabilities
 
 import (
@@ -57,4 +59,8 @@ func Ls(ctx *Context) error {
 		map[string]any{"entries": dirEntries},
 		nil,
 	)
+}
+
+func init() {
+	register("ls", Ls)
 }

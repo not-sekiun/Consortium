@@ -46,6 +46,7 @@ class Agent(AgentProtocol):
         local_ip: str | None = None,
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
+        supported_capabilities: frozenset[str] | set[str] | list[str] | None = None,
     ):
         # Store the listener ID privately we reference the listener via a property to
         # always get the latest state of the listener.
@@ -57,6 +58,14 @@ class Agent(AgentProtocol):
         # if its handler is unloaded.
         self.agent_handler = agent_handler
         self.agent_type = agent_handler.agent_type
+        if supported_capabilities is None:
+            self.supported_capabilities = frozenset(agent_handler.capabilities.keys())
+        else:
+            self.supported_capabilities = frozenset(
+                name
+                for name in supported_capabilities
+                if name in agent_handler.capabilities
+            )
         self.payload_id = payload_id
         self.name = generate_random_human_readable_name() if name is None else name
         self.description = description
@@ -163,6 +172,7 @@ class Agent(AgentProtocol):
                 name: capability.to_json()
                 for name, capability in self.agent_handler.capabilities.items()
             },
+            "supported_capabilities": sorted(self.supported_capabilities),
             "user": self.user,
             "is_admin": self.is_admin,
             "os": self.os,

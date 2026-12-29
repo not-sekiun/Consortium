@@ -339,6 +339,7 @@ class TaskCommand(BaseConnectedCommand):
     async def _compute_agent_commands_to_required_arguments_map(
         agent: AgentModel,
     ) -> dict[str, list[str]]:
+        supported = set(agent.supported_capabilities)
         return {
             agent_capability.name: [
                 option_name
@@ -346,6 +347,7 @@ class TaskCommand(BaseConnectedCommand):
                 if option.required
             ]
             for agent_capability in agent.capabilities.values()
+            if agent_capability.name in supported
         }
 
     _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED", "CANCELLED"})

@@ -15,6 +15,8 @@ from consortium.framework.signal_exceptions import (
     AgentGeneratorStartError,
 )
 
+from .agent_source.assembler import ALL_CAPABILITIES, assemble_agent_source
+
 
 class BuildAgent(BaseAgentGeneratorBuildStep):
     name = "Build Agent"
@@ -24,11 +26,18 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
     )
 
     async def build(self, parameters: dict) -> None:
-        with open(
-            self.root_directory / "agent_source" / "agent.py",
-            encoding="utf-8",
-        ) as file:
-            template_source_code = file.read()
+        raw_capabilities = parameters.get("capabilities")
+        if isinstance(raw_capabilities, dict):
+            enabled_capabilities = [
+                name for name in ALL_CAPABILITIES if raw_capabilities.get(name, False)
+            ]
+        else:
+            enabled_capabilities = list(ALL_CAPABILITIES)
+
+        template_source_code = assemble_agent_source(
+            agent_source_dir=self.root_directory / "agent_source",
+            enabled_capabilities=enabled_capabilities,
+        )
 
         replacements = {
             'REMOTE_HOST = "127.0.0.1"': f"REMOTE_HOST = {repr(parameters['remote_host'])}",

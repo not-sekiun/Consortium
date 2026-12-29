@@ -1,3 +1,5 @@
+//go:build !no_upload
+
 package capabilities
 
 import (
@@ -178,4 +180,8 @@ func Upload(ctx *Context) error {
 			return ctx.PostFailure(fmt.Sprintf("Unknown message type received during upload: %v", resp.Data["type"]), nil)
 		}
 	}
+}
+
+func init() {
+	register("upload", Upload)
 }

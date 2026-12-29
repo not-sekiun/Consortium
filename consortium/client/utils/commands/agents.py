@@ -98,12 +98,23 @@ def display_agent_info(
     add_table_row(agent_info_table, "Description", str(agent.description))
     add_table_row(agent_info_table, "Endpoint", str(agent.endpoint))
     add_table_row(agent_info_table, "Agent Type", agent.agent_type)
+    supported_capabilities = set(agent.supported_capabilities)
+    total_capabilities = len(agent.capabilities)
+    loaded_capabilities = sorted(
+        name for name in agent.capabilities if name in supported_capabilities
+    )
+    loaded_summary = f"({len(loaded_capabilities)}/{total_capabilities} loaded)"
+    capabilities_text = Text()
+    if loaded_capabilities:
+        capabilities_text.append(
+            format_list_as_single_line_comma_separated_string(loaded_capabilities)
+        )
+        capabilities_text.append(" ")
+    capabilities_text.append(loaded_summary, style="dim")
     add_table_row(
         agent_info_table,
         "Agent Capabilities",
-        format_list_as_single_line_comma_separated_string(
-            sorted(agent.capabilities.keys())
-        ),
+        capabilities_text if total_capabilities else "",
     )
     add_table_row(agent_info_table, "User", str(agent.user))
     add_table_row(agent_info_table, "Running As Admin", str(agent.is_admin))
@@ -174,6 +185,7 @@ def display_agent_info(
             title="Agent Capabilities Information", highlight=True
         )
         agent_capabilities_info_table.add_column("Name")
+        agent_capabilities_info_table.add_column("Status")
         agent_capabilities_info_table.add_column("Admin")
         agent_capabilities_info_table.add_column("Supported OSes")
         agent_capabilities_info_table.add_column("OPSEC Level")
@@ -185,8 +197,10 @@ def display_agent_info(
         agent_capabilities_description_table.add_column("Name")
         agent_capabilities_description_table.add_column("Description")
 
+        unloaded_style = "dim bright_black"
         sorted_agent_capabilities = dict(sorted(agent.capabilities.items()))
         for capability_name, capability in sorted_agent_capabilities.items():
+            is_loaded = capability_name in supported_capabilities
             opsec_level_cell = (
                 Text.from_markup(
                     format_opsec_level(opsec_level=capability.opsec_level),
@@ -210,20 +224,44 @@ def display_agent_info(
                 if capability.mitre_attack_techniques
                 else Text("N/A", style="dim white")
             )
-            add_table_row(
-                agent_capabilities_info_table,
-                capability_name,
-                str(capability.requires_admin),
-                format_list_as_single_line_comma_separated_string(
-                    capability.supported_oses
-                ),
-                opsec_level_cell,
-                mitre_techniques_cell,
-            )
-            add_table_row(
-                agent_capabilities_description_table,
-                capability_name,
-                capability.description,
-            )
+            if is_loaded:
+                add_table_row(
+                    agent_capabilities_info_table,
+                    capability_name,
+                    Text("Loaded", style="bold green"),
+                    str(capability.requires_admin),
+                    format_list_as_single_line_comma_separated_string(
+                        capability.supported_oses
+                    ),
+                    opsec_level_cell,
+                    mitre_techniques_cell,
+                )
+                add_table_row(
+                    agent_capabilities_description_table,
+                    capability_name,
+                    capability.description,
+                )
+            else:
+                add_table_row(
+                    agent_capabilities_info_table,
+                    Text(f"{capability_name} (unloaded)", style=unloaded_style),
+                    Text("Unloaded", style=unloaded_style),
+                    Text(str(capability.requires_admin), style=unloaded_style),
+                    Text(
+                        format_list_as_single_line_comma_separated_string(
+                            capability.supported_oses
+                        ),
+                        style=unloaded_style,
+                    ),
+                    Text(opsec_level_cell.plain, style=unloaded_style),
+                    Text(mitre_techniques_cell.plain, style=unloaded_style),
+                    style=unloaded_style,
+                )
+                add_table_row(
+                    agent_capabilities_description_table,
+                    Text(f"{capability_name} (unloaded)", style=unloaded_style),
+                    Text(capability.description, style=unloaded_style),
+                    style=unloaded_style,
+                )
         console.print(agent_capabilities_info_table, "")
         console.print(agent_capabilities_description_table, "")
