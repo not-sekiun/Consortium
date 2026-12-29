@@ -1,6 +1,6 @@
 # Server Tools
 
-The [server configuration](configuration.md#servers-section-optional) identifies the
+The [server configuration](harness-configuration.md#servers-section) identifies the
 servers available to the harness. The [permission mode](permissions.md) determines
 how the harness handles each risk level.
 

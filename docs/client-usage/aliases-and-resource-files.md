@@ -65,8 +65,9 @@ If you set an alias whose name already exists, the client asks before overwritin
 
 Aliases come from two files:
 
-- `data/client/client_config.yaml`, or the file passed with `-c`, for the aliases you always
-  want. You edit it, and the client never changes it.
+- The [client configuration file](client-configuration.md), `data/client/client_config.yaml`
+  or the one passed with `-c`, for the aliases you always want. You edit it, and the client
+  never changes it.
 - `data/client/aliases.json` for the ones set at the prompt. The client writes it, and
   creates it the first time you use `alias set`.
 

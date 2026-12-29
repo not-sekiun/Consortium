@@ -22,7 +22,8 @@ The server reads its configuration from `data/server/server_config.yaml`:
 
 | Section   | Purpose                                                       | Reference                                                     |
 |-----------|---------------------------------------------------------------|---------------------------------------------------------------|
-| `server`  | Socket address, host allow/deny lists, server header, TLS paths, session lifetime, remote providers, database, and the types and time limits of extensions. | [Server Configuration](server-configuration.md) |
+| `server`  | Socket address, host allow/deny lists, server header, TLS paths, session lifetime, remote providers, database, and the types and time limits of extensions. | [Server Configuration](server-configuration.md#server-section) |
+| `terminal` | Color of the output. | [Server Configuration](server-configuration.md#terminal-section) |
 | `logging` | Log level, destination, rotation, and retention.              | [Logging](logging.md)                                         |
 
 See [Configuration precedence](server-configuration.md#configuration-precedence)

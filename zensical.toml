@@ -36,6 +36,7 @@ nav = [
         ] },
         { "Client" = [
             "client-usage/client-usage-overview.md",
+            "client-usage/client-configuration.md",
             "client-usage/running-the-client-in-docker.md",
             { "Client Sessions" = [
                 "client-usage/client-sessions/managing-client-sessions.md"
@@ -61,7 +62,7 @@ nav = [
         ] },
         { "Harness" = [
             "harness-usage/harness-usage-overview.md",
-            "harness-usage/configuration.md",
+            "harness-usage/harness-configuration.md",
             "harness-usage/interactive-ui.md",
             "harness-usage/permissions.md",
             "harness-usage/audit-log.md",

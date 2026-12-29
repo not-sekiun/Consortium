@@ -16,8 +16,8 @@ logging:
 | Component | File | Ships with `log_file` | Differences |
 |-----------|------|-----------------------|-------------|
 | Server | `data/server/server_config.yaml` | `data/server/logs/{time}.log` | The only one with `log_secrets` |
-| [Client](../client-usage/client-usage-overview.md) | `data/client/client_config.yaml` | `data/client/logs/{time}.log` | |
-| [Harness](../harness-usage/configuration.md#logging-section-optional) | `data/harness/harness_config.yaml` | `data/harness/logs/{time}.log` | Logs to the file only. No `log_traceback_variables`: its tracebacks never show values |
+| [Client](../client-usage/client-configuration.md#logging-section) | `data/client/client_config.yaml` | `data/client/logs/{time}.log` | |
+| [Harness](../harness-usage/harness-configuration.md#logging-section) | `data/harness/harness_config.yaml` | `data/harness/logs/{time}.log` | Logs to the file only. No `log_traceback_variables`: its tracebacks never show values |
 
 | Setting       | Description                                                                                                                                                          | If omitted |
 |---------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------|

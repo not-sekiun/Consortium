@@ -25,168 +25,68 @@ uv run consortium.py client
     [Running the Client in Docker](running-the-client-in-docker.md).
 
 On a terminal that cannot show Unicode, the client draws its logo, tables, bullets and
-progress with ASCII characters. The [`symbols` setting](#launching-the-client) changes what
-it draws with. If its output goes to a file or a pipe with an encoding that
+progress with ASCII characters. The [`symbols` setting](client-configuration.md#terminal-section)
+changes what it draws with. If its output goes to a file or a pipe with an encoding that
 lacks a character, that character is written out, for example as `\u4f60`.
 
-At startup the client reads `data/client/client_config.yaml` and logs in to the first server
-in it, or to the one named with `--server`. The client never writes to this file; restart it
-to apply changes. The shipped file contains the following settings. The installer may have
-replaced the credentials when it created your account.
+At startup the client logs in to the first server in its configuration file, or to the one
+named with `--server`. If that succeeds, it opens in the **Home** interpreter. If it fails,
+the client starts in **disconnected mode** instead (see
+[Managing Client Sessions](client-sessions/managing-client-sessions.md)).
 
-```yaml hl_lines="5 6" title="data/client/client_config.yaml"
-servers:
-  local:
-    remote_host: 127.0.0.1
-    remote_port: 9999
-    username: admin
-    password: admin
-    use_tls: false
-    tls_ca_file: null
+## Configuration file
 
-terminal:
-  color: auto
-  symbols: auto
+The client reads its configuration from `data/client/client_config.yaml`:
 
-logging:
-  level: INFO
-  log_file: "data/client/logs/{time}.log"
-  rotation: null
-  retention: 1
-  log_traceback_variables: false
+| Section    | Purpose                                                          | Reference                                                        |
+|------------|------------------------------------------------------------------|------------------------------------------------------------------|
+| `servers`  | The servers the client can log in to, with their credentials and TLS settings. | [Client Configuration](client-configuration.md#servers-section) |
+| `terminal` | Color, and the symbols that the output is drawn with.            | [Client Configuration](client-configuration.md#terminal-section) |
+| `logging`  | Log level, destination, rotation, and retention.                 | [Logging](../server-usage/logging.md)                            |
+| `aliases`  | The aliases that are always there.                               | [Alias configuration](aliases-and-resource-files.md#alias-configuration) |
 
-aliases:
-  local:
-    "?": help
-    "!": exec
-  global: {}
-```
+See [Configuration precedence](../server-usage/server-configuration.md#configuration-precedence)
+for how flags, file settings and defaults interact.
 
-The client validates the selected file before applying
-[command line overrides](../server-usage/server-configuration.md#configuration-precedence).
-Every server in the file must have its four required settings, even if you pass them on the
-command line. An unknown setting is an error. Quote text that YAML would read as something
-else: a password of only digits has to be written `"123456"`.
+## Command line options
 
-`servers` holds any number of servers, each under a name you choose. Start a name with an
-ASCII letter or digit. The remaining characters can be ASCII letters, digits, `_`, `.` or
-`-`. The [harness](../harness-usage/configuration.md#servers-section-optional) has a list of
-its own in the same format.
+| Flag                    | Description                                                                       |
+|-------------------------|-----------------------------------------------------------------------------------|
+| `-c`, `--client-config` | Path to a custom client configuration file.                                       |
+| `--server <name>`       | Name of the server in the file to log in to at startup, instead of the first one. |
 
-```yaml title="data/client/client_config.yaml"
-servers:
-  local:                  # logged in to at startup, as it is the first
-    remote_host: 127.0.0.1
-    remote_port: 9999
-    username: admin
-    password: admin
-  production:             # `--server production`, or `session connect production`
-    remote_host: 10.0.0.5
-    remote_port: 9999
-    username: alice
-    password: alice-password
-    use_tls: true
-```
+### Configuration overrides
 
-The client logs in to one server at startup and does not try the next one if that fails.
-Without any servers it starts in disconnected mode.
+Every setting in the configuration file, except the aliases, has a flag that replaces it for
+this run. Relative paths are resolved against the current working directory. `none` stands for
+`null` in the flags that accept it.
 
-| Setting of a server | Description                                                                 | If omitted |
-|---------------|------------------------------------------------------------------------------------|---------------|
-| `username`    | Account username. | Required |
-| `password`    | Account password. | Required |
-| `remote_host` | Server hostname or IP address. | Required |
-| `remote_port` | Server port as an integer. | Required |
-| `use_tls`     | Whether to connect over HTTPS and WSS. See [Connecting over TLS](#connecting-over-tls). | `false`  |
-| `tls_ca_file` | Path to a PEM file of the certificates to trust in place of the system's. Relative paths are resolved against the project root. | `null` |
-
-| `terminal` setting | Description | If omitted |
-|---------------|------------------------------------------------------------------------------------|---------------|
-| `color`       | `auto` colors the output on a terminal, unless [`NO_COLOR`](../getting-started/environment-variables.md#terminal-output) is set. `always` also colors it in a file or a pipe. `never` turns color off. | `auto` |
-| `symbols`     | What borders, bullets and spinners are drawn with: `unicode`, `ascii`, or `auto` for Unicode if the terminal can show it. Names and other text are shown as they are. | `auto` |
-
-See [Logging](../server-usage/logging.md) for the `logging` section and
-[Alias configuration](aliases-and-resource-files.md#alias-configuration) for `aliases`.
-
-!!! important
-    The `username` and `password` must correspond to an existing user account on the
-    server. A new persistent database has no accounts unless you created one during
-    installation; see
-    [Creating the first account](../server-usage/user-accounts.md#creating-the-first-account).
-    When the server runs on an in-memory database, it creates `admin` with password
-    `admin` by default.
-
-Every setting except the aliases can be overridden on the command line without editing the
-file. The flags for the details of a server replace those of the one the client logs in to at
+The flags for the details of a server replace those of the one the client logs in to at
 startup, for that login only. If the file has no servers, they have to give all four required
-settings. Relative paths are resolved against the current working directory:
+settings.
 
-| Flag                      | Description                                                                                                    |
-|---------------------------|----------------------------------------------------------------------------------------------------------------|
-| `-c`, `--client-config`   | Path to a custom client configuration file.                                                                    |
-| `--server <name>`         | Name of the server in the file to log in to at startup, instead of the first one.                              |
-| `--username <username>`   | Username to log in as (overrides `username`).                                                                  |
-| `--password [<password>]` | Password to log in with (overrides `password`). With no value, reads standard input or prompts in a terminal.  |
-| `--host <host>`           | Server address to connect to (overrides `remote_host`).                                                        |
-| `--port <port>`           | Server port to connect to (overrides `remote_port`).                                                           |
-| `--tls`, `--no-tls`       | Whether to connect over HTTPS and WSS (overrides `use_tls`).                                                   |
-| `--tls-ca-file <path>`    | PEM file of the certificates to trust (overrides `tls_ca_file`), or `none` for the system's.                   |
-| `--color <when>`         | `auto`, `always` or `never` (overrides `color`).                                                               |
-| `--symbols <set>`        | `auto`, `unicode` or `ascii` (overrides `symbols`).                                                            |
-| `-d`, `--debug` and `--log-*` | See [Logging](../server-usage/logging.md#command-line-flags).                                              |
+| Flag                      | Setting               | Description                                                                          |
+|---------------------------|-----------------------|--------------------------------------------------------------------------------------|
+| `--host <host>`           | `remote_host` of the server | Server address to connect to.                                                  |
+| `--port <port>`           | `remote_port` of the server | Server port to connect to.                                                     |
+| `--username <username>`   | `username` of the server | Username to log in as.                                                            |
+| `--password [<password>]` | `password` of the server | Password to log in with. With no value, reads the first line of standard input, or prompts in a terminal. |
+| `--tls`, `--no-tls`       | `use_tls` of the server | Whether to [connect over HTTPS and WSS](client-configuration.md#connecting-over-tls). |
+| `--tls-ca-file <path>`    | `tls_ca_file` of the server | PEM file of the certificates to trust, or `none` for the system's.             |
+| `--color <when>`          | `terminal.color`      | `auto`, `always` or `never`.                                                         |
+| `--symbols <set>`         | `terminal.symbols`    | `auto`, `unicode` or `ascii`.                                                        |
+
+The flags for the `logging` section are listed in
+[Logging](../server-usage/logging.md#command-line-flags).
 
 ```shell
-uv run consortium.py client -c path/to/custom_client_config.yaml
 uv run consortium.py client --server production
 uv run consortium.py client --host 10.0.0.5 --username alice --password
 ```
 
 !!! warning
     Passing `--password <value>` exposes the password through shell history and process
-    listings. Prefer a bare `--password` (which prompts without echoing in a terminal, or
-    reads the first line of standard input when piped).
-
-The shipped [`logging` section](../server-usage/logging.md) writes client logs
-to `data/client/logs/`. At `DEBUG` the client logs one line per
-REST request with its method, URL, status, response length and duration, never the request
-or response body. Passwords are not logged unless `log_traceback_variables` is on; see
-[Passwords and secrets in logs](../server-usage/logging.md#passwords-and-secrets-in-logs).
-
-If the initial connection succeeds the client opens in the **Home** interpreter. If it
-fails, the client starts in **disconnected mode** instead (see
-[Managing Client Sessions](client-sessions/managing-client-sessions.md)).
-
-## Connecting over TLS
-
-When the server is set up for [HTTPS](../server-usage/server-configuration.md#https), set
-`use_tls` to `true`, or pass `--tls`. The client does not detect HTTPS and never falls back
-to HTTP, so the setting must match the server.
-
-For a private certificate authority, point `tls_ca_file` at the CA certificate bundle.
-For a self-signed certificate, use a copy of the server's public certificate.
-
-```yaml title="data/client/client_config.yaml"
-servers:
-  production:
-    remote_host: 10.0.0.5
-    remote_port: 9999
-    username: alice
-    password: alice-password
-    use_tls: true
-    tls_ca_file: data/client/server.pem
-```
-
-```shell
-uv run consortium.py client --host 10.0.0.5 --username alice --password --tls --tls-ca-file data/client/server.pem
-```
-
-The certificate must name the address in `remote_host`. A certificate that does not, or that
-is not trusted, is refused with a `RestAPITLSError` that gives the reason. So is a
-`tls_ca_file` set without `use_tls`, before anything is sent.
-
-!!! warning
-    Without `use_tls`, the client sends the username and password unencrypted, even to a
-    server that only accepts HTTPS.
+    listings. Prefer a bare `--password`.
 
 ## Interpreters and context
 
@@ -338,6 +238,8 @@ server emits resource events. See
 
 ## Where to go next
 
+- [Client Configuration](client-configuration.md): the servers the client logs in to, TLS and
+  how its output is drawn.
 - [Running the Client in Docker](running-the-client-in-docker.md): the differences that
   apply when the client runs in a container.
 - [Managing Client Sessions](client-sessions/managing-client-sessions.md): connect to
