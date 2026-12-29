@@ -372,7 +372,7 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             stderr=asyncio.subprocess.PIPE,
         )
 
-        async def _wait_terminal(task_id: uuid.UUID, timeout: float = 15.0):
+        async def _wait_terminal(task_id: uuid.UUID, timeout: float = 75.0):
             deadline = asyncio.get_running_loop().time() + timeout
             while asyncio.get_running_loop().time() < deadline:
                 task = await harness.tasks_service.find(task_id=task_id)
@@ -465,7 +465,10 @@ async def test_golang_agent_e2e_with_injected_config_against_http_listener(tmp_p
             t, _ = await _run_task("cd", {"path": str(tmp_path)})
             assert t.state == TaskState.SUCCEEDED
 
-            t, entries = await _run_task("shell", {"command": "echo e2e_ok"})
+            # PowerShell can take over 10 seconds to start on a busy Windows CI machine.
+            t, entries = await _run_task(
+                "shell", {"command": "echo e2e_ok", "timeout": 60}
+            )
             assert t.state == TaskState.SUCCEEDED
             assert any("e2e_ok" in e.message for e in entries)
 

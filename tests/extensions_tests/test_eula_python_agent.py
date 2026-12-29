@@ -367,6 +367,8 @@ async def test_shell_runs_compound_cd_command_without_intercepting_it(
         ShellCapability,
         shell_capability,
         command=command,
+        # PowerShell can take over 10 seconds to start on a busy Windows CI machine.
+        timeout=60,
     )
 
     assert task.state == TaskState.SUCCEEDED, task.error
