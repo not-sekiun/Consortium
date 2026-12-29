@@ -77,8 +77,8 @@ _UNICODE_BANNERS = (_AD_ASTRA_BANNER, _LOGO_BANNER)
 _ASCII_BANNERS = (_ASCII_AD_ASTRA_BANNER, _ASCII_LOGO_BANNER)
 
 
-# None if the user's role may not read it, which the banner shows as N/A.
-async def _unless_forbidden[T](response: Awaitable[T]) -> T | None:
+# None if the user's role may not read it, which is shown as N/A.
+async def unless_forbidden[T](response: Awaitable[T]) -> T | None:
     try:
         return await response
     except RestAPIOperationError as exc:
@@ -97,10 +97,10 @@ async def display_banner(
         connection_status_banner = Text("    Connection Status  : ", style="bold white")
         connection_status_banner.append("Disconnected", style="bold red")
     else:
-        server_release = await _unless_forbidden(rest_api.get_server_release())
-        listeners = await _unless_forbidden(rest_api.get_all_listeners())
-        own_user = await _unless_forbidden(rest_api.get_own_user())
-        agents = await _unless_forbidden(rest_api.get_all_agents())
+        server_release = await unless_forbidden(rest_api.get_server_release())
+        listeners = await unless_forbidden(rest_api.get_all_listeners())
+        own_user = await unless_forbidden(rest_api.get_own_user())
+        agents = await unless_forbidden(rest_api.get_all_agents())
 
         number_of_active_listeners = (
             "N/A"
