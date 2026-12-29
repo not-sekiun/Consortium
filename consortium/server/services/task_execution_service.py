@@ -77,7 +77,11 @@ def _resolve_tasking(
     # accepted. This mirrors the ordering the listener and agent template option
     # resolution uses.
     for option_name, option in agent_capability.options.items():
-        if option.required and option_name not in arguments:
+        if (
+            option.required
+            and option.default_value is None
+            and option_name not in arguments
+        ):
             raise MissingRequiredAgentCapabilityOptionError(
                 agent_str=str(agent),
                 agent_capability_name=agent_capability.name,

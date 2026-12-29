@@ -71,7 +71,11 @@ def resolve_listener_parameters(
     # a required option with default_value=None is caught rather than silently
     # accepted.
     for option_name, option in options.items():
-        if option.required and option_name not in parameters:
+        if (
+            option.required
+            and option.default_value is None
+            and option_name not in parameters
+        ):
             raise MissingRequiredListenerTemplateOptionError(
                 listener_template_str=listener_template_str,
                 option_name=option_name,
