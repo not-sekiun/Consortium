@@ -602,6 +602,8 @@ async def test_golang_conditional_compile_build_tags_and_e2e_subset(tmp_path):
                 "tasks_url_paths": parameters["tasks_url_paths"],
                 "results_url_paths": parameters["results_url_paths"],
                 "registration_url_paths": parameters["registration_url_paths"],
+                "enable_staging": False,
+                "staging_url_path_prefixes": ["/stage"],
             }
         )
         listener._services = SimpleNamespace(connected_agents=_Bridge())
