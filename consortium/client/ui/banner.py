@@ -1,7 +1,9 @@
 import random
+from collections.abc import Awaitable
 
 from rich.text import Text
 
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.enums import State
 from consortium.api.rest import RestAPI
 from consortium.client.client_config import get_client_release
@@ -75,6 +77,16 @@ _UNICODE_BANNERS = (_AD_ASTRA_BANNER, _LOGO_BANNER)
 _ASCII_BANNERS = (_ASCII_AD_ASTRA_BANNER, _ASCII_LOGO_BANNER)
 
 
+# None if the user's role may not read it, which the banner shows as N/A.
+async def _unless_forbidden[T](response: Awaitable[T]) -> T | None:
+    try:
+        return await response
+    except RestAPIOperationError as exc:
+        if exc.status_code != 403:
+            raise
+        return None
+
+
 async def display_banner(
     rest_api: RestAPI | None = None,
 ) -> None:
@@ -85,33 +97,44 @@ async def display_banner(
         connection_status_banner = Text("    Connection Status  : ", style="bold white")
         connection_status_banner.append("Disconnected", style="bold red")
     else:
-        typed_rest_api = rest_api
-        server_release = await typed_rest_api.get_server_release()
-        listeners = [
-            listener
-            for listener in await typed_rest_api.get_all_listeners()
-            if listener.status.state == State.RUNNING
-        ]
-        own_user = await typed_rest_api.get_own_user()
-        agents = await typed_rest_api.get_all_agents()
+        server_release = await _unless_forbidden(rest_api.get_server_release())
+        listeners = await _unless_forbidden(rest_api.get_all_listeners())
+        own_user = await _unless_forbidden(rest_api.get_own_user())
+        agents = await _unless_forbidden(rest_api.get_all_agents())
 
-        number_of_active_listeners = str(len(listeners))
-        number_of_online_agents = str(len(agents))
+        number_of_active_listeners = (
+            "N/A"
+            if listeners is None
+            else str(
+                sum(listener.status.state == State.RUNNING for listener in listeners)
+            )
+        )
+        number_of_online_agents = "N/A" if agents is None else str(len(agents))
         server_version_banner = Text("    Server Release     : ", style="bold white")
-        server_version_banner.append(f"v{server_release.version} ", style="bold cyan")
-        server_version_banner.append(f"({server_release.codename})", style="bold white")
+        if server_release is None:
+            server_version_banner.append("N/A")
+        else:
+            server_version_banner.append(
+                f"v{server_release.version} ", style="bold cyan"
+            )
+            server_version_banner.append(
+                f"({server_release.codename})", style="bold white"
+            )
 
         connection_status_banner = Text("    Connection Status  : ")
         connection_status_banner.append("Connected", style="bold green")
         connection_status_banner.append(
             f" as '{rest_api.username}' (", style="bold white"
         )
-        connection_status_banner.append_text(
-            Text.from_markup(
-                format_role_str_with_color(role=own_user.role.name),
-                emoji=False,
+        if own_user is None:
+            connection_status_banner.append("N/A", style="bold white")
+        else:
+            connection_status_banner.append_text(
+                Text.from_markup(
+                    format_role_str_with_color(role=own_user.role.name),
+                    emoji=False,
+                )
             )
-        )
         connection_status_banner.append(")", style="bold white")
 
     client_release = get_client_release()
