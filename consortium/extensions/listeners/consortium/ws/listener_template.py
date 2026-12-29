@@ -126,4 +126,7 @@ class ListenerTemplate(BaseListenerTemplate):
     validating_function = _validate_ws_listener_parameters
 
     def resolve_listener_endpoint(self, parameters: JSONObject) -> str:
-        return f"ws://{parameters['local_host']}:{parameters['local_port']}"
+        host = str(parameters["local_host"])
+        if ":" in host and not (host.startswith("[") and host.endswith("]")):
+            host = f"[{host}]"
+        return f"ws://{host}:{parameters['local_port']}"

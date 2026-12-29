@@ -675,7 +675,7 @@ async def test_golang_agent_e2e_over_websocket_listener(tmp_path):
                 assert t.state == TaskState.SUCCEEDED
 
                 sample = tmp_path / "ws_go_sample.txt"
-                sample.write_text("ws-go-hello\n", encoding="utf-8")
+                sample.write_bytes(b"ws-go-hello\n")
                 t, entries = await _run("cat", {"path": str(sample)})
                 assert t.state == TaskState.SUCCEEDED
                 assert any("ws-go-hello" in e.message for e in entries)

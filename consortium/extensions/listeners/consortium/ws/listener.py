@@ -245,24 +245,31 @@ class Listener(BaseListener):
 
                 push_task = asyncio.create_task(push_loop())
                 recv_task = asyncio.create_task(recv_loop())
-                done, pending = await asyncio.wait(
-                    {push_task, recv_task},
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-                for task in pending:
-                    task.cancel()
-                await asyncio.gather(*pending, return_exceptions=True)
-                # Surface any unexpected non-cancellation errors in logs only.
-                for task in done:
-                    exc = task.exception()
-                    if exc is not None and not isinstance(
-                        exc, (ConnectionResetError, asyncio.CancelledError)
-                    ):
-                        self.logger.debug(
-                            "WebSocket session for {} ended with error: {}",
-                            agent_id,
-                            exc,
-                        )
+                try:
+                    done, _ = await asyncio.wait(
+                        {push_task, recv_task},
+                        return_when=asyncio.FIRST_COMPLETED,
+                    )
+                    # Surface any unexpected non-cancellation errors in logs only.
+                    for task in done:
+                        exc = task.exception()
+                        if exc is not None and not isinstance(
+                            exc, (ConnectionResetError, asyncio.CancelledError)
+                        ):
+                            self.logger.debug(
+                                "WebSocket session for {} ended with error: {}",
+                                agent_id,
+                                exc,
+                            )
+                finally:
+                    for task in (push_task, recv_task):
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(
+                        push_task,
+                        recv_task,
+                        return_exceptions=True,
+                    )
             finally:
                 active_websockets.discard(ws)
                 if not ws.closed:
