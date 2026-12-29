@@ -57,6 +57,15 @@ Because `rest_api` is entered before `WebsocketsEventsAPI(rest_api=rest_api)` is
 constructed, the events WebSocket automatically tears down before `rest_api` logs out,
 and any failure during the WebSocket handshake still disconnects `rest_api`.
 
+## Events your role cannot read
+
+Subscribing to an event requires
+[permission to read its object](../../server-usage/roles-and-permissions.md#events-websocket-api).
+`subscribe_to_event()` and `subscribe_to_events()` raise
+`WebsocketsEventsErrorResponseError` if one of the events is forbidden, and subscribe to
+none of them. To continue without the forbidden events, use
+`subscribe_to_permitted_events()`, which returns the handlers it subscribed.
+
 ## Direct construction (without `rest_api`)
 
 You can also construct `WebsocketsEventsAPI` directly with `remote_host` and `remote_port`

@@ -207,6 +207,12 @@ with code `1008` (policy violation), without processing the received action or s
 the queued frame. An idle connection can remain open until the next incoming message
 or queued outgoing frame triggers a check.
 
+Most events also require
+[permission to read their object](../../server-usage/roles-and-permissions.md#events-websocket-api).
+The server checks it when you subscribe and again before sending each event. If a role
+loses it, connections using that role stay open and keep their subscriptions, but no
+longer receive those events.
+
 To reconnect, the account must have the required permission. Log in again if the session
 was revoked, obtain a fresh ticket, and recreate the subscriptions. See
 [User Accounts](../../server-usage/user-accounts.md#session-revocation) for which account

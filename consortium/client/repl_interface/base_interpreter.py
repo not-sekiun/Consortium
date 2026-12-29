@@ -344,8 +344,10 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     async def _enter(self) -> None:
         event_handlers = self.get_event_handlers()
         if event_handlers:
-            await self.client_session.websockets_api.subscribe_to_events(event_handlers)
-            self._event_handlers = event_handlers
+            websockets_api = self.client_session.websockets_api
+            self._event_handlers = await websockets_api.subscribe_to_permitted_events(
+                event_handlers
+            )
         await super()._enter()
 
     # Reverse of _enter, so on_exit still sees live subscriptions.

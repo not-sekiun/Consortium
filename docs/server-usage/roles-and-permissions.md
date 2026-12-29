@@ -218,6 +218,24 @@ particular agent; there are no separate permissions for these agent filters.
 |------------------------|----------------------------------------------|
 | `USE_EVENTS_WEBSOCKET` | Connect to and use the Events WebSocket API. |
 
+Subscribing to an event also requires the permission to read the object it is about:
+
+| Events                                                                                           | Permission               |
+|--------------------------------------------------------------------------------------------------|--------------------------|
+| `SERVER_*`                                                                                       | None                     |
+| `LISTENER_*`                                                                                     | `READ_LISTENER`          |
+| `AGENT_GENERATOR_*`                                                                              | `READ_AGENT_GENERATOR`   |
+| `AGENT_REGISTERED`, `AGENT_CHECKED_IN`, `AGENT_UPDATED`, `AGENT_DEREGISTERED` and `AGENT_DELETED` | `READ_AGENT`             |
+| `AGENT_TASKED` and `TASK_*`                                                                      | `READ_TASK`              |
+| `CHANNEL_*`                                                                                      | `USE_CHANNELS_WEBSOCKET` |
+| `USER_*`                                                                                         | `READ_USER`              |
+| `PAYLOAD_*`                                                                                      | `READ_PAYLOAD`           |
+| `ASSET_*`                                                                                        | `READ_ASSET`             |
+| `ARTIFACT_*`                                                                                     | `READ_ARTIFACT`          |
+| `STAGE_*`                                                                                        | `READ_STAGE`             |
+
+By default, `SPECTATOR` can subscribe to every event except `CHANNEL_*`.
+
 ### Channels WebSocket API
 
 | Permission               | Grants                                                         |

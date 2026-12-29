@@ -2334,6 +2334,7 @@ class _EventsConsortiumServer(_FullConsortiumServer):
         self.subscribed_event = asyncio.Event()
         self.on_get_task_hook: Any = None
         self.hang_subscribe = False
+        self.forbidden_events: set[str] = set()
         self.ws_handshake_delay = 0.0
         self.task_responses_by_id: dict[
             str, list[dict[str, Any] | tuple[int, dict[str, Any]]]
@@ -2375,6 +2376,23 @@ class _EventsConsortiumServer(_FullConsortiumServer):
                 if action == "subscribe":
                     if self.hang_subscribe:
                         # Intentionally never send a reply to simulate a wedged server.
+                        continue
+                    forbidden = self.forbidden_events.intersection(payload["events"])
+                    if forbidden:
+                        await ws.send_json(
+                            {
+                                "type": "response",
+                                "success": False,
+                                "errors": [
+                                    {
+                                        "code": "FORBIDDEN_EVENT_TYPE_ERROR",
+                                        "message": "Permission required.",
+                                        "detail": {"event": event},
+                                    }
+                                    for event in sorted(forbidden)
+                                ],
+                            }
+                        )
                         continue
                     self.subscribed_events.update(payload.get("events", []))
                     self.subscribed_event.set()
@@ -2629,6 +2647,35 @@ async def test_wait_for_task_falls_back_to_polling_on_ws_drop_and_403() -> None:
                 )
             assert result["timed_out"] is False
             assert result["status"]["state"] == "SUCCEEDED"
+
+
+async def test_wait_for_task_uses_the_events_that_the_role_can_read() -> None:
+    fake = _EventsConsortiumServer()
+    fake.forbidden_events = {"AGENT_DELETED", "AGENT_DEREGISTERED"}
+    completed = _sample_task(status={"state": "SUCCEEDED", "error": None})
+    fake.task_responses = [
+        _sample_task(status={"state": "QUEUED", "error": None}),
+        completed,
+    ]
+    async with (
+        running_server(fake=fake) as server,
+        _connected(server=server) as servers,
+    ):
+        by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+        with patch.object(_agent_tools, "_POLL_INTERVAL_SECONDS", 60.0):
+            wait_coro = asyncio.create_task(
+                by_name["wait_for_task"].ainvoke(
+                    {"server": "lab", "task_id": _TASK_ID, "timeout_seconds": 5.0}
+                )
+            )
+            await asyncio.wait_for(fake.subscribed_event.wait(), timeout=2.0)
+            await asyncio.sleep(0.05)
+            await fake.emit(
+                "TASK_COMPLETED", {"agent_id": _AGENT_ID, "task": completed}
+            )
+            result = json.loads(await asyncio.wait_for(wait_coro, timeout=2.0))
+
+    assert result["status"]["state"] == "SUCCEEDED"
 
 
 async def test_wait_for_task_catches_completion_arriving_during_initial_fetch() -> None:

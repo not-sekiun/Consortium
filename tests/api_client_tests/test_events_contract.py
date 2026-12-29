@@ -6,8 +6,12 @@ import pytest
 from consortium.api.events import WebsocketsEventsAPI
 from consortium.api.exceptions import WebsocketsEventsErrorResponseError
 from consortium.api.models.enums import EventType
-from consortium.api.models.event_models import EventMessageModel
+from consortium.api.models.event_models import (
+    EventMessageModel,
+    EventsWebsocketErrorCode,
+)
 from consortium.api.rest import RestAPI
+from tests.api_client_tests.conftest import rest_api_as
 
 pytestmark = pytest.mark.anyio
 
@@ -52,6 +56,46 @@ async def test_subscribed_handlers_receive_event_models(
 async def test_an_error_response_raises(events_api: WebsocketsEventsAPI):
     with pytest.raises(WebsocketsEventsErrorResponseError, match="INVALID_EVENT"):
         await events_api.subscribe_to_event("NOT_AN_EVENT", lambda message: None)
+
+
+async def test_a_forbidden_event_raises_an_error_that_names_it(server_port):
+    async with (
+        rest_api_as(server_port, "spectator") as rest_api,
+        WebsocketsEventsAPI(rest_api=rest_api) as events_api,
+    ):
+        with pytest.raises(WebsocketsEventsErrorResponseError) as exc_info:
+            await events_api.subscribe_to_events(
+                dict.fromkeys(
+                    [EventType.CHANNEL_OPENED, EventType.AGENT_REGISTERED],
+                    lambda message: None,
+                )
+            )
+    assert [(error.code, error.detail) for error in exc_info.value.errors] == [
+        (
+            EventsWebsocketErrorCode.FORBIDDEN_EVENT_TYPE_ERROR,
+            {"event": EventType.CHANNEL_OPENED},
+        )
+    ]
+
+
+async def test_subscribing_to_permitted_events_leaves_out_the_forbidden_ones(
+    server_port,
+):
+    async def ignore(message: EventMessageModel) -> None:
+        pass
+
+    async with (
+        rest_api_as(server_port, "spectator") as rest_api,
+        WebsocketsEventsAPI(rest_api=rest_api) as events_api,
+    ):
+        permitted = await events_api.subscribe_to_permitted_events(
+            {EventType.CHANNEL_OPENED: ignore, EventType.AGENT_REGISTERED: ignore}
+        )
+        assert permitted == {EventType.AGENT_REGISTERED: ignore}
+        assert await events_api.get_subscribed_events() == [EventType.AGENT_REGISTERED]
+
+        with pytest.raises(WebsocketsEventsErrorResponseError, match="INVALID_EVENT"):
+            await events_api.subscribe_to_permitted_events({"NOT_AN_EVENT": ignore})
 
 
 async def test_combined_async_context_managers_connect_and_disconnect(server_port):
