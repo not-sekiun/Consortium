@@ -14,6 +14,9 @@
   <a href="https://not-sekiun.github.io/Consortium/">
     <img src="https://img.shields.io/badge/docs-online-green?logo=readthedocs&logoColor=white">
   </a>
+  <a href="LICENSE.md">
+    <img src="https://img.shields.io/github/license/not-sekiun/Consortium" alt="License">
+  </a>
   <img src="https://img.shields.io/github/commit-activity/m/not-sekiun/Consortium">
   <a href="https://discord.com/users/395192115996655627">
     <img src="https://img.shields.io/badge/Contact%20me-5865F2?logo=discord&logoColor=white">
@@ -52,6 +55,10 @@ custom ones.
 
 ## Features
 
+- **Agentic harness with human-in-the-loop control**: Drive operations through the
+  bundled [agentic harness](https://not-sekiun.github.io/Consortium/harness-usage/harness-usage-overview/)
+  with configurable LLM providers, [permission policies](https://not-sekiun.github.io/Consortium/harness-usage/permissions/),
+  interactive approval prompts, and an [audit log](https://not-sekiun.github.io/Consortium/harness-usage/audit-log/).
 - **Asynchronous multiplayer/multiserver support**: Multiple clients can connect to the
   same server to share agent sessions, with [RBAC permissions](https://not-sekiun.github.io/Consortium/server-usage/roles-and-permissions/)
   controlled via user roles and [client sessions](https://not-sekiun.github.io/Consortium/client-usage/client-sessions/managing-client-sessions/)
@@ -63,14 +70,11 @@ custom ones.
   or write [**plugins**](https://not-sekiun.github.io/Consortium/framework-api/plugins/plugins-overview/)
   and [**event hooks**](https://not-sekiun.github.io/Consortium/framework-api/event-hooks/event-hooks-overview/)
   that use the [services exposed to extensions](https://not-sekiun.github.io/Consortium/reference/services/services-overview/).
-- **Language-agnostic modular listener-agent design**: Ships with built-in listeners and
-  agents while supporting [custom agents](https://not-sekiun.github.io/Consortium/framework-api/agents/agents-overview/)
+- **Language-agnostic modular listener-agent design**: Ships with
+  [built-in listeners and agents](https://not-sekiun.github.io/Consortium/built-in-extensions/built-in-extensions-overview/)
+  while supporting [custom agents](https://not-sekiun.github.io/Consortium/framework-api/agents/agents-overview/)
   and [custom listeners](https://not-sekiun.github.io/Consortium/framework-api/listeners/listeners-overview/)
   natively in Python or in any language over [gRPC remote providers](https://not-sekiun.github.io/Consortium/server-api/remote-providers-api/remote-providers-grpc-api-overview/).
-- **Agentic harness with human-in-the-loop control**: Drive operations through the
-  bundled [agentic harness](https://not-sekiun.github.io/Consortium/harness-usage/harness-usage-overview/)
-  with configurable LLM providers, [permission policies](https://not-sekiun.github.io/Consortium/harness-usage/permissions/),
-  interactive approval prompts, and an [audit log](https://not-sekiun.github.io/Consortium/harness-usage/audit-log/).
 
 ## Getting Started
 
