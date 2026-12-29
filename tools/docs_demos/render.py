@@ -42,14 +42,14 @@ if any(a.endswith(".webp") for a in args):
     out = []
     i = 0
     while i < len(args):
-        if args[i] in ("-quality", "-compression_level"):
+        if args[i] in ("-quality", "-compression_level", "-loop"):
             i += 2
             continue
         if args[i].endswith(".webp"):
             if mode == "lossless":
-                out.extend(["-lossless", "1", "-compression_level", "6", args[i]])
+                out.extend(["-lossless", "1", "-compression_level", "6", "-loop", "0", args[i]])
             else:
-                out.extend(["-quality", mode, "-compression_level", "6", args[i]])
+                out.extend(["-quality", mode, "-compression_level", "6", "-loop", "0", args[i]])
         else:
             out.append(args[i])
         i += 1
