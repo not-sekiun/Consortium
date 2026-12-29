@@ -425,15 +425,58 @@ async def test_completions_without_change_events_are_fetched_every_time(completi
     rest.get_all_agents.assert_awaited_once()
 
 
-async def test_completions_that_may_not_be_listed_are_requested_only_once(completion):
-    store, rest, events, _ = completion
-    events.forbidden = {"ASSET_CREATED", "ASSET_DELETED"}
-    rest.get_all_assets.side_effect = RuntimeError("forbidden")
+@pytest.mark.parametrize("watched", [True, False])
+async def test_completions_that_may_no_longer_be_listed_are_withdrawn_until_they_may(
+    completion, watched
+):
+    store, rest, events, errors = completion
+    if not watched:
+        events.forbidden = {"ASSET_CREATED", "ASSET_DELETED"}
+    rest.get_all_assets.return_value = [_row(resource_id="asset-1")]
+    await store.start()
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+
+    rest.get_all_assets.side_effect = RestAPIOperationError(
+        403, "FORBIDDEN_ERROR", "Forbidden", None
+    )
+    await events.emit("USER_UPDATED")
+    assert await store.get(Autocomplete.ASSET_ID) == []
+    assert await store.get(Autocomplete.ASSET_ID) == []
+    errors.assert_called_once()
+
+    rest.get_all_assets.side_effect = None
+    if watched:
+        await events.emit("USER_UPDATED")
+    assert await store.get(Autocomplete.ASSET_ID) == ["asset-1"]
+
+
+@pytest.mark.parametrize(
+    ("sentinel", "listing", "id_field"),
+    [
+        (Autocomplete.ROLE_ID, "get_all_roles", "role_id"),
+        (Autocomplete.USER_ACCOUNT_ID, "get_all_user_accounts", "user_account_id"),
+        (
+            Autocomplete.LISTENER_TEMPLATE_ID,
+            "get_all_listener_templates",
+            "listener_template_id",
+        ),
+        (
+            Autocomplete.AGENT_TEMPLATE_ID,
+            "get_all_agent_templates",
+            "agent_template_id",
+        ),
+        (Autocomplete.REMOTE_PROVIDER_ID, "get_all_remote_providers", "provider_id"),
+    ],
+)
+async def test_completions_that_no_event_reports_on_are_fetched_every_time(
+    completion, sentinel, listing, id_field
+):
+    store, rest, _, _ = completion
     await store.start()
 
-    assert await store.get(Autocomplete.ASSET_ID) == []
-    assert await store.get(Autocomplete.ASSET_ID) == []
-    rest.get_all_assets.assert_awaited_once()
+    for identifier in ("first", "second"):
+        getattr(rest, listing).return_value = [_row(**{id_field: identifier})]
+        assert await store.get(sentinel) == [identifier]
 
 
 async def test_completions_follow_the_events_the_role_can_read(completion):
