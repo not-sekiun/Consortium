@@ -32,6 +32,8 @@ class LLMConfig(BaseModel):
     provider: Literal["openai", "anthropic", "ollama"]
     model: str = Field(min_length=1)
     options: dict[str, Any] = Field(default_factory=dict)
+    # Replaces the built-in prompt, which tells the model how Consortium works.
+    system_prompt: str | None = Field(default=None, min_length=1)
 
     @field_validator("provider", mode="before")
     @classmethod

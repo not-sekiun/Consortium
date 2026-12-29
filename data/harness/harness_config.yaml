@@ -23,6 +23,9 @@ llm:
     # `history.summarize_at_tokens`: the tool descriptions and the reply need room too.
     # Lower both if the model does not fit in memory.
     num_ctx: 32768
+  # What the model is told before every conversation. null is the built-in prompt, which
+  # explains Consortium to it. Your own text replaces that.
+  system_prompt: null
 
 # The Consortium servers the harness can log in to, each under a name you choose. It
 # connects to the first at startup, or to the one named with --server, and to the others

@@ -16,6 +16,7 @@ llm:
     base_url: http://localhost:11434
     temperature: 0.7
     num_ctx: 32768
+  system_prompt: null
 
 servers:
   local:
@@ -67,6 +68,15 @@ The tables show the value the harness uses when you omit a setting and supply no
 | `provider` | Model provider: `ollama`, `openai`, or `anthropic` (case-insensitive). | Required |
 | `model` | Model name passed to the provider integration (for example `llama3.2`, `gpt-4o-mini`, `claude-sonnet-4-5`). | Required |
 | `options` | Extra keyword arguments forwarded to LangChain's `init_chat_model`. Cannot contain `model`, `model_name`, or `model_provider`. | `{}` |
+| `system_prompt` | What the model is told before every conversation. `null` is the built-in prompt, and your own text replaces it. | `null` |
+
+The built-in prompt explains what servers, agents, capabilities and the workspace are, how to
+run something on a host, and a few rules, such as not to guess and not to repeat a declined
+call. Small models depend on it. If you write your own, start from the built-in one, in
+`consortium/harness/system_prompt.py`.
+
+Options that suit one model can harm another, so take the temperature and similar settings
+from the page of the model you use.
 
 ## `servers` section
 

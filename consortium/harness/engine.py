@@ -50,6 +50,7 @@ from consortium.harness.permissions.review import (
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
 from consortium.harness.servers import Servers
+from consortium.harness.system_prompt import DEFAULT_SYSTEM_PROMPT
 from consortium.harness.tools.consortium_tools import build_consortium_tools
 from consortium.harness.tools.file_tools import Workspace, build_file_tools
 from consortium.harness.tools.shell_tool import ShellJobManager, build_shell_tools
@@ -141,6 +142,7 @@ class Engine:
         self.agent = create_agent(
             model=self.model,
             tools=self.tools,
+            system_prompt=config.llm.system_prompt or DEFAULT_SYSTEM_PROMPT,
             middleware=middleware,
             checkpointer=self._checkpointer,
         )

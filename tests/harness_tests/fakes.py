@@ -12,7 +12,7 @@ from aiohttp import web
 from langchain.messages import AIMessage
 from langchain.tools import tool
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.outputs import ChatResult
 from pydantic import Field, SecretStr
 
@@ -26,9 +26,10 @@ _call_ids = itertools.count(1)
 
 class ScriptedModel(GenericFakeChatModel):
     """A chat model that answers with the given messages, tool calls included, and
-    records the messages each answer was asked for."""
+    records the messages and the system prompt each answer was asked for."""
 
     prompts: list[list[BaseMessage]] = Field(default_factory=list)
+    system_prompts: list[str] = Field(default_factory=list)
 
     @classmethod
     def replying(cls, *replies: str | AIMessage) -> ScriptedModel:
@@ -44,7 +45,9 @@ class ScriptedModel(GenericFakeChatModel):
     def _generate(
         self, messages: list[BaseMessage], *args: Any, **kwargs: Any
     ) -> ChatResult:
-        self.prompts.append(list(messages))
+        system = [m for m in messages if isinstance(m, SystemMessage)]
+        self.system_prompts.append("\n".join(m.text for m in system))
+        self.prompts.append([m for m in messages if m not in system])
         return super()._generate(messages, *args, **kwargs)
 
 

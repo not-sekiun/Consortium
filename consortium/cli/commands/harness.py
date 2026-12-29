@@ -93,6 +93,16 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         help="Model provider to use. `llm.options` in the file is still passed to it.",
     )
     llm.add_argument("--model", dest="llm.model", metavar="NAME", help="Model to use.")
+    llm.add_argument(
+        "--system-prompt",
+        dest="llm.system_prompt",
+        type=or_none(str),
+        metavar="TEXT",
+        help=(
+            "What to tell the model before every conversation. `none` uses the built-in "
+            "prompt."
+        ),
+    )
 
     permissions = add_config_section(parser=parser, section="permissions")
     permissions.add_argument(
