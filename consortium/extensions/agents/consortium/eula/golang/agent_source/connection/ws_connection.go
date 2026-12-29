@@ -303,10 +303,14 @@ func (c *WSConnection) readMessageFrom(conn net.Conn, reader *bufio.Reader) (byt
 		switch opcode {
 		case 0x9: // Ping
 			c.mu.Lock()
+			var pongErr error
 			if c.conn == conn {
-				_ = c.writeFrameLocked(0xA, payload, defaultWSWriteTimeout)
+				pongErr = c.writeFrameLocked(0xA, payload, defaultWSWriteTimeout)
 			}
 			c.mu.Unlock()
+			if pongErr != nil {
+				return 0, nil, pongErr
+			}
 			continue
 		case 0xA: // Pong
 			continue
@@ -370,7 +374,9 @@ func (c *WSConnection) RegisterWithListener(agentData info.SystemInfo) (string, 
 	reader := c.reader
 	c.mu.Unlock()
 
+	_ = conn.SetReadDeadline(time.Now().Add(defaultHTTPTimeout))
 	opcode, respBytes, err := c.readMessageFrom(conn, reader)
+	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		c.dropConnIfCurrent(conn)
 		return "", err

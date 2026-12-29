@@ -494,12 +494,18 @@ class WSConnection:
             total += sent
 
     @staticmethod
-    def _recv_exact_from(sock, buf, stop_event, n):
+    def _recv_exact_from(sock, buf, stop_event, n, deadline=None):
         while len(buf) < n:
             if stop_event.is_set():
                 raise WSConnectionError("WebSocket closed")
+            wait = 0.25
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise WSConnectionError("WebSocket read timed out")
+                wait = min(wait, remaining)
             try:
-                readable, _, _ = select.select([sock], [], [], 0.25)
+                readable, _, _ = select.select([sock], [], [], wait)
             except (OSError, ValueError) as exc:
                 raise WSConnectionError(f"WebSocket read failed: {exc}") from exc
             if not readable:
@@ -631,22 +637,24 @@ class WSConnection:
                 raise WSConnectionError("WebSocket is not connected")
             self._send_frame_locked(self._sock, opcode, payload, timeout=timeout)
 
-    def _recv_message_from(self, sock, buf, stop_event):
+    def _recv_message_from(self, sock, buf, stop_event, deadline=None):
         msg_opcode = None
         fragments = bytearray()
         while True:
-            b0, b1 = self._recv_exact_from(sock, buf, stop_event, 2)
+            b0, b1 = self._recv_exact_from(sock, buf, stop_event, 2, deadline=deadline)
             fin = bool(b0 & 0x80)
             opcode = b0 & 0x0F
             masked = bool(b1 & 0x80)
             length = b1 & 0x7F
             if length == 126:
                 length = struct.unpack(
-                    ">H", self._recv_exact_from(sock, buf, stop_event, 2)
+                    ">H",
+                    self._recv_exact_from(sock, buf, stop_event, 2, deadline=deadline),
                 )[0]
             elif length == 127:
                 length = struct.unpack(
-                    ">Q", self._recv_exact_from(sock, buf, stop_event, 8)
+                    ">Q",
+                    self._recv_exact_from(sock, buf, stop_event, 8, deadline=deadline),
                 )[0]
 
             if length > self._MAX_WS_MESSAGE_SIZE:
@@ -657,10 +665,14 @@ class WSConnection:
                 raise WSConnectionError("WebSocket fragmented message exceeds maximum")
 
             mask_key = (
-                self._recv_exact_from(sock, buf, stop_event, 4) if masked else None
+                self._recv_exact_from(sock, buf, stop_event, 4, deadline=deadline)
+                if masked
+                else None
             )
             payload = (
-                self._recv_exact_from(sock, buf, stop_event, length) if length else b""
+                self._recv_exact_from(sock, buf, stop_event, length, deadline=deadline)
+                if length
+                else b""
             )
             if mask_key is not None:
                 payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
@@ -701,8 +713,11 @@ class WSConnection:
     def register_with_listener(self, agent_data):
         sock, buf, stop_event = self._connect()
         try:
+            reg_deadline = time.monotonic() + self._WRITE_TIMEOUT
             self._send_frame(0x1, json.dumps(agent_data).encode("utf-8"))
-            opcode, data = self._recv_message_from(sock, buf, stop_event)
+            opcode, data = self._recv_message_from(
+                sock, buf, stop_event, deadline=reg_deadline
+            )
             if opcode != 0x1:
                 raise WSConnectionError("Unexpected non-text registration response")
             agent_id = json.loads(data.decode("utf-8"))["agent_id"]
