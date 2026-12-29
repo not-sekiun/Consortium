@@ -1,3 +1,5 @@
+//go:build !no_shell
+
 package capabilities
 
 import (
@@ -79,4 +81,8 @@ func Shell(ctx *Context) error {
 
 	output := stdout.String() + stderr.String()
 	return ctx.PostSuccess(output, nil, nil)
+}
+
+func init() {
+	register("shell", Shell)
 }

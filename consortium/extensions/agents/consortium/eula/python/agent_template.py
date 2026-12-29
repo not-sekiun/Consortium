@@ -7,6 +7,7 @@ from consortium.framework.options import (
     DictionaryValueOption,
     ListValueOption,
     SingleValueOption,
+    ToggleableChoicesValueOption,
     validate_is_url_path,
 )
 from consortium.framework.signal_exceptions import (
@@ -14,6 +15,7 @@ from consortium.framework.signal_exceptions import (
 )
 
 from .agent_generator import AgentGenerator
+from .agent_source.assembler import ALL_CAPABILITIES
 
 
 def _check_filename_does_not_traverse_directories(filename: str):
@@ -188,6 +190,17 @@ class AgentTemplate(BaseAgentTemplate):
             description="Whether to generate the agent with debug logging enabled.",
             default_value=False,
             value_type=bool,
+            required=False,
+        ),
+        ToggleableChoicesValueOption(
+            name="capabilities",
+            description=(
+                "Capabilities to compile into the generated agent. Disabled "
+                "capabilities are omitted from the generated script and reported "
+                "as unloaded on registration."
+            ),
+            available_values=set(ALL_CAPABILITIES),
+            default_value=dict.fromkeys(ALL_CAPABILITIES, True),
             required=False,
         ),
     }

@@ -13,6 +13,7 @@ from consortium.framework.framework_exceptions.options_framework_exceptions impo
 )
 from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCapabilityNotFoundError,
+    AgentCapabilityNotSupportedError,
     AgentCapabilityOptionNotFoundError,
     AgentCapabilityOptionValueValidationError,
     AgentCapabilityValidatingFunctionError,
@@ -58,6 +59,12 @@ def _resolve_tasking(
 ) -> tuple[type[BaseAgentCapability], dict[str, JsonValue]]:
     if command not in agent.agent_handler.capabilities:
         raise AgentCapabilityNotFoundError(
+            command=command,
+            agent_str=str(agent),
+            agent_type_str=agent.agent_type,
+        )
+    if command not in agent.supported_capabilities:
+        raise AgentCapabilityNotSupportedError(
             command=command,
             agent_str=str(agent),
             agent_type_str=agent.agent_type,

@@ -1,3 +1,5 @@
+//go:build !no_cat
+
 package capabilities
 
 import (
@@ -21,4 +23,8 @@ func Cat(ctx *Context) error {
 	}
 
 	return ctx.PostSuccess(string(content), nil, nil)
+}
+
+func init() {
+	register("cat", Cat)
 }

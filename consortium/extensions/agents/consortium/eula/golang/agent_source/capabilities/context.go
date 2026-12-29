@@ -138,3 +138,50 @@ func toInt(raw any, name string) (int, error) {
 		return 0, fmt.Errorf("argument %q must be an integer", name)
 	}
 }
+
+func (c *Context) optionalStringArg(name string) (*string, error) {
+	raw, exists := c.Arguments[name]
+	if !exists || raw == nil {
+		return nil, nil
+	}
+	val, ok := raw.(string)
+	if !ok {
+		return nil, fmt.Errorf("argument %q must be a string", name)
+	}
+	return &val, nil
+}
+
+func (c *Context) optionalIntArg(name string) (*int, error) {
+	raw, exists := c.Arguments[name]
+	if !exists || raw == nil {
+		return nil, nil
+	}
+	val, err := toInt(raw, name)
+	if err != nil {
+		return nil, err
+	}
+	return &val, nil
+}
+
+func (c *Context) stringSliceArg(name string, defaultVal []string) ([]string, error) {
+	raw, exists := c.Arguments[name]
+	if !exists || raw == nil {
+		return append([]string(nil), defaultVal...), nil
+	}
+	switch v := raw.(type) {
+	case []string:
+		return append([]string(nil), v...), nil
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			s, ok := item.(string)
+			if !ok {
+				return nil, fmt.Errorf("argument %q must be a list of strings", name)
+			}
+			out = append(out, s)
+		}
+		return out, nil
+	default:
+		return nil, fmt.Errorf("argument %q must be a list of strings", name)
+	}
+}

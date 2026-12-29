@@ -1,4 +1,4 @@
-//go:build !windows && !linux && !darwin
+//go:build !windows && !linux && !darwin && (!no_ps || !no_pkill)
 
 package capabilities
 
