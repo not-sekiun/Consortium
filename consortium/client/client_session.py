@@ -5,7 +5,12 @@ from loguru import logger
 from pydantic import SecretStr
 
 from consortium.api.events import WebsocketsEventsAPI
-from consortium.api.exceptions import RestAPINotLoggedInError, RestAPIOperationError
+from consortium.api.exceptions import (
+    RestAPINotLoggedInError,
+    RestAPIOperationError,
+    WebsocketsAPIFailedToObtainTicketError,
+    WebsocketsAPITicketRejectedError,
+)
 from consortium.api.rest import RestAPI
 from consortium.client.exceptions.client_session_exceptions import (
     ClientSessionAlreadyConnectedError,
@@ -13,7 +18,7 @@ from consortium.client.exceptions.client_session_exceptions import (
 )
 from consortium.client.models.logging_models import LoggerType
 from consortium.client.repl_interface.completion_store import CompletionStore
-from consortium.client.ui.messages import print_error
+from consortium.client.ui.messages import print_error, print_warning
 
 
 class ClientSession:
@@ -141,7 +146,7 @@ class ClientSession:
                     remote_host=self.remote_host,
                     remote_port=self.remote_port,
                 )
-            await self.websockets_api.connect(rest_api=self.rest_api)
+            await self._connect_websockets_api()
             await self.completion_store.start()
         except BaseException as exc:
             # A failure after login still logs the new server-side session out.
@@ -153,6 +158,25 @@ class ClientSession:
 
         self.datetime_connected = datetime.now()
         self.connected = True
+
+    # A session works without the events websocket if the role may not use it.
+    async def _connect_websockets_api(self) -> None:
+        try:
+            await self.websockets_api.connect(rest_api=self.rest_api)
+        except WebsocketsAPIFailedToObtainTicketError as exc:
+            cause = exc.__cause__
+            if not isinstance(cause, RestAPIOperationError) or cause.status_code != 403:
+                raise
+        # The ticket is new, so the permission is what the handshake was refused for.
+        except WebsocketsAPITicketRejectedError:
+            pass
+        else:
+            return
+        print_warning(
+            "Live updates are off: the server refused the events connection, which "
+            "requires the USE_EVENTS_WEBSOCKET permission. New agents, task results and "
+            "finished listeners and agent generators will not be announced."
+        )
 
     async def disconnect(self) -> None:
         if not self.connected:

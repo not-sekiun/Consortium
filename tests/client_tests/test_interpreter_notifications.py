@@ -1,5 +1,9 @@
 import pytest
+from websockets import InvalidStatus
+from websockets.datastructures import Headers
+from websockets.http11 import Response
 
+from consortium.api.exceptions import WebsocketsAPIFailedToObtainTicketError
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
@@ -7,7 +11,9 @@ from consortium.client.interpreters.home_interpreter import HomeInterpreter
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
+from consortium.client.models.interpreter_signal_models import ExitClientSignal
 from consortium.client.models.repl_state_model import ReplState
+from tests.client_tests.completions import completions_for
 from tests.client_tests.conftest import connect_session, eventually, running
 from tests.client_tests.wire_payloads import wire_model, wire_payload
 
@@ -146,3 +152,42 @@ async def test_interacting_without_permission_to_read_tasks_says_so(
         await _printed_line(capsys, "READ_TASK")
         fake_server.sockets_of("operator")[0].push_event("LISTENER_COMPLETED")
         await _printed_line(capsys, "LISTENER_COMPLETED")
+
+
+# A role with neither websocket permission gets no ticket. One that may only use channels
+# gets a ticket, and the events websocket refuses it.
+@pytest.mark.parametrize("refused_at", ["ticket", "handshake"])
+async def test_a_role_without_the_events_websocket_gets_a_session_without_live_updates(
+    client_sessions, fake_server, capsys, refused_at
+):
+    if refused_at == "ticket":
+        error = {"code": "FORBIDDEN_ERROR", "message": "Forbidden", "detail": None}
+        fake_server.respond("POST", "/ws/tickets", status=403, body={"error": error})
+    else:
+        fake_server.socket_open_error = InvalidStatus(
+            Response(status_code=403, reason_phrase="", headers=Headers())
+        )
+
+    session = await connect_session(client_sessions)
+    assert "USE_EVENTS_WEBSOCKET" in " ".join(capsys.readouterr().out.split())
+
+    fake_server.respond(
+        "GET", "/agents", body=[wire_payload(AgentModel, agent_id="agent-1")]
+    )
+    interpreter = _build_interpreter(InteractAgentInterpreter, session)
+    async with running(interpreter) as outcome:
+        assert await completions_for(interpreter, "info ") == {"agent-1"}
+        fake_server.respond("GET", "/agents", body=[])
+        assert await completions_for(interpreter, "info ") == set()
+
+    assert isinstance(outcome.signal, ExitClientSignal)
+
+
+async def test_an_events_connection_that_fails_for_another_reason_stops_the_login(
+    client_sessions, fake_server
+):
+    error = {"code": "SERVICE_UNAVAILABLE_ERROR", "message": "Busy", "detail": None}
+    fake_server.respond("POST", "/ws/tickets", status=503, body={"error": error})
+
+    with pytest.raises(WebsocketsAPIFailedToObtainTicketError):
+        await connect_session(client_sessions)

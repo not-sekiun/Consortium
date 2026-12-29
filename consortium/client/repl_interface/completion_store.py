@@ -273,8 +273,10 @@ class CompletionStore:
         }
         self._handlers = handlers
         try:
-            permitted = await self._websockets_api.subscribe_to_permitted_events(
-                handlers
+            permitted = (
+                await self._websockets_api.subscribe_to_permitted_events(handlers)
+                if self._websockets_api.connected
+                else {}
             )
         except BaseException:
             self._handlers = {}
