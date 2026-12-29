@@ -71,7 +71,7 @@ The tables show the value the server uses when you omit a setting and supply no
 [override](#configuration-precedence). In particular, omitting `server.database.url`
 selects an in-memory database. The shipped file selects persistent SQLite.
 
-### `server` section
+## `server` section
 
 | Setting                 | Description                                                                           | If omitted |
 |-------------------------|---------------------------------------------------------------------------------------|---------------|
@@ -105,7 +105,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.         | `admin`       |
 | `database.in_memory_admin.password` | Password of that account. Ignored, like the username, on a persistent database. | `admin` |
 
-### `terminal` section
+## `terminal` section
 
 | Setting | Description | If omitted |
 |---------|-------------|------------|
@@ -113,7 +113,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 
 `--color` overrides it for one run.
 
-### `logging` section
+## `logging` section
 
 See [Logging](logging.md).
 
@@ -128,7 +128,7 @@ cannot correct an invalid file.
 |---|---|---|
 | Server database | `-db` or `--database` → non-empty `CONSORTIUM_DATABASE_URL` → `server.database.url` in the file | In-memory SQLite |
 | Other server settings | [Server flags](server-usage-overview.md#configuration-overrides) → file | Defaults above |
-| [Client settings](../client-usage/client-usage-overview.md#launching-the-client) at startup | Client flags → file | No servers: starts disconnected. Each server needs its four connection settings, and its TLS defaults to off. |
+| [Client settings](../client-usage/client-usage-overview.md#configuration-overrides) at startup | Client flags → file | No servers: starts disconnected. Each server needs its four connection settings, and its TLS defaults to off. |
 | [Harness settings](../harness-usage/harness-usage-overview.md#configuration-overrides) | Harness flags → file | `llm.provider` and `llm.model` required |
 
 `--server-config`, `--client-config` and `--harness-config` select the file for the
@@ -381,8 +381,8 @@ Setting `tls_ca_file` alone does not enable TLS.
 
 | Client | Enable TLS | Relative `tls_ca_file` paths start at |
 |---|---|---|
-| [Interactive client](../client-usage/client-usage-overview.md#connecting-over-tls) | `use_tls: true` for the server, or `--tls` | Project root in the file, current working directory for `--tls-ca-file` |
-| [Harness](../harness-usage/configuration.md#servers-section-optional) | `use_tls: true` for the server | Project root |
+| [Interactive client](../client-usage/client-configuration.md#connecting-over-tls) | `use_tls: true` for the server, or `--tls` | Project root in the file, current working directory for `--tls-ca-file` |
+| [Harness](../harness-usage/harness-configuration.md#connecting-over-tls) | `use_tls: true` for the server | Project root |
 | [Python client](../server-api/python-client/python-client-overview.md#connecting-over-tls) | `use_tls=True` | Current working directory |
 
 Leave `tls_ca_file` unset to use the system trust store. For a private certificate
@@ -405,7 +405,8 @@ flag when starting the server.
 uv run consortium.py server -s path/to/custom_server_config.yaml
 ```
 
-Every setting can also be overridden from the command line without editing the file (see
+Every setting except the [extension time limits](#extension-time-limits) can also be
+overridden from the command line without editing the file (see
 [Server Usage Overview](server-usage-overview.md#configuration-overrides)). Relative paths
 in the file are resolved against the project root, and those passed to a flag against your
 current working directory. A relative path in a SQLite URL is the exception: it is always

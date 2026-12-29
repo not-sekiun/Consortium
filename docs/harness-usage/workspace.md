@@ -1,14 +1,14 @@
 # Workspace and Background Jobs
 
-## `workspace` section (optional)
+## `workspace` section
 
-The optional `workspace` section in the [harness configuration](configuration.md)
+The optional `workspace` section in the [harness configuration](harness-configuration.md)
 enables file tools and a shell. Without it the agent has neither.
 
-| Field | Description |
-|-------|-------------|
-| `root` | The folder the file tools are kept to, relative to the project root unless absolute. Created if missing. The shipped config uses the project's `workspace/` folder. |
-| `command_timeout_seconds` | Time limit for foreground commands in seconds. Defaults to 120. Background jobs have no time limit. |
+| Setting | Description | If omitted |
+|---------|-------------|------------|
+| `root` | The folder the file tools are kept to, relative to the project root unless absolute. Created if missing. The shipped config uses the project's `workspace/` folder. | Required |
+| `command_timeout_seconds` | Time limit for foreground commands in seconds. Background jobs have no time limit. | `120` |
 
 | Tool | Description | Risk |
 |------|-------------|------|

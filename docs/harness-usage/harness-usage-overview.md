@@ -19,7 +19,7 @@ to the Consortium server through `consortium.api`.
 
 | Topic | What it covers |
 |---|---|
-| [Configuration](configuration.md) | YAML file, model provider, servers, TLS and conversation history |
+| [Configuration](harness-configuration.md) | YAML file, model provider, servers, TLS and conversation history |
 | [Interactive UI](interactive-ui.md) | Slash commands, replies and terminal behaviour |
 | [Permissions and approvals](permissions.md) | Risk levels, rules and reviewing calls |
 | [Audit log](audit-log.md) | Decision records, redaction and logging failures |
@@ -59,7 +59,7 @@ client installs stay lightweight. Sync the group for the LLM provider you intend
 To install the base LangChain/LangGraph harness dependencies without a specific provider
 package, use `--group harness`.
 
-Before launching, check the [harness configuration](configuration.md) for your provider
+Before launching, check the [harness configuration](harness-configuration.md) for your provider
 and review the [permission settings](permissions.md).
 
 ## Launching the harness
@@ -75,27 +75,50 @@ risky one runs. The model's replies in this recording are scripted; the rest is 
 
 <div data-asciinema-cast="demos/harness_approval_demo.cast"></div>
 
-Pass `-c`/`--harness-config` to load a different YAML configuration file, or
-`-p`/`--prompt` to send a single prompt, print the model's reply, and exit without
+Pass `-p`/`--prompt` to send a single prompt, print the model's reply, and exit without
 opening the interactive UI:
 
 ```shell
-uv run consortium.py harness -c path/to/harness_config.yaml
-uv run consortium.py harness -c data/harness/harness_config.yaml -p "Say hello world."
+uv run consortium.py harness -p "Say hello world."
 ```
+
+In one-shot mode, configuration, backend, or model errors are printed to stderr and exit with
+code `2`. In the interactive UI, pressing `Ctrl+C` at the prompt clears the input line, and
+pressing `Ctrl+C` while a request is running cancels only the current line's handling, prints
+`Interrupted.`, and returns to the prompt; interrupting the harness during startup or shutdown
+exits with code `130`.
+
+## Configuration file
+
+The harness reads its configuration from `data/harness/harness_config.yaml`:
+
+| Section       | Purpose                                                       | Reference                                                          |
+|---------------|---------------------------------------------------------------|--------------------------------------------------------------------|
+| `llm`         | Model provider, model and its options.                        | [Harness Configuration](harness-configuration.md#llm-section)      |
+| `servers`     | The servers the harness can log in to, with their credentials and TLS settings. | [Harness Configuration](harness-configuration.md#servers-section) |
+| `permissions` | Which tool calls run, ask first or are refused, and the audit log. | [Permissions and Approvals](permissions.md)                   |
+| `workspace`   | Folder of the file tools, and the time limit of commands.     | [Workspace and Background Jobs](workspace.md)                      |
+| `history`     | How long the conversation can grow before it is summarized.   | [Harness Configuration](harness-configuration.md#history-section)  |
+| `terminal`    | Color, and the symbols that the UI is drawn with.             | [Harness Configuration](harness-configuration.md#terminal-section) |
+| `logging`     | Log level, destination, rotation, and retention.              | [Logging](../server-usage/logging.md)                              |
+
+See [Configuration precedence](../server-usage/server-configuration.md#configuration-precedence)
+for how flags, file settings and defaults interact.
+
+## Command line options
 
 | Flag                        | Description                                                                                         |
 |-----------------------------|-----------------------------------------------------------------------------------------------------|
 | `-c`, `--harness-config`    | Path to a custom harness YAML configuration file. Defaults to `data/harness/harness_config.yaml`.   |
 | `-p`, `--prompt <text>`     | Send one prompt to the harness agent, print the reply to stdout, and exit instead of opening the UI. |
-| `--server <name>`           | Name of the server in the [configuration file](configuration.md#servers-section-optional) to connect to at startup, instead of the first one. |
+| `--server <name>`           | Name of the server in the [configuration file](harness-configuration.md#servers-section) to connect to at startup, instead of the first one. |
 | `--dangerously-skip-permissions` | Run every tool call without asking, forbidden ones included. Only for a sandbox you can throw away. The status bar warns while it is on. |
 
 ### Configuration overrides
 
-These flags replace a setting in the [configuration file](configuration.md) for one run.
-Relative paths are resolved against the current working directory. `llm.options`, `servers`
-and `permissions.rules` can only be set in the file.
+Every setting in the configuration file, except `llm.options`, `servers` and
+`permissions.rules`, has a flag that replaces it for this run. Relative paths are resolved
+against the current working directory. `none` stands for `null` in the flags that accept it.
 
 | Flag | Setting | Description |
 |------|---------|-------------|
@@ -110,10 +133,6 @@ and `permissions.rules` can only be set in the file.
 | `--keep-tokens <tokens>` | `history.keep_tokens` | How much of the latest conversation is kept word for word. |
 | `--color <when>` | `terminal.color` | `auto`, `always` or `never`. |
 | `--symbols <set>` | `terminal.symbols` | `auto`, `unicode` or `ascii`. |
-| `-d`, `--debug` and `--log-*` | `logging` | See [Logging](../server-usage/logging.md#command-line-flags). |
 
-In one-shot mode (`--prompt`), configuration, backend, or model errors are printed to
-stderr and exit with code `2`. In the interactive UI, pressing `Ctrl+C` at the prompt
-clears the input line, and pressing `Ctrl+C` while a request is running cancels only the
-current line's handling, prints `Interrupted.`, and returns to the prompt; interrupting
-the harness during startup or shutdown exits with code `130`.
+The flags for the `logging` section are listed in
+[Logging](../server-usage/logging.md#command-line-flags).
