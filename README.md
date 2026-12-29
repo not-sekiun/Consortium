@@ -37,7 +37,7 @@
 ---
 
 <p align="center">
-  <img alt="Consortium Client Demo" src="docs/assets/demo.webp" width="75%">
+  <img alt="Consortium Agentic Harness Demo" src="docs/assets/harness_demo.webp" width="100%">
 </p>
 
 Consortium is a _programming language agnostic_ and _networking protocol agnostic_

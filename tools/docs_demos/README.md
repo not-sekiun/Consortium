@@ -25,11 +25,14 @@ in a container. It takes a little longer than the recording lasts:
 uv run tools/docs_demos/render.py tasking_agents demo.webp  # or .gif, .mp4, .webm
 ```
 
-The image in the repository's README is the home page's tour of the client. Render it again when
-that recording changes, and keep it under the 1 MB that pre-commit allows:
+The image in the repository's README is the home page's agentic harness demo. Render it
+again when that recording changes (`FontSize 16`, `Padding 14`, `WindowBarSize 42`,
+`BorderRadius 16`, `12 fps`, direct Chromium PNG → `libwebp_anim` at `-quality 85` so
+Gruvbox colors stay sharp with transparent rounded corners; pass `--lossless` for
+pixel-exact RGBA):
 
 ```shell
-uv run tools/docs_demos/render.py home_client docs/assets/demo.webp
+uv run tools/docs_demos/render.py harness_approval docs/assets/harness_demo.webp
 ```
 
 ## Files

@@ -12,7 +12,7 @@ site_dir = "site"
 exclude_docs = """
 /agents/
 """
-copyright = "&copy; 2026 not-sekiun"
+copyright = "&copy; 2027 not-sekiun"
 
 repo_url = "https://github.com/not-sekiun/Consortium"
 repo_name = "not-sekiun/Consortium"
@@ -323,15 +323,18 @@ nav = [
 extra_javascript = [
     "javascripts/asciinema-player.min.js",
     "javascripts/asciinema-init.js",
-    "javascripts/diagram-zoom.js"
+    "javascripts/diagram-zoom.js",
+    "javascripts/splash.js"
 ]
 extra_css = [
     "stylesheets/asciinema-player.css",
     "stylesheets/terminal-demos.css",
-    "stylesheets/diagram-zoom.css"
+    "stylesheets/diagram-zoom.css",
+    "stylesheets/splash.css"
 ]
 
 [project.theme]
+custom_dir = "overrides"
 logo = "assets/logo.png"
 favicon = "assets/favicon.png"
 font.code = "JetBrains Mono"

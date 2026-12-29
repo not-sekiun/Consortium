@@ -37,8 +37,16 @@ async def wait_for(fetch, description: str):
     raise TimeoutError(f"Timed out waiting for {description}")
 
 
+async def _http_listener_template(api: RestAPI):
+    return next(
+        template
+        for template in await api.get_all_listener_templates()
+        if template.label == "consortium.listeners.http_consortium"
+    )
+
+
 async def create_listener(api: RestAPI) -> None:
-    (template,) = await api.get_all_listener_templates()
+    template = await _http_listener_template(api)
     listener = await api.create_listener(
         listener_template_id=str(template.listener_template_id),
         options=default_options(template) | {"local_port": LISTENER_PORT},
@@ -79,7 +87,7 @@ async def name_agent(api: RestAPI) -> None:
 
 # The IDs of templates change with every start of the server.
 async def write_resource_file(api: RestAPI) -> None:
-    (template,) = await api.get_all_listener_templates()
+    template = await _http_listener_template(api)
     RESOURCE_FILE.write_text(
         "# Stand up a listener\n"
         "listeners\n"
