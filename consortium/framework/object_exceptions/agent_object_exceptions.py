@@ -57,6 +57,23 @@ class AgentCapabilityNotFoundError(AgentTaskingError):
         )
 
 
+class AgentCapabilityNotSupportedError(AgentTaskingError):
+    """Raised when the agent tasking references a capability defined on the agent's
+    type that is not loaded/supported by this agent instance.
+    """
+
+    code = "AGENT_CAPABILITY_NOT_SUPPORTED_ERROR"
+
+    def __init__(self, command: str, agent_str: str, agent_type_str: str):
+        super().__init__(
+            message=(
+                f"Failed to task the agent {agent_str} with the capability "
+                f"'{command}'. That capability belongs to agent type "
+                f"'{agent_type_str}', but is not loaded on this agent."
+            ),
+        )
+
+
 class AgentCapabilityOptionNotFoundError(AgentTaskingError):
     """Raised when the agent tasking references an option that does not match any option
     of the agent capability.
@@ -210,4 +227,28 @@ class AgentTypeResolutionError(AgentCreationError):
                 "Failed to create the agent. Could not resolve the agent type "
                 "because no identifier (payload ID or agent type name) was provided."
             ),
+        )
+
+
+class AgentRegistrationDeniedError(AgentCreationError):
+    """Raised when an `ON_REGISTERED` agent hook denies a registering agent, or the agent
+    is removed before its registration completes."""
+
+    code = "AGENT_REGISTRATION_DENIED_ERROR"
+
+    def __init__(
+        self,
+        agent_type: str,
+        hook_name: str | None,
+        reason: str = "",
+        detail: dict[str, JsonValue] | None = None,
+    ):
+        denied_by = f" by hook '{hook_name}'" if hook_name is not None else ""
+        suffix = f" {reason}" if reason else ""
+        super().__init__(
+            message=(
+                f"Registration for agent of type '{agent_type}' was denied{denied_by}."
+                f"{suffix}"
+            ),
+            detail=detail,
         )

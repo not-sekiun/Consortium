@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State, TaskState
+from consortium.framework.agents import AgentLifecycleEvent, BaseAgentHook
 from consortium.framework.event_hooks import BaseEventHook
 from consortium.framework.framework_exceptions import PluginStartError
 from consortium.framework.objects.role_objects import RoleReference
@@ -625,7 +626,7 @@ async def test_shutdown_ends_the_running_tasks_before_the_extensions(server):
 
     async def while_serving():
         listener, _ = await _create_listener_and_generator(services)
-        agent = services.agents.register(
+        agent = await services.agents.register(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
         await services.agents.task(
@@ -639,6 +640,43 @@ async def test_shutdown_ends_the_running_tasks_before_the_extensions(server):
 
     [task] = tasks_at_teardown
     assert task.state == TaskState.ERRORED
+
+
+@pytest.mark.anyio
+async def test_shutdown_lets_a_check_in_hook_finish_before_the_extensions(server):
+    server, services = server
+    steps = []
+
+    class _SlowCheckInHook(BaseAgentHook):
+        name = "slow-check-in"
+        execution_triggers = {AgentLifecycleEvent.ON_CHECKED_IN}
+
+        async def on_execute(self, event):
+            await asyncio.sleep(0.5)
+            steps.append("check-in hook done")
+
+    async def while_serving():
+        listener, _ = await _create_listener_and_generator(services)
+        agent = await services.agents.register(
+            listener_id=listener.listener_id, agent_type="mock_alpha"
+        )
+        agent.agent_handler.hooks = (_SlowCheckInHook,)
+        await services.extensions.load(
+            loaded=_SteppedPlugin(steps=steps), kind=services.plugin_kind
+        )
+
+        # During the shutdown, so that the hook is still running when it gets to the
+        # extensions.
+        async def check_in(event):
+            services.agents.check_in(agent_id=agent.agent_id)
+
+        services.events.register_handler(
+            event_type=EventType.SERVER_STOPPING, event_handler=check_in
+        )
+
+    await run_server(server, services, while_serving)
+
+    assert steps == ["check-in hook done", "teardown plugin"]
 
 
 @pytest.mark.anyio
@@ -671,7 +709,7 @@ async def test_shutdown_drains_tasks_submitted_during_extension_teardown(tmp_pat
 
     async def while_serving():
         listener, _ = await _create_listener_and_generator(services=services)
-        agent = services.agents.register(
+        agent = await services.agents.register(
             listener_id=listener.listener_id, agent_type="mock_alpha"
         )
         services.events.register_handler(

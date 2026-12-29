@@ -14,6 +14,7 @@ from pydantic_core import PydanticSerializationError, to_json
 from consortium.api.models.enums import (
     CredentialStatus,
     CredentialType,
+    StageSourceType,
     UserPermissions,
 )
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
@@ -174,3 +175,36 @@ class CreateCredentialsRequestBodyModel(RequestModel):
     """A batch of harvested credentials to ingest in one transaction."""
 
     items: list[CredentialInputModel]
+
+
+class CreateStageRequestBodyModel(RequestModel):
+    """Configuration for hosting a payload or asset as a stage."""
+
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    source_type: StageSourceType
+    resource_id: UUID4
+    key: str | None = None
+    name: str | None = None
+    description: str = ""
+    allowed_listener_ids: list[UUID4] | None = None
+    max_downloads: int | None = None
+    enabled: bool = True
+    stage_data: dict[str, JsonValue] | None = None
+
+
+class UpdateStageRequestBodyModel(RequestModel):
+    """Partial update to a hosted stage. Omitted fields keep their current values."""
+
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    name: str | None = None
+    description: str | None = None
+    key: str | None = None
+    allowed_listener_ids: list[UUID4] | None = None
+    max_downloads: int | None = None
+    enabled: bool | None = None
+    reset_download_count: bool = False
+    stage_data: dict[str, JsonValue] | None = None

@@ -40,6 +40,7 @@ from consortium.api.exceptions import (
 from consortium.api.models.enums import EventType
 from consortium.api.models.event_models import (
     EventMessageModel,
+    EventsWebsocketErrorCode,
     ServerMessageModel,
     SuccessResponseMessageModel,
 )
@@ -82,6 +83,20 @@ def _handshake_was_rejected(exception: InvalidHandshake | ConnectionClosed) -> b
             and exception.rcvd.code == _POLICY_VIOLATION_CLOSE_CODE
         )
     return False
+
+
+# The events that a rejected subscription may not have. Raises the error again if it was
+# rejected for another reason.
+def _forbidden_events(error: WebsocketsEventsErrorResponseError) -> set[str]:
+    forbidden_events = {
+        item.detail["event"]
+        for item in error.errors
+        if item.code is EventsWebsocketErrorCode.FORBIDDEN_EVENT_TYPE_ERROR
+        and item.detail is not None
+    }
+    if not forbidden_events:
+        raise error
+    return forbidden_events
 
 
 class WebsocketsEventsAPI:
@@ -441,7 +456,8 @@ class WebsocketsEventsAPI:
             WebsocketsEventsReceiverError: If the connection failed during the
                 exchange.
             WebsocketsEventsErrorResponseError: If the server rejected the
-                subscription, for example for an unknown event type.
+                subscription, for example for an unknown event type or one that the
+                user's role cannot read.
         """
         if not event_handlers:
             return
@@ -474,6 +490,97 @@ class WebsocketsEventsAPI:
                             len(handlers) - 1 - handlers[::-1].index(event_handler)
                         ]
                 raise
+
+    async def subscribe_to_permitted_events(
+        self,
+        event_handlers: dict[str, EventHandler],
+    ) -> dict[str, EventHandler]:
+        """Subscribe handlers to the event types that the user's role can read.
+
+        Works like `subscribe_to_events()`, but leaves out the event types that the
+        server forbids instead of raising an error for them.
+
+        Args:
+            event_handlers: Maps an event type to the handler to add for it.
+                An empty dict does nothing.
+
+        Returns:
+            The entries of `event_handlers` that were subscribed.
+
+        Raises:
+            WebsocketsAPINotConnectedError: If not connected.
+            WebsocketsEventsReceiverError: If the connection failed during the
+                exchange.
+            WebsocketsEventsErrorResponseError: If the server rejected the
+                subscription for another reason, such as an unknown event type.
+        """
+        try:
+            await self.subscribe_to_events(event_handlers)
+            return event_handlers
+        except WebsocketsEventsErrorResponseError as exc:
+            forbidden_events = _forbidden_events(exc)
+        permitted_handlers = {
+            event_type: event_handler
+            for event_type, event_handler in event_handlers.items()
+            if event_type not in forbidden_events
+        }
+        await self.subscribe_to_events(permitted_handlers)
+        return permitted_handlers
+
+    async def update_permitted_subscriptions(
+        self,
+        event_handlers: dict[str, EventHandler],
+        subscribed: dict[str, EventHandler],
+    ) -> dict[str, EventHandler]:
+        """Bring subscriptions up to date after the user's permissions changed.
+
+        Subscribes the handlers whose event types the user's role can now read, and
+        unsubscribes those that it no longer can. The other subscriptions continue
+        without missing an event. The server sends `USER_UPDATED` when the permissions
+        change.
+
+        Args:
+            event_handlers: The handlers wanted, as given to
+                `subscribe_to_permitted_events()`.
+            subscribed: What that method, or the last call of this one, returned.
+
+        Returns:
+            The entries of `event_handlers` that are now subscribed.
+
+        Raises:
+            The same errors as `subscribe_to_permitted_events()`.
+        """
+        if not event_handlers:
+            return {}
+        # Asks about every event: the server keeps a subscription whose permission is
+        # gone, and only stops sending its events.
+        forbidden_events: set[str] = set()
+        try:
+            await self._send_and_recv_message(
+                action="subscribe", events=list(event_handlers)
+            )
+        except WebsocketsEventsErrorResponseError as exc:
+            forbidden_events = _forbidden_events(exc)
+        await self.unsubscribe_from_events(
+            {
+                event_type: event_handler
+                for event_type, event_handler in subscribed.items()
+                if event_type in forbidden_events
+            }
+        )
+        permitted_handlers = {
+            event_type: event_handler
+            for event_type, event_handler in event_handlers.items()
+            if event_type not in forbidden_events
+        }
+        await self.subscribe_to_events(
+            {
+                event_type: event_handler
+                for event_type, event_handler in permitted_handlers.items()
+                if event_type not in subscribed
+            }
+        )
+        return permitted_handlers
 
     async def unsubscribe_from_events(
         self,
@@ -690,11 +797,7 @@ class WebsocketsEventsAPI:
                     pending.exception()
                 self._pending_response = None
             if not response.success:
-                raise WebsocketsEventsErrorResponseError(
-                    error_message="\n".join(
-                        f"{error.code}: {error.message}" for error in response.errors
-                    )
-                )
+                raise WebsocketsEventsErrorResponseError(errors=response.errors)
             return response
 
     def _connection_failure(

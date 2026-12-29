@@ -1,6 +1,6 @@
 import copy
 from collections.abc import Callable
-from typing import get_type_hints
+from typing import Any, get_type_hints
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
@@ -45,7 +45,7 @@ class _ListValueParametersModel(BaseModel):
     minimum_elements: int | None
     maximum_elements: int | None
     validating_regex: str | None
-    validating_function: Callable[[Primitive], None] | None
+    validating_function: Callable[[Any], None] | None
 
 
 class ListValueOption(BaseOption[list[Primitive]]):
@@ -173,7 +173,7 @@ class ListValueOption(BaseOption[list[Primitive]]):
         minimum_elements: int | None = None,
         maximum_elements: int | None = None,
         validating_regex: str | None = None,
-        validating_function: Callable[[Primitive], None] | None = None,
+        validating_function: Callable[[Any], None] | None = None,
     ):
         self.allow_duplicates: bool = allow_duplicates
         self.value_type: PrimitiveType | None = value_type
@@ -186,9 +186,7 @@ class ListValueOption(BaseOption[list[Primitive]]):
         self.minimum_elements: int | None = minimum_elements
         self.maximum_elements: int | None = maximum_elements
         self.validating_regex: str | None = validating_regex
-        self.validating_function: Callable[[Primitive], None] | None = (
-            validating_function
-        )
+        self.validating_function: Callable[[Any], None] | None = validating_function
 
         try:
             _ListValueParametersModel(

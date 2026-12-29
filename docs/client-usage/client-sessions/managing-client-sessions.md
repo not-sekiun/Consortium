@@ -38,7 +38,7 @@ session connect --help   # show the arguments and examples for one sub-command
 ## Connecting to a server
 
 `session connect` creates a new session. It takes the name of a server in the
-[client configuration](../client-usage-overview.md#launching-the-client), as
+[client configuration](../client-configuration.md#servers-section), as
 `session servers` lists it, or manual connection details:
 
 ```text
@@ -63,7 +63,7 @@ details. [Rename it](#naming-and-describing-sessions) as you like.
 `--tls` enables TLS. `--tls-ca-file` selects the certificates to trust and requires
 TLS to be enabled. Neither flag counts toward the four connection fields. Each overrides
 the corresponding setting of the server in the configuration. See
-[Connecting over TLS](../client-usage-overview.md#connecting-over-tls).
+[Connecting over TLS](../client-configuration.md#connecting-over-tls).
 
 !!! warning
     When all four connection flags are supplied without a server name or `-c`, `use_tls` is

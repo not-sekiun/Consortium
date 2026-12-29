@@ -20,7 +20,7 @@ class AgentsServiceProtocol(Protocol):
     """Manages every agent on the server, its tasks and its messages."""
 
     @abstractmethod
-    def register(
+    async def register(
         self,
         listener_id: str | uuid.UUID,
         registration_message: RegistrationMessageModel | None = None,
@@ -40,6 +40,7 @@ class AgentsServiceProtocol(Protocol):
         local_ip: str | None = None,
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
+        supported_capabilities: list[str] | None = None,
     ) -> AgentProtocol:
         """Registers a new agent and emits an `AGENT_REGISTERED` event.
 
@@ -98,6 +99,8 @@ class AgentsServiceProtocol(Protocol):
                 because neither `payload_id` nor `agent_type` was provided, because
                 `payload_id` does not correspond to a known payload, or because
                 no loaded agent handler owns the agent type.
+            AgentRegistrationDeniedError: If an `ON_REGISTERED` hook on the agent's
+                handler denies registration.
         """
 
     @abstractmethod

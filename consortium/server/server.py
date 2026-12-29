@@ -25,6 +25,7 @@ from consortium.server.api import (
     remote_providers_api,
     roles_api,
     server_api,
+    stages_api,
     tasks_api,
     user_accounts_api,
     users_api,
@@ -106,6 +107,7 @@ class Server:
         app.include_router(assets_api.router)
         app.include_router(artifacts_api.router)
         app.include_router(payloads_api.router)
+        app.include_router(stages_api.router)
         # The last middleware added is the first to see a request.
         app.add_middleware(
             BaseHTTPMiddleware, dispatch=check_if_server_is_shutting_down

@@ -71,6 +71,9 @@ listeners are multiplexed on the same control stream and correlated by identifie
 | `SubmitTaskMessageHeader`   | 1 `run_id`, 2 `agent_id`, 3 `message_json`, 4 `payload`                                     |
 | `AgentPayload`              | 1 `filename`, 2 `content_type`                                                              |
 | `SubmitTaskMessageResponse` | 1 `delivered`                                                                               |
+| `ConsumeStageRequest`       | 1 `run_id`, 2 `identifier`, 3 `metadata_json`                                               |
+| `StagePart`                 | One of 1 `header`, 2 `chunk`                                                                |
+| `StageHeader`               | 1 `stage_id`, 2 `size`, 3 `filename`, 4 `content_type`, 5 `is_archive`, 6 `key`             |
 
 ## Options and values
 
@@ -141,21 +144,25 @@ Invalid template registrations do not terminate `Connect`; inspect
 
 ### `ListenerBridge`
 
-| Status               | Cause                                                                                                                                                                         |
-|----------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `PERMISSION_DENIED`  | No active listener run matches `run_id`, or the run ended while the RPC was in flight.                                                                                        |
-| `INVALID_ARGUMENT`   | `message_json` failed validation, `timeout_seconds` is negative or NaN, or `SubmitTaskMessage` sent messages out of order (including chunks without `payload` in the header). |
-| `NOT_FOUND`          | The listener has no agent with `agent_id`.                                                                                                                                    |
-| `RESOURCE_EXHAUSTED` | Task output binary payload exceeds `max_payload_bytes`, or a single gRPC message exceeds 4 MiB.                                                                               |
-| `DEADLINE_EXCEEDED`  | Pause between incoming `SubmitTaskMessage` messages exceeded `heartbeat_timeout_seconds`.                                                                                     |
+| Status                | Cause                                                                                                                                                                                                                                |
+|-----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `PERMISSION_DENIED`   | No active listener run matches `run_id`, or the run ended while the RPC was in flight.                                                                                                                                               |
+| `INVALID_ARGUMENT`    | `message_json` or `metadata_json` failed validation (or `metadata_json` exceeds 64 KiB), `timeout_seconds` is negative or NaN, or `SubmitTaskMessage` sent messages out of order (including chunks without `payload` in the header). |
+| `NOT_FOUND`           | The listener has no agent with `agent_id`, or no stage matches `identifier`.                                                                                                                                                         |
+| `FAILED_PRECONDITION` | An `ON_REGISTERED` hook denied agent registration, an operator removed the agent before registration completed, or the requested stage is disabled, exhausted, not allowed on this listener, or missing its backing resource.        |
+| `RESOURCE_EXHAUSTED`  | Task output binary payload exceeds `max_payload_bytes`, or a single gRPC message exceeds 4 MiB.                                                                                                                                      |
+| `DEADLINE_EXCEEDED`   | Pause between incoming `SubmitTaskMessage` messages exceeded `heartbeat_timeout_seconds`.                                                                                                                                            |
+| `INTERNAL`            | The server failed to read or stream stage content from storage (check server logs for details).                                                                                                                                      |
 
 ## Limits and timeouts
 
-| Limit                                    | Default    | Configuration setting |
-|------------------------------------------|------------|-----------------------|
-| Control stream idle timeout              | 30 seconds | `server.grpc.heartbeat_timeout_seconds` |
-| Inter-message timeout on upload streams  | 30 seconds | `server.grpc.heartbeat_timeout_seconds` |
-| Maximum payload or task output size      | 512 MiB    | `server.grpc.max_payload_bytes` |
-| Maximum single gRPC message size         | 4 MiB      | Fixed (gRPC default) |
-| Start acknowledgement timeout            | 10 seconds | Fixed |
-| Stop acknowledgement timeout             | 30 seconds | `server.extensions.timeouts.stop` |
+| Limit                                   | Default    | Configuration setting                   |
+|-----------------------------------------|------------|-----------------------------------------|
+| Control stream idle timeout             | 30 seconds | `server.grpc.heartbeat_timeout_seconds` |
+| Inter-message timeout on upload streams | 30 seconds | `server.grpc.heartbeat_timeout_seconds` |
+| Maximum payload or task output size     | 512 MiB    | `server.grpc.max_payload_bytes`         |
+| Maximum stage `metadata_json` size      | 64 KiB     | Fixed                                   |
+| Maximum single gRPC message size        | 4 MiB      | Fixed (gRPC default)                    |
+| Start acknowledgement timeout           | 10 seconds | Fixed                                   |
+| Stop acknowledgement timeout            | 30 seconds | `server.extensions.timeouts.stop`       |
+| Agent hook timeout (per hook)           | 10 seconds | `server.extensions.timeouts.agent_hook` |

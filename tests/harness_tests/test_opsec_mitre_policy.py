@@ -189,6 +189,7 @@ def _agent_payload(
         "endpoint": "127.0.0.1:4444",
         "agent_type": "test_implant",
         "capabilities": capabilities,
+        "supported_capabilities": sorted(capabilities.keys()),
         "user": "alice",
         "is_admin": False,
         "os": "Windows",

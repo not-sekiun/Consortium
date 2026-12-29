@@ -276,7 +276,7 @@ async def test_deleting_a_task_disposes_its_channels(
 async def test_removing_an_agent_disposes_the_channels_of_all_its_tasks(
     harness: AgentHarness, agent: Agent
 ):
-    other_agent = harness.register_agent()
+    other_agent = await harness.register_agent()
     others = await _submit_shell(harness=harness, agent=other_agent)
     await _finish(harness=harness, task=others)
     finished = await _submit_shell(harness=harness, agent=agent)

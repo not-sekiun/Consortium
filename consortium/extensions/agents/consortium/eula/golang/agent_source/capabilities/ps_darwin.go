@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin && (!no_ps || !no_pkill)
 
 package capabilities
 

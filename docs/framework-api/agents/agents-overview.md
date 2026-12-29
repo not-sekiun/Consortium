@@ -15,6 +15,7 @@ They are separate so that several agent profiles can share one handler.
 | Class                     | Base                          | Role                                                                                                 |
 |---------------------------|-------------------------------|------------------------------------------------------------------------------------------------------|
 | `AgentHandler`            | `BaseAgentHandler`            | Groups capabilities for an agent type or for other handlers to reuse                                 |
+| [Agent hook](building-an-agent-profile/agent-hooks.md) | `BaseAgentHook` | Runs when an agent registers, checks in, deregisters or is deleted |
 | `AgentCapability`         | `BaseAgentCapability`         | A single command the agent can execute                                                               |
 | `AgentTemplate`           | `BaseAgentTemplate`           | Configuration schema and factory; creates `AgentGenerator` instances                                 |
 | `AgentGenerator`          | `BaseAgentGenerator`          | Orchestrates a pipeline of `AgentGeneratorBuildStep` classes to produce the deployable agent payload |
@@ -34,7 +35,7 @@ class AgentTemplate(BaseAgentTemplate):
 ### How the pieces relate
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Profile["Agent profile"]
         Template["AgentTemplate"]
         Generator["AgentGenerator"]

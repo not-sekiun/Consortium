@@ -1,0 +1,95 @@
+/* The window that javascripts/diagram-zoom.js opens. */
+div.mermaid {
+  cursor: zoom-in;
+  animation: diagram-zoom-fade 0.2s ease-out;
+}
+.diagram-zoom {
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  border: 0.05rem solid var(--md-default-fg-color--lighter);
+  border-radius: 0.6rem;
+  background: var(--md-default-bg-color);
+  animation: diagram-zoom-open 0.2s ease-out;
+}
+.diagram-zoom::backdrop {
+  background: rgb(0 0 0 / 60%);
+  animation: diagram-zoom-fade 0.2s ease-out;
+}
+.diagram-zoom.is-closing {
+  animation: diagram-zoom-close 0.15s ease-in forwards;
+}
+.diagram-zoom.is-closing::backdrop {
+  animation: diagram-zoom-fade-out 0.15s ease-in forwards;
+}
+.diagram-zoom__stage {
+  margin: 0 auto;
+  overflow: hidden;
+  outline: none;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.diagram-zoom__stage:active {
+  cursor: grabbing;
+}
+.diagram-zoom__stage div.mermaid {
+  margin: 0;
+  cursor: inherit;
+  animation: none;
+  transform-origin: 0 0;
+}
+.diagram-zoom__controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  padding: 0.4rem;
+  border-bottom: 0.05rem solid var(--md-default-fg-color--lightest);
+}
+.diagram-zoom__controls button {
+  min-width: 1.6rem;
+  height: 1.6rem;
+  padding: 0 0.5rem;
+  border: 0.05rem solid var(--md-default-fg-color--lighter);
+  border-radius: 0.3rem;
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+  font-size: 0.7rem;
+  cursor: pointer;
+}
+.diagram-zoom__controls button:hover {
+  border-color: var(--md-default-fg-color--light);
+}
+
+@keyframes diagram-zoom-open {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes diagram-zoom-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes diagram-zoom-close {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+@keyframes diagram-zoom-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  div.mermaid,
+  .diagram-zoom,
+  .diagram-zoom::backdrop,
+  .diagram-zoom.is-closing,
+  .diagram-zoom.is-closing::backdrop {
+    animation: none;
+  }
+}

@@ -102,6 +102,7 @@ The action is the first word of a permission's name, in lowercase: `read`, `crea
 | `artifacts`        | Artifacts                                                                   |
 | `payloads`         | Payloads                                                                    |
 | `credentials`      | Harvested credentials                                                       |
+| `stages`           | Stages                                                                      |
 
 A group is shorthand for typing its permissions. The role stores the permissions, not the
 group, so a permission added to the group in a later release is not added to the role. The
@@ -218,6 +219,34 @@ particular agent; there are no separate permissions for these agent filters.
 |------------------------|----------------------------------------------|
 | `USE_EVENTS_WEBSOCKET` | Connect to and use the Events WebSocket API. |
 
+Subscribing to an event also requires the permission to read the object it is about:
+
+| Events                                                                                           | Permission               |
+|--------------------------------------------------------------------------------------------------|--------------------------|
+| `SERVER_*`                                                                                       | None                     |
+| `LISTENER_*`                                                                                     | `READ_LISTENER`          |
+| `AGENT_GENERATOR_*`                                                                              | `READ_AGENT_GENERATOR`   |
+| `AGENT_REGISTERED`, `AGENT_CHECKED_IN`, `AGENT_UPDATED`, `AGENT_DEREGISTERED` and `AGENT_DELETED` | `READ_AGENT`             |
+| `AGENT_TASKED` and `TASK_*`                                                                      | `READ_TASK`              |
+| `CHANNEL_*`                                                                                      | `USE_CHANNELS_WEBSOCKET` |
+| `USER_*`                                                                                         | `READ_USER` (see below)  |
+| `PAYLOAD_*`                                                                                      | `READ_PAYLOAD`           |
+| `ASSET_*`                                                                                        | `READ_ASSET`             |
+| `ARTIFACT_*`                                                                                     | `READ_ARTIFACT`          |
+| `CREDENTIAL_*` and `CREDENTIALS_BULK_INGESTED`                                                   | `READ_CREDENTIAL`        |
+| `STAGE_*`                                                                                        | `READ_STAGE`             |
+
+Everyone can subscribe to `USER_UPDATED`, which a session receives when its own display
+name, username, role or permissions change. Receiving it for other sessions requires
+`READ_USER`.
+
+By default, `SPECTATOR` can subscribe to every event except `CHANNEL_*`.
+
+Users without `USE_EVENTS_WEBSOCKET` can still log in with the interactive client, but it
+does not announce new agents, task results or finished listeners and agent generators. If a
+role loses the permission while its users are connected, their client sessions continue
+without live updates. If it gains the permission, they have to reconnect to get them.
+
 ### Channels WebSocket API
 
 | Permission               | Grants                                                         |
@@ -271,3 +300,16 @@ particular agent; there are no separate permissions for these agent filters.
 The `read` group does not include `REVEAL_CREDENTIAL_SECRET`. `ADMIN` and `OPERATOR`
 include it by default; `SPECTATOR` does not. Filtering the credential list by secret hash
 requires it as well, because the filter shows whether a guessed secret is right.
+
+### Stages
+
+| Permission        | Grants                                 |
+|-------------------|----------------------------------------|
+| `CREATE_STAGE`    | Create a hosted stage.                 |
+| `READ_ALL_STAGES` | Read all hosted stages.                |
+| `READ_STAGE`      | Read a hosted stage by its stage ID.   |
+| `UPDATE_STAGE`    | Update a hosted stage by its stage ID. |
+| `DELETE_STAGE`    | Delete a hosted stage by its stage ID. |
+
+`ADMIN` and `OPERATOR` include all stage permissions by default; `SPECTATOR` includes
+`READ_ALL_STAGES` and `READ_STAGE`.

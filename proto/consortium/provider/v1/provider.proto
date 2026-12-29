@@ -37,8 +37,11 @@ service AgentGeneratorBridge {
 // doubles.
 //
 // Each call fails with PERMISSION_DENIED if the listener is not running (any more), with
-// INVALID_ARGUMENT if a message is not valid, and with NOT_FOUND if the listener has no such
-// agent.
+// INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
+// if registration is denied or aborted or a requested stage cannot be served (disabled,
+// exhausted, listener not allowed, or backing resource missing), with NOT_FOUND if the
+// listener has no such agent or no stage matches, and with INTERNAL if reading or streaming
+// stage content from storage fails.
 service ListenerBridge {
   rpc RegisterAgent(RegisterAgentRequest) returns (RegisterAgentResponse);
   // Returns the next message for an agent, and nothing if there is none. Counts as a
@@ -47,6 +50,11 @@ service ListenerBridge {
   // The first message is the header, and every later one a chunk of the payload. Counts as a
   // check-in of the agent.
   rpc SubmitTaskMessage(stream SubmitTaskMessageRequest) returns (SubmitTaskMessageResponse);
+  // Consumes a registered stage for this listener and streams its bytes. The first part is
+  // the header, and every later one a chunk of the stage content. The download count and
+  // STAGE_SERVED event commit before the first byte is streamed; clients should verify the
+  // total bytes received against StageHeader.size.
+  rpc ConsumeStage(ConsumeStageRequest) returns (stream StagePart);
 }
 
 // ---- The control stream ----
@@ -498,4 +506,32 @@ message SubmitTaskMessageResponse {
   // False if the output was dropped because the agent has no such task running: it has
   // finished, was cancelled or never existed. The agent itself is fine.
   bool delivered = 1;
+}
+
+// ---- Stages ----
+
+message ConsumeStageRequest {
+  string run_id = 1;
+  // Stage ID (UUID) or unique opaque stage key.
+  string identifier = 2;
+  // Optional UTF-8 JSON object (at most 64 KiB) recorded on the STAGE_SERVED event (for
+  // example, {"remote_ip": "203.0.113.7"}). Empty means no metadata.
+  bytes metadata_json = 3;
+}
+
+// The first part is the header, and every later one a chunk of the stage content.
+message StagePart {
+  oneof part {
+    StageHeader header = 1;
+    bytes chunk = 2;
+  }
+}
+
+message StageHeader {
+  string stage_id = 1;
+  uint64 size = 2;
+  string filename = 3;
+  string content_type = 4;
+  bool is_archive = 5;
+  optional string key = 6;
 }

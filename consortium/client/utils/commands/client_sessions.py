@@ -15,6 +15,7 @@ from consortium.client.exceptions.client_session_exceptions import (
 from consortium.client.exceptions.client_sessions_service_exceptions import (
     ClientSessionNotFoundError,
 )
+from consortium.client.ui.banner import unless_forbidden
 from consortium.client.ui.console import console
 from consortium.client.ui.formatters import (
     format_datetime_as_human_readable_str,
@@ -111,6 +112,7 @@ def display_all_servers() -> None:
 async def display_client_session_info(
     client_session_id: str | uuid.UUID,
     show_password: bool,
+    is_current_session: bool,
 ) -> None:
     try:
         client_session = client_sessions_service.get(
@@ -121,9 +123,15 @@ async def display_client_session_info(
         return
 
     try:
-        own_user_info = await client_session.rest_api.get_own_user()
-        server_release = await client_session.rest_api.get_server_release()
+        own_user_info = await unless_forbidden(client_session.rest_api.get_own_user())
+        server_release = await unless_forbidden(
+            client_session.rest_api.get_server_release()
+        )
     except RestAPIError as exc:
+        # The interpreter reports it, and removes the session if it has ended. It would
+        # remove the current session for the error of another one.
+        if is_current_session:
+            raise
         print_error(
             f"Failed to retrieve information for client session '{client_session_id}'.",
             exc=exc,
@@ -131,14 +139,17 @@ async def display_client_session_info(
         if isinstance(exc, RestAPIOperationError) and exc.detail:
             print_error_detail(exc.detail)
         return
-    release_description = f"v{server_release.version} ({server_release.codename})"
-    if server_release.datetime_released is None:
-        release_description += " (release date unknown)"
+    if server_release is None:
+        release_description = "N/A"
     else:
-        release_description += (
-            " released "
-            f"{format_datetime_as_human_readable_str(datetime_str=server_release.datetime_released)}"
-        )
+        release_description = f"v{server_release.version} ({server_release.codename})"
+        if server_release.datetime_released is None:
+            release_description += " (release date unknown)"
+        else:
+            release_description += (
+                " released "
+                f"{format_datetime_as_human_readable_str(datetime_str=server_release.datetime_released)}"
+            )
 
     table = Table(title="Client Session Information", highlight=True)
     table.add_column("Information")
@@ -164,7 +175,9 @@ async def display_client_session_info(
     add_table_row(
         table,
         "Role",
-        Text.from_markup(
+        "N/A"
+        if own_user_info is None
+        else Text.from_markup(
             format_role_str_with_color(role=own_user_info.role.name),
             emoji=False,
         ),

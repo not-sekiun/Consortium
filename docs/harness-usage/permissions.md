@@ -1,6 +1,6 @@
 # Permissions and Approvals
 
-## `permissions` section (optional)
+## `permissions` section
 
 Every tool call the agent makes is classified **safe**, **risky** or **forbidden**. The
 tools classify their own calls, from each call's arguments; the rules here can change
@@ -12,14 +12,31 @@ that. The mode then decides whether a call runs, waits for your approval, or is 
 | risky       | runs        | asks                  | asks      |
 | forbidden   | refused     | refused               | refused   |
 
-| Field   | Description |
-|---------|-------------|
-| `mode`  | `allow_all`, `ask_risky` or `ask_all`. `--permission-mode` overrides it, and `/permissions` changes it while the harness runs. |
-| `rules` | The tool checks the call first. If it forbids the call, rules cannot change that. Otherwise the first matching rule sets the risk. With no match, the tool's classification stands. |
-| `audit_log` | The folder for the [audit log](audit-log.md), relative to the project root unless absolute. Defaults to `data/harness/logs`; `null` turns the log off. |
-| `max_tool_calls_per_turn` | End a turn that makes more tool calls than this, so a model stuck in a loop stops by itself. Refused and rejected calls count too. Defaults to 50. |
+| Setting | Description | If omitted |
+|---------|-------------|------------|
+| `mode`  | `allow_all`, `ask_risky` or `ask_all`. `--permission-mode` overrides it, and `/permissions` changes it while the harness runs. | `ask_risky` |
+| `rules` | The tool checks the call first. If it forbids the call, rules cannot change that. Otherwise the first matching rule sets the risk. With no match, the tool's classification stands. | `[]` |
+| `audit_log` | The folder for the [audit log](audit-log.md), relative to the project root unless absolute. `null` turns the log off. | `data/harness/logs` |
+| `max_tool_calls_per_turn` | End a turn that makes more tool calls than this, so a model stuck in a loop stops by itself. Refused and rejected calls count too. | `50` |
 
 ## Permission rules
+
+This example lets three Git commands run without asking, and keeps the agent from reading
+keys:
+
+```yaml title="data/harness/harness_config.yaml"
+permissions:
+  rules:
+    - tool: run_shell
+      when:
+        command: { in: [git status, git diff, git log] }
+        background: { eq: false }
+      risk: safe
+    - tool: read_file
+      when:
+        path: { glob: ["**/*.pem", "**/*.key"] }
+      risk: forbidden
+```
 
 | Field  | Description |
 |--------|-------------|

@@ -49,5 +49,5 @@ Before taking over stdout, the harness detects colour depth, Unicode support, an
 the starfield blends with both light and dark themes. Respects `NO_COLOR`, `FORCE_COLOR`,
 and `PROMPT_TOOLKIT_COLOR_DEPTH`, and falls back to plain ASCII symbols on terminals that
 cannot render Unicode glyphs cleanly. The
-[`terminal` section](configuration.md#terminal-section-optional) of the configuration file
+[`terminal` section](harness-configuration.md#terminal-section) of the configuration file
 sets both by hand.

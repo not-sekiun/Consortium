@@ -125,6 +125,8 @@ class ExtensionTimeoutsConfigModel(BaseModel):
     cancel: float = Field(default=30, gt=0)
     # `on_teardown`.
     teardown: float = Field(default=10, gt=0)
+    # `on_execute` of each agent hook.
+    agent_hook: float = Field(default=10, gt=0)
     # At shutdown: for a load or unload under way, to finish starting, to stop (or to
     # finish handling an event), and again to end once cancelled for not doing so.
     shutdown: float = Field(default=10, gt=0)

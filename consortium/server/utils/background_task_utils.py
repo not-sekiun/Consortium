@@ -60,13 +60,16 @@ def _log_background_task_error(task: asyncio.Task) -> None:
 # loop raises `RuntimeError`. That is a programming error rather than a domain condition
 # and no caller can act on it, so it is documented here at its origin instead of in the
 # `Raises:` block of every service method that happens to emit an event.
-def run_async_background_task(coroutine: Coroutine) -> None:
+#
+# Returns the task for a caller that may have to wait for it or cancel it.
+def run_async_background_task(coroutine: Coroutine) -> asyncio.Task:
     # The task is named after the coroutine so a failure can be traced back to what was
     # launched, rather than to asyncio's positional `Task-<n>` default.
     task = asyncio.create_task(coroutine, name=getattr(coroutine, "__qualname__", None))
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
     task.add_done_callback(_log_background_task_error)
+    return task
 
 
 async def wait_for_background_tasks(

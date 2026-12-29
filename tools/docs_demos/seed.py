@@ -2,6 +2,7 @@
 
 seed.py listener             create and start a listener
 seed.py payload <path>       do that, then build an agent for it and save it to <path>
+seed.py built <path>         wait for the demo itself to build an agent and save it to <path>
 seed.py agent                wait for the agent to check in and name it web-01
 seed.py resources            write a resource file that sets up a listener
 """
@@ -28,7 +29,7 @@ def default_options(template) -> dict:
 
 
 async def wait_for(fetch, description: str):
-    deadline = time.monotonic() + 30
+    deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         if found := await fetch():
             return found[0]
@@ -46,7 +47,7 @@ async def create_listener(api: RestAPI) -> None:
     await api.start_listener(listener_id=str(listener.listener_id))
 
 
-async def build_payload(api: RestAPI, path: pathlib.Path) -> None:
+async def build_payload(api: RestAPI) -> None:
     template = next(
         template
         for template in await api.get_all_agent_templates()
@@ -62,6 +63,9 @@ async def build_payload(api: RestAPI, path: pathlib.Path) -> None:
     await api.start_agent_generator(
         agent_generator_id=str(generator.agent_generator_id)
     )
+
+
+async def save_payload(api: RestAPI, path: pathlib.Path) -> None:
     payload = await wait_for(fetch=api.get_all_payloads, description="the payload")
     with path.open("wb") as file:
         async for chunk in api.download_payload(resource_id=str(payload.resource_id)):
@@ -95,7 +99,10 @@ async def main() -> None:
                 await create_listener(api=api)
             case ["payload", path]:
                 await create_listener(api=api)
-                await build_payload(api=api, path=pathlib.Path(path))
+                await build_payload(api=api)
+                await save_payload(api=api, path=pathlib.Path(path))
+            case ["built", path]:
+                await save_payload(api=api, path=pathlib.Path(path))
             case ["agent"]:
                 await name_agent(api=api)
             case ["resources"]:

@@ -19,7 +19,7 @@ Manage them (list, inspect, enable, or disable) using the
 | Event Hook | Label | Enabled by default | Summary |
 |------------|-------|--------------------|---------|
 | [Event Logger Hook](event-hooks/event-logger-hook.md) | `event_logger_hook` | No | Appends framework events to a newline-delimited JSON (JSONL) file. |
-| [Webhook Sender](event-hooks/webhook-sender.md) | `consortium.event_hooks.webhook_sender` | Yes | Forwards framework events to Discord, Slack, or generic HTTP POST webhooks. |
+| [Webhook Sender](event-hooks/webhook-sender.md) | `consortium.event_hooks.webhook_sender` | No | Forwards framework events to Discord, Slack, or generic HTTP POST webhooks. |
 
 ## Enabling and disabling
 

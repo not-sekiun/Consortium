@@ -1,3 +1,5 @@
+//go:build !no_sleep
+
 package capabilities
 
 import (
@@ -19,4 +21,8 @@ func Sleep(ctx *Context) error {
 		time.Sleep(time.Duration(duration * float64(time.Second)))
 	}
 	return nil
+}
+
+func init() {
+	register("sleep", Sleep)
 }

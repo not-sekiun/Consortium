@@ -339,6 +339,7 @@ class TaskCommand(BaseConnectedCommand):
     async def _compute_agent_commands_to_required_arguments_map(
         agent: AgentModel,
     ) -> dict[str, list[str]]:
+        supported = set(agent.supported_capabilities)
         return {
             agent_capability.name: [
                 option_name
@@ -346,6 +347,7 @@ class TaskCommand(BaseConnectedCommand):
                 if option.required
             ]
             for agent_capability in agent.capabilities.values()
+            if agent_capability.name in supported
         }
 
     _COMPLETED_TASK_STATES = frozenset({"SUCCEEDED", "FAILED", "ERRORED", "CANCELLED"})
@@ -558,9 +560,15 @@ class TaskCommand(BaseConnectedCommand):
             try:
                 agent = await rest_api.get_agent(agent_id=parsed_args.agent_id)
             except RestAPIOperationError as exc:
-                if exc.status_code != 404:
+                if exc.status_code not in (403, 404):
                     raise
                 agent = None
+                # Reading tasks does not take the permission to read their agent.
+                agent_name = (
+                    "Unknown Agent"
+                    if exc.status_code == 403
+                    else "Disconnected / Historical Agent"
+                )
 
             if agent is not None:
                 commands_to_required_arguments_map = (
@@ -598,7 +606,7 @@ class TaskCommand(BaseConnectedCommand):
                     return ContinueSignal()
                 self._list_tasks(
                     agent_id=parsed_args.agent_id,
-                    agent_name="Disconnected / Historical Agent",
+                    agent_name=agent_name,
                     agent_tasks=agent_tasks,
                     commands_to_required_arguments_map=None,
                     full_id=parsed_args.full_id,

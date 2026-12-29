@@ -38,6 +38,10 @@ from consortium.framework.objects.server_config_objects import (
     SessionsConfigProtocol,
     SSLConfigProtocol,
 )
+from consortium.framework.objects.stage_objects import (
+    StageDeliveryProtocol,
+    StageProtocol,
+)
 from consortium.framework.objects.task_objects import Task, TaskErrorRecord
 from consortium.framework.objects.user_account_objects import UserAccount
 from consortium.framework.objects.user_objects import UserProtocol
@@ -71,6 +75,8 @@ __all__ = [
     "SSLConfigProtocol",
     "ServerConfigProtocol",
     "SessionsConfigProtocol",
+    "StageDeliveryProtocol",
+    "StageProtocol",
     "Task",
     "TaskErrorRecord",
     "UserAccount",

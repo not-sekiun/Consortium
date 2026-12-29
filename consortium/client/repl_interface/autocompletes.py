@@ -27,6 +27,7 @@ class Autocomplete(Enum):
     ASSET_ID = auto()
     ARTIFACT_ID = auto()
     PAYLOAD_ID = auto()
+    STAGE_ID = auto()
     USER_ID = auto()
     USER_ACCOUNT_ID = auto()
     ROLE_ID = auto()

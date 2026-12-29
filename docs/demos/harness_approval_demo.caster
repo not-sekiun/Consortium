@@ -1,8 +1,9 @@
 # Record with: uv run tools/docs_demos/record.py harness_approval
 Set Shell "python consortium.py harness -c /tmp/harness_config.yaml --log-file none"
 Set TypingSpeed 0.04
-Set Cols 100
-Set Rows 30
+# The home page plays it too, and is laid out for this size.
+Set Cols 88
+Set Rows 28
 
 Hide
 Wait "Connected as"

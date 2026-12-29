@@ -1,3 +1,5 @@
+//go:build !no_cp
+
 package capabilities
 
 import (
@@ -255,4 +257,8 @@ func copyDir(src, dst string) error {
 		}
 	}
 	return nil
+}
+
+func init() {
+	register("cp", Cp)
 }

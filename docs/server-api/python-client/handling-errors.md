@@ -51,6 +51,7 @@ These are about making a connection, or using a client that has none:
 - `WebsocketsAPIError`
     - `WebsocketsAPIConnectionError`
         - `WebsocketsAPIFailedToObtainTicketError`: the `RestAPI` could not get a ticket, for example because it is not logged in
+        - `WebsocketsAPIForbiddenError`: the user's role lacks the permission to attach to channels
         - `WebsocketsAPITicketRejectedError`: the server rejected the ticket, or the user lacks the permission
         - `WebsocketsAPIFailedToConnectError`: the connection could not be made
         - `WebsocketsAPIAlreadyConnectedError`
@@ -65,7 +66,7 @@ What happens to a connection after it was made is reported by each client's own 
     - `WebsocketsEventsReceiverError`: the connection failed after it was made
         - `WebsocketsEventsConnectionLostError`: the connection dropped or the server closed it
         - `WebsocketsEventsAccessRevokedError`: the server closed the connection because the session or its `USE_EVENTS_WEBSOCKET` permission was revoked
-    - `WebsocketsEventsErrorResponseError`: the server answered a request with an error
+    - `WebsocketsEventsErrorResponseError`: the server answered a request with an error; `errors` contains each error's `code`, `message` and `detail`
     - `InvalidEventTypeError`
     - `EventHandlerNotSubscribedError`
     - `EventTypeNotSubscribedError`

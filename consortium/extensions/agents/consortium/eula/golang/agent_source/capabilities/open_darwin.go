@@ -1,4 +1,4 @@
-//go:build darwin
+//go:build darwin && !no_open
 
 package capabilities
 

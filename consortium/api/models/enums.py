@@ -154,6 +154,13 @@ class UserPermissions(StrEnum):
     UPDATE_CREDENTIAL = "UPDATE_CREDENTIAL"
     DELETE_CREDENTIAL = "DELETE_CREDENTIAL"
 
+    # Permissions for the /api/stages endpoint
+    CREATE_STAGE = "CREATE_STAGE"
+    READ_ALL_STAGES = "READ_ALL_STAGES"
+    READ_STAGE = "READ_STAGE"
+    UPDATE_STAGE = "UPDATE_STAGE"
+    DELETE_STAGE = "DELETE_STAGE"
+
 
 class EventType(StrEnum):
     """Event identifiers shared by WebSocket subscriptions and framework event hooks.
@@ -190,6 +197,7 @@ class EventType(StrEnum):
         CHANNEL_OPENED: A channel is opened.
         CHANNEL_DISPOSED: A channel is disposed.
         USER_LOGGED_IN: A user signs in.
+        USER_UPDATED: A session's display name, username, role or permissions change.
         USER_LOGGED_OUT: A user signs out.
         PAYLOAD_CREATED: A payload is created.
         PAYLOAD_UPDATED: A payload is updated.
@@ -204,6 +212,10 @@ class EventType(StrEnum):
         CREDENTIAL_UPDATED: A credential is updated, or a new harvest merged into it.
         CREDENTIAL_DELETED: A credential is deleted.
         CREDENTIALS_BULK_INGESTED: A batch of credentials is ingested in one operation.
+        STAGE_CREATED: A stage is created.
+        STAGE_UPDATED: A stage is updated.
+        STAGE_DELETED: A stage is deleted.
+        STAGE_SERVED: A stage is served to a consumer.
     """
 
     SERVER_STARTED = "SERVER_STARTED"
@@ -242,6 +254,7 @@ class EventType(StrEnum):
     CHANNEL_DISPOSED = "CHANNEL_DISPOSED"
 
     USER_LOGGED_IN = "USER_LOGGED_IN"
+    USER_UPDATED = "USER_UPDATED"
     USER_LOGGED_OUT = "USER_LOGGED_OUT"
 
     PAYLOAD_CREATED = "PAYLOAD_CREATED"
@@ -260,6 +273,11 @@ class EventType(StrEnum):
     CREDENTIAL_UPDATED = "CREDENTIAL_UPDATED"
     CREDENTIAL_DELETED = "CREDENTIAL_DELETED"
     CREDENTIALS_BULK_INGESTED = "CREDENTIALS_BULK_INGESTED"
+
+    STAGE_CREATED = "STAGE_CREATED"
+    STAGE_UPDATED = "STAGE_UPDATED"
+    STAGE_DELETED = "STAGE_DELETED"
+    STAGE_SERVED = "STAGE_SERVED"
 
 
 class EventLogEntryType(StrEnum):
@@ -420,3 +438,25 @@ class ChannelInboundState(StrEnum):
     OPEN = "OPEN"
     CLOSED = "CLOSED"
     RECEIVER_GONE = "RECEIVER_GONE"
+
+
+class StageSourceType(StrEnum):
+    """Repository that backs a hosted stage."""
+
+    PAYLOAD = "PAYLOAD"
+    ASSET = "ASSET"
+
+
+class StageStatus(StrEnum):
+    """Current availability of a hosted stage.
+
+    `ACTIVE` serves deliveries normally. `DISABLED` is paused by an operator.
+    `EXHAUSTED` has reached its `max_downloads` limit and refuses further deliveries
+    until updated or deleted. `RESOURCE_MISSING` has lost its payload or asset, which was
+    deleted or is missing on disk. It takes precedence over the other statuses.
+    """
+
+    ACTIVE = "ACTIVE"
+    DISABLED = "DISABLED"
+    EXHAUSTED = "EXHAUSTED"
+    RESOURCE_MISSING = "RESOURCE_MISSING"

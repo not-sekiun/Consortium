@@ -1,3 +1,5 @@
+//go:build !no_download
+
 package capabilities
 
 import (
@@ -255,4 +257,8 @@ func dirHasFiles(root string) (bool, error) {
 		return true, nil
 	}
 	return found, err
+}
+
+func init() {
+	register("download", Download)
 }

@@ -76,6 +76,7 @@ Each event carries the channel metadata returned by `GET /api/ws/channels/{chann
 | EventType         | Fires when                                             |
 |-------------------|--------------------------------------------------------|
 | `USER_LOGGED_IN`  | A user successfully authenticates and begins a session |
+| `USER_UPDATED`    | A session's display name, username, role or permissions change |
 | `USER_LOGGED_OUT` | A user's session ends                                  |
 
 ## Resource events
@@ -106,6 +107,15 @@ with `self.services.credentials.get_secret()`.
 | `CREDENTIAL_UPDATED`        | A credential's properties are modified, or a repeated harvest merges into it |
 | `CREDENTIAL_DELETED`        | A credential is deleted                                                    |
 | `CREDENTIALS_BULK_INGESTED` | A batch of credentials is stored. Carries only the counts, and replaces the events for each credential |
+
+## Stage events
+
+| EventType       | Fires when                                                       |
+|-----------------|------------------------------------------------------------------|
+| `STAGE_CREATED` | A hosted stage is created                                        |
+| `STAGE_UPDATED` | A hosted stage's configuration or download count is updated      |
+| `STAGE_DELETED` | A hosted stage is deleted                                        |
+| `STAGE_SERVED`  | A hosted stage is acquired for delivery to a listener or caller  |
 
 ## Usage examples
 

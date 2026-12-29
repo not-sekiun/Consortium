@@ -414,6 +414,7 @@ async def test_reentering_reuses_names_and_drops_capabilities_the_agent_lost(ses
         interpreter.agent.capabilities = {
             "other": wire_model(AgentCapabilityModel, **_capability("other"))
         }
+        interpreter.agent.supported_capabilities = ["other"]
         await _type(keyboard, interpreter)
 
         assert {"help_1", "help_2"}.isdisjoint(interpreter.commands)

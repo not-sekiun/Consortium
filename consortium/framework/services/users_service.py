@@ -75,6 +75,8 @@ class UsersServiceProtocol(Protocol):
     ) -> UserProtocol:
         """Updates the display name of a logged-in user.
 
+        Emits a `USER_UPDATED` event if the display name changed.
+
         Args:
             user_id: The ID of the user to update.
             display_name: The new display name to set.

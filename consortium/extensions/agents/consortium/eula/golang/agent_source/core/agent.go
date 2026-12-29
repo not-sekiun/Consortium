@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 )
 
 type AgentConnection interface {
@@ -27,26 +28,7 @@ type Agent struct {
 }
 
 func DefaultCapabilities() map[string]capabilities.HandlerFunc {
-	return map[string]capabilities.HandlerFunc{
-		"sleep":      capabilities.Sleep,
-		"delay":      capabilities.Delay,
-		"kill":       capabilities.Kill,
-		"disconnect": capabilities.Disconnect,
-		"ping":       capabilities.Ping,
-		"shell":      capabilities.Shell,
-		"download":   capabilities.Download,
-		"upload":     capabilities.Upload,
-		"open":       capabilities.Open,
-		"cd":         capabilities.Cd,
-		"ls":         capabilities.Ls,
-		"pwd":        capabilities.Pwd,
-		"cat":        capabilities.Cat,
-		"cp":         capabilities.Cp,
-		"rm":         capabilities.Rm,
-		"mv":         capabilities.Mv,
-		"ps":         capabilities.Ps,
-		"pkill":      capabilities.Pkill,
-	}
+	return capabilities.Registered()
 }
 
 func NewAgent() *Agent {
@@ -82,6 +64,12 @@ func (a *Agent) Run() {
 
 func (a *Agent) RunContext(runCtx context.Context) {
 	agentData := info.GetSystemInfo()
+	supported := make([]string, 0, len(a.capabilityDispatch))
+	for name := range a.capabilityDispatch {
+		supported = append(supported, name)
+	}
+	sort.Strings(supported)
+	agentData.SupportedCapabilities = supported
 
 	for runCtx.Err() == nil {
 		for runCtx.Err() == nil {

@@ -80,6 +80,14 @@ observes the agent's network peer address.
 
 Return the resulting `agent_id` to the agent. An `agent_id` remains valid across listener
 restarts, so agents do not need to re-register when a listener is stopped and started again.
+If an `ON_REGISTERED` hook on the agent's handler denies registration, or an operator removes
+the agent before registration completes, the RPC fails with `FAILED_PRECONDITION` (distinct
+from `INVALID_ARGUMENT` for malformed messages and `PERMISSION_DENIED` when the listener run
+has ended).
+
+`RegisterAgent` waits for each `ON_REGISTERED` hook in turn (up to 10 seconds per hook by default).
+Allow time for all of them in the RPC deadline. The server sets the limit for each hook
+with [`server.extensions.timeouts.agent_hook`](../../server-usage/server-configuration.md#extension-time-limits).
 
 ### `GetNextTaskMessage`
 
@@ -120,6 +128,36 @@ The response's `delivered` is `false` if the server dropped the output because t
 no such task running: the task has finished, was cancelled or never existed. This is normal
 after an operator cancels a task, because the agent is not told and may still send its
 result. Keep serving the agent.
+
+### `ConsumeStage`
+
+Server-streaming RPC that consumes a registered stage on behalf of the running listener and
+streams its bytes:
+
+1. Send `ConsumeStageRequest` with `run_id`, `identifier` (a stage UUID or unique opaque stage
+   key), and optional `metadata_json` (a UTF-8 JSON object of at most 64 KiB recorded on the
+   `STAGE_SERVED` event, such as `{"remote_ip": "203.0.113.7"}`; leave empty when there is no
+   metadata).
+2. The server validates the listener run and stage permissions (checking the stage's
+   `allowed_listener_ids` against the listener identified by `run_id`), consumes one
+   download against `max_downloads`, and streams a `StageHeader` (`stage_id`, `size`,
+   `filename`, `content_type`, `is_archive`, and optional `key`) followed by 64 KiB `chunk`
+   frames. For an empty file, only `StageHeader` with `size = 0` is sent.
+
+If no stage matches `identifier`, the RPC fails with `NOT_FOUND`. If `metadata_json` is not
+a valid UTF-8 JSON object or exceeds 64 KiB, it fails with `INVALID_ARGUMENT`. If the stage
+is disabled, exhausted, not permitted on this listener, or its backing payload or asset is
+missing, it fails with `FAILED_PRECONDITION`. If the listener run ends before delivery
+completes, the RPC fails with `PERMISSION_DENIED`. If the server encounters a filesystem
+error while reading or streaming the stage, it fails with `INTERNAL`.
+
+!!! warning
+    Stage consumption is at-most-once: the download count and `STAGE_SERVED` event commit
+    before the first byte is streamed. If the client disconnects, the listener stops, or an
+    `INTERNAL` error arrives after `StageHeader` and some chunks have already been sent, a
+    single-use stage (`max_downloads = 1`) is still consumed and a retry returns
+    `FAILED_PRECONDITION`. Always verify that the total bytes received match
+    `StageHeader.size` before treating the transfer as complete.
 
 ## Stopping, cancelling, and termination
 

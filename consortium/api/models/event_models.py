@@ -92,10 +92,14 @@ class EventsWebsocketErrorCode(StrEnum):
 
     INVALID_MESSAGE_FORMAT_ERROR = "INVALID_MESSAGE_FORMAT_ERROR"
     INVALID_EVENT_TYPE_ERROR = "INVALID_EVENT_TYPE_ERROR"
+    FORBIDDEN_EVENT_TYPE_ERROR = "FORBIDDEN_EVENT_TYPE_ERROR"
 
 
 class EventsWebsocketErrorModel(BaseModel):
-    """One error in a rejected action. For unknown events, `detail` names the event."""
+    """One error in a rejected action.
+
+    For an unknown or forbidden event, `detail` names it as `event`.
+    """
 
     code: EventsWebsocketErrorCode
     message: str

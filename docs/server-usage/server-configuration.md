@@ -26,6 +26,7 @@ server:
       cancel: 30
       teardown: 10
       shutdown: 10
+      agent_hook: 10
   ssl:
     keyfile: null
     certfile: null
@@ -71,7 +72,7 @@ The tables show the value the server uses when you omit a setting and supply no
 [override](#configuration-precedence). In particular, omitting `server.database.url`
 selects an in-memory database. The shipped file selects persistent SQLite.
 
-### `server` section
+## `server` section
 
 | Setting                 | Description                                                                           | If omitted |
 |-------------------------|---------------------------------------------------------------------------------------|---------------|
@@ -88,6 +89,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `extensions.timeouts.cancel` | Seconds it has to end once an operator cancels it. | `30` |
 | `extensions.timeouts.teardown` | Seconds a plugin or event hook has to tear down. | `10` |
 | `extensions.timeouts.shutdown` | Seconds each one has to stop when the server shuts down. | `10` |
+| `extensions.timeouts.agent_hook` | Seconds each [agent hook](../framework-api/agents/building-an-agent-profile/agent-hooks.md) has to run. | `10` |
 | `ssl.keyfile`           | Path to the TLS private key file. See [HTTPS](#https).                                | `null`        |
 | `ssl.certfile`          | Path to the TLS certificate file.                                                     | `null`        |
 | `sessions.lifetime_hours` | How many hours after its login a session ends. See [Session lifetime](#session-lifetime). | `24`    |
@@ -105,7 +107,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `database.in_memory_admin.username` | Username of the `ADMIN` account created in an in-memory database.         | `admin`       |
 | `database.in_memory_admin.password` | Password of that account. Ignored, like the username, on a persistent database. | `admin` |
 
-### `terminal` section
+## `terminal` section
 
 | Setting | Description | If omitted |
 |---------|-------------|------------|
@@ -113,7 +115,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 
 `--color` overrides it for one run.
 
-### `logging` section
+## `logging` section
 
 See [Logging](logging.md).
 
@@ -128,7 +130,7 @@ cannot correct an invalid file.
 |---|---|---|
 | Server database | `-db` or `--database` → non-empty `CONSORTIUM_DATABASE_URL` → `server.database.url` in the file | In-memory SQLite |
 | Other server settings | [Server flags](server-usage-overview.md#configuration-overrides) → file | Defaults above |
-| [Client settings](../client-usage/client-usage-overview.md#launching-the-client) at startup | Client flags → file | No servers: starts disconnected. Each server needs its four connection settings, and its TLS defaults to off. |
+| [Client settings](../client-usage/client-usage-overview.md#configuration-overrides) at startup | Client flags → file | No servers: starts disconnected. Each server needs its four connection settings, and its TLS defaults to off. |
 | [Harness settings](../harness-usage/harness-usage-overview.md#configuration-overrides) | Harness flags → file | `llm.provider` and `llm.model` required |
 
 `--server-config`, `--client-config` and `--harness-config` select the file for the
@@ -242,6 +244,7 @@ server:
   extensions:
     timeouts:
       setup: 300
+      agent_hook: 15
 ```
 
 | Limit | Covers | When it runs out |
@@ -252,6 +255,7 @@ server:
 | `cancel` | Ending after an operator cancels it. | The cancel is reported as failed. It still ends as cancelled if it finishes later. |
 | `teardown` | `on_teardown()` of a plugin or event hook. | It is cancelled. An unload is refused, and a shutdown goes on. |
 | `shutdown` | Each one stopping when the server shuts down. It is also how long the server waits for a start, a load or an event handler that is still under way. | It is cancelled, and has the same time again to end. A load is refused and cleans up after itself. |
+| `agent_hook` | Each call to an agent hook's `on_execute()`. | The server logs the timeout and continues with the remaining hooks. A timeout does not deny registration. |
 
 There is no separate limit for loading and unloading. A load is a setup and a start, and an
 unload is a stop and a teardown. The time that importing an extension takes is not limited.
@@ -381,8 +385,8 @@ Setting `tls_ca_file` alone does not enable TLS.
 
 | Client | Enable TLS | Relative `tls_ca_file` paths start at |
 |---|---|---|
-| [Interactive client](../client-usage/client-usage-overview.md#connecting-over-tls) | `use_tls: true` for the server, or `--tls` | Project root in the file, current working directory for `--tls-ca-file` |
-| [Harness](../harness-usage/configuration.md#servers-section-optional) | `use_tls: true` for the server | Project root |
+| [Interactive client](../client-usage/client-configuration.md#connecting-over-tls) | `use_tls: true` for the server, or `--tls` | Project root in the file, current working directory for `--tls-ca-file` |
+| [Harness](../harness-usage/harness-configuration.md#connecting-over-tls) | `use_tls: true` for the server | Project root |
 | [Python client](../server-api/python-client/python-client-overview.md#connecting-over-tls) | `use_tls=True` | Current working directory |
 
 Leave `tls_ca_file` unset to use the system trust store. For a private certificate
@@ -405,7 +409,8 @@ flag when starting the server.
 uv run consortium.py server -s path/to/custom_server_config.yaml
 ```
 
-Every setting can also be overridden from the command line without editing the file (see
+Every setting except the [extension time limits](#extension-time-limits) can also be
+overridden from the command line without editing the file (see
 [Server Usage Overview](server-usage-overview.md#configuration-overrides)). Relative paths
 in the file are resolved against the project root, and those passed to a flag against your
 current working directory. A relative path in a SQLite URL is the exception: it is always

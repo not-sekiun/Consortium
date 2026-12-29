@@ -33,6 +33,9 @@ server:
       # To end once an operator cancels it.
       cancel: 30
       teardown: 10
+      # For each hook of an agent handler, every time it runs. An agent waits for the
+      # hooks that run when it registers.
+      agent_hook: 10
       # To stop when the server shuts down, and again to end once cancelled for not
       # stopping. They are stopped one after another, and Docker Compose allows 60 seconds
       # for the whole shutdown (stop_grace_period in docker-compose.yml).
