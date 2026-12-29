@@ -22,12 +22,16 @@ from consortium.extensions.agents.consortium.eula.python.agent_source.agent impo
     TaskLaunchMessage,
     cat_capability,
     cp_capability,
+    find_capability,
+    grep_capability,
+    head_capability,
     kill_capability,
     open_capability,
     pkill_capability,
     ps_capability,
     rm_capability,
     shell_capability,
+    tail_capability,
 )
 from consortium.extensions.agents.consortium.eula.python.agent_template import (
     AgentTemplate,
@@ -43,6 +47,15 @@ from consortium.extensions.handlers.consortium.eula.agent_capabilities.delay imp
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.download import (
     DownloadCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.find import (
+    FindCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.grep import (
+    GrepCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.head import (
+    HeadCapability,
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.kill import (
     KillCapability,
@@ -61,6 +74,9 @@ from consortium.extensions.handlers.consortium.eula.agent_capabilities.rm import
 )
 from consortium.extensions.handlers.consortium.eula.agent_capabilities.shell import (
     ShellCapability,
+)
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.tail import (
+    TailCapability,
 )
 from consortium.framework.agents.agent_message_models import (
     Payload,
@@ -351,6 +367,8 @@ async def test_shell_runs_compound_cd_command_without_intercepting_it(
         ShellCapability,
         shell_capability,
         command=command,
+        # PowerShell can take over 10 seconds to start on a busy Windows CI machine.
+        timeout=60,
     )
 
     assert task.state == TaskState.SUCCEEDED, task.error
@@ -1035,3 +1053,360 @@ async def test_pkill_reports_partial_and_total_failures_for_bad_pids(harness):
     )
     assert len(messages) == 2
     assert all(msg["success"] is False for msg in messages)
+
+
+async def test_head_and_tail_capabilities(harness, tmp_path, monkeypatch):
+    sample = tmp_path / "sample.txt"
+    sample.write_text(
+        "".join(f"line-{i}\n" for i in range(1, 16)),
+        encoding="utf-8",
+        newline="\n",
+    )
+    monkeypatch.setenv("EULA_HT_DIR", str(tmp_path))
+    env_path = (
+        "%EULA_HT_DIR%\\sample.txt"
+        if sys.platform == "win32"
+        else "$EULA_HT_DIR/sample.txt"
+    )
+
+    # Default head (10 lines) with env expansion
+    task = await _run_capability(
+        harness, HeadCapability, head_capability, path=env_path
+    )
+    assert task.state == TaskState.SUCCEEDED
+    assert (await _events(harness, task))[-1].message == "".join(
+        f"line-{i}\n" for i in range(1, 11)
+    )
+
+    # Custom head lines and lines=0
+    task = await _run_capability(
+        harness, HeadCapability, head_capability, path=str(sample), lines=3
+    )
+    assert task.state == TaskState.SUCCEEDED
+    assert (await _events(harness, task))[-1].message == "line-1\nline-2\nline-3\n"
+
+    task = await _run_capability(
+        harness, HeadCapability, head_capability, path=str(sample), lines=0
+    )
+    assert task.state == TaskState.SUCCEEDED
+    assert (await _events(harness, task))[-1].message == ""
+
+    # Default tail (10 lines)
+    task = await _run_capability(
+        harness, TailCapability, tail_capability, path=env_path
+    )
+    assert task.state == TaskState.SUCCEEDED
+    assert (await _events(harness, task))[-1].message == "".join(
+        f"line-{i}\n" for i in range(6, 16)
+    )
+
+    # Custom tail lines and lines=0
+    task = await _run_capability(
+        harness, TailCapability, tail_capability, path=str(sample), lines=2
+    )
+    assert task.state == TaskState.SUCCEEDED
+    assert (await _events(harness, task))[-1].message == "line-14\nline-15\n"
+
+    task = await _run_capability(
+        harness, TailCapability, tail_capability, path=str(sample), lines=0
+    )
+    assert task.state == TaskState.SUCCEEDED
+    assert (await _events(harness, task))[-1].message == ""
+
+    # Missing file and invalid UTF-8 fail cleanly
+    missing = tmp_path / "does_not_exist.txt"
+    for cap_cls, cap_fn in (
+        (HeadCapability, head_capability),
+        (TailCapability, tail_capability),
+    ):
+        failed = await _run_capability(harness, cap_cls, cap_fn, path=str(missing))
+        assert failed.state == TaskState.FAILED
+
+    binary = tmp_path / "invalid.bin"
+    binary.write_bytes(b"\xff\xfe\xfd\x80\x81")
+    for cap_cls, cap_fn in (
+        (HeadCapability, head_capability),
+        (TailCapability, tail_capability),
+    ):
+        failed = await _run_capability(harness, cap_cls, cap_fn, path=str(binary))
+        assert failed.state == TaskState.FAILED
+
+    # Option validation rejects negative line counts
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await _run_capability(
+            harness, HeadCapability, head_capability, path=str(sample), lines=-1
+        )
+    with pytest.raises(AgentCapabilityOptionValueValidationError):
+        await _run_capability(
+            harness, TailCapability, tail_capability, path=str(sample), lines=-1
+        )
+
+
+async def test_find_capability(harness, tmp_path):
+    root = tmp_path / "tree"
+    root.mkdir()
+    (root / "alpha.py").write_text("print(1)\n", encoding="utf-8")
+    (root / "README.md").write_text("# doc\n", encoding="utf-8")
+    sub = root / "sub"
+    sub.mkdir()
+    (sub / "test_beta.py").write_text("def test_x(): pass\n", encoding="utf-8")
+    deep = sub / "deep"
+    deep.mkdir()
+    (deep / "nested.py").write_text("x = 1\n", encoding="utf-8")
+    ignored = root / "node_modules"
+    ignored.mkdir()
+    (ignored / "skip.py").write_text("skip\n", encoding="utf-8")
+
+    # Symlink loop must not cause infinite recursion
+    loop_link = sub / "loop"
+    has_symlink = False
+    try:
+        os.symlink(root, loop_link, target_is_directory=True)
+        has_symlink = True
+    except OSError:
+        if sys.platform != "win32":
+            raise
+
+    # Name glob + type + exclude_dirs
+    task = await _run_capability(
+        harness,
+        FindCapability,
+        find_capability,
+        paths=[str(root)],
+        name="*.py",
+        type="f",
+        exclude_dirs=["node_modules"],
+    )
+    assert task.state == TaskState.SUCCEEDED
+    final = (await _events(harness, task))[-1]
+    assert final.data["matches"] == [
+        str(root / "alpha.py"),
+        str(sub / "test_beta.py"),
+        str(deep / "nested.py"),
+    ]
+
+    # max_depth=1 only visits immediate children
+    task = await _run_capability(
+        harness,
+        FindCapability,
+        find_capability,
+        paths=[str(root)],
+        type="f",
+        max_depth=1,
+    )
+    assert task.state == TaskState.SUCCEEDED
+    final = (await _events(harness, task))[-1]
+    assert final.data["matches"] == [
+        str(root / "README.md"),
+        str(root / "alpha.py"),
+    ]
+
+    # regex with forward slashes + ignore_case
+    task = await _run_capability(
+        harness,
+        FindCapability,
+        find_capability,
+        paths=[str(root)],
+        regex=r"sub/TEST_.*\.py$",
+        ignore_case=True,
+    )
+    assert task.state == TaskState.SUCCEEDED
+    final = (await _events(harness, task))[-1]
+    assert final.data["matches"] == [str(sub / "test_beta.py")]
+
+    # type="l" finds symlink when supported
+    if has_symlink:
+        task = await _run_capability(
+            harness,
+            FindCapability,
+            find_capability,
+            paths=[str(root)],
+            type="l",
+        )
+        assert task.state == TaskState.SUCCEEDED
+        assert (await _events(harness, task))[-1].data["matches"] == [str(loop_link)]
+
+    # Invalid regex and nonexistent root fail
+    bad_re = await _run_capability(
+        harness,
+        FindCapability,
+        find_capability,
+        paths=[str(root)],
+        regex="[unclosed",
+    )
+    assert bad_re.state == TaskState.FAILED
+
+    missing = await _run_capability(
+        harness,
+        FindCapability,
+        find_capability,
+        paths=[str(root / "no_such_dir")],
+    )
+    assert missing.state == TaskState.FAILED
+
+
+async def test_grep_capability(harness, tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    py_file = src / "app.py"
+    py_file.write_text(
+        "def Hello():\n    return 'world'\ndef bye():\n", encoding="utf-8"
+    )
+    txt_file = src / "notes.txt"
+    txt_file.write_text("hello [literal]\nother line\n", encoding="utf-8")
+    skip_dir = src / ".git"
+    skip_dir.mkdir()
+    (skip_dir / "config.py").write_text("def Hello(): pass\n", encoding="utf-8")
+
+    # Binary file (NUL byte) must be skipped
+    bin_file = src / "blob.py"
+    bin_file.write_bytes(b"def Hello():\x00binary")
+
+    # UTF-8 BOM and UTF-16 LE BOM files are decoded properly
+    utf8_bom = src / "utf8_bom.txt"
+    utf8_bom.write_bytes(b"\xef\xbb\xbfhello bom\n")
+    utf16_bom = src / "utf16_bom.txt"
+    utf16_bom.write_bytes("hello utf16\n".encode("utf-16"))
+
+    # Recursive search with include, exclude_dirs, ignore_case, line_number
+    task = await _run_capability(
+        harness,
+        GrepCapability,
+        grep_capability,
+        pattern=r"def\s+\w+",
+        paths=[str(src)],
+        recursive=True,
+        line_number=True,
+        include=["*.py"],
+        exclude_dirs=[".git"],
+    )
+    assert task.state == TaskState.SUCCEEDED
+    final = (await _events(harness, task))[-1]
+    assert final.message == f"{py_file}:1:def Hello():\n{py_file}:3:def bye():"
+    assert len(final.data["matches"]) == 2
+
+    # files_with_matches + ignore_case across UTF-8, UTF-8 BOM, UTF-16 BOM (skips binary)
+    task = await _run_capability(
+        harness,
+        GrepCapability,
+        grep_capability,
+        pattern="hello",
+        paths=[str(src)],
+        recursive=True,
+        ignore_case=True,
+        files_with_matches=True,
+        exclude_dirs=[".git"],
+    )
+    assert task.state == TaskState.SUCCEEDED
+    final = (await _events(harness, task))[-1]
+    assert final.message.splitlines() == [
+        str(py_file),
+        str(txt_file),
+        str(utf16_bom),
+        str(utf8_bom),
+    ]
+
+    # fixed_strings + count + invert_match on single file (no filename prefix)
+    task = await _run_capability(
+        harness,
+        GrepCapability,
+        grep_capability,
+        pattern="[literal]",
+        paths=[str(txt_file)],
+        fixed_strings=True,
+        count=True,
+    )
+    assert task.state == TaskState.SUCCEEDED
+    assert (await _events(harness, task))[-1].message == "1"
+
+    task = await _run_capability(
+        harness,
+        GrepCapability,
+        grep_capability,
+        pattern="[literal]",
+        paths=[str(txt_file)],
+        fixed_strings=True,
+        invert_match=True,
+    )
+    assert task.state == TaskState.SUCCEEDED
+    assert (await _events(harness, task))[-1].message == "other line"
+
+    # Directory without recursive=True fails
+    dir_fail = await _run_capability(
+        harness, GrepCapability, grep_capability, pattern="hello", paths=[str(src)]
+    )
+    assert dir_fail.state == TaskState.FAILED
+
+    # Invalid regex fails
+    bad_re = await _run_capability(
+        harness, GrepCapability, grep_capability, pattern="[bad", paths=[str(txt_file)]
+    )
+    assert bad_re.state == TaskState.FAILED
+
+
+async def test_python_conditional_compile_stitches_only_selected_capabilities():
+    from consortium.extensions.agents.consortium.eula.python.agent_source.assembler import (
+        ALL_CAPABILITIES,
+        assemble_agent_source,
+    )
+
+    # Assemble with only cat + head: search/process helpers and unrelated capabilities are omitted.
+    subset_source = assemble_agent_source(enabled_capabilities=["cat", "head"])
+    assert "def cat_capability(" in subset_source
+    assert "def head_capability(" in subset_source
+    assert "def shell_capability(" not in subset_source
+    assert "def ps_capability(" not in subset_source
+    assert "def _walk_entries(" not in subset_source
+    assert "def _list_processes(" not in subset_source
+    assert "import zlib" not in subset_source
+    assert "import shutil" not in subset_source
+
+    # The stitched script compiles cleanly and its Agent reports the exact subset.
+    namespace: dict = {}
+    exec(compile(subset_source, "<stitched-eula>", "exec"), namespace)
+    registered_payloads: list[dict] = []
+
+    class _Stop(BaseException):
+        pass
+
+    class _Conn:
+        sleep_time = 0.0
+        sleep_time_jitter = 0.0
+
+        def register_with_listener(self, agent_data):
+            registered_payloads.append(agent_data)
+            raise _Stop
+
+    agent = namespace["Agent"](
+        connection=_Conn(),
+        module_loader=namespace["ModuleLoader"](),
+    )
+    with pytest.raises(_Stop):
+        agent.run_agent()
+
+    assert len(registered_payloads) == 1
+    assert registered_payloads[0]["supported_capabilities"] == ["cat", "head"]
+
+    # Generator BuildAgent honors the template `capabilities` toggle option.
+    exported: list[dict] = []
+
+    class _PayloadsService:
+        async def create_file(self, **kwargs):
+            exported.append(kwargs)
+
+    template = AgentTemplate()
+    template._services = make_extension_services(payloads=_PayloadsService())
+    cap_selection = {cap: (cap in {"pwd", "find"}) for cap in ALL_CAPABILITIES}
+    generator = template.create_agent_generator(
+        parameters={"capabilities": cap_selection, "format": "script"}
+    )
+    await generator.start()
+    await generator.wait_until_stopped()
+
+    assert len(exported) == 1
+    generated_script = exported[0]["content"]
+    assert "def pwd_capability(" in generated_script
+    assert "def find_capability(" in generated_script
+    assert "def _walk_entries(" in generated_script
+    assert "def grep_capability(" not in generated_script
+    assert "def shell_capability(" not in generated_script

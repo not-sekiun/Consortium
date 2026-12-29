@@ -1,3 +1,5 @@
+//go:build !no_pwd
+
 package capabilities
 
 import (
@@ -11,4 +13,8 @@ func Pwd(ctx *Context) error {
 		return ctx.PostFailure(fmt.Sprintf("Failed to get current working directory. %v", err), nil)
 	}
 	return ctx.PostSuccess(cwd, nil, nil)
+}
+
+func init() {
+	register("pwd", Pwd)
 }

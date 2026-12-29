@@ -36,6 +36,7 @@ _RESOLVED_AGENT = {
     "agent_id": "agent-1",
     "agent_type": "TestAgent",
     "capabilities": {},
+    "supported_capabilities": [],
     "name": "agent",
     "description": "",
     "endpoint": "10.0.0.1",

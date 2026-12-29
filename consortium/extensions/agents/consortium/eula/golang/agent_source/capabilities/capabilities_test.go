@@ -675,3 +675,316 @@ func TestUploadCapabilityWindowedAckAbortAndCorrupt(t *testing.T) {
 		t.Fatalf("file handle was not closed on corrupt chunk: %v", err)
 	}
 }
+
+func TestHeadAndTail(t *testing.T) {
+	tmp := t.TempDir()
+	sample := filepath.Join(tmp, "sample.txt")
+	var content strings.Builder
+	for i := 1; i <= 15; i++ {
+		content.WriteString("line-" + string(rune('a'+i-1)) + "\n")
+	}
+	if err := os.WriteFile(sample, []byte(content.String()), 0o644); err != nil {
+		t.Fatalf("write sample: %v", err)
+	}
+
+	t.Setenv("EULA_HT_DIR", tmp)
+	envPath := "$EULA_HT_DIR/sample.txt"
+	if runtime.GOOS == "windows" {
+		envPath = "%EULA_HT_DIR%\\sample.txt"
+	}
+
+	// Default Head (10 lines) with env expansion.
+	conn := &scriptedConn{}
+	if err := Head(&Context{TaskID: "t-head-def", Arguments: map[string]any{"path": envPath, "expand": true}, Conn: conn}); err != nil {
+		t.Fatalf("Head error: %v", err)
+	}
+	if len(conn.posted) != 1 || !conn.posted[0].Success {
+		t.Fatalf("expected Head success, got %+v", conn.posted)
+	}
+	if got := strings.Count(conn.posted[0].Message, "\n"); got != 10 {
+		t.Fatalf("expected 10 lines from default Head, got %d (%q)", got, conn.posted[0].Message)
+	}
+
+	// Custom Head lines and lines=0.
+	conn = &scriptedConn{}
+	if err := Head(&Context{TaskID: "t-head-3", Arguments: map[string]any{"path": sample, "lines": 3}, Conn: conn}); err != nil {
+		t.Fatalf("Head 3 error: %v", err)
+	}
+	if conn.posted[0].Message != "line-a\nline-b\nline-c\n" {
+		t.Fatalf("unexpected Head(3): %q", conn.posted[0].Message)
+	}
+
+	conn = &scriptedConn{}
+	if err := Head(&Context{TaskID: "t-head-0", Arguments: map[string]any{"path": sample, "lines": 0}, Conn: conn}); err != nil {
+		t.Fatalf("Head 0 error: %v", err)
+	}
+	if !conn.posted[0].Success || conn.posted[0].Message != "" {
+		t.Fatalf("expected empty Head(0), got %+v", conn.posted[0])
+	}
+
+	// Default Tail (10 lines) and custom Tail(2).
+	conn = &scriptedConn{}
+	if err := Tail(&Context{TaskID: "t-tail-def", Arguments: map[string]any{"path": envPath, "expand": true}, Conn: conn}); err != nil {
+		t.Fatalf("Tail error: %v", err)
+	}
+	if len(conn.posted) != 1 || !conn.posted[0].Success || strings.Count(conn.posted[0].Message, "\n") != 10 {
+		t.Fatalf("expected 10 lines from default Tail, got %+v", conn.posted)
+	}
+
+	conn = &scriptedConn{}
+	if err := Tail(&Context{TaskID: "t-tail-2", Arguments: map[string]any{"path": sample, "lines": 2}, Conn: conn}); err != nil {
+		t.Fatalf("Tail 2 error: %v", err)
+	}
+	if conn.posted[0].Message != "line-n\nline-o\n" {
+		t.Fatalf("unexpected Tail(2): %q", conn.posted[0].Message)
+	}
+
+	// Directory, missing file, invalid UTF-8, and negative lines fail cleanly.
+	invalidUTF8 := filepath.Join(tmp, "bad.bin")
+	if err := os.WriteFile(invalidUTF8, []byte{0xff, 0xfe, 0xfd}, 0o644); err != nil {
+		t.Fatalf("write invalid utf8: %v", err)
+	}
+	for _, tc := range []map[string]any{
+		{"path": tmp, "lines": 0},
+		{"path": filepath.Join(tmp, "missing.txt"), "lines": 5},
+		{"path": invalidUTF8, "lines": 5},
+		{"path": sample, "lines": -1},
+	} {
+		hConn := &scriptedConn{}
+		_ = Head(&Context{TaskID: "t-h-fail", Arguments: tc, Conn: hConn})
+		if len(hConn.posted) != 1 || hConn.posted[0].Success {
+			t.Fatalf("expected Head failure for %v, got %+v", tc, hConn.posted)
+		}
+		tConn := &scriptedConn{}
+		_ = Tail(&Context{TaskID: "t-t-fail", Arguments: tc, Conn: tConn})
+		if len(tConn.posted) != 1 || tConn.posted[0].Success {
+			t.Fatalf("expected Tail failure for %v, got %+v", tc, tConn.posted)
+		}
+	}
+}
+
+func TestFind(t *testing.T) {
+	tmp := t.TempDir()
+	alpha := filepath.Join(tmp, "alpha.py")
+	readme := filepath.Join(tmp, "README.md")
+	sub := filepath.Join(tmp, "sub")
+	beta := filepath.Join(sub, "test_beta.py")
+	deep := filepath.Join(sub, "deep")
+	nested := filepath.Join(deep, "nested.py")
+	ignored := filepath.Join(tmp, "node_modules")
+	skip := filepath.Join(ignored, "skip.py")
+
+	for _, d := range []string{sub, deep, ignored} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", d, err)
+		}
+	}
+	for _, f := range []string{alpha, readme, beta, nested, skip} {
+		if err := os.WriteFile(f, []byte("x\n"), 0o644); err != nil {
+			t.Fatalf("write %s: %v", f, err)
+		}
+	}
+	// Symlink loop must not cause infinite recursion.
+	loopLink := filepath.Join(sub, "loop")
+	hasSymlink := os.Symlink(tmp, loopLink) == nil
+
+	// Glob + type + exclude_dirs.
+	conn := &scriptedConn{}
+	if err := Find(&Context{
+		TaskID: "t-find-1",
+		Arguments: map[string]any{
+			"paths":        []any{tmp},
+			"name":         "*.py",
+			"type":         "f",
+			"exclude_dirs": []any{"node_modules"},
+		},
+		Conn: conn,
+	}); err != nil {
+		t.Fatalf("Find error: %v", err)
+	}
+	if len(conn.posted) != 1 || !conn.posted[0].Success {
+		t.Fatalf("expected Find success, got %+v", conn.posted)
+	}
+	want := strings.Join([]string{alpha, beta, nested}, "\n")
+	if conn.posted[0].Message != want {
+		t.Fatalf("Find mismatch:\ngot:  %q\nwant: %q", conn.posted[0].Message, want)
+	}
+
+	// max_depth=1.
+	conn = &scriptedConn{}
+	if err := Find(&Context{
+		TaskID: "t-find-depth",
+		Arguments: map[string]any{
+			"paths":     []any{tmp},
+			"type":      "f",
+			"max_depth": 1,
+		},
+		Conn: conn,
+	}); err != nil {
+		t.Fatalf("Find max_depth error: %v", err)
+	}
+	wantDepth := strings.Join([]string{readme, alpha}, "\n")
+	if conn.posted[0].Message != wantDepth {
+		t.Fatalf("Find max_depth mismatch:\ngot:  %q\nwant: %q", conn.posted[0].Message, wantDepth)
+	}
+
+	// Regex with forward slashes + ignore_case.
+	conn = &scriptedConn{}
+	if err := Find(&Context{
+		TaskID: "t-find-re",
+		Arguments: map[string]any{
+			"paths":       []any{tmp},
+			"regex":       `sub/TEST_.*\.py$`,
+			"ignore_case": true,
+		},
+		Conn: conn,
+	}); err != nil {
+		t.Fatalf("Find regex error: %v", err)
+	}
+	if conn.posted[0].Message != beta {
+		t.Fatalf("Find regex mismatch: got %q, want %q", conn.posted[0].Message, beta)
+	}
+
+	if hasSymlink {
+		conn = &scriptedConn{}
+		_ = Find(&Context{
+			TaskID:    "t-find-link",
+			Arguments: map[string]any{"paths": []any{tmp}, "type": "l"},
+			Conn:      conn,
+		})
+		if conn.posted[0].Message != loopLink {
+			t.Fatalf("Find type=l mismatch: got %q, want %q", conn.posted[0].Message, loopLink)
+		}
+	}
+
+	// Invalid regex and missing root fail.
+	conn = &scriptedConn{}
+	_ = Find(&Context{TaskID: "t-find-badre", Arguments: map[string]any{"paths": []any{tmp}, "regex": "[bad"}, Conn: conn})
+	if conn.posted[0].Success {
+		t.Fatalf("expected failure on invalid regex")
+	}
+
+	conn = &scriptedConn{}
+	_ = Find(&Context{TaskID: "t-find-missing", Arguments: map[string]any{"paths": []any{filepath.Join(tmp, "nope")}}, Conn: conn})
+	if conn.posted[0].Success {
+		t.Fatalf("expected failure on missing root")
+	}
+}
+
+func TestGrep(t *testing.T) {
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "src")
+	gitDir := filepath.Join(src, ".git")
+	if err := os.MkdirAll(gitDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	pyFile := filepath.Join(src, "app.py")
+	txtFile := filepath.Join(src, "notes.txt")
+	binFile := filepath.Join(src, "blob.py")
+	utf8BOM := filepath.Join(src, "utf8_bom.txt")
+	utf16LE := filepath.Join(src, "utf16_bom.txt")
+
+	_ = os.WriteFile(pyFile, []byte("def Hello():\n    return 'world'\ndef bye():\n"), 0o644)
+	_ = os.WriteFile(txtFile, []byte("hello [literal]\nother line\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(gitDir, "config.py"), []byte("def Hello(): pass\n"), 0o644)
+	_ = os.WriteFile(binFile, []byte("def Hello():\x00binary"), 0o644)
+	_ = os.WriteFile(utf8BOM, append([]byte{0xEF, 0xBB, 0xBF}, []byte("hello bom\n")...), 0o644)
+	// UTF-16 LE BOM + "hello utf16\n"
+	utf16Bytes := []byte{0xFF, 0xFE}
+	for _, r := range "hello utf16\n" {
+		utf16Bytes = append(utf16Bytes, byte(r), 0x00)
+	}
+	_ = os.WriteFile(utf16LE, utf16Bytes, 0o644)
+
+	// Recursive + include + exclude_dirs + line_number (skips binary & .git).
+	conn := &scriptedConn{}
+	if err := Grep(&Context{
+		TaskID: "t-grep-1",
+		Arguments: map[string]any{
+			"pattern":      `def\s+\w+`,
+			"paths":        []any{src},
+			"recursive":    true,
+			"line_number":  true,
+			"include":      []any{"*.py"},
+			"exclude_dirs": []any{".git"},
+		},
+		Conn: conn,
+	}); err != nil {
+		t.Fatalf("Grep error: %v", err)
+	}
+	want := pyFile + ":1:def Hello():\n" + pyFile + ":3:def bye():"
+	if !conn.posted[0].Success || conn.posted[0].Message != want {
+		t.Fatalf("Grep mismatch:\ngot:  %q\nwant: %q", conn.posted[0].Message, want)
+	}
+
+	// files_with_matches + ignore_case across UTF-8, UTF-8 BOM, UTF-16 LE BOM.
+	conn = &scriptedConn{}
+	if err := Grep(&Context{
+		TaskID: "t-grep-files",
+		Arguments: map[string]any{
+			"pattern":            "hello",
+			"paths":              []any{src},
+			"recursive":          true,
+			"ignore_case":        true,
+			"files_with_matches": true,
+			"exclude_dirs":       []any{".git"},
+		},
+		Conn: conn,
+	}); err != nil {
+		t.Fatalf("Grep files_with_matches error: %v", err)
+	}
+	wantFiles := strings.Join([]string{pyFile, txtFile, utf16LE, utf8BOM}, "\n")
+	if !conn.posted[0].Success || conn.posted[0].Message != wantFiles {
+		t.Fatalf("Grep -l mismatch:\ngot:  %q\nwant: %q", conn.posted[0].Message, wantFiles)
+	}
+
+	// fixed_strings + count on single file.
+	conn = &scriptedConn{}
+	if err := Grep(&Context{
+		TaskID: "t-grep-count",
+		Arguments: map[string]any{
+			"pattern":       "[literal]",
+			"paths":         []any{txtFile},
+			"fixed_strings": true,
+			"count":         true,
+		},
+		Conn: conn,
+	}); err != nil {
+		t.Fatalf("Grep count error: %v", err)
+	}
+	if !conn.posted[0].Success || conn.posted[0].Message != "1" {
+		t.Fatalf("expected count '1', got %+v", conn.posted[0])
+	}
+
+	// invert_match on single file.
+	conn = &scriptedConn{}
+	if err := Grep(&Context{
+		TaskID: "t-grep-invert",
+		Arguments: map[string]any{
+			"pattern":       "[literal]",
+			"paths":         []any{txtFile},
+			"fixed_strings": true,
+			"invert_match":  true,
+		},
+		Conn: conn,
+	}); err != nil {
+		t.Fatalf("Grep invert error: %v", err)
+	}
+	if !conn.posted[0].Success || conn.posted[0].Message != "other line" {
+		t.Fatalf("expected 'other line', got %+v", conn.posted[0])
+	}
+
+	// Directory without recursive=true fails; invalid regex fails.
+	conn = &scriptedConn{}
+	_ = Grep(&Context{TaskID: "t-grep-dir", Arguments: map[string]any{"pattern": "hello", "paths": []any{src}}, Conn: conn})
+	if conn.posted[0].Success {
+		t.Fatalf("expected failure when grepping directory without recursive")
+	}
+
+	conn = &scriptedConn{}
+	_ = Grep(&Context{TaskID: "t-grep-badre", Arguments: map[string]any{"pattern": "[bad", "paths": []any{txtFile}}, Conn: conn})
+	if conn.posted[0].Success {
+		t.Fatalf("expected failure on invalid regex")
+	}
+}

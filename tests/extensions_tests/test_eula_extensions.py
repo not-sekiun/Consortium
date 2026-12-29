@@ -49,6 +49,9 @@ _EULA_CAPABILITY_NAMES = {
     "delay",
     "disconnect",
     "download",
+    "find",
+    "grep",
+    "head",
     "kill",
     "ls",
     "mv",
@@ -60,6 +63,7 @@ _EULA_CAPABILITY_NAMES = {
     "rm",
     "shell",
     "sleep",
+    "tail",
     "upload",
 }
 

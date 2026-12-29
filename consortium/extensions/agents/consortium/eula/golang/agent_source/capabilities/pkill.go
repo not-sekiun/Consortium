@@ -1,3 +1,5 @@
+//go:build !no_pkill
+
 package capabilities
 
 import (
@@ -151,4 +153,8 @@ func parsePositivePIDs(raw any) ([]int, bool) {
 	default:
 		return nil, false
 	}
+}
+
+func init() {
+	register("pkill", Pkill)
 }

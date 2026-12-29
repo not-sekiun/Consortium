@@ -1,3 +1,5 @@
+//go:build !no_cd
+
 package capabilities
 
 import (
@@ -24,4 +26,8 @@ func Cd(ctx *Context) error {
 	}
 
 	return ctx.PostSuccess(fmt.Sprintf("Changed directory to: %s", path), nil, nil)
+}
+
+func init() {
+	register("cd", Cd)
 }

@@ -128,6 +128,9 @@ class AgentHarness:
 
     def offer(self, capability: type) -> None:
         self.agent_handler.capabilities[capability.name] = capability
+        # An agent supports what its handler had when it registered, which was before this.
+        for agent in self.agents_service.get_all():
+            agent.supported_capabilities |= {capability.name}
 
     async def submit(
         self,

@@ -43,6 +43,7 @@ class ConnectedAgentsServiceProtocol(Protocol):
         local_ip: str | None = None,
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
+        supported_capabilities: list[str] | None = None,
     ) -> AgentProtocol:
         """Register a new agent with this listener and emit an `AGENT_REGISTERED`
         event.
