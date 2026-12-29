@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.credential_models import (
@@ -88,6 +89,12 @@ async def test_empty_secret_is_rejected_by_the_client(admin_api: RestAPI):
             secret="", secret_type=CredentialType.PASSWORD
         )
     assert exc_info.value.status_code == 422
+
+
+def test_a_malformed_secret_response_does_not_show_the_secret():
+    with pytest.raises(ValidationError) as exc_info:
+        CredentialSecretModel.model_validate({"secret": "hunter2"})
+    assert "hunter2" not in str(exc_info.value)
 
 
 async def test_spectator_cannot_read_a_secret(admin_api: RestAPI, server_port: int):

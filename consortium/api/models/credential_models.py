@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import UUID4, BaseModel, Field, JsonValue
+from pydantic import UUID4, BaseModel, ConfigDict, Field, JsonValue
 
 from consortium.api.models.enums import CredentialStatus, CredentialType
 
@@ -35,6 +35,9 @@ class CredentialModel(BaseModel):
 
 class CredentialSecretModel(BaseModel):
     """A credential's plaintext secret, returned only by the secret endpoint."""
+
+    # The error for a malformed response would otherwise show the secret.
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     credential_id: UUID4
     realm: str | None

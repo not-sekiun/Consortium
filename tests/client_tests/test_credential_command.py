@@ -84,6 +84,23 @@ async def test_secret_reveals_the_plaintext_with_a_warning(
     assert "Revealing" in shown
 
 
+async def test_secret_is_shown_exactly_as_it_is(session, fake_server, terminal):
+    # Longer than the terminal is wide, with a tab and trailing spaces.
+    secret = f"-----BEGIN KEY-----\n{'A' * 300}\n\tend  "
+    fake_server.respond(
+        "GET",
+        f"/credentials/{_CRED_ID}/secret",
+        body=wire_payload(
+            CredentialSecretModel,
+            credential_id=_CRED_ID,
+            secret_type="SSH_KEY",
+            secret=secret,
+        ),
+    )
+    await _type(session, f"credential secret {_CRED_ID}")
+    assert f"\n{secret}\n" in terminal.export_text()
+
+
 async def test_sightings_are_listed(session, fake_server, terminal):
     fake_server.respond(
         "GET",

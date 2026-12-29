@@ -1,5 +1,6 @@
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 
+from rich.segment import Segment, Segments
 from rich.table import Table
 
 from consortium.api.models.enums import CredentialStatus, CredentialType
@@ -20,6 +21,7 @@ from consortium.client.utils.commands.arguments import (
     add_full_id_argument,
     positive_int,
 )
+from consortium.terminal.text import escape_text
 
 _TYPE_CHOICES = [secret_type.value for secret_type in CredentialType]
 _STATUS_CHOICES = [status.value for status in CredentialStatus]
@@ -257,15 +259,21 @@ class CredentialCommand(BaseConnectedCommand):
         secret = await context.client_session.rest_api.get_credential_secret(
             credential_id=parsed_args.credential_id
         )
-        print_warning("Revealing a plaintext secret:")
-        table = Table(highlight=True)
+        table = Table(title="Credential Secret", highlight=True)
         table.add_column("Information")
         table.add_column("Data")
         add_table_row(table, "Realm", secret.realm or "-")
         add_table_row(table, "Username", secret.username or "-")
         add_table_row(table, "Type", secret.secret_type.value)
-        add_table_row(table, "Secret", secret.secret)
         console.print(table, "")
+        print_warning("Revealing a plaintext secret:")
+        # Printed as it is and outside the table, which would cut off long lines, turn
+        # tabs into spaces and drop trailing spaces.
+        console.print(
+            Segments([Segment(secret.secret), Segment.line()]), soft_wrap=True
+        )
+        if escape_text(secret.secret) != secret.secret:
+            print_warning("Control characters in the secret are shown escaped.")
 
         return ContinueSignal()
 
