@@ -32,6 +32,7 @@ from consortium.api.exceptions import (
     WebsocketsAPIAlreadyConnectedError,
     WebsocketsAPIFailedToConnectError,
     WebsocketsAPIFailedToObtainTicketError,
+    WebsocketsAPIForbiddenError,
     WebsocketsAPINotConnectedError,
     WebsocketsAPITicketRejectedError,
     WebsocketsChannelClosedError,
@@ -43,7 +44,7 @@ from consortium.api.models.channel_models import (
     ChannelModel,
     channel_message_cost,
 )
-from consortium.api.models.enums import ChannelInboundState
+from consortium.api.models.enums import ChannelInboundState, UserPermissions
 from consortium.api.rest import RestAPI
 
 _TICKET_QUERY_PARAMETER = "ticket"
@@ -137,8 +138,10 @@ class WebsocketsChannelAPI:
             WebsocketsAPIAlreadyConnectedError: If already connected.
             WebsocketsAPIFailedToObtainTicketError: If the ticket could not be
                 obtained, for example because the `RestAPI` is not logged in.
+            WebsocketsAPIForbiddenError: If the user's role lacks
+                `USE_CHANNELS_WEBSOCKET`.
             WebsocketsAPITicketRejectedError: If the server rejected the handshake: the
-                ticket expired or was spent, or the user lacks the permission.
+                ticket expired or was spent, or the role has just lost the permission.
             WebsocketsAPIFailedToConnectError: If the channel's metadata could not be
                 read, or the connection could not be made, or not within 10 seconds.
                 This includes a certificate that is not trusted and a `tls_ca_file` that
@@ -150,6 +153,10 @@ class WebsocketsChannelAPI:
         try:
             ticket_response = await self._rest_api.issue_websocket_ticket()
         except (RestAPIError, ClientError) as exc:
+            if isinstance(exc, RestAPIOperationError) and exc.status_code == 403:
+                raise WebsocketsAPIForbiddenError(
+                    permission=UserPermissions.USE_CHANNELS_WEBSOCKET
+                ) from exc
             raise WebsocketsAPIFailedToObtainTicketError(
                 error_message=str(exc),
             ) from exc
@@ -199,6 +206,10 @@ class WebsocketsChannelAPI:
         except RestAPIOperationError as exc:
             if exc.status_code == _NOT_FOUND_STATUS_CODE:
                 return None
+            if exc.status_code == 403:
+                raise WebsocketsAPIForbiddenError(
+                    permission=UserPermissions.USE_CHANNELS_WEBSOCKET
+                ) from exc
             if exc.status_code in _HANDSHAKE_REJECTION_STATUS_CODES:
                 raise WebsocketsAPITicketRejectedError from exc
             raise WebsocketsAPIFailedToConnectError from exc

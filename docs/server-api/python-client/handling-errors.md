@@ -51,6 +51,7 @@ These are about making a connection, or using a client that has none:
 - `WebsocketsAPIError`
     - `WebsocketsAPIConnectionError`
         - `WebsocketsAPIFailedToObtainTicketError`: the `RestAPI` could not get a ticket, for example because it is not logged in
+        - `WebsocketsAPIForbiddenError`: the user's role lacks the permission to attach to channels
         - `WebsocketsAPITicketRejectedError`: the server rejected the ticket, or the user lacks the permission
         - `WebsocketsAPIFailedToConnectError`: the connection could not be made
         - `WebsocketsAPIAlreadyConnectedError`
