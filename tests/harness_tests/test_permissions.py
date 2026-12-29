@@ -194,8 +194,11 @@ def _engine(
     *,
     bypass: bool = False,
     rules: list[dict[str, Any]] | None = None,
+    provider: str = "ollama",
+    **limits: Any,
 ) -> Engine:
-    config = harness_config(rules=rules or [])
+    config = harness_config(rules=rules or [], **limits)
+    config.llm.provider = provider
     with (
         patch("consortium.harness.engine.load_config", return_value=config),
         patch("consortium.harness.engine.load_model", return_value=model),
@@ -391,6 +394,62 @@ def test_approving_one_of_two_same_calls_for_the_session_still_asks_about_the_ot
         "error",
         "success",
     ]
+
+
+def test_a_declined_call_is_not_reviewed_again_in_the_same_turn():
+    call = ("act", {"command": "risky make test"})
+    engine = _engine(
+        ScriptedModel.replying(
+            tool_calls(call), tool_calls(call), "Declined.", tool_calls(call), "Run."
+        )
+    )
+    reviewer = _Reviewer(Reject("Not now."), Approve())
+
+    _ask(engine, reviewer)
+    assert [status for status, _ in _tool_results(engine)] == ["error", "error"]
+    assert "Not now." in _tool_results(engine)[0][1]
+    assert len(reviewer.items) == 1
+
+    # The operator can ask for it again.
+    _ask(engine, reviewer)
+    assert len(reviewer.items) == 2
+    assert _tool_results(engine)[-1][0] == "success"
+
+
+class _BindingModel(ScriptedModel):
+    """Records the tools each answer could use, and the choice it had."""
+
+    bound: list[tuple[int, Any]]
+
+    def bind_tools(self, tools: Any, **kwargs: Any) -> ScriptedModel:
+        self.bound.append((len(tools), kwargs.get("tool_choice")))
+        return self
+
+
+@pytest.mark.parametrize("provider", ["ollama", "openai", "anthropic"])
+@pytest.mark.parametrize(
+    ("command", "limit"),
+    [("risky make test", 50), ("safe ls", 2)],
+    ids=["repeats a declined call", "uses up its calls"],
+)
+def test_a_stuck_model_has_to_answer_without_tools(
+    command: str, limit: int, provider: str
+) -> None:
+    call = ("act", {"command": command})
+    model = _BindingModel(
+        messages=iter([tool_calls(call), tool_calls(call), AIMessage("Not done.")]),
+        bound=[],
+    )
+    engine = _engine(model, provider=provider, max_tool_calls_per_turn=limit)
+
+    assert _ask(engine, _Reviewer(Reject("No."))) == "Not done."
+
+    usable, last = [(1, None), (1, None)], [(1, {"type": "none"})]
+    # Anthropic needs the tools that the conversation used, but can forbid their use.
+    assert model.bound == usable + (last if provider == "anthropic" else [])
+    # The model was told, and the conversation does not keep the notice.
+    notice = model.prompts[-1][-1].text
+    assert notice not in [message.text for message in engine.history]
 
 
 def test_a_review_cancelled_partway_leaves_no_approval_for_the_session():

@@ -28,6 +28,7 @@ from consortium.harness.load_model import load_model
 from consortium.harness.permissions.audit import AuditLog
 from consortium.harness.permissions.capability import CapabilityResolver
 from consortium.harness.permissions.middleware import (
+    AnswerWithoutTools,
     PermissionCheck,
     permission_middleware,
 )
@@ -137,6 +138,11 @@ class Engine:
                 exit_behavior="end",
             ),
             gate,
+            AnswerWithoutTools(
+                check=self._check,
+                max_tool_calls=config.permissions.max_tool_calls_per_turn,
+                provider=config.llm.provider,
+            ),
             ToolErrorMiddleware(_tool_error),
         ]
         self.agent = create_agent(
@@ -320,6 +326,8 @@ class Engine:
                     self._check.approval_context(name, decision.args),
                 )
                 self._check.record_reviewed_edit(call_id, decision.args, edited_context)
+            elif isinstance(decision, Reject):
+                self._check.record_declined(tool=name, args=args)
             self._record_review(call_id, item, decision)
             decisions.append(self._decision(item, decision))
         # Only once every call is reviewed: a review cancelled partway through must
@@ -363,10 +371,14 @@ class Engine:
                     "type": "edit",
                     "edited_action": {"name": item.tool, "args": args},
                 }
-            case Reject(reason=reason) if reason:
-                return {"type": "reject", "message": reason}
-            case _:
-                return {"type": "reject"}
+            case Reject(reason=reason):
+                because = f" The reason given: {reason}" if reason else ""
+                return {
+                    "type": "reject",
+                    "message": "This call was declined. It was not run, and nothing was "
+                    f"changed.{because} Do not make it again. Tell the operator that it "
+                    "was not done because it was declined.",
+                }
 
 
 def _history_middleware(

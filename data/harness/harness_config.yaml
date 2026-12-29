@@ -88,8 +88,8 @@ permissions:
   # Every call that runs or is refused, and every answer at the review prompt, is
   # logged as one JSON line in <folder>/audit-<date>.jsonl. null turns the log off.
   audit_log: data/harness/logs
-  # A turn that makes more tool calls than this is ended, so a model stuck in a loop
-  # stops by itself.
+  # A model that has used up this many tool calls in a turn has to answer without tools,
+  # so one stuck in a loop stops by itself.
   max_tool_calls_per_turn: 50
 
 # The folder the agent's file tools are kept to. Shell commands start in it but can reach everything your account can, which is why they
