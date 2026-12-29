@@ -173,3 +173,24 @@ class InteractAgentInterpreter(BaseConnectedInterpreter):
 
     async def on_enter(self) -> None:
         await self._register_agent_capability_commands()
+        if (
+            self.client_session.websockets_api.connected
+            and "TASK_COMPLETED" not in self._event_handlers
+        ):
+            self._warn_task_results_are_not_shown()
+
+    def on_subscriptions_updated(self, previous: dict[str, EventHandler]) -> None:
+        if (
+            "TASK_COMPLETED" in previous
+            and "TASK_COMPLETED" not in self._event_handlers
+        ):
+            self._warn_task_results_are_not_shown()
+        elif "TASK_COMPLETED" in self._event_handlers.keys() - previous.keys():
+            print_info("Task results will now be shown here.")
+
+    @staticmethod
+    def _warn_task_results_are_not_shown() -> None:
+        print_warning(
+            "Task results will not be shown here: your role lacks the READ_TASK "
+            "permission."
+        )

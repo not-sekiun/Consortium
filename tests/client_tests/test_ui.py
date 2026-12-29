@@ -21,6 +21,7 @@ from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_models import AgentModel
 from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.task_models import TaskModel
+from consortium.client.interpreters.home_interpreter import HomeInterpreter
 from consortium.client.interpreters.interact_agent_interpreter import (
     InteractAgentInterpreter,
 )
@@ -43,7 +44,13 @@ from consortium.client.utils.commands import (
 from consortium.client.utils.commands.repository_resources import (
     download_resource_stream_to_file,
 )
-from tests.client_tests.conftest import connect_session, eventually, is_styled, running
+from tests.client_tests.conftest import (
+    connect_session,
+    eventually,
+    is_styled,
+    running,
+    typed_input,
+)
 from tests.client_tests.wire_payloads import wire_model, wire_payload
 
 pytestmark = pytest.mark.anyio
@@ -517,6 +524,46 @@ async def test_banner_renders_server_values_literally(
     assert "C:\\Temp\\\\" not in plain_output
     assert "\U0001f604" not in plain_output
     assert is_styled(terminal.export_text(styles=True), "ADMIN")
+
+
+@pytest.mark.parametrize(
+    ("forbidden", "unavailable"),
+    [
+        ("/server/release", "Server Release     : N/A"),
+        ("/users/me", "Connected as 'operator' (N/A)"),
+        ("/listeners", "N/A active listener(s) | 0 online agent(s)"),
+        ("/agents", "0 active listener(s) | N/A online agent(s)"),
+    ],
+)
+async def test_banner_shows_only_what_the_role_cannot_read_as_unavailable(
+    client_sessions, fake_server, terminal, forbidden, unavailable
+):
+    session = await connect_session(client_sessions)
+    fake_server.fail("GET", forbidden, 403, "FORBIDDEN_ERROR", "Forbidden")
+
+    await banner.display_banner(rest_api=session.rest_api)
+
+    plain_output = terminal.export_text()
+    assert unavailable in plain_output
+    assert plain_output.count("N/A") == 1
+
+
+@pytest.mark.parametrize(
+    ("forbidden", "unavailable"),
+    [("/server/release", "Server Release"), ("/users/me", "Role")],
+)
+async def test_session_info_shows_only_what_the_role_cannot_read_as_unavailable(
+    client_sessions, fake_server, terminal, forbidden, unavailable
+):
+    session = await connect_session(client_sessions)
+    fake_server.fail("GET", forbidden, 403, "FORBIDDEN_ERROR", "Forbidden")
+
+    interpreter = HomeInterpreter(client_session=session, repl_state=ReplState())
+    with typed_input("session info", "exit"):
+        await asyncio.wait_for(interpreter.run(), 5)
+
+    [line] = [line for line in terminal.export_text().splitlines() if "N/A" in line]
+    assert unavailable in line
 
 
 async def test_task_completed_events_render_task_output_literally(

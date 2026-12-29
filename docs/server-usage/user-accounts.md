@@ -115,6 +115,7 @@ permission receives HTTP `403` for that operation.
 
 An events WebSocket closes with code `1008` on its next send or receive if the
 session ends or its role loses `USE_EVENTS_WEBSOCKET`. An idle connection can
-remain open until then. See
+remain open until then, unless it is subscribed to `USER_UPDATED`, which the server sends
+when the role changes. See
 [Session and permission revocation](../server-api/events-websockets-api/authentication.md#session-and-permission-revocation)
 for the connection lifecycle.

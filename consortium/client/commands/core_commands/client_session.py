@@ -409,12 +409,16 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
+        client_session_id = self._resolve_client_session_id(
+            parsed_args=parsed_args,
+            context=context,
+        )
+        current_session = self._current_client_session(context)
         await display_client_session_info(
-            client_session_id=self._resolve_client_session_id(
-                parsed_args=parsed_args,
-                context=context,
-            ),
+            client_session_id=client_session_id,
             show_password=parsed_args.password,
+            is_current_session=current_session is not None
+            and str(client_session_id) == str(current_session.client_session_id),
         )
 
         return ContinueSignal()

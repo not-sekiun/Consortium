@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from consortium.api.events import EventHandler, WebsocketsEventsAPI
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.event_models import EventMessageModel
 from consortium.api.rest import RestAPI
 from consortium.client.repl_interface.autocompletes import Autocomplete
@@ -211,8 +212,14 @@ class CompletionStore:
             for sentinel in source.sentinels
         }
         self._dirty: set[_Source] = set()
+        # Sources whose changes no event reports, or none that the user's role can read.
+        self._unwatched: set[_Source] = set()
+        # Sources whose last fetch failed.
+        self._failed: set[_Source] = set()
         self._in_flight: dict[_Source, asyncio.Task[bool]] = {}
         self._handlers: dict[str, EventHandler] = {}
+        # Those of `_handlers` whose events the user's role can read.
+        self._permitted: dict[str, EventHandler] = {}
         self._active = False
 
     @staticmethod
@@ -233,7 +240,12 @@ class CompletionStore:
                 task = asyncio.create_task(self._fetch(source))
                 self._in_flight[source] = task
             # Shield so a cancelled keystroke completion does not abort a shared fetch.
-            if not await asyncio.shield(task):
+            fetched = await asyncio.shield(task)
+            # No event reports its changes, so the next completion fetches it again.
+            if source in self._unwatched:
+                self._dirty.add(source)
+                break
+            if not fetched:
                 break
         return self._resolutions[sentinel]
 
@@ -242,10 +254,21 @@ class CompletionStore:
             rows = await source.fetch(self._rest_api)
             if self._active:
                 self._resolutions.update(_resolutions(source, rows))
+            self._failed.discard(source)
             return True
         except Exception as exc:
-            if self._active and self._on_error is not None:
+            # What the role may no longer list is not offered either.
+            if isinstance(exc, RestAPIOperationError) and exc.status_code == 403:
+                self._resolutions.update(_resolutions(source, {}))
+            # Completions can fetch on every key typed, so a failure that lasts is
+            # reported once.
+            if (
+                self._active
+                and self._on_error is not None
+                and source not in self._failed
+            ):
                 self._on_error(source.label, exc)
+            self._failed.add(source)
             return False
         finally:
             self._in_flight.pop(source, None)
@@ -257,6 +280,31 @@ class CompletionStore:
 
         return handle_event
 
+    # The role may have gained or lost permissions, which decide what it can list and
+    # which events it receives.
+    async def _handle_user_updated(self, _event: EventMessageModel) -> None:
+        if not self._active:
+            return
+        permitted = await self._websockets_api.update_permitted_subscriptions(
+            event_handlers=self._handlers, subscribed=self._permitted
+        )
+        if self._active:
+            self._watch(permitted)
+
+    # Fetches everything again on the next completion, and what no permitted event
+    # reports on every one.
+    def _watch(self, permitted: dict[str, EventHandler]) -> None:
+        self._permitted = permitted
+        self._dirty = set(_SOURCES)
+        self._unwatched = {
+            source
+            for source in _SOURCES
+            if not source.events or not permitted.keys() >= set(source.events)
+        }
+
+    def stop_watching(self) -> None:
+        self._watch({})
+
     async def start(self) -> None:
         if self._active:
             return
@@ -265,15 +313,20 @@ class CompletionStore:
             for source in _SOURCES
             for event_type in source.events
         }
+        handlers["USER_UPDATED"] = self._handle_user_updated
         self._handlers = handlers
         try:
-            await self._websockets_api.subscribe_to_events(handlers)
+            permitted = (
+                await self._websockets_api.subscribe_to_permitted_events(handlers)
+                if self._websockets_api.connected
+                else {}
+            )
         except BaseException:
             self._handlers = {}
             raise
 
         self._active = True
-        self._dirty = set(_SOURCES)
+        self._watch(permitted)
 
     async def stop(self) -> None:
         self._active = False

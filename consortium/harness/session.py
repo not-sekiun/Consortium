@@ -358,7 +358,8 @@ class ServerSession:
 
             async def _setup() -> None:
                 await events.connect(rest_api=ticket_source_arg)
-                await events.subscribe_to_events(handlers)
+                # The safety poll covers the events that the role cannot read.
+                await events.subscribe_to_permitted_events(handlers)
 
             # Run setup in a tracked task bounded by `asyncio.wait` instead of direct
             # `asyncio.timeout`: if a silent server ignores close frames, cancelling

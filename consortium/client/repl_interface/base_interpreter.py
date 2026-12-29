@@ -269,6 +269,9 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     ):
         self.client_session = client_session
         self._event_handlers: dict[str, EventHandler] = {}
+        # A permission change updates the subscriptions while the interpreter may enter
+        # or exit.
+        self._subscriptions_lock = asyncio.Lock()
 
         commands_list = list(commands)
         registered_command_names = {command.name for command in commands_list}
@@ -333,6 +336,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     def get_event_handlers(self) -> dict[str, EventHandler]:
         return {
             "AGENT_REGISTERED": self._agent_registered_event_handler,
+            "USER_UPDATED": self._user_updated_event_handler,
             "LISTENER_COMPLETED": self._run_completed_event_handler,
             "LISTENER_RUNTIME_ERRORED": self._run_failed_event_handler,
             "LISTENER_FATAL": self._run_failed_event_handler,
@@ -343,10 +347,32 @@ class BaseConnectedInterpreter(_BaseInterpreter):
 
     async def _enter(self) -> None:
         event_handlers = self.get_event_handlers()
-        if event_handlers:
-            await self.client_session.websockets_api.subscribe_to_events(event_handlers)
-            self._event_handlers = event_handlers
+        websockets_api = self.client_session.websockets_api
+        # What a closed connection means is up to the session, which watches it.
+        with contextlib.suppress(WebsocketsEventsAccessRevokedError):
+            async with self._subscriptions_lock:
+                if websockets_api.connected:
+                    self._event_handlers = (
+                        await websockets_api.subscribe_to_permitted_events(
+                            event_handlers
+                        )
+                    )
         await super()._enter()
+
+    async def _user_updated_event_handler(self, _event: EventMessageModel) -> None:
+        async with self._subscriptions_lock:
+            subscribed = self._event_handlers
+            # The interpreter exited while this waited.
+            if not subscribed:
+                return
+            websockets_api = self.client_session.websockets_api
+            self._event_handlers = await websockets_api.update_permitted_subscriptions(
+                event_handlers=self.get_event_handlers(), subscribed=subscribed
+            )
+            self.on_subscriptions_updated(previous=subscribed)
+
+    def on_subscriptions_updated(self, previous: dict[str, EventHandler]) -> None:
+        return None
 
     # Reverse of _enter, so on_exit still sees live subscriptions.
     async def _exit(self) -> None:
@@ -356,10 +382,12 @@ class BaseConnectedInterpreter(_BaseInterpreter):
         )
 
     async def _unsubscribe_event_handlers(self) -> None:
-        handlers, self._event_handlers = self._event_handlers, {}
         websockets_api = self.client_session.websockets_api
-        if handlers and websockets_api.connected:
-            await websockets_api.unsubscribe_from_events(handlers)
+        with contextlib.suppress(WebsocketsEventsAccessRevokedError):
+            async with self._subscriptions_lock:
+                handlers, self._event_handlers = self._event_handlers, {}
+                if handlers and websockets_api.connected:
+                    await websockets_api.unsubscribe_from_events(handlers)
 
     async def _remove_failed_session(self) -> None:
         try:
@@ -399,7 +427,7 @@ class BaseConnectedInterpreter(_BaseInterpreter):
     async def _run_repl_loop(self) -> InterpreterSignal:
         repl_task = asyncio.create_task(super()._run_repl_loop())
         websocket_watcher = asyncio.create_task(
-            self.client_session.websockets_api.wait_until_disconnected()
+            self.client_session.wait_until_disconnected()
         )
         try:
             done, _ = await asyncio.wait(
