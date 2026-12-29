@@ -1,3 +1,5 @@
+//go:build !no_delay
+
 package capabilities
 
 import "fmt"
@@ -23,4 +25,8 @@ func Delay(ctx *Context) error {
 
 	ctx.Conn.SetSleepTiming(duration, jitter)
 	return nil
+}
+
+func init() {
+	register("delay", Delay)
 }

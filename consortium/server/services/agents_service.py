@@ -66,6 +66,7 @@ class _AgentParametersModel(BaseModel):
     local_ip: str | None
     hostname: str | None
     agent_data: dict[str, JsonValue]
+    supported_capabilities: list[str] | None
 
     # Half of a surrogate pair passes for a string, but an agent with one could not be sent
     # to any client.
@@ -151,6 +152,7 @@ class AgentsService(AgentsServiceProtocol):
         local_ip: str | None = None,
         hostname: str | None = None,
         agent_data: dict[str, Any] | None = None,
+        supported_capabilities: list[str] | None = None,
     ) -> Agent:
         # A whole message wins over the individual fields rather than merging with them:
         # the two describe the same agent, and a merge would silently mix a validated
@@ -170,6 +172,7 @@ class AgentsService(AgentsServiceProtocol):
             local_ip = registration_message.local_ip
             hostname = registration_message.hostname
             agent_data = registration_message.agent_data
+            supported_capabilities = registration_message.supported_capabilities
 
         if agent_data is None:
             agent_data = {}
@@ -193,6 +196,7 @@ class AgentsService(AgentsServiceProtocol):
                 local_ip=local_ip,
                 hostname=hostname,
                 agent_data=agent_data,
+                supported_capabilities=supported_capabilities,
             )
         except ValidationError as exc:
             raise AgentCreationParameterTypeError(
@@ -209,6 +213,15 @@ class AgentsService(AgentsServiceProtocol):
             payload_id=payload_id,
             agent_type=agent_type,
         )
+
+        handler_capability_names = set(agent_handler.capabilities.keys())
+        invalid_capabilities: list[str] = []
+        if supported_capabilities is None:
+            resolved_capabilities = frozenset(handler_capability_names)
+        else:
+            declared = set(supported_capabilities)
+            resolved_capabilities = frozenset(declared & handler_capability_names)
+            invalid_capabilities = sorted(declared - handler_capability_names)
 
         agent = Agent(
             listeners_service=self._listeners_service,
@@ -229,8 +242,18 @@ class AgentsService(AgentsServiceProtocol):
             local_ip=local_ip,
             hostname=hostname,
             agent_data=agent_data,
+            supported_capabilities=resolved_capabilities,
         )
         self._agents[str(agent.agent_id)] = agent
+
+        if invalid_capabilities:
+            self._logger.warning(
+                "Agent {} (type '{}') declared unsupported capability/capabilities not "
+                "defined by its handler; ignoring: {}",
+                agent,
+                agent.agent_type,
+                ", ".join(invalid_capabilities),
+            )
 
         run_async_background_task(
             coroutine=self._events_service.trigger(

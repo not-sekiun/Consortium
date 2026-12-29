@@ -12,7 +12,9 @@ from consortium.api.models.listener_and_agent_reference_models import (
 class AgentModel(BaseModel):
     """Agent record at the time of the response.
 
-    `capabilities` holds what the agent can be tasked with, keyed by name.
+    `capabilities` holds the full catalog of capabilities defined by the agent's
+    type, keyed by name. `supported_capabilities` lists the subset of capability
+    names loaded on this agent instance.
     `connected_listener` is `None` when the listener is no longer available.
     Host information fields can be `None` even for an active agent.
     """
@@ -23,6 +25,7 @@ class AgentModel(BaseModel):
     endpoint: str
     agent_type: str
     capabilities: dict[str, AgentCapabilityModel]
+    supported_capabilities: list[str]
     user: str | None
     is_admin: bool | None
     os: str | None

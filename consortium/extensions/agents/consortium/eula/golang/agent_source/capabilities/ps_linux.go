@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && (!no_ps || !no_pkill)
 
 package capabilities
 

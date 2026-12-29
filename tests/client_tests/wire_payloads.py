@@ -32,6 +32,12 @@ def _complete(model: type[BaseModel], fields: dict[str, Any]) -> dict[str, Any]:
             completed[name] = _complete_value(field.annotation, fields[name])
         elif field.is_required():
             completed[name] = _placeholder(field.annotation)
+    if (
+        model.__name__ == "AgentModel"
+        and "supported_capabilities" not in fields
+        and isinstance(completed.get("capabilities"), dict)
+    ):
+        completed["supported_capabilities"] = sorted(completed["capabilities"].keys())
     return completed
 
 

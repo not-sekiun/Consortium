@@ -534,6 +534,9 @@ class RegistrationMessageModel(_Message):
         endpoint: A human-readable string identifying the agent's network endpoint.
         remote_ip: The IP address the agent is reachable at.
         agent_data: A dictionary containing additional data about the agent.
+        supported_capabilities: Optional list of capability names supported by this
+            agent instance. When `None`, the server assumes the agent supports all
+            capabilities defined by its agent type's handler.
     """
 
     payload_id: UUID4 | None = None
@@ -550,6 +553,7 @@ class RegistrationMessageModel(_Message):
     endpoint: str = ""
     remote_ip: str | None = None
     agent_data: dict[str, JsonValue] | None = None
+    supported_capabilities: list[str] | None = None
 
     @model_validator(mode="after")
     def _require_payload_id_or_agent_type(self) -> RegistrationMessageModel:
