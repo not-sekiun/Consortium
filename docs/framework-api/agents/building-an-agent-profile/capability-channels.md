@@ -81,7 +81,54 @@ On `TEXT` input channels, the client sends each entered line as one message endi
     to `capacity`, after which `put()` blocks until an operator attaches and reads. Avoid
     writing to a channel if the task must complete without an attached operator, or guard
     `put()` calls with `asyncio.timeout`. While a capability is blocked it does not read
-    from its agent either, which can end up blocking the agent.
+    from its agent either, which can end up blocking the agent. See
+    [Streaming from the agent](#streaming-from-the-agent).
+
+## Streaming from the agent
+
+A capability that is blocked in `put()` stops reading what its agent sends. The server
+holds only a limited amount of unread output for a task. After that the agent itself is
+blocked, and one that shares a single connection between everything it sends, such as a
+WebSocket agent, can lose that connection.
+
+An agent that streams a lot to a `RELIABLE` channel should therefore wait for
+acknowledgements. The capability acknowledges a message once the channel has accepted it:
+
+```python
+    async def on_execute(self) -> Success:
+        stdout = self.channels["stdout"]
+        while not (output := await self.recv_from_agent()).data.get("end"):
+            await stdout.put(output.data["text"].encode())
+            await self.send_to_agent(data={"type": "ack"})
+        return Success(message="The stream ended.")
+```
+
+The agent sends a few messages ahead, then waits. In pseudocode:
+
+```python
+WINDOW = 8
+
+unacknowledged = 0
+for text in read_output():
+    if unacknowledged == WINDOW:
+        wait_for_input(task_id)  # Returns on the next {"type": "ack"}.
+        unacknowledged -= 1
+    send_output(task_id, data={"text": text})
+    unacknowledged += 1
+send_output(task_id, data={"end": True})
+```
+
+When the operator stops reading, the channel fills up, the acknowledgements stop and the
+agent pauses. It continues once the operator reads again. The
+[agent protocol](../agent-protocol.md) does not change: acknowledgements are ordinary task
+input messages that only the two halves of the capability understand.
+
+- Keep the window small: a whole window of messages should stay well below 4 MiB. A larger
+  window helps only if the agent is slow to reach.
+- If the capability also sends other input, such as keystrokes, the agent has to handle it
+  while it waits for an acknowledgement.
+- An agent that runs one task at a time also stops here after the task is cancelled: its next
+  task arrives in place of the acknowledgement.
 
 ## Live state
 
