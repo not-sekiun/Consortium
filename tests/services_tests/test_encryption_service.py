@@ -942,15 +942,21 @@ async def test_delete_events_describe_what_was_deleted(services: _Services):
         services.service.delete_key(key_id=key.key_id),
         services.service.update_profile(profile_id=profile.profile_id, name="renamed"),
         services.service.delete_profile(profile_id=profile.profile_id),
+        return_exceptions=True,
     )
+    # Either call can come first. A rename that comes second finds nothing.
+    if not isinstance(renamed_key, EncryptionKeyNotFoundError):
+        key = renamed_key
+    if not isinstance(renamed_profile, EncryptionProfileNotFoundError):
+        profile = renamed_profile
 
     await flush_background_tasks()
     [key_deleted] = services.events.events_of_type(EventType.ENCRYPTION_KEY_DELETED)
-    assert key_deleted.data == {"key": renamed_key.to_json()}
+    assert key_deleted.data == {"key": key.to_json()}
     [profile_deleted] = services.events.events_of_type(
         EventType.ENCRYPTION_PROFILE_DELETED
     )
-    assert profile_deleted.data == {"profile": renamed_profile.to_json()}
+    assert profile_deleted.data == {"profile": profile.to_json()}
 
 
 async def test_import_keypair_accepts_a_matching_public_key_with_crlf(
