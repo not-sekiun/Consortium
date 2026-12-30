@@ -372,7 +372,12 @@
     setWsBadge(false, "Sync: Offline");
   }
 
-  async function connectWebSocket() {
+  function scheduleReconnect() {
+    setWsBadge(false, "Sync: Reconnecting");
+    state.wsReconnectTimer = setTimeout(() => connectWebSocket({ reconnecting: true }), 5000);
+  }
+
+  async function connectWebSocket({ reconnecting = false } = {}) {
     // The server rejects a subscription as a whole if one of its events may not be read.
     const repos = Object.keys(REPO_META).filter(
       (repo) => canRepo(repo, "read_all") && canRepo(repo, "read_one")
@@ -382,6 +387,7 @@
       return;
     }
     disconnectWebSocket();
+    if (reconnecting) setWsBadge(false, "Sync: Reconnecting");
     try {
       const ticketData = await apiJson(`${CORE_API}/ws/tickets`, { method: "POST" });
       const proto = location.protocol === "https:" ? "wss:" : "ws:";
@@ -398,6 +404,8 @@
           const msg = JSON.parse(event.data);
           if (msg.type === "response") {
             setWsBadge(msg.success, msg.success ? "Sync: Live" : "Sync: Manual");
+            // Nothing told the page what changed while it was not connected.
+            if (msg.success && reconnecting) repos.forEach(scheduleLiveRefresh);
           } else {
             scheduleLiveRefresh(
               repos.find((repo) => REPO_META[repo].events.includes(msg.event_type))
@@ -410,15 +418,15 @@
       ws.onclose = () => {
         if (state.ws === ws) {
           state.ws = null;
-          setWsBadge(false, "Sync: Reconnecting");
-          state.wsReconnectTimer = setTimeout(connectWebSocket, 5000);
+          scheduleReconnect();
         }
       };
       ws.onerror = () => {
         // onclose handles reconnect
       };
     } catch {
-      setWsBadge(false, "Sync: Manual");
+      // Without a token, the session has ended and the page shows the sign-in form.
+      if (state.token) scheduleReconnect();
     }
   }
 
@@ -3188,7 +3196,7 @@
       if (state.ws && state.ws.readyState === WebSocket.OPEN) {
         toast("Live event stream is connected", "success");
       } else {
-        connectWebSocket();
+        connectWebSocket({ reconnecting: true });
       }
     });
 
