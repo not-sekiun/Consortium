@@ -53,8 +53,8 @@ options that are either one.
 
 `undo` takes back the last change made with `set`, `unset` or `reset`, and `reset --all`
 counts as one change. Run it again to undo the change before that. The changes are forgotten
-when you leave the template. `reset --all` needs an interactive terminal, so reset options by
-name in a resource file.
+when you leave the template. `reset --all` asks for confirmation when you type it, and runs
+without asking in a resource file.
 
 The `option` and `template` commands group their sub-commands, and each sub-command
 carries its own help, for example `option info --help`.

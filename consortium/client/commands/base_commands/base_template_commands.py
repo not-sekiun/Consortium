@@ -594,7 +594,9 @@ class BaseTemplateResetOptionCommand[TContext: ConnectedContext = ConnectedConte
         )
         target.add_argument(
             "--all",
-            help="Reset every option, after asking for confirmation.",
+            help=(
+                "Reset every option. Asks for confirmation, except in a resource file."
+            ),
             action="store_true",
             default=False,
         )
@@ -608,15 +610,15 @@ class BaseTemplateResetOptionCommand[TContext: ConnectedContext = ConnectedConte
         if not option_names:
             print_info("Every option already has its default value")
             return
-        if not can_prompt(from_resource_file=context.repl_state.run_from_resource_file):
-            print_error(
-                "Resetting every option asks for confirmation, which needs an "
-                "interactive terminal. Reset them by name: reset <option>"
-            )
-            return
         options = pluralize(len(option_names), "option", "options")
-        if await confirm_yes_no(f"Reset {options} to the default value? [y/N]: "):
-            reset_values(template=template, option_names=option_names)
+        # With nobody to ask, the command itself is the decision, and `undo` reverts it.
+        if can_prompt(
+            from_resource_file=context.repl_state.run_from_resource_file
+        ) and not await confirm_yes_no(
+            f"Reset {options} to the default value? [y/N]: "
+        ):
+            return
+        reset_values(template=template, option_names=option_names)
 
     async def run(self, context: TContext) -> InterpreterSignal:
         if context.parsed_args.all:

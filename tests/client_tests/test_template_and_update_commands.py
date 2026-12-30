@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from argparse import Namespace
 from io import StringIO
 from types import SimpleNamespace
@@ -638,15 +639,26 @@ async def test_template_undo_skips_commands_that_changed_nothing(
     assert template.option_values["port"] == 8080
 
 
-async def test_template_reset_all_is_refused_without_a_terminal(capsys):
+@pytest.mark.parametrize(
+    ("from_resource_file", "has_terminal"), [(True, True), (False, False)]
+)
+async def test_template_reset_all_does_not_ask_when_nobody_can_answer(
+    from_resource_file, has_terminal, monkeypatch
+):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: has_terminal)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: has_terminal)
     reset = AgentTemplateResetOptionCommand()
     template = _in_use(_agent_template())
     set_value(template=template, option_name="port", value=1)
     context = _context(None, reset.parse_arguments(["--all"]), agent_template=template)
-    context.repl_state.run_from_resource_file = True
-    await reset.run(context)
-    assert template.option_values["port"] == 1
-    assert "interactive terminal" in capsys.readouterr().out
+    context.repl_state.run_from_resource_file = from_resource_file
+    # Asking would wait for an answer that never comes.
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        await asyncio.wait_for(reset.run(context), 5)
+    assert template.option_values["port"] == 8080
 
 
 @pytest.mark.parametrize(
