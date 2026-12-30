@@ -1,15 +1,16 @@
 # Pagination
 
-## Listing tasks and user accounts
+## Listing tasks, user accounts and credentials
 
-`GET /api/tasks` and `GET /api/user-accounts` can filter, search, sort and page their
-lists. Every parameter is optional, and without any the whole list is returned.
+`GET /api/tasks`, `GET /api/user-accounts` and `GET /api/credentials` can filter,
+search, sort and page their lists. Every parameter is optional, and without any the
+whole list is returned.
 
 | Parameter   | Behavior |
 |-------------|----------|
 | `id`        | Only the items with these IDs. Repeat it for several (`?id=<uuid1>&id=<uuid2>`), at most `100`. IDs that do not exist are left out. |
 | `id_prefix` | Only items whose ID starts with this. Case and hyphens do not matter. `1` to `36` hex digits and hyphens, starting with a hex digit. |
-| `search`    | Only items with this text in the search field, ignoring case. No character is a wildcard. |
+| `search`    | Only items with this text in a search field, ignoring case. No character is a wildcard. |
 | `sort`      | A field to sort by, or `-field` for descending. |
 | `limit`     | The most items to return, from `1` to `1000`. A higher value is rejected, not capped. Without it, all matching items are returned. |
 | `offset`    | How many matching items to skip. `0` or more. |
@@ -18,6 +19,10 @@ lists. Every parameter is optional, and without any the whole list is returned.
 |--------------------------|-------------------|---------------------|--------|
 | `GET /api/tasks`         | `command`         | `agent_id`, `status` | `datetime_created` (default), `-datetime_created` |
 | `GET /api/user-accounts` | `username`        | `role_id`           | `username` (default), `-username` |
+| `GET /api/credentials`   | `realm`, `username`, `description` | `realm`, `username`, `secret_type`, `status`, `tag`, `secret_hash`, `agent_id`, `artifact_id` | `datetime_first_seen` (default), `datetime_last_seen`, `username`, each also with `-` |
+
+Filtering credentials by `secret_hash` also requires the `REVEAL_CREDENTIAL_SECRET`
+permission. A secret and its hash are never searched.
 
 ```text
 GET /api/tasks?status=SUCCEEDED&search=download&sort=-datetime_created&limit=50
@@ -29,8 +34,8 @@ two requests can still shift a page, so an item can appear on two pages or on no
 is no total count: ask for one item more than a page shows to learn whether there are
 more. A value that a parameter does not accept gets a `422` response.
 
-The Python client takes the same parameters in `get_all_tasks` and
-`get_all_user_accounts`, with `ids` in place of `id`.
+The Python client takes the same parameters in `get_all_tasks`, `get_all_user_accounts`
+and `get_all_credentials`, with `ids` in place of `id`.
 
 ## Collection vs. detail responses
 

@@ -14,6 +14,9 @@ from consortium.framework.service_exceptions import (
     EmptyCredentialSecretError,
     InvalidCredentialFieldError,
 )
+from consortium.framework.service_exceptions.collection_service_exceptions import (
+    InvalidPageError,
+)
 from consortium.server.database.credentials_database import CredentialsDatabase
 from consortium.server.database.engine import create_session_factory
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
@@ -296,15 +299,24 @@ async def test_cross_account_reuse_correlates_by_secret_hash(
     assert {credential.username for credential in matches} == {"alice", "bob"}
 
 
-@pytest.mark.parametrize("limit", [0, -1, True])
-async def test_get_all_rejects_invalid_limit(service: CredentialsService, limit):
-    with pytest.raises(InvalidCredentialFieldError):
-        await service.get_all(limit=limit)
+@pytest.mark.parametrize("page", [{"limit": 0}, {"limit": -1}, {"offset": -1}])
+async def test_get_all_rejects_a_page_below_its_minimum(
+    service: CredentialsService, page
+):
+    with pytest.raises(InvalidPageError):
+        await service.get_all(**page)
 
 
-async def test_get_all_rejects_invalid_offset(service: CredentialsService):
-    with pytest.raises(InvalidCredentialFieldError):
-        await service.get_all(offset=-1)
+async def test_get_all_takes_ids_as_text_and_leaves_out_what_is_no_uuid(
+    service: CredentialsService,
+):
+    created = await service.create(secret=_SECRET, secret_type=CredentialType.PASSWORD)
+    credential_id = str(created.credential.credential_id).upper()
+
+    matches = await service.get_all(ids=[credential_id, "not-a-uuid"])
+
+    assert matches == [created.credential]
+    assert await service.get_all(ids=["not-a-uuid"]) == []
 
 
 async def test_get_all_invalid_uuid_filter_matches_nothing(
@@ -453,14 +465,6 @@ async def test_update_detects_json_type_change(service: CredentialsService):
     assert updated.credential_data["flag"] is True
     reloaded = await service.get(credential_id=created.credential.credential_id)
     assert reloaded.credential_data["flag"] is True
-
-
-@pytest.mark.parametrize("field", ["limit", "offset"])
-async def test_get_all_rejects_out_of_range_pagination(
-    service: CredentialsService, field: str
-):
-    with pytest.raises(InvalidCredentialFieldError):
-        await service.get_all(**{field: 2**63})
 
 
 async def test_get_all_rejects_nul_byte_in_filter(service: CredentialsService):

@@ -41,6 +41,7 @@ from consortium.api.models.credential_models import (
     CredentialModel,
     CredentialSecretModel,
     CredentialSightingModel,
+    CredentialSort,
 )
 from consortium.api.models.enums import (
     CredentialStatus,
@@ -1361,53 +1362,71 @@ class RestAPI:
         secret_hash: str | None = None,
         agent_id: str | None = None,
         artifact_id: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: CredentialSort | None = None,
         limit: int | None = None,
-        offset: int = 0,
+        offset: int | None = None,
     ) -> list[CredentialModel]:
         """List harvested credentials, without their secrets.
 
         Requires the `READ_ALL_CREDENTIALS` permission, and `REVEAL_CREDENTIAL_SECRET`
-        to filter by `secret_hash`. Every argument narrows the result; omitted ones do not
+        to filter by `secret_hash`. Every filter narrows the result; omitted ones do not
         filter.
 
         Args:
-            realm: Only credentials in this realm.
-            username: Only credentials for this username.
-            secret_type: Only credentials of this type.
-            status: Only credentials in this status.
-            tag: Only credentials carrying this tag.
-            secret_hash: Only credentials whose secret has this SHA-256 hash.
-            agent_id: Only credentials with a sighting attributed to this agent.
-            artifact_id: Only credentials with a sighting from this artifact.
-            limit: Maximum number of credentials to return. Unlimited when `None`.
-            offset: Number of leading credentials to skip.
+            realm: Only return credentials in this realm.
+            username: Only return credentials for this username.
+            secret_type: Only return credentials of this type.
+            status: Only return credentials in this status.
+            tag: Only return credentials carrying this tag.
+            secret_hash: Only return credentials whose secret has this SHA-256 hash.
+            agent_id: Only return credentials with a sighting attributed to this agent.
+            artifact_id: Only return credentials with a sighting from this artifact.
+            ids: Only return credentials with these IDs, at most 100. IDs that do not
+                exist are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return credentials whose ID starts with this. Case and
+                hyphens do not matter.
+            search: Only return credentials whose realm, username or description contains
+                this text, ignoring case.
+            sort: `datetime_first_seen` for the earliest first seen first, the default,
+                `datetime_last_seen` or `username`, or any of them with a leading `-`
+                for descending.
+            limit: The most credentials to return, from 1 to 1000. All when `None`.
+            offset: How many matching credentials to skip.
 
         Returns:
-            The matching credentials, oldest first. Use `get_credential_secret` to read
-            a secret.
+            The matching credentials. Use `get_credential_secret` to read a secret.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        params: dict[str, str | int] = {"offset": offset}
-        if realm is not None:
-            params["realm"] = realm
-        if username is not None:
-            params["username"] = username
-        if secret_type is not None:
-            params["secret_type"] = secret_type
-        if status is not None:
-            params["status"] = status
-        if tag is not None:
-            params["tag"] = tag
-        if secret_hash is not None:
-            params["secret_hash"] = secret_hash
-        if agent_id is not None:
-            params["agent_id"] = agent_id
-        if artifact_id is not None:
-            params["artifact_id"] = artifact_id
-        if limit is not None:
-            params["limit"] = limit
-        return await self._request_model(
-            "GET", "/credentials", _CREDENTIAL_LIST, params=params
+        if ids is not None and not ids:
+            return []
+        params = _without_none(
+            realm=realm,
+            username=username,
+            secret_type=secret_type,
+            status=status,
+            tag=tag,
+            secret_hash=secret_hash,
+            agent_id=agent_id,
+            artifact_id=artifact_id,
+            id=None if ids is None else list(ids),
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
+        if params:
+            return await self._request_model(
+                "GET", "/credentials", _CREDENTIAL_LIST, params=params
+            )
+        return await self._request_model("GET", "/credentials", _CREDENTIAL_LIST)
 
     async def get_credential(self, credential_id: str) -> CredentialModel:
         """Return the specified credential's metadata, without its secret.
@@ -1480,15 +1499,12 @@ class RestAPI:
             RestAPIOperationError: 422 `INVALID_CREDENTIAL_FIELD_ERROR` if any field
                 fails validation.
         """
-        body: dict[str, JsonValue] = {}
-        if status is not None:
-            body["status"] = status
-        if description is not None:
-            body["description"] = description
-        if tags is not None:
-            body["tags"] = tags
-        if credential_data is not None:
-            body["credential_data"] = credential_data
+        body = _without_none(
+            status=status,
+            description=description,
+            tags=tags,
+            credential_data=credential_data,
+        )
         return await self._request_model(
             "PATCH",
             f"/credentials/{_path_segment(credential_id, 'credential_id')}",

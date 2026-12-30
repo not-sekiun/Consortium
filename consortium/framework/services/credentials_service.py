@@ -1,6 +1,6 @@
 import uuid
 from abc import abstractmethod
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from consortium.api.models.enums import CredentialStatus, CredentialType
@@ -8,6 +8,7 @@ from consortium.api.models.enums import CredentialStatus, CredentialType
 if TYPE_CHECKING:
     from pydantic import JsonValue
 
+    from consortium.api.models.credential_models import CredentialSort
     from consortium.framework.objects.credential_objects import (
         Credential,
         CredentialBulkCreateResult,
@@ -161,10 +162,16 @@ class CredentialsServiceProtocol(Protocol):
         secret_hash: str | None = None,
         agent_id: str | uuid.UUID | None = None,
         artifact_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: CredentialSort = "datetime_first_seen",
         limit: int | None = None,
-        offset: int = 0,
+        offset: int | None = None,
     ) -> list[Credential]:
-        """Returns the credential metadata snapshots matching every supplied filter.
+        """Returns the credentials that match every filter, sorted and then paged.
+
+        Without arguments, every credential is returned, oldest first.
 
         Args:
             realm: Only credentials in this realm.
@@ -178,15 +185,28 @@ class CredentialsServiceProtocol(Protocol):
                 that is not a valid UUID matches no credentials.
             artifact_id: Only credentials with a sighting from this artifact. A value that
                 is not a valid UUID matches no credentials.
+            ids: Only credentials with these IDs. An empty collection matches no
+                credentials. IDs that no credential has, and values that are not valid
+                UUIDs, are left out.
+            id_prefix: Only credentials whose ID starts with this. Case and hyphens do
+                not matter. A prefix that no UUID can have matches no credentials.
+            search: Only credentials whose realm, username or description contains this
+                text, ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `username` ignores
+                case, and credentials without one come first. Credentials with the same
+                value are ordered by ID.
             limit: The most credentials to return. When `None`, all matching credentials
                 are returned.
-            offset: How many matching credentials to skip, counted from the oldest.
+            offset: How many matching credentials to skip, in the order of `sort`.
+                Credentials created, deleted or seen again between two calls can shift a
+                page.
 
         Returns:
-            The matching credential snapshots, oldest first. Empty if none match.
+            The matching credential snapshots. Empty if none match.
 
         Raises:
-            InvalidCredentialFieldError: If `limit` or `offset` is invalid.
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
+            InvalidCredentialFieldError: If a filter value is invalid.
             CredentialsDatabaseError: If the query fails.
         """
 

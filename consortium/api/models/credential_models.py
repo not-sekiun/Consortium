@@ -1,9 +1,20 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import UUID4, BaseModel, ConfigDict, Field, JsonValue
 
 from consortium.api.models.enums import CredentialStatus, CredentialType
+
+CredentialSort = Literal[
+    "datetime_first_seen",
+    "-datetime_first_seen",
+    "datetime_last_seen",
+    "-datetime_last_seen",
+    "username",
+    "-username",
+]
+"""The order of a list of credentials: a field, or `-field` for descending."""
 
 
 class CredentialAgentReferenceModel(BaseModel):

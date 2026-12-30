@@ -75,8 +75,7 @@ class InvalidCredentialFieldError(CredentialsServiceError):
     Covers an invalid secret (a non-string value, or one carrying a NUL byte or a
     character that cannot be encoded as UTF-8), an oversized or control-character
     `realm`, `username`, `host`, `origin` or tag, a malformed `task_id`/`artifact_id`
-    UUID supplied on a write, an invalid `CredentialType` or `CredentialStatus`, or an
-    invalid `limit`/`offset`.
+    UUID supplied on a write, or an invalid `CredentialType` or `CredentialStatus`.
     """
 
     code = "INVALID_CREDENTIAL_FIELD_ERROR"

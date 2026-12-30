@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 from pydantic import UUID4
 
 from consortium.api.models.credential_models import (
@@ -10,6 +10,7 @@ from consortium.api.models.credential_models import (
     CredentialModel,
     CredentialSecretModel,
     CredentialSightingModel,
+    CredentialSort,
 )
 from consortium.api.models.enums import (
     CredentialStatus,
@@ -51,14 +52,11 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     Services,
     get_current_user,
     requires,
 )
-
-# The largest value a database LIMIT/OFFSET clause accepts; a larger int overflows the
-# driver, so it is rejected at the boundary as a 422 rather than crashing as a 500.
-_MAX_PAGE_INTEGER = 2**63 - 1
 
 router = APIRouter(
     prefix="/api/credentials",
@@ -97,14 +95,15 @@ def _map_validation_error(
     },
     summary="Get All Credentials",
     description=(
-        "List harvested credentials, filtered by the supplied query parameters. "
-        "Filtering by `secret_hash` also requires the `REVEAL_CREDENTIAL_SECRET` "
-        "permission."
+        "List harvested credentials, without their secrets. They can be filtered, "
+        "searched by realm, username and description, sorted and paged. Filtering by "
+        "`secret_hash` also requires the `REVEAL_CREDENTIAL_SECRET` permission."
     ),
 )
 async def get_all_credentials(
     services: Services,
     user: Annotated[User, Depends(get_current_user)],
+    collection_query: CollectionQuery,
     realm: str | None = None,
     username: str | None = None,
     secret_type: CredentialType | None = None,
@@ -113,8 +112,7 @@ async def get_all_credentials(
     secret_hash: str | None = None,
     agent_id: UUID4 | None = None,
     artifact_id: UUID | None = None,
-    limit: Annotated[int | None, Query(gt=0, le=_MAX_PAGE_INTEGER)] = None,
-    offset: Annotated[int, Query(ge=0, le=_MAX_PAGE_INTEGER)] = 0,
+    sort: CredentialSort = "datetime_first_seen",
 ) -> list[CredentialModel]:
     # The filter tells whether a guess at a secret is right.
     if secret_hash is not None and not services.authorization.has_permission(
@@ -132,8 +130,12 @@ async def get_all_credentials(
             secret_hash=secret_hash,
             agent_id=agent_id,
             artifact_id=artifact_id,
-            limit=limit,
-            offset=offset,
+            ids=collection_query.ids,
+            id_prefix=collection_query.id_prefix,
+            search=collection_query.search,
+            sort=sort,
+            limit=collection_query.limit,
+            offset=collection_query.offset,
         )
     except svc_excs.InvalidCredentialFieldError as exc:
         raise _map_validation_error(exc=exc) from None

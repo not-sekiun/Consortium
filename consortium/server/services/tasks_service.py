@@ -14,9 +14,6 @@ from consortium.framework._core.event_logging.event_log_records import (
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.objects.task_objects import Task, TaskErrorRecord
-from consortium.framework.service_exceptions.collection_service_exceptions import (
-    InvalidPageError,
-)
 from consortium.framework.service_exceptions.tasks_service_exceptions import (
     TaskAlreadyFinishedError,
     TaskNotDeletableError,
@@ -38,6 +35,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 from consortium.server.services.channels_service import ChannelsService
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import check_page
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -45,6 +43,7 @@ from consortium.server.utils.uuid_utils import (
     canonicalize_uuid,
     normalize_uuid,
     parse_uuid,
+    parse_uuids,
 )
 
 # How long to wait before each new attempt to save a log entry.
@@ -207,10 +206,7 @@ class TasksService(TasksServiceProtocol):
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[Task]:
-        if limit is not None and limit < 1:
-            raise InvalidPageError(parameter="limit", minimum=1)
-        if offset is not None and offset < 0:
-            raise InvalidPageError(parameter="offset", minimum=0)
+        check_page(limit=limit, offset=offset)
 
         if agent_id is None:
             parsed_agent_id = None
@@ -223,13 +219,7 @@ class TasksService(TasksServiceProtocol):
                 )
                 return []
 
-        parsed_ids = None
-        if ids is not None:
-            parsed_ids = [
-                parsed_id
-                for value in ids
-                if (parsed_id := parse_uuid(value=value)) is not None
-            ]
+        parsed_ids = None if ids is None else parse_uuids(values=ids)
 
         try:
             tasks = await self._tasks_database.get_all(

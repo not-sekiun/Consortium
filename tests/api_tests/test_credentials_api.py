@@ -239,15 +239,6 @@ async def test_create_rejects_unknown_agent(admin_client):
     )
 
 
-async def test_list_rejects_out_of_range_pagination(admin_client):
-    # An arbitrary-precision int would overflow the database driver; the bound turns it
-    # into a clean 422 instead of a 500.
-    huge = "999999999999999999999999999999"
-    for query in (f"limit={huge}", f"offset={huge}"):
-        response = await admin_client.get(f"/api/credentials?{query}")
-        assert response.status_code == 422, response.text
-
-
 async def test_list_rejects_nul_byte_in_filter(admin_client):
     validate_response(
         test_response=await admin_client.get(

@@ -1,5 +1,6 @@
 import string
 import uuid
+from collections.abc import Collection
 
 
 def normalize_uuid(value: str | uuid.UUID) -> str:
@@ -33,3 +34,10 @@ def uuid_prefix_bounds(prefix: str) -> tuple[uuid.UUID, uuid.UUID] | None:
     if len(digits) > 32 or not set(digits) <= set(string.hexdigits):
         return None
     return uuid.UUID(digits.ljust(32, "0")), uuid.UUID(digits.ljust(32, "f"))
+
+
+# Values that are not UUIDs match nothing, so they are left out.
+def parse_uuids(values: Collection[str | uuid.UUID]) -> list[uuid.UUID]:
+    return [
+        parsed for value in values if (parsed := parse_uuid(value=value)) is not None
+    ]

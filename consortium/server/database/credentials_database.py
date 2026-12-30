@@ -1,18 +1,19 @@
 import json
 import re
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import batched
 from typing import cast
 
 from pydantic import JsonValue
-from sqlalchemy import delete, select, tuple_
+from sqlalchemy import delete, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 from sqlalchemy.orm.attributes import flag_modified
 
+from consortium.api.models.credential_models import CredentialSort
 from consortium.api.models.enums import CredentialStatus, CredentialType
 from consortium.framework._core.utils import utc_now
 from consortium.framework.objects.credential_objects import (
@@ -21,6 +22,7 @@ from consortium.framework.objects.credential_objects import (
     CredentialSecret,
     CredentialSighting,
 )
+from consortium.server.database.collection_queries import filter_sort_and_page
 from consortium.server.database.database_models import (
     CredentialDBModel,
     CredentialSightingDBModel,
@@ -379,8 +381,12 @@ class CredentialsDatabase(BaseDatabase):
         secret_hash: str | None = None,
         agent_id: uuid.UUID | None = None,
         artifact_id: uuid.UUID | None = None,
+        ids: Collection[uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: CredentialSort = "datetime_first_seen",
         limit: int | None = None,
-        offset: int = 0,
+        offset: int | None = None,
     ) -> list[Credential]:
         statement = select(CredentialDBModel)
         if realm is not None:
@@ -413,27 +419,40 @@ class CredentialsDatabase(BaseDatabase):
                 )
                 .exists()
             )
-        statement = statement.order_by(
-            CredentialDBModel.datetime_first_seen,
-            CredentialDBModel.credential_id,
+        # JSON array containment is written differently on SQLite and PostgreSQL, so the
+        # tag filter runs in Python to behave identically on both. The page is taken
+        # after it, so the statement is not paged when a tag is given.
+        statement = filter_sort_and_page(
+            statement=statement,
+            id_column=CredentialDBModel.credential_id,
+            search_columns=[
+                CredentialDBModel.realm,
+                CredentialDBModel.username,
+                CredentialDBModel.description,
+            ],
+            sort_columns={
+                "datetime_first_seen": CredentialDBModel.datetime_first_seen,
+                "datetime_last_seen": CredentialDBModel.datetime_last_seen,
+                # Not `username`, which can be null: the two databases put nulls at
+                # opposite ends.
+                "username": func.lower(CredentialDBModel.username_key),
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit if tag is None else None,
+            offset=offset if tag is None else None,
         )
+        if statement is None:
+            return []
 
         async with self._session(action="get all credentials") as session:
-            if tag is None:
-                if offset:
-                    statement = statement.offset(offset)
-                if limit is not None:
-                    statement = statement.limit(limit)
-                rows = (await session.scalars(statement)).all()
-                return [row.to_domain_model() for row in rows]
-            # JSON array containment is written differently on SQLite and PostgreSQL, so
-            # the tag filter and its slice run in Python to behave identically on both.
             rows = (await session.scalars(statement)).all()
-            matched = [row for row in rows if tag in row.tags]
-            sliced = (
-                matched[offset:] if limit is None else matched[offset : offset + limit]
-            )
-            return [row.to_domain_model() for row in sliced]
+            if tag is not None:
+                matched = [row for row in rows if tag in row.tags]
+                rows = matched[offset:][:limit]
+            return [row.to_domain_model() for row in rows]
 
     async def update(
         self,

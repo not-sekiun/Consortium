@@ -2,11 +2,12 @@ import hashlib
 import json
 import unicodedata
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 
 from loguru import logger
 from pydantic import JsonValue
 
+from consortium.api.models.credential_models import CredentialSort
 from consortium.api.models.enums import CredentialStatus, CredentialType, EventType
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.objects.credential_objects import (
@@ -42,15 +43,15 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
 from consortium.server.services.agents_service import AgentsService
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import check_page
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
-from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
-
-
-def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
-    canonical = canonicalize_uuid(value=value)
-    return uuid.UUID(canonical) if canonical is not None else None
+from consortium.server.utils.uuid_utils import (
+    normalize_uuid,
+    parse_uuid,
+    parse_uuids,
+)
 
 
 def _has_control_characters(text: str) -> bool:
@@ -201,36 +202,6 @@ def _validate_data(
             "must be JSON-serializable without NaN or Infinity",
         ) from None
     return data
-
-
-# The largest value SQLite and PostgreSQL accept in a LIMIT/OFFSET clause. A larger
-# Python int overflows the database driver (OverflowError, which is not a database error),
-# so it is rejected here as a caller error rather than crashing the query.
-_MAX_SQL_INTEGER = 2**63 - 1
-
-
-def _validate_limit(limit: int | None) -> int | None:
-    if limit is None:
-        return None
-    if (
-        isinstance(limit, bool)
-        or not isinstance(limit, int)
-        or limit <= 0
-        or limit > _MAX_SQL_INTEGER
-    ):
-        raise InvalidCredentialFieldError("limit", "must be a positive integer or None")
-    return limit
-
-
-def _validate_offset(offset: int) -> int:
-    if (
-        isinstance(offset, bool)
-        or not isinstance(offset, int)
-        or offset < 0
-        or offset > _MAX_SQL_INTEGER
-    ):
-        raise InvalidCredentialFieldError("offset", "must be a non-negative integer")
-    return offset
 
 
 class CredentialsService(CredentialsServiceProtocol):
@@ -447,7 +418,7 @@ class CredentialsService(CredentialsServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     async def find(self, credential_id: str | uuid.UUID) -> Credential | None:
-        parsed_credential_id = _parse_uuid(value=credential_id)
+        parsed_credential_id = parse_uuid(value=credential_id)
         if parsed_credential_id is None:
             return None
         try:
@@ -471,8 +442,12 @@ class CredentialsService(CredentialsServiceProtocol):
         secret_hash: str | None = None,
         agent_id: str | uuid.UUID | None = None,
         artifact_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: CredentialSort = "datetime_first_seen",
         limit: int | None = None,
-        offset: int = 0,
+        offset: int | None = None,
     ) -> list[Credential]:
         for filter_name, filter_value in (
             ("realm", realm),
@@ -488,8 +463,7 @@ class CredentialsService(CredentialsServiceProtocol):
                         filter_name, "must not contain a NUL byte"
                     )
                 _reject_unencodable(filter_name, filter_value)
-        validated_limit = _validate_limit(limit)
-        validated_offset = _validate_offset(offset)
+        check_page(limit=limit, offset=offset)
         validated_secret_type = (
             _validate_enum("secret_type", secret_type, CredentialType)
             if secret_type is not None
@@ -503,14 +477,15 @@ class CredentialsService(CredentialsServiceProtocol):
 
         parsed_agent_id: uuid.UUID | None = None
         if agent_id is not None:
-            parsed_agent_id = _parse_uuid(value=agent_id)
+            parsed_agent_id = parse_uuid(value=agent_id)
             if parsed_agent_id is None:
                 return []
         parsed_artifact_id: uuid.UUID | None = None
         if artifact_id is not None:
-            parsed_artifact_id = _parse_uuid(value=artifact_id)
+            parsed_artifact_id = parse_uuid(value=artifact_id)
             if parsed_artifact_id is None:
                 return []
+        parsed_ids = None if ids is None else parse_uuids(values=ids)
 
         try:
             credentials = await self._credentials_database.get_all(
@@ -522,8 +497,12 @@ class CredentialsService(CredentialsServiceProtocol):
                 secret_hash=secret_hash,
                 agent_id=parsed_agent_id,
                 artifact_id=parsed_artifact_id,
-                limit=validated_limit,
-                offset=validated_offset,
+                ids=parsed_ids,
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
             )
         except BaseDatabaseError as exc:
             raise CredentialsDatabaseError(
@@ -535,7 +514,7 @@ class CredentialsService(CredentialsServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     async def get_secret(self, credential_id: str | uuid.UUID) -> CredentialSecret:
-        parsed_credential_id = _parse_uuid(value=credential_id)
+        parsed_credential_id = parse_uuid(value=credential_id)
         secret: CredentialSecret | None = None
         if parsed_credential_id is not None:
             try:
@@ -559,7 +538,7 @@ class CredentialsService(CredentialsServiceProtocol):
         self,
         credential_id: str | uuid.UUID,
     ) -> list[CredentialSighting]:
-        parsed_credential_id = _parse_uuid(value=credential_id)
+        parsed_credential_id = parse_uuid(value=credential_id)
         sightings: list[CredentialSighting] | None = None
         if parsed_credential_id is not None:
             try:
@@ -603,7 +582,7 @@ class CredentialsService(CredentialsServiceProtocol):
             _validate_data(credential_data) if credential_data is not None else None
         )
 
-        parsed_credential_id = _parse_uuid(value=credential_id)
+        parsed_credential_id = parse_uuid(value=credential_id)
         if parsed_credential_id is None:
             raise CredentialNotFoundError(
                 credential_id=normalize_uuid(value=credential_id)
@@ -640,7 +619,7 @@ class CredentialsService(CredentialsServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     async def delete(self, credential_id: str | uuid.UUID) -> None:
-        parsed_credential_id = _parse_uuid(value=credential_id)
+        parsed_credential_id = parse_uuid(value=credential_id)
         deleted: Credential | None = None
         if parsed_credential_id is not None:
             try:

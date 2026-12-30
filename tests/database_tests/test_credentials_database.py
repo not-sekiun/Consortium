@@ -2,7 +2,7 @@ import asyncio
 import hashlib
 import uuid
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -16,7 +16,10 @@ from consortium.server.database.credentials_database import (
     CredentialsDatabase,
     CredentialWrite,
 )
-from consortium.server.database.database_models import CredentialSightingDBModel
+from consortium.server.database.database_models import (
+    CredentialDBModel,
+    CredentialSightingDBModel,
+)
 from consortium.server.database.engine import (
     create_session_factory,
     initialize_database,
@@ -450,3 +453,96 @@ async def test_update_missing_returns_none(database: CredentialsDatabase):
     )
     assert credential is None
     assert changed is False
+
+
+_FIRST = uuid.UUID("3fa80000-0000-4000-8000-000000000000")
+_TIE_LOW = uuid.UUID("3fa81000-0000-4000-8000-000000000001")
+_TIE_HIGH = uuid.UUID("3fa90000-0000-4000-8000-000000000002")
+_LAST = uuid.UUID("f0000000-0000-4000-8000-000000000003")
+_ALL = [_FIRST, _TIE_LOW, _TIE_HIGH, _LAST]
+
+
+# Inserted directly, as `upsert` takes the IDs and times itself.
+@pytest.fixture
+async def stored_credentials(
+    database: CredentialsDatabase, engine: AsyncEngine
+) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    async with AsyncSession(engine) as session, session.begin():
+        for credential_id, realm, username, description, tag, first, last in (
+            (_LAST, "dc01", None, "", "prod", 2, 4),
+            (_TIE_HIGH, "lab_net", "alice", "", "prod", 1, 3),
+            (_TIE_LOW, None, None, "Domain admin", "dev", 1, 3),
+            (_FIRST, "CORP", "Bob", "backup 100%", "prod", 0, 5),
+        ):
+            secret = f"Sup3rSecret-{credential_id}"
+            session.add(
+                CredentialDBModel(
+                    credential_id=credential_id,
+                    realm=realm,
+                    realm_key=realm or "",
+                    username=username,
+                    username_key=username or "",
+                    secret_type=CredentialType.PASSWORD,
+                    secret_hash=hashlib.sha256(secret.encode("utf-8")).hexdigest(),
+                    secret=secret,
+                    secret_length=len(secret),
+                    status=CredentialStatus.UNVERIFIED,
+                    description=description,
+                    tags=[tag],
+                    credential_data={"note": "in-data"},
+                    sighting_count=0,
+                    datetime_first_seen=start + timedelta(minutes=first),
+                    datetime_last_seen=start + timedelta(minutes=last),
+                    datetime_updated=start + timedelta(minutes=last),
+                )
+            )
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({}, _ALL),
+        ({"sort": "datetime_first_seen"}, _ALL),
+        ({"sort": "-datetime_first_seen"}, _ALL[::-1]),
+        ({"sort": "datetime_last_seen"}, [_TIE_LOW, _TIE_HIGH, _LAST, _FIRST]),
+        ({"sort": "-datetime_last_seen"}, [_FIRST, _LAST, _TIE_HIGH, _TIE_LOW]),
+        # Credentials without a username come first, and case is ignored.
+        ({"sort": "username"}, [_TIE_LOW, _LAST, _TIE_HIGH, _FIRST]),
+        ({"sort": "-username"}, [_FIRST, _TIE_HIGH, _LAST, _TIE_LOW]),
+        ({"ids": [_LAST, _FIRST]}, [_FIRST, _LAST]),
+        ({"ids": []}, []),
+        ({"id_prefix": "3FA8"}, [_FIRST, _TIE_LOW]),
+        ({"id_prefix": "xyz"}, []),
+        # The realm, the username and the description.
+        ({"search": "corp"}, [_FIRST]),
+        ({"search": "ALI"}, [_TIE_HIGH]),
+        ({"search": "domain"}, [_TIE_LOW]),
+        ({"search": "b"}, [_FIRST, _TIE_HIGH]),
+        ({"search": "%"}, [_FIRST]),
+        ({"search": "_"}, [_TIE_HIGH]),
+        ({"search": "corp\ud800"}, []),
+        # Neither the secret, the tags nor the data.
+        ({"search": "Sup3rSecret"}, []),
+        ({"search": hashlib.sha256(f"Sup3rSecret-{_FIRST}".encode()).hexdigest()}, []),
+        ({"search": "prod"}, []),
+        ({"search": "in-data"}, []),
+        ({"limit": 2, "offset": 1}, [_TIE_LOW, _TIE_HIGH]),
+        ({"offset": 3}, [_LAST]),
+        # The page is taken after the tag filter.
+        ({"tag": "prod", "limit": 2}, [_FIRST, _TIE_HIGH]),
+        ({"tag": "prod", "offset": 1}, [_TIE_HIGH, _LAST]),
+        ({"tag": "prod", "sort": "username", "limit": 1, "offset": 1}, [_TIE_HIGH]),
+        (
+            {"tag": "prod", "ids": [_TIE_LOW, _TIE_HIGH, _LAST], "search": "_"},
+            [_TIE_HIGH],
+        ),
+        ({"tag": "prod", "ids": []}, []),
+    ],
+)
+async def test_get_all_searches_sorts_and_pages(
+    database: CredentialsDatabase, stored_credentials: None, filters, expected
+):
+    credentials = await database.get_all(**filters)
+
+    assert [credential.credential_id for credential in credentials] == expected
