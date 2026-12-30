@@ -10,6 +10,7 @@ from consortium.framework.channels import (
 from consortium.framework.framework_exceptions.channels_framework_exceptions import (
     EmptyChannelSpecNameError,
     InvalidChannelSpecCapacityError,
+    InvalidChannelSpecDeliveryError,
     InvalidChannelSpecParameterTypeError,
 )
 
@@ -48,7 +49,7 @@ def test_an_empty_name_is_rejected():
         {"name": 1},
         {"content_type": "text/plain"},
         {"direction": "SIDEWAYS"},
-        {"delivery": "LATEST"},
+        {"delivery": "SOMETIMES"},
         {"capacity": "1024"},
         {"capacity": True},
     ],
@@ -64,6 +65,15 @@ def test_a_parameter_of_the_wrong_type_is_rejected(parameters):
 def test_a_capacity_that_is_not_positive_is_rejected(capacity):
     with pytest.raises(InvalidChannelSpecCapacityError):
         ChannelSpec(name="stdout", direction=ChannelDirection.OUTPUT, capacity=capacity)
+
+
+# Input that is dropped would be lost without the operator noticing.
+@pytest.mark.parametrize(
+    "direction", [ChannelDirection.INPUT, ChannelDirection.BIDIRECTIONAL]
+)
+def test_latest_delivery_is_rejected_on_a_channel_that_takes_input(direction):
+    with pytest.raises(InvalidChannelSpecDeliveryError):
+        ChannelSpec(name="keys", direction=direction, delivery=ChannelDelivery.LATEST)
 
 
 def test_to_json_reports_the_declaration():

@@ -4,6 +4,7 @@ import pytest
 
 from consortium.framework.channels import (
     END_OF_STREAM,
+    ChannelDelivery,
     ChannelDirection,
     ChannelInboundState,
     ChannelOutboundState,
@@ -29,9 +30,12 @@ pytestmark = pytest.mark.anyio
 async def _open(
     direction: ChannelDirection,
     capacity: int = 1024,
+    delivery: ChannelDelivery = ChannelDelivery.RELIABLE,
 ) -> tuple[OpenChannel, ChannelPeer]:
     channel = OpenChannel(
-        spec=ChannelSpec(name="test", direction=direction, capacity=capacity),
+        spec=ChannelSpec(
+            name="test", direction=direction, capacity=capacity, delivery=delivery
+        ),
         data={},
     )
     peer = ChannelPeer(channel=channel)
@@ -316,3 +320,57 @@ async def test_a_detached_peer_can_no_longer_use_the_channel(operation):
     assert channel.outbound_buffered_bytes == len(b"for the next peer")
     assert channel.inbound_buffered_bytes == 0
     assert channel.inbound_state is ChannelInboundState.OPEN
+
+
+async def test_a_latest_channel_replaces_what_was_not_read_and_never_blocks():
+    channel, peer = await _open(
+        direction=ChannelDirection.OUTPUT, capacity=8, delivery=ChannelDelivery.LATEST
+    )
+
+    async with asyncio.timeout(1):
+        assert await channel.put(b"first") is False
+        assert await channel.put(b"second") is True
+        assert await channel.put(b"3") is True
+    assert channel.outbound_buffered_bytes == 1
+    assert await peer.wait_readable() == 1
+    assert await peer.receive() == b"3"
+
+    assert await channel.put(b"fourth") is False
+    assert await peer.receive() == b"fourth"
+    with pytest.raises(ChannelMessageTooLargeError):
+        await channel.put(b"too large")
+
+
+async def test_a_reader_waiting_on_a_latest_channel_gets_the_next_message():
+    channel, peer = await _open(
+        direction=ChannelDirection.OUTPUT, delivery=ChannelDelivery.LATEST
+    )
+    receiving = await _assert_blocks(peer.receive())
+
+    await channel.put(b"message")
+
+    assert await receiving == b"message"
+
+
+async def test_a_closed_latest_channel_still_delivers_its_last_message():
+    channel, peer = await _open(
+        direction=ChannelDirection.OUTPUT, delivery=ChannelDelivery.LATEST
+    )
+    await channel.put(b"old")
+    await channel.put(b"last")
+    await channel.close()
+
+    with pytest.raises(ChannelClosedError):
+        await channel.put(b"after")
+    assert channel.outbound_state is ChannelOutboundState.CLOSED
+    assert await peer.receive() == b"last"
+    assert await peer.receive() is END_OF_STREAM
+
+
+async def test_a_reliable_channel_never_replaces_a_message():
+    channel, peer = await _open(direction=ChannelDirection.OUTPUT)
+
+    assert await channel.put(b"first") is False
+    assert await channel.put(b"second") is False
+
+    assert await peer.receive() == b"first"

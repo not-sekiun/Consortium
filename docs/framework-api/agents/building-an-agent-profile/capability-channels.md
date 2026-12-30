@@ -56,6 +56,7 @@ client lists the opened channels and shows the `task attach <task_id>` command (
 | `direction` | `ChannelDirection.OUTPUT` (capability to operator), `ChannelDirection.INPUT` (operator to capability), or `ChannelDirection.BIDIRECTIONAL` |
 | `content_type` | Payload format hint (see [Content types](#content-types)). Defaults to `ChannelContentType.TEXT` |
 | `capacity` | Maximum buffered bytes per direction and maximum single-message size. Defaults to 2 MiB. Clients cannot send more than 16 MiB in a single frame regardless of `capacity` |
+| `delivery` | What happens to output the operator has not read: `ChannelDelivery.RELIABLE` keeps all of it, `ChannelDelivery.LATEST` keeps only the last message (see [Live state](#live-state)). Defaults to `RELIABLE` |
 
 Prefer separate `INPUT` and `OUTPUT` channels over a single `BIDIRECTIONAL` channel unless
 input and output belong to the same stream, such as a terminal. Closing the outbound
@@ -66,7 +67,7 @@ requiring them to re-attach to continue sending input.
 
 | Operation | Description |
 |---|---|
-| `await channel.put(message)` | Sends `bytes` to the operator. Blocks while the outbound buffer is full |
+| `await channel.put(message)` | Sends `bytes` to the operator. Blocks while the outbound buffer is full, unless the channel is [`LATEST`](#live-state) |
 | `async for message in channel` | Yields incoming `bytes` messages until the operator ends input and all buffered messages have been read |
 | `await channel.get()` | Returns the next incoming `bytes` message, or `END_OF_STREAM` once input has ended and been drained (or the channel is disposed) |
 | `await channel.close()` | Closes the outbound direction early. The server closes channels automatically when the capability finishes |
@@ -79,7 +80,31 @@ On `TEXT` input channels, the client sends each entered line as one message endi
     An operator does not need to be attached before `put()` is called. Messages buffer up
     to `capacity`, after which `put()` blocks until an operator attaches and reads. Avoid
     writing to a channel if the task must complete without an attached operator, or guard
-    `put()` calls with `asyncio.timeout`.
+    `put()` calls with `asyncio.timeout`. While a capability is blocked it does not read
+    from its agent either, which can end up blocking the agent.
+
+## Live state
+
+Use `delivery=ChannelDelivery.LATEST` for output where only the present matters, such as a
+live screen or a status line. `put()` then never waits for the operator: a message replaces
+the previous one if that is still unread. An operator who attaches late, or whose
+connection is slow, continues with the present instead of a backlog.
+
+```python
+from consortium.framework.channels import ChannelDelivery, ChannelDirection, ChannelSpec
+
+ChannelSpec(
+    name="status",
+    direction=ChannelDirection.OUTPUT,
+    delivery=ChannelDelivery.LATEST,
+)
+```
+
+- Only `OUTPUT` channels can be `LATEST`. Pair one with an `INPUT` channel to take input.
+- `put()` returns `True` if it replaced an unread message. If your messages build on each
+  other, such as changes to a screen, send a complete one after that.
+- The client receives up to `capacity` bytes ahead of what it has shown. Set `capacity`
+  close to the size of your largest message to keep a slow client near the present.
 
 ## Concurrent input and output
 

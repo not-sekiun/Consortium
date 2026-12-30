@@ -168,8 +168,9 @@ class _ChannelsWebsocketHandler:
 
     async def _write_loop(self, peer: ChannelPeer) -> None:
         while True:
-            cost = await peer.wait_readable()
-            while cost > self._outbound_credit:
+            # Asked again after every wait, as a LATEST message can have been replaced by
+            # a larger one.
+            while (cost := await peer.wait_readable()) > self._outbound_credit:
                 self._outbound_credit_granted.clear()
                 await self._outbound_credit_granted.wait()
             # Nothing is taken before the client may have it, so what a revoked or slow

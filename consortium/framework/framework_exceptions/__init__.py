@@ -89,6 +89,7 @@ from consortium.framework.framework_exceptions.channels_framework_exceptions imp
     ChannelSpecConfigurationError,
     EmptyChannelSpecNameError,
     InvalidChannelSpecCapacityError,
+    InvalidChannelSpecDeliveryError,
     InvalidChannelSpecParameterTypeError,
 )
 from consortium.framework.framework_exceptions.crypto_framework_exceptions import (
@@ -247,6 +248,7 @@ __all__ = [
     "InvalidChannelSpecParameterTypeError",
     "EmptyChannelSpecNameError",
     "InvalidChannelSpecCapacityError",
+    "InvalidChannelSpecDeliveryError",
     "ChannelMessageTooLargeError",
     "ChannelCreditExceededError",
     "ChannelDirectionError",

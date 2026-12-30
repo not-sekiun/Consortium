@@ -364,13 +364,15 @@ class ChannelContentType(StrEnum):
 
 
 class ChannelDelivery(StrEnum):
-    """How a channel behaves when its buffer is full.
+    """What a channel does with messages that its receiver has not read yet.
 
-    RELIABLE blocks the sender until there is space, so no message is dropped while a
-    peer is attached.
+    RELIABLE keeps them all and blocks the sender once the buffer is full, so no message is
+    dropped while a peer is attached. LATEST keeps only the last one and never blocks the
+    sender.
     """
 
     RELIABLE = "RELIABLE"
+    LATEST = "LATEST"
 
 
 class ChannelOutboundState(StrEnum):
