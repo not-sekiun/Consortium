@@ -836,6 +836,7 @@ async def test_option_list_orders_missing_first_and_adapts_to_narrow_width(
     narrow_out = narrow.export_text()
     assert "title" in narrow_out
     assert "Type" not in narrow_out
+    assert "Required" not in narrow_out
     assert "Status" not in narrow_out
 
 
@@ -869,6 +870,33 @@ async def test_option_list_filters(arguments, listed, capsys):
     # The hint under the table has the word "name" but none of the option names.
     assert {name for name in options.options if f" {name} " in out} == listed
     assert "Matched against each host." not in out
+
+
+async def test_option_list_tells_required_options_whether_or_not_they_have_a_value(
+    monkeypatch,
+):
+    capture = ClientConsole(
+        emoji=False, width=120, no_color=True, color_system=None, record=True
+    )
+    monkeypatch.setattr(option_rendering_module, "console", capture)
+    options = template(
+        single_value("host", "str", None, required=True),
+        single_value("port", "int", 80, required=True),
+        single_value("proxy", "str", None),
+    )
+    cmd = AgentTemplateOptionCommand()
+    await cmd.run(
+        SimpleNamespace(
+            parsed_args=cmd.parse_arguments(["list"]), agent_template=options
+        )
+    )
+    lines = capture.export_text().splitlines()
+    rows = {
+        name: next(line for line in lines if name in line) for name in options.options
+    }
+    assert "Yes" in rows["host"] and "Missing" in rows["host"]
+    assert "Yes" in rows["port"] and "Default" in rows["port"]
+    assert "No" in rows["proxy"] and "Yes" not in rows["proxy"]
 
 
 async def test_option_list_shows_descriptions_when_verbose(monkeypatch):

@@ -49,6 +49,9 @@ option model as sent by the server). Run `set --help` for the value type specifi
 or `set --help-full` for detailed examples, including lists, dictionaries, choices,
 inline type annotations, and `-t/--value-type`.
 
+`option list` shows whether each option is required. A required option without a value has the
+status `Missing` and is listed first.
+
 `option list --modified` lists the options whose value is not the default, and
 `option list --missing` the required ones that still need a value. With both, it lists the
 options that are either one.

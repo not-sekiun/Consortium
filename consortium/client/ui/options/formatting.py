@@ -28,7 +28,7 @@ _DIFF_ELEMENT_LIMIT = 6
 
 
 class OptionStatus(Enum):
-    MISSING = "Required"
+    MISSING = "Missing"
     MODIFIED = "Modified"
     DEFAULT = "Default"
     OPTIONAL = "Optional"

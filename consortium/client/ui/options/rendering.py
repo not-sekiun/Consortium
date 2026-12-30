@@ -31,8 +31,10 @@ from consortium.client.ui.options.formatting import (
 )
 from consortium.client.ui.tables import add_table_row
 
-# Below this width the list leaves out its Type and Status columns.
-_NARROW_WIDTH = 64
+# Below this width the list leaves out its Type, Required and Status columns.
+_NARROW_WIDTH = 76
+# The same with descriptions, which need the room more than those columns do.
+_NARROW_VERBOSE_WIDTH = 112
 _STATUS_STYLES = {
     OptionStatus.MISSING: "bold red",
     OptionStatus.MODIFIED: "yellow",
@@ -95,12 +97,13 @@ def print_option_list(
         print_info("No options match")
         return
 
-    narrow = console.width < _NARROW_WIDTH
+    narrow = console.width < (_NARROW_VERBOSE_WIDTH if verbose else _NARROW_WIDTH)
     marks = set()
     table = Table(title=title)
     table.add_column("Name", no_wrap=True)
     if not narrow:
         table.add_column("Type", no_wrap=True)
+        table.add_column("Required", no_wrap=True)
     table.add_column("Value")
     if not narrow:
         table.add_column("Status", no_wrap=True)
@@ -119,6 +122,9 @@ def print_option_list(
         cells: list[Any] = [label]
         if not narrow:
             cells.append(Text(option_type_label(option), style="bright_black"))
+            cells.append(
+                Text("Yes") if option.required else Text("No", style="bright_black")
+            )
         cells.append(
             Text(
                 format_value(option, value),
