@@ -8,6 +8,7 @@ from consortium.client.ui.options.editors.base import (
 from consortium.client.ui.options.editors.collection import CollectionEditor
 from consortium.client.ui.options.editors.scalar import ScalarEditor
 from consortium.client.ui.options.editors.validation import (
+    check_value,
     dictionary_key_rules,
     dictionary_value_rules,
 )
@@ -35,8 +36,16 @@ class DictionaryEditor(
     def status(self) -> str:
         return pluralize(len(self.entries), "entry", "entries")
 
-    # Keys and values are checked as they are typed, and the server checks the whole.
+    # `set <option> <key> <value>` takes entries that break the rules.
     def problem(self) -> str | None:
+        key_rules = dictionary_key_rules(self._option)
+        entry_rules = dictionary_value_rules(self._option)
+        for key, value in self.entries:
+            try:
+                check_value(rules=key_rules, value=key)
+                check_value(rules=entry_rules, value=value)
+            except ValueError as exc:
+                return f"{format_primitive(key)}: {exc}"
         return None
 
     def note(self) -> str:

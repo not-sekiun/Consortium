@@ -8,7 +8,7 @@ from consortium.client.ui.options.editors.base import (
 )
 from consortium.client.ui.options.editors.collection import CollectionEditor
 from consortium.client.ui.options.editors.scalar import ScalarEditor
-from consortium.client.ui.options.editors.validation import value_rules
+from consortium.client.ui.options.editors.validation import check_value, value_rules
 from consortium.client.ui.options.formatting import format_primitive, pluralize
 
 
@@ -54,6 +54,13 @@ class ListEditor(CollectionEditor[Primitive, list[Primitive] | None]):
             return f"Takes at most {pluralize(maximum, 'item', 'items')}"
         if not self._option.allow_duplicates and self._duplicate_indexes():
             return "Duplicates are not allowed"
+        # `set <option> <value>` takes elements that break the rules.
+        rules = value_rules(self._option)
+        for element in self.entries:
+            try:
+                check_value(rules=rules, value=element)
+            except ValueError as exc:
+                return f"{format_primitive(element)}: {exc}"
         return None
 
     def note(self) -> str:

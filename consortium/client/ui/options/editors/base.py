@@ -6,6 +6,7 @@ from typing import Any, NamedTuple
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
+from prompt_toolkit.keys import Keys
 from prompt_toolkit.layout import AnyContainer, Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import ColorDepth
@@ -306,6 +307,12 @@ class Picker[TResult](Editor[TResult]):
         def clear(event: KeyPressEvent) -> None:
             self.query = ""
 
+        # Without its line breaks, which a copied name often ends with.
+        @bindings.add(Keys.BracketedPaste)
+        def paste(event: KeyPressEvent) -> None:
+            self.query += "".join(filter(str.isprintable, event.data))
+            self._keep_focus_visible()
+
         @bindings.add("<any>")
         def type_character(event: KeyPressEvent) -> None:
             if event.data.isprintable():
@@ -318,35 +325,43 @@ class Picker[TResult](Editor[TResult]):
     def _render(self) -> FormattedText:
         frame = current_frame()
         indent, inner, compact = frame
-        head = render_heading(
+        heading = render_heading(
             frame=frame,
             title=self.title,
             status=self.status(),
             description=self.description,
         )
-        head.append(
-            [
-                (_DIM_STYLE, indent + "Search  "),
-                ("", fit(single_line(self.query), max(1, inner - 9))),
-                (_FOCUS_STYLE, console.symbols.cursor),
-            ]
-        )
-        if not compact:
-            head.append(render_rule(frame))
-
-        foot: list[Fragments] = [[] if compact else render_rule(frame)]
-        details = self.detail_lines(self.focused_item())
-        for style, text in details:
+        search: Fragments = [
+            (_DIM_STYLE, indent + "Search  "),
+            ("", fit(single_line(self.query), max(1, inner - 9))),
+            (_FOCUS_STYLE, console.symbols.cursor),
+        ]
+        rule = [] if compact else [render_rule(frame)]
+        divider: list[Fragments] = rule or [[]]
+        details: list[Fragments] = []
+        for style, text in self.detail_lines(self.focused_item()):
             if text:
-                foot.extend([(style, indent + line)] for line in wrap(text, inner))
+                details.extend([(style, indent + line)] for line in wrap(text, inner))
             else:
-                foot.append([])
+                details.append([])
         if details:
-            foot.append([])
-        foot.extend(render_hints(frame=frame, lines=self.hints()))
+            details.append([])
+        hints = render_hints(frame=frame, lines=self.hints())
 
-        # Two more lines may tell how many rows are above and below.
-        room = get_app().output.get_size().rows - 1 - len(head) - len(foot) - 2
+        # What the keys act on has to be visible, so a terminal without the room for
+        # everything goes without the details first, and then without the description.
+        layouts: list[tuple[list[Fragments], list[Fragments]]] = [
+            ([*heading, search, *rule], [*divider, *details, *hints]),
+            ([*heading, search, *rule], [*divider, *hints]),
+            ([heading[0], search], [[], *hints]),
+            ([search], []),
+        ]
+        rows = get_app().output.get_size().rows
+        for head, foot in layouts:
+            # Two more lines may tell how many rows are above and below.
+            room = rows - 1 - len(head) - len(foot) - 2
+            if room >= 1:
+                break
         self._capacity = max(1, min(_MAX_ROWS, room))
         return join_lines([*head, *self._render_rows(indent, inner), *foot])
 

@@ -88,8 +88,26 @@ def parse_value(text: str, value_type: str) -> Primitive:
             return text
 
 
+# As the server does it: a whole number is as good a float as any other, and a boolean is
+# not a number.
+def _is_of_type(value: Primitive, value_type: str) -> bool:
+    match value_type:
+        case "str":
+            return isinstance(value, str)
+        case "bool":
+            return isinstance(value, bool)
+        case "int":
+            return isinstance(value, int) and not isinstance(value, bool)
+        case _:
+            return isinstance(value, int | float) and not isinstance(value, bool)
+
+
 # Raises a `ValueError` naming the first rule the value breaks.
 def check_value(rules: ValueRules, value: Primitive) -> None:
+    if rules.value_type is not None and not _is_of_type(
+        value=value, value_type=rules.value_type
+    ):
+        raise ValueError(f"Must be of type {rules.value_type}")
     if isinstance(value, str):
         if rules.minimum_length is not None and len(value) < rules.minimum_length:
             raise ValueError(f"Must have at least {rules.minimum_length} characters")

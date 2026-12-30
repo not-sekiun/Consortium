@@ -16,7 +16,9 @@ from consortium.client.ui.options.editors.base import (
     render_heading,
     render_hints,
     run_inline,
+    wrap,
 )
+from consortium.client.ui.options.editors.validation import check_value, value_rules
 from consortium.client.ui.options.formatting import format_primitive, option_type_label
 
 _SELECTED_STYLE = "bold ansicyan"
@@ -27,6 +29,14 @@ class BooleanEditor(Editor[bool]):
     def __init__(self, option: SingleValueOptionModel, value: bool | None):
         self._option = option
         self._selected = bool(option.default_value if value is None else value)
+
+    # Why the selected value cannot be applied.
+    def _problem(self) -> str | None:
+        try:
+            check_value(rules=value_rules(self._option), value=self._selected)
+        except ValueError as exc:
+            return str(exc)
+        return None
 
     def _create_bindings(self) -> KeyBindings:
         bindings = KeyBindings()
@@ -51,7 +61,8 @@ class BooleanEditor(Editor[bool]):
         @bindings.add("enter", eager=True)
         @bindings.add("c-j", eager=True)
         def apply(event: KeyPressEvent) -> None:
-            event.app.exit(result=self._selected)
+            if self._problem() is None:
+                event.app.exit(result=self._selected)
 
         return bindings
 
@@ -72,6 +83,13 @@ class BooleanEditor(Editor[bool]):
         )
         lines.append(choices)
         lines.append([])
+        problem = self._problem()
+        if problem is not None:
+            lines.extend(
+                [("ansired", frame.indent + line)]
+                for line in wrap(problem, frame.inner)
+            )
+            lines.append([])
         lines.extend(
             render_hints(
                 frame=frame,

@@ -33,7 +33,7 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.custom_completer import CustomCompleter
 from consortium.client.ui.console import ClientConsole, console
 from consortium.client.ui.options.browser import browse_options
-from consortium.client.ui.options.changes import edit_value
+from consortium.client.ui.options.changes import edit_value, undo_change
 from consortium.client.ui.options.completion import (
     OptionValueCompleter,
     option_completions,
@@ -981,3 +981,155 @@ async def test_option_info_shows_constraints_and_supports_raw(monkeypatch):
     raw_out = capture.export_text()
     assert "Option Type" in raw_out
     assert "SINGLE_VALUE_OPTION" in raw_out
+
+
+def set_context(options, arguments, from_resource_file=True):
+    return SimpleNamespace(
+        parsed_args=AgentTemplateSetOptionCommand().parse_arguments(arguments),
+        repl_state=SimpleNamespace(run_from_resource_file=from_resource_file),
+        agent_template=options,
+    )
+
+
+@pytest.mark.parametrize(
+    ("option", "left", "right", "equal"),
+    [
+        (single_value("debug", "bool", False), False, 0, False),
+        (single_value("port", "int", 1), 1, 1.0, False),
+        (single_value("ratio", "float", 1), 1, 1.0, True),
+        (single_value("ratio", "float", 1), 1.0, True, False),
+        (list_option("ports", None, value_type="int"), [1, 2], [1, 2], True),
+        (list_option("ports", None, value_type="int"), [1, 2], [True, 2], False),
+        (dictionary("limits", None, value_type="int"), {"a": 1}, {"a": True}, False),
+        (choice("mode", [1, True], 1), 1, True, False),
+    ],
+)
+def test_values_of_another_type_are_not_equal(option, left, right, equal):
+    assert values_equal(option, left, right) is equal
+
+
+async def test_a_change_of_type_can_be_undone():
+    options = template(single_value("debug", "bool", False))
+    command = AgentTemplateSetOptionCommand()
+    await command.run(set_context(options, ["debug", "0:int"]))
+    assert options.option_values["debug"] is not False
+    undo_change(options)
+    assert options.option_values["debug"] is False
+
+
+async def test_a_value_type_without_a_value_is_refused(monkeypatch, capsys):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    options = template(single_value("any", None, None))
+    context = set_context(options, ["any", "-t", "int"], from_resource_file=False)
+    # Opening the editor would wait for keys until the timeout.
+    async with keyboard():
+        await asyncio.wait_for(AgentTemplateSetOptionCommand().run(context), 5)
+    assert "--value-type" in capsys.readouterr().out
+    assert options.option_values["any"] is None
+
+
+async def test_pasted_search_is_used_without_its_line_break():
+    options = template(
+        single_value("alpha", "str", "a"), single_value("beta", "str", "b")
+    )
+    async with keyboard() as press:
+        run = asyncio.create_task(browse_options(options))
+        await press("\x1b[200~beta\n\x1b[201~", CTRL_X, ESCAPE)
+        await asyncio.wait_for(run, 5)
+    assert options.option_values == {"alpha": "a", "beta": None}
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "keys", "expected"),
+    [
+        (
+            single_value("verbose", "bool", True, validating_regex="^True$"),
+            True,
+            (" ", ENTER, " ", ENTER),
+            True,
+        ),
+        # Entries that `set` took although they break the rules.
+        (
+            list_option("ports", None, value_type="int", less_than=10),
+            [100, 3],
+            (ENTER, CTRL_X, ENTER),
+            [3],
+        ),
+        (
+            list_option("ports", None, value_type="int"),
+            ["a", 3],
+            (ENTER, CTRL_X, ENTER),
+            [3],
+        ),
+        (
+            dictionary("metadata", None, key_validating_regex="[a-z]"),
+            {"1": "x", "b": "y"},
+            (ENTER, CTRL_X, ENTER),
+            {"b": "y"},
+        ),
+    ],
+)
+async def test_editors_apply_nothing_that_breaks_the_rules(
+    option, value, keys, expected
+):
+    assert await run_with_keys(create_editor(option=option, value=value), *keys) == (
+        expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("rows", "description"), [(4, ""), (5, ""), (24, "word " * 400)]
+)
+async def test_the_focused_row_stays_visible_without_room_for_everything(
+    rows, description
+):
+    screen = io.StringIO()
+    output = Vt100_Output(screen, lambda: Size(rows=rows, columns=80), enable_cpr=False)
+    editor = create_editor(
+        option=choice("mode", ["first", "second"], "first").model_copy(
+            update={"description": description}
+        ),
+        value="first",
+    )
+    async with keyboard(output) as press:
+        run = asyncio.create_task(editor.run())
+        await press(DOWN, ESCAPE)
+        await asyncio.wait_for(run, 5)
+    assert "second" in screen.getvalue()
+
+
+def test_later_lines_of_a_value_do_not_pass_for_messages(capsys):
+    print_change(single_value("title", "str", None), None, "ok\n[+] Changed")
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.startswith("[+]") for line in lines] == [True, False]
+
+
+async def test_options_without_known_values_complete_paths(tmp_path, monkeypatch):
+    (tmp_path / "notes.txt").touch()
+    monkeypatch.chdir(tmp_path)
+    options = template(single_value("filename", "str", None), FORMAT)
+    completer = CustomCompleter(
+        completions=lambda: {"set": {Autocomplete.TEMPLATE_OPTION_WITH_VALUES: None}},
+        resolver=lambda sentinel: _resolved(option_completions(options)),
+    )
+
+    async def complete(text: str) -> list[str]:
+        event = CompleteEvent(completion_requested=True)
+        return [
+            completion.text
+            async for completion in completer.get_completions_async(
+                Document(text), event
+            )
+        ]
+
+    assert await complete("set filename no") == ["notes.txt"]
+    assert await complete("set format no") == []
+
+
+def test_a_boolean_completes_only_once():
+    completer = OptionValueCompleter(
+        option=single_value("debug", "bool", False), value=False
+    )
+    assert [c.text for c in completions(completer, "")] == ["true", "false"]
+    assert completions(completer, "true ") == []

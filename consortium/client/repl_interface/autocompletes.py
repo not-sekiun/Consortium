@@ -42,6 +42,8 @@ class Autocomplete(Enum):
 # the menu that offers the token can show it.
 class DescribedCompleter(Completer):
     description: str
+    # Without values of its own to offer, what follows the token completes as a path.
+    offers_values: bool
 
 
 # The normalized form: a completion tree whose branches terminate in `None` (or in a

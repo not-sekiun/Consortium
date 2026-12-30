@@ -13,6 +13,7 @@ from consortium.client.ui.options.formatting import (
     format_value,
     values_equal,
 )
+from consortium.terminal.text import escape_message
 
 _DIFFERENCE_STYLES = {"+": "green", "-": "red", "~": "yellow"}
 
@@ -26,17 +27,26 @@ def print_change(
 ) -> None:
     name = Text.assemble("'", (option.name, "cyan"), "'")
     if values_equal(option, before, after):
-        print_info(Text.assemble(name, f" is already {format_value(option, after)}"))
+        shown = escape_message(format_value(option, after))
+        print_info(Text.assemble(name, f" is already {shown}"))
         return
     summary = Text.assemble(
-        f"{action} ", name, ": ", format_transition(option, before, after)
+        f"{action} ",
+        name,
+        ": ",
+        # Keeps the later lines of a value from passing for messages of their own.
+        escape_message(format_transition(option, before, after)),
     )
     if action == "Reset":
         summary.append(" (default)", style="bright_black")
     print_success(summary)
     for line in format_difference(option, before, after):
         console.print(
-            Text.assemble("    ", (line[0], _DIFFERENCE_STYLES[line[0]]), line[1:])
+            Text.assemble(
+                "    ",
+                (line[0], _DIFFERENCE_STYLES[line[0]]),
+                escape_message(line[1:]),
+            )
         )
 
 

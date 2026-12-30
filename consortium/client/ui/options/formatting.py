@@ -108,6 +108,26 @@ def is_missing(option: OptionModel, value: Any) -> bool:
     return option.required and value is None
 
 
+# Python takes True, 1 and 1.0 for equal, while the server tells them apart. Only an
+# option of floats takes a whole number as well.
+def _same_value(left: Any, right: Any, value_type: str | None) -> bool:
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _same_value(left=one, right=other, value_type=value_type)
+            for one, other in zip(left, right, strict=True)
+        )
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(
+            _same_value(left=left[key], right=right[key], value_type=value_type)
+            for key in left
+        )
+    if left != right:
+        return False
+    if value_type == "float" and not isinstance(left, bool):
+        return not isinstance(right, bool)
+    return type(left) is type(right)
+
+
 # Whether two values of an option mean the same thing. A toggleable option may keep a
 # sparse default without the choices that are off.
 def values_equal(option: OptionModel, left: Any, right: Any) -> bool:
@@ -115,7 +135,9 @@ def values_equal(option: OptionModel, left: Any, right: Any) -> bool:
         if left is None or right is None:
             return left is None and right is None
         return enabled_choices(left) == enabled_choices(right)
-    return left == right
+    if isinstance(option, ChoiceValueOptionModel):
+        return _same_value(left=left, right=right, value_type=None)
+    return _same_value(left=left, right=right, value_type=option.value_type)
 
 
 def is_modified(option: OptionModel, value: Any) -> bool:

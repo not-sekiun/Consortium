@@ -487,6 +487,13 @@ class BaseTemplateSetOptionCommand[TContext: ConnectedContext = ConnectedContext
             from_resource_file=context.repl_state.run_from_resource_file
         )
 
+        if value_type is not None and not option_values:
+            print_error(
+                "--value-type needs a value: set <option> <value> --value-type "
+                f"{value_type}"
+            )
+            return ContinueSignal()
+
         if option_name is None:
             if not template.options:
                 print_info(f"This {self.template_kind} has no options.")

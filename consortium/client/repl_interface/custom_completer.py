@@ -70,6 +70,8 @@ class CustomCompleter(Completer):
         current, token, remainder_start = await self._resolve_context(
             document.text_before_cursor
         )
+        if isinstance(current, DescribedCompleter) and not current.offers_values:
+            current = None
         if isinstance(current, Completer):
             while (
                 remainder_start < document.cursor_position

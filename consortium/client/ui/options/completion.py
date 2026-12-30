@@ -37,6 +37,7 @@ class OptionValueCompleter(DescribedCompleter):
         self._option = option
         self._value = value
         self.description = f"{option_type_label(option)}  {format_value(option, value)}"
+        self.offers_values = bool(self._candidates())
 
     def _candidates(self) -> list[tuple[str, str]]:
         option = self._option
@@ -75,8 +76,8 @@ class OptionValueCompleter(DescribedCompleter):
         if tokens and tokens[-1].end == len(text):
             token = tokens.pop()
             typed, raw_typed = token.value, text[token.start : token.end]
-        # A choice takes one value, so nothing follows it.
-        if tokens and isinstance(self._option, ChoiceValueOptionModel):
+        # Only a multi-choice option takes more than one of these values.
+        if tokens and not isinstance(self._option, ToggleableChoicesValueOptionModel):
             return
         supplied = {token.value for token in tokens}
         for candidate, meta in self._candidates():
