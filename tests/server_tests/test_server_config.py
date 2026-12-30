@@ -50,6 +50,7 @@ def test_missing_ok_uses_defaults(path):
             "remote_host_blacklist": (),
             "server_header": None,
             "rate_limiting": True,
+            "api_docs": "local",
             "extensions": {
                 "disabled_types": (),
                 "timeouts": {
@@ -172,6 +173,7 @@ logging:
         ),
         ("server: {remote_host_blacklist: [evil.example]}", "remote_host_blacklist"),
         ("server: {remote_host_whitelist: [10.0.0.1/8]}", "remote_host_whitelist"),
+        ("server: {api_docs: remote}", "server.api_docs"),
         (
             "server: {database: {in_memory_admin: {username: ' admin'}}}",
             "in_memory_admin.username",
