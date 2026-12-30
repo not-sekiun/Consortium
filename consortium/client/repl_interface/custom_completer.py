@@ -15,6 +15,7 @@ from consortium.client.repl_interface.autocompletes import (
     Autocomplete,
     AutocompleteDict,
     AutocompleteResolutionValue,
+    DescribedCompleter,
     expand_autocomplete_node,
 )
 from consortium.client.repl_interface.lexer import TOKEN_WHITESPACE, Token, scan_tokens
@@ -87,7 +88,17 @@ class CustomCompleter(Completer):
         if isinstance(current, dict):
             expanded = await self._expand(current)
             return (
-                WordCompleter(list(expanded), ignore_case=True, sentence=True),
+                WordCompleter(
+                    list(expanded),
+                    ignore_case=True,
+                    sentence=True,
+                    meta_dict={
+                        word: subtree.description
+                        for word, subtree in expanded.items()
+                        if isinstance(word, str)
+                        and isinstance(subtree, DescribedCompleter)
+                    },
+                ),
                 Document(token.value),
                 token,
             )

@@ -20,7 +20,9 @@ run `create`.
 | Command                              | Description                                              |
 |--------------------------------------|----------------------------------------------------------|
 | `option list`                        | List the template's options and their current values     |
-| `option info <option>`               | Show details of a single option                          |
+| `option info <option> [--raw]`       | Show details of a single option                          |
+| `set`                                | Browse and edit options interactively                    |
+| `set <option>`                       | Edit a choice or multi-choice option interactively       |
 | `set <option> <value> [<value> ...]` | Set an option's value                                    |
 | `unset <option>`                     | Clear an option's value                                  |
 | `reset <option>`                     | Reset an option back to its default value                |
@@ -29,10 +31,15 @@ run `create`.
 | `template info`                      | Show details of the current template                     |
 | `generators`                         | Return to the Generators interpreter                     |
 
-Option names tab complete. Values are typed according to each option's expected value
-type: use `option info <option>` to see the type and any examples. Run `set --help` for
-the value type specification or `set --help-full` for detailed examples, including
-lists, dictionaries, choices, inline type annotations, and `-t/--value-type`.
+Option names and choice values tab complete, showing each option's type and current value.
+In an interactive terminal, running `set` with no arguments opens an inline option
+browser, and running `set <option>` on a choice or multi-choice option opens a searchable
+selector. In resource files and non-interactive input, always pass explicit values.
+Values are typed according to each option's expected value type: use
+`option info <option>` to see the type, constraints, and examples (`--raw` shows the
+option model as sent by the server). Run `set --help` for the value type specification
+or `set --help-full` for detailed examples, including lists, dictionaries, choices,
+inline type annotations, and `-t/--value-type`.
 
 The `option` and `template` commands group their sub-commands, and each sub-command
 carries its own help, for example `option info --help`.

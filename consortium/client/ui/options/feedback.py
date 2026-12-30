@@ -1,0 +1,45 @@
+import difflib
+from collections.abc import Iterable
+
+from rich.text import Text
+
+from consortium.api.models.option_models import OptionModel
+from consortium.client.ui.console import console
+from consortium.client.ui.messages import print_error, print_info, print_success
+from consortium.client.ui.options.formatting import (
+    format_difference,
+    format_transition,
+    format_value,
+    values_equal,
+)
+
+_DIFFERENCE_STYLES = {"+": "green", "-": "red", "~": "yellow"}
+
+
+# `[+] limit   100 -> 250`, with what a collection gained and lost underneath.
+def print_change(
+    option: OptionModel, before: object, after: object, to_default: bool = False
+) -> None:
+    name = Text(option.name, style="cyan")
+    if values_equal(option, before, after):
+        print_info(Text.assemble(name, f" is already {format_value(option, after)}"))
+        return
+    summary = Text.assemble(name, "   ", format_transition(option, before, after))
+    if to_default:
+        summary.append(" (default)", style="bright_black")
+    print_success(summary)
+    for line in format_difference(option, before, after):
+        console.print(
+            Text.assemble("    ", (line[0], _DIFFERENCE_STYLES[line[0]]), line[1:])
+        )
+
+
+def print_unknown_option(
+    template_kind: str, option_name: str, option_names: Iterable[str]
+) -> None:
+    print_error(f"{template_kind.capitalize()} option not found: '{option_name}'")
+    close_matches = difflib.get_close_matches(option_name, option_names, n=1)
+    if close_matches:
+        console.print(
+            Text(f"    Did you mean '{close_matches[0]}'?", style="bright_black")
+        )

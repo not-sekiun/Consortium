@@ -1,6 +1,10 @@
 from argparse import Namespace
 from typing import TYPE_CHECKING
 
+from prompt_toolkit import HTML
+from prompt_toolkit.application import get_app
+from prompt_toolkit.formatted_text.html import html_escape
+
 from consortium.api.models.listener_template_models import ListenerTemplateModel
 from consortium.client.commands.core_commands import ListenersCommand
 from consortium.client.commands.use_listener_template_interpreter_commands import (
@@ -20,6 +24,10 @@ from consortium.client.repl_interface.base_interpreter import (
     BaseConnectedInterpreter,
 )
 from consortium.client.repl_interface.parser import ParsedCommand
+from consortium.client.ui.options.completion import (
+    option_completions,
+    option_toolbar_hint,
+)
 from consortium.client.ui.prompts import create_prompt
 from consortium.terminal.text import escape_text
 
@@ -77,4 +85,15 @@ class UseListenerTemplateInterpreter(BaseConnectedInterpreter):
     ) -> AutocompleteResolutionValue:
         if sentinel is Autocomplete.TEMPLATE_OPTION:
             return tuple(self.listener_template.options)
+        if sentinel is Autocomplete.TEMPLATE_OPTION_WITH_VALUES:
+            return option_completions(self.listener_template)
         return await super().resolve_autocomplete(sentinel)
+
+    def _get_bottom_toolbar(self) -> HTML:
+        toolbar = super()._get_bottom_toolbar()
+        hint = option_toolbar_hint(
+            template=self.listener_template, text=get_app().current_buffer.text
+        )
+        if hint is None:
+            return toolbar
+        return HTML(f"{toolbar.value} | {html_escape(hint)}")

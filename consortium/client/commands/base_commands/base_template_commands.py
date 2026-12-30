@@ -1,21 +1,11 @@
 from __future__ import annotations
 
-import copy
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
-from rich.table import Table
-from rich.text import Text
 
-from consortium.api.models.option_models import (
-    ChoiceValueOptionModel,
-    DictionaryValueOptionModel,
-    ListValueOptionModel,
-    SingleValueOptionModel,
-    ToggleableChoicesValueOptionModel,
-)
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -25,15 +15,26 @@ from consortium.client.models.template_models import TemplateInUse
 from consortium.client.repl_interface.argparse_actions import ExtendedHelpAction
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
-from consortium.client.ui.console import console
 from consortium.client.ui.formatters import (
     format_argparse_epilog,
-    format_snake_case_to_title,
     format_value_type_specification_epilog,
     format_value_type_specification_with_examples_epilog,
 )
 from consortium.client.ui.messages import print_error, print_info, print_success
-from consortium.client.ui.tables import add_table_row
+from consortium.client.ui.options.browser import browse_options
+from consortium.client.ui.options.changes import (
+    edit_value,
+    reset_value,
+    set_value,
+    unset_value,
+)
+from consortium.client.ui.options.feedback import print_unknown_option
+from consortium.client.ui.options.rendering import (
+    print_option_info,
+    print_option_list,
+    print_raw_option_info,
+)
+from consortium.client.ui.prompts import can_prompt
 from consortium.client.utils.commands.arguments import add_full_id_argument
 from consortium.client.utils.commands.options import (
     convert_option_value_strings_to_option_value,
@@ -313,30 +314,21 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
             help=f"Name of the {self.template_kind} option to display information for.",
             nargs=1,
         )
+        parser_info.add_argument(
+            "--raw",
+            help="Show the option exactly as the server described it.",
+            action="store_true",
+            default=False,
+        )
 
     @abstractmethod
     def _get_template(self, context: TContext) -> TemplateInUse: ...
 
     def _handle_list_sub_command(self, context: TContext) -> InterpreterSignal:
-        template = self._get_template(context)
-
-        table = Table(title=f"{self.template_title} Options", highlight=True)
-        table.add_column("Name")
-        table.add_column("Option Type")
-        table.add_column("Description")
-        table.add_column("Required")
-        table.add_column("Current Value")
-        for option_name, option in sorted(template.options.items()):
-            value = template.option_values[option_name]
-            add_table_row(
-                table,
-                option_name,
-                option.option_type,
-                option.description,
-                str(option.required),
-                str(value) if value is not None else "",
-            )
-        console.print(table, "")
+        print_option_list(
+            template=self._get_template(context),
+            title=f"{self.template_title} Options",
+        )
 
         return ContinueSignal()
 
@@ -348,28 +340,22 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
         template = self._get_template(context)
         option_name = parsed_args.option_name[0]
 
-        try:
-            option = template.options[option_name]
-        except KeyError:
-            print_error(
-                f"{self.template_kind.capitalize()} option not found: '{option_name}'",
+        if option_name not in template.options:
+            print_unknown_option(
+                template_kind=self.template_kind,
+                option_name=option_name,
+                option_names=template.options,
             )
             return ContinueSignal()
 
-        table = Table(
-            title=f"{self.template_title} Option Information",
-            highlight=True,
-            show_footer=True,
-        )
-        table.add_column("Information", footer="[bold yellow]Current Value[/]")
-        value = template.option_values[option_name]
-        table.add_column(
-            "Data",
-            footer=Text(str(value)) if value is not None else "",
-        )
-        for key, field_value in option.model_dump(mode="json").items():
-            add_table_row(table, format_snake_case_to_title(key), str(field_value))
-        console.print(table, "")
+        if parsed_args.raw:
+            print_raw_option_info(
+                template=template,
+                option_name=option_name,
+                title=self.template_title,
+            )
+        else:
+            print_option_info(template=template, option_name=option_name)
 
         return ContinueSignal()
 
@@ -395,20 +381,27 @@ class BaseTemplateSetOptionCommand[TContext: ConnectedContext = ConnectedContext
 ):
     name = "set"
     epilog = format_value_type_specification_epilog()
-    autocompletes = Autocomplete.TEMPLATE_OPTION
+    autocompletes = Autocomplete.TEMPLATE_OPTION_WITH_VALUES
     template_kind: str
     template_article: str
 
     def configure_parser(self, parser: ArgumentParser) -> None:
         parser.add_argument(
             "option_name",
-            help=f"Name of the {self.template_kind} option to set the value of.",
-            nargs=1,
+            help=(
+                f"Name of the {self.template_kind} option to set the value of. "
+                "Leave it out to browse all of the options."
+            ),
+            nargs="?",
+            default=None,
         )
         parser.add_argument(
             "option_values",
-            help=f"Value to set {self.template_kind} option to.",
-            nargs="+",
+            help=(
+                f"Value to set {self.template_kind} option to. Leave it out to edit "
+                "the value interactively."
+            ),
+            nargs="*",
         )
         parser.add_argument(
             "--value-type",
@@ -438,16 +431,44 @@ class BaseTemplateSetOptionCommand[TContext: ConnectedContext = ConnectedContext
         parsed_args = context.parsed_args
         template = self._get_template(context)
 
-        option_name = parsed_args.option_name[0]
+        option_name = parsed_args.option_name
         option_values = parsed_args.option_values
         value_type = parsed_args.value_type
+        interactive = can_prompt(
+            from_resource_file=context.repl_state.run_from_resource_file
+        )
+
+        if option_name is None:
+            if not template.options:
+                print_info(f"This {self.template_kind} has no options.")
+            elif interactive:
+                await browse_options(template=template)
+            else:
+                print_error(
+                    "Browsing the options needs an interactive terminal. Use "
+                    "'option list' to review them and 'set <option> <value>' to "
+                    "set one."
+                )
+            return ContinueSignal()
 
         try:
             option = template.options[option_name]
         except KeyError:
-            print_error(
-                f"{self.template_kind.capitalize()} option not found: '{option_name}'",
+            print_unknown_option(
+                template_kind=self.template_kind,
+                option_name=option_name,
+                option_names=template.options,
             )
+            return ContinueSignal()
+
+        if not option_values:
+            if interactive:
+                await edit_value(template=template, option_name=option_name)
+            else:
+                print_error(
+                    f"Editing '{option_name}' needs an interactive terminal. Give "
+                    f"it a value: set {option_name} <value>"
+                )
             return ContinueSignal()
 
         try:
@@ -456,13 +477,10 @@ class BaseTemplateSetOptionCommand[TContext: ConnectedContext = ConnectedContext
                 value_strings=option_values,
                 value_type_flag=value_type,
             )
-            template.option_values[option_name] = option_value
-            print_success(
-                f"Set {self.template_kind} option '{option_name}' to '{option_value}'",
-            )
         except ValueError as exc:
             print_error(exc)
             return ContinueSignal()
+        set_value(template=template, option_name=option_name, value=option_value)
 
         return ContinueSignal()
 
@@ -494,39 +512,15 @@ class BaseTemplateUnsetOptionCommand[TContext: ConnectedContext = ConnectedConte
         template = self._get_template(context)
         option_name = context.parsed_args.option_name[0]
 
-        try:
-            option = template.options[option_name]
-        except KeyError:
-            print_error(
-                f"{self.template_kind.capitalize()} option not found: '{option_name}'",
+        if option_name not in template.options:
+            print_unknown_option(
+                template_kind=self.template_kind,
+                option_name=option_name,
+                option_names=template.options,
             )
             return ContinueSignal()
 
-        if isinstance(option, ListValueOptionModel):
-            template.option_values[option_name] = []
-            print_success(
-                f"Unset {self.template_kind} option: '{option_name}'",
-            )
-        elif isinstance(option, DictionaryValueOptionModel):
-            template.option_values[option_name] = {}
-            print_success(
-                f"Unset {self.template_kind} option: '{option_name}'",
-            )
-        elif isinstance(option, ToggleableChoicesValueOptionModel):
-            print_error(
-                f"{self.template_kind.capitalize()} option '{option_name}' is of "
-                f"option type '{option.option_type}' which cannot be unset",
-            )
-        elif isinstance(option, SingleValueOptionModel | ChoiceValueOptionModel):
-            template.option_values[option_name] = None
-            print_success(
-                f"Unset {self.template_kind} option: '{option_name}'",
-            )
-        else:
-            raise AssertionError(
-                f"Unhandled option type '{option.option_type}' "
-                f"for {self.template_kind} option unset",
-            )
+        unset_value(template=template, option_name=option_name)
 
         return ContinueSignal()
 
@@ -558,20 +552,15 @@ class BaseTemplateResetOptionCommand[TContext: ConnectedContext = ConnectedConte
         template = self._get_template(context)
         option_name = context.parsed_args.option_name[0]
 
-        try:
-            option = template.options[option_name]
-        except KeyError:
-            print_error(
-                f"{self.template_kind.capitalize()} option not found: '{option_name}'",
+        if option_name not in template.options:
+            print_unknown_option(
+                template_kind=self.template_kind,
+                option_name=option_name,
+                option_names=template.options,
             )
             return ContinueSignal()
 
-        value = copy.deepcopy(option.default_value)
-        template.option_values[option_name] = value
-        print_success(
-            f"Reset {self.template_kind} option '{option_name}' to its default "
-            f"value '{value}'",
-        )
+        reset_value(template=template, option_name=option_name)
 
         return ContinueSignal()
 

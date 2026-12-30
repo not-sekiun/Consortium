@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from rich.console import Console
 
-import consortium.client.commands.base_commands.base_template_commands as base_template_commands_module
+import consortium.client.ui.options.rendering as option_rendering_module
 from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.agent_generator_models import AgentGeneratorModel
 from consortium.api.models.agent_template_models import AgentTemplateModel
@@ -81,6 +81,7 @@ from consortium.client.models.interpreter_signal_models import (
     SwitchUseListenerTemplateInterpreterSignal,
 )
 from consortium.client.models.template_models import TemplateInUse
+from consortium.client.ui.console import ClientConsole
 from consortium.client.ui.formatters import format_datetime_as_human_readable_str
 from tests.client_tests.wire_payloads import wire_payload
 
@@ -203,6 +204,7 @@ def _context(rest_api, parsed_args: Namespace, **extra):
     return SimpleNamespace(
         client_session=SimpleNamespace(rest_api=rest_api),
         parsed_args=parsed_args,
+        repl_state=SimpleNamespace(run_from_resource_file=False),
         **extra,
     )
 
@@ -526,7 +528,7 @@ async def test_template_reset_option_deep_copies_default(
     )
     assert template.option_values["tags"] == ["default"]
     assert template.option_values["tags"] is not template.options["tags"].default_value
-    assert "Reset" in capsys.readouterr().out
+    assert "(default)" in capsys.readouterr().out
 
     await cmd.run(
         _context(rest_api, cmd.parse_arguments(["missing"]), **{context_attr: template})
@@ -745,7 +747,8 @@ def test_subclassing_preserves_inherited_custom_description_and_epilog(parent_cl
 async def test_option_list_and_info_render_backslashes_and_emoji_shortcodes_literally(
     monkeypatch,
 ):
-    capture = Console(
+    capture = ClientConsole(
+        emoji=False,
         file=StringIO(),
         record=True,
         width=200,
@@ -754,7 +757,7 @@ async def test_option_list_and_info_render_backslashes_and_emoji_shortcodes_lite
         color_system="truecolor",
         legacy_windows=False,
     )
-    monkeypatch.setattr(base_template_commands_module, "console", capture)
+    monkeypatch.setattr(option_rendering_module, "console", capture)
 
     options = _sample_options()
     options["output_dir"] = {
