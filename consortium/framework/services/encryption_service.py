@@ -55,7 +55,8 @@ class EncryptionServiceProtocol(Protocol):
         Raises:
             InvalidEncryptionKeyNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `key_data` cannot be
-                stored as UTF-8 text and JSON.
+                stored as UTF-8 text and JSON, or `key_data` is nested more than 64
+                levels deep.
             EncryptionKeyNameAlreadyExistsError: If `name` is already in use.
             EncryptionKeyAlgorithmMismatchError: If `algorithm` is not symmetric.
             InvalidEncryptionKeyMaterialError: If `length` is invalid for `algorithm`.
@@ -86,7 +87,8 @@ class EncryptionServiceProtocol(Protocol):
         Raises:
             InvalidEncryptionKeyNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `key_data` cannot be
-                stored as UTF-8 text and JSON.
+                stored as UTF-8 text and JSON, or `key_data` is nested more than 64
+                levels deep.
             EncryptionKeyNameAlreadyExistsError: If `name` is already in use.
             EncryptionKeyAlgorithmMismatchError: If `algorithm` is not symmetric.
             InvalidEncryptionKeyMaterialError: If `secret_bytes` is invalid for
@@ -116,7 +118,8 @@ class EncryptionServiceProtocol(Protocol):
         Raises:
             InvalidEncryptionKeyNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `key_data` cannot be
-                stored as UTF-8 text and JSON.
+                stored as UTF-8 text and JSON, or `key_data` is nested more than 64
+                levels deep.
             EncryptionKeyNameAlreadyExistsError: If `name` is already in use.
             EncryptionKeyAlgorithmMismatchError: If `algorithm` is not asymmetric.
             EncryptionDatabaseError: If the key cannot be persisted.
@@ -150,7 +153,8 @@ class EncryptionServiceProtocol(Protocol):
         Raises:
             InvalidEncryptionKeyNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `key_data` cannot be
-                stored as UTF-8 text and JSON.
+                stored as UTF-8 text and JSON, or `key_data` is nested more than 64
+                levels deep.
             EncryptionKeyNameAlreadyExistsError: If `name` is already in use.
             EncryptionKeyAlgorithmMismatchError: If `algorithm` is not asymmetric.
             InvalidEncryptionKeyMaterialError: If the key material is invalid, has the
@@ -199,14 +203,15 @@ class EncryptionServiceProtocol(Protocol):
         Raises:
             InvalidEncryptionKeyNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `key_data` cannot be
-                stored as UTF-8 text and JSON.
+                stored as UTF-8 text and JSON, or `key_data` is nested more than 64
+                levels deep.
             EncryptionKeyNameAlreadyExistsError: If `name` is already in use.
             EncryptionKeyNotFoundError: If `issuer_key_id` names no key.
             EncryptionKeyAlgorithmMismatchError: If the issuer is not a CA certificate.
             InvalidEncryptionKeyMaterialError: If `is_ca` is combined with
                 `issuer_key_id`.
             InvalidCryptoParameterError: If a certificate parameter is invalid, or the
-                issuer may not sign certificates.
+                issuer may not sign certificates, has expired or is not valid yet.
             EncryptionDatabaseError: If the certificate cannot be persisted.
         """
 
@@ -237,7 +242,8 @@ class EncryptionServiceProtocol(Protocol):
         Raises:
             InvalidEncryptionKeyNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `key_data` cannot be
-                stored as UTF-8 text and JSON.
+                stored as UTF-8 text and JSON, or `key_data` is nested more than 64
+                levels deep.
             EncryptionKeyNameAlreadyExistsError: If `name` is already in use.
             InvalidEncryptionKeyMaterialError: If the PEMs are invalid, do not match, or
                 the key type is unsupported.
@@ -352,7 +358,8 @@ class EncryptionServiceProtocol(Protocol):
             EncryptionKeyNotFoundError: If no key has the ID.
             InvalidEncryptionKeyNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `key_data` cannot be
-                stored as UTF-8 text and JSON.
+                stored as UTF-8 text and JSON, or `key_data` is nested more than 64
+                levels deep.
             EncryptionKeyNameAlreadyExistsError: If `name` is already in use.
             EncryptionDatabaseError: If the update cannot be persisted.
         """
@@ -393,7 +400,8 @@ class EncryptionServiceProtocol(Protocol):
         Raises:
             InvalidEncryptionProfileNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `profile_data` cannot
-                be stored as UTF-8 text and JSON.
+                be stored as UTF-8 text and JSON, or `profile_data` is nested more than
+                64 levels deep.
             EncryptionProfileNameAlreadyExistsError: If `name` is already in use.
             EncryptionKeyNotFoundError: If a referenced key does not exist.
             EncryptionKeyAlgorithmMismatchError: If a referenced key's algorithm does
@@ -501,7 +509,8 @@ class EncryptionServiceProtocol(Protocol):
             EncryptionProfileNotFoundError: If no profile has the ID.
             InvalidEncryptionProfileNameError: If `name` is invalid.
             InvalidEncryptionMetadataError: If `description` or `profile_data` cannot
-                be stored as UTF-8 text and JSON.
+                be stored as UTF-8 text and JSON, or `profile_data` is nested more than
+                64 levels deep.
             EncryptionProfileNameAlreadyExistsError: If `name` is already in use.
             EncryptionKeyNotFoundError: If a referenced key does not exist.
             EncryptionKeyAlgorithmMismatchError: If a referenced key's algorithm does
@@ -528,7 +537,6 @@ class EncryptionServiceProtocol(Protocol):
 
         Raises:
             EncryptionProfileNotFoundError: If no profile has the ID.
-            EncryptionKeyNotFoundError: If a referenced key no longer exists.
             InvalidCryptoParameterError: If a key is invalid for its step.
             EncryptionDatabaseError: If the profile or its keys cannot be read.
         """
@@ -572,8 +580,8 @@ class EncryptionServiceProtocol(Protocol):
 
         Raises:
             EncryptionProfileNotFoundError: If no profile has the ID.
-            EncryptionKeyNotFoundError: If a referenced key no longer exists.
             InvalidCryptoParameterError: If a key is invalid for its step.
+            FramingError: If the data is too long for a length prefix step.
             EncryptionDatabaseError: If the profile or its keys cannot be read.
         """
 
@@ -585,7 +593,6 @@ class EncryptionServiceProtocol(Protocol):
 
         Raises:
             EncryptionProfileNotFoundError: If no profile has the ID.
-            EncryptionKeyNotFoundError: If a referenced key no longer exists.
             InvalidCryptoParameterError: If a key is invalid for its step.
             DecryptionError, EncodingError, CompressionError, FramingError: If a step
                 fails to reverse.

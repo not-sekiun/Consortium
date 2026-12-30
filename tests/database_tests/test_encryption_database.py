@@ -23,10 +23,7 @@ from consortium.server.database.database_models import (
     EncryptionProfileDBModel,
     EncryptionProfileKeyDBModel,
 )
-from consortium.server.database.encryption_database import (
-    EncryptionDatabase,
-    KeyDeletionResult,
-)
+from consortium.server.database.encryption_database import EncryptionDatabase
 from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     DatabaseIntegrityError,
@@ -144,15 +141,20 @@ async def test_update_key_changes_metadata_and_bumps_timestamp(
 ):
     key = await _create_symmetric(database=database)
 
-    updated = await database.update_key(
+    updated, changed = await database.update_key(
         key_id=key.key_id, name="renamed", description="now described"
     )
 
+    assert changed
     assert updated is not None
     assert updated.name == "renamed"
     assert updated.description == "now described"
     assert updated.datetime_updated >= key.datetime_updated
-    assert await database.update_key(key_id=uuid.uuid4(), name="x") is None
+    assert await database.update_key(key_id=key.key_id, name="renamed") == (
+        updated,
+        False,
+    )
+    assert await database.update_key(key_id=uuid.uuid4(), name="x") == (None, False)
 
 
 async def test_profile_round_trips_and_lists_referenced_keys(
@@ -207,16 +209,16 @@ async def test_delete_key_is_restricted_while_a_profile_references_it(
         name="prof", description="", spec=_spec_for(key.key_id), profile_data={}
     )
 
-    assert await database.delete_key(key_id=key.key_id) == KeyDeletionResult.IN_USE
+    assert await database.delete_key(key_id=key.key_id) == (key, False)
     # Deleting the profile cascades its join rows, freeing the key.
-    assert await database.delete_profile(profile_id=profile.profile_id) is True
-    assert await database.delete_key(key_id=key.key_id) == KeyDeletionResult.DELETED
+    assert await database.delete_profile(profile_id=profile.profile_id) == profile
+    assert await database.delete_key(key_id=key.key_id) == (key, True)
     assert await database.find_key(key_id=key.key_id) is None
 
 
 async def test_delete_key_reports_not_found(database: EncryptionDatabase):
-    assert await database.delete_key(key_id=uuid.uuid4()) == KeyDeletionResult.NOT_FOUND
-    assert await database.delete_key(key_id="not-a-uuid") == KeyDeletionResult.NOT_FOUND
+    assert await database.delete_key(key_id=uuid.uuid4()) == (None, False)
+    assert await database.delete_key(key_id="not-a-uuid") == (None, False)
 
 
 async def test_deleting_a_ca_clears_the_issuer_of_its_leaves(
@@ -246,7 +248,7 @@ async def test_deleting_a_ca_clears_the_issuer_of_its_leaves(
     )
 
     assert leaf.issuer_key_id == ca.key_id
-    assert await database.delete_key(key_id=ca.key_id) == KeyDeletionResult.DELETED
+    assert await database.delete_key(key_id=ca.key_id) == (ca, True)
 
     reloaded_leaf = await database.find_key(key_id=leaf.key_id)
     assert reloaded_leaf is not None
@@ -260,15 +262,16 @@ async def test_update_profile_replaces_referenced_keys(database: EncryptionDatab
         name="prof", description="", spec=_spec_for(first.key_id), profile_data={}
     )
 
-    updated = await database.update_profile(
+    updated, changed = await database.update_profile(
         profile_id=profile.profile_id, spec=_spec_for(second.key_id)
     )
 
+    assert changed
     assert updated is not None
     assert updated.key_ids == (second.key_id,)
     # The first key is no longer referenced and can be deleted; the second cannot.
-    assert await database.delete_key(key_id=first.key_id) == KeyDeletionResult.DELETED
-    assert await database.delete_key(key_id=second.key_id) == KeyDeletionResult.IN_USE
+    assert await database.delete_key(key_id=first.key_id) == (first, True)
+    assert await database.delete_key(key_id=second.key_id) == (second, False)
 
 
 async def test_find_profile_with_key_secrets_loads_every_referenced_key(
@@ -404,7 +407,9 @@ async def test_concurrent_updates_all_succeed(file_engine: AsyncEngine):
         ),
     )
 
-    assert [item is not None and item.description for item in updated] == ["new"] * 20
+    assert [item is not None and item.description for item, _ in updated] == [
+        "new"
+    ] * 20
 
 
 @pytest.fixture

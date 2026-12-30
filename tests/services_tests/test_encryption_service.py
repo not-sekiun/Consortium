@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import uuid
 from collections.abc import AsyncIterator
@@ -243,7 +244,7 @@ async def test_import_tls_certificate_rejects_mismatched_key(services: _Services
         )
 
 
-@pytest.mark.parametrize("name", ["", " padded", "a" * 129, "half\ud800"])
+@pytest.mark.parametrize("name", ["", " padded", "a" * 129, "half\ud800", "c1\x85name"])
 async def test_invalid_key_names_are_rejected(services: _Services, name: str):
     with pytest.raises(InvalidEncryptionKeyNameError):
         await services.service.create_symmetric_key(
@@ -428,6 +429,13 @@ async def test_lists_refuse_an_invalid_page(services: _Services, page):
         await services.service.get_all_profiles(**page)
 
 
+def _nested(levels: int) -> dict:
+    data = {}
+    for _ in range(levels - 1):
+        data = {"a": data}
+    return data
+
+
 @pytest.mark.parametrize(
     ("description", "data"),
     [
@@ -436,6 +444,7 @@ async def test_lists_refuse_an_invalid_page(services: _Services, page):
         ("", {"note": "half\ud800"}),
         ("", {"note": float("nan")}),
         ("", {"note": object()}),
+        ("", _nested(levels=65)),
     ],
 )
 async def test_metadata_that_cannot_be_stored_is_refused(
@@ -469,6 +478,20 @@ async def test_metadata_that_cannot_be_stored_is_refused(
 
     assert await services.service.get_all_keys() == [key]
     assert await services.service.get_all_profiles() == [profile]
+
+
+async def test_the_deepest_metadata_that_is_accepted_fits_in_an_event(
+    services: _Services,
+):
+    key = await services.service.create_symmetric_key(
+        name="aes",
+        algorithm=EncryptionKeyAlgorithm.AES_256_GCM,
+        key_data=_nested(levels=64),
+    )
+
+    await flush_background_tasks()
+    created = services.events.events_of_type(EventType.ENCRYPTION_KEY_CREATED)
+    assert [event.data for event in created] == [{"key": key.to_json()}]
 
 
 async def test_update_key_rejects_a_duplicate_name(services: _Services):
@@ -845,6 +868,91 @@ async def test_update_profile_with_identical_values_is_a_no_op(services: _Servic
     assert services.events.events_of_type(EventType.ENCRYPTION_PROFILE_UPDATED) == []
 
 
+async def test_changing_a_number_to_a_boolean_in_the_metadata_is_a_change(
+    services: _Services,
+):
+    key = await services.service.create_symmetric_key(
+        name="aes",
+        algorithm=EncryptionKeyAlgorithm.AES_256_GCM,
+        key_data={"enabled": 1},
+    )
+    profile = await services.service.create_profile(
+        name="prof",
+        spec=PipelineSpecModel.model_validate({"steps": [{"type": "hex"}]}),
+        profile_data={"enabled": 1},
+    )
+
+    await services.service.update_key(key_id=key.key_id, key_data={"enabled": True})
+    await services.service.update_profile(
+        profile_id=profile.profile_id, profile_data={"enabled": True}
+    )
+
+    # Python considers `True` and `1` equal, so compare identity.
+    key = await services.service.get_key(key_id=key.key_id)
+    assert key.key_data["enabled"] is True
+    profile = await services.service.get_profile(profile_id=profile.profile_id)
+    assert profile.profile_data["enabled"] is True
+
+
+async def test_concurrent_updates_never_mix_what_each_caller_asked_for(
+    services: _Services,
+):
+    key = await services.service.create_symmetric_key(
+        name="first", description="old", algorithm=EncryptionKeyAlgorithm.AES_256_GCM
+    )
+    profile = await services.service.create_profile(
+        name="first",
+        description="old",
+        spec=PipelineSpecModel.model_validate({"steps": [{"type": "hex"}]}),
+    )
+    requests = [("first", "new"), ("second", "old")]
+
+    await asyncio.gather(
+        *(
+            services.service.update_key(
+                key_id=key.key_id, name=name, description=description
+            )
+            for name, description in requests
+        ),
+        *(
+            services.service.update_profile(
+                profile_id=profile.profile_id, name=name, description=description
+            )
+            for name, description in requests
+        ),
+    )
+
+    key = await services.service.get_key(key_id=key.key_id)
+    assert (key.name, key.description) in requests
+    profile = await services.service.get_profile(profile_id=profile.profile_id)
+    assert (profile.name, profile.description) in requests
+
+
+async def test_delete_events_describe_what_was_deleted(services: _Services):
+    key = await services.service.create_symmetric_key(
+        name="first", algorithm=EncryptionKeyAlgorithm.AES_256_GCM
+    )
+    profile = await services.service.create_profile(
+        name="first",
+        spec=PipelineSpecModel.model_validate({"steps": [{"type": "hex"}]}),
+    )
+
+    renamed_key, _, renamed_profile, _ = await asyncio.gather(
+        services.service.update_key(key_id=key.key_id, name="renamed"),
+        services.service.delete_key(key_id=key.key_id),
+        services.service.update_profile(profile_id=profile.profile_id, name="renamed"),
+        services.service.delete_profile(profile_id=profile.profile_id),
+    )
+
+    await flush_background_tasks()
+    [key_deleted] = services.events.events_of_type(EventType.ENCRYPTION_KEY_DELETED)
+    assert key_deleted.data == {"key": renamed_key.to_json()}
+    [profile_deleted] = services.events.events_of_type(
+        EventType.ENCRYPTION_PROFILE_DELETED
+    )
+    assert profile_deleted.data == {"profile": renamed_profile.to_json()}
+
+
 async def test_import_keypair_accepts_a_matching_public_key_with_crlf(
     services: _Services,
 ):
@@ -867,6 +975,18 @@ async def test_import_tls_certificate_rejects_malformed_pem(services: _Services)
             certificate_pem=b"not a certificate",
             private_key_pem=b"not a key",
         )
+
+
+async def test_errors_about_malformed_pem_do_not_repeat_it(services: _Services):
+    bundle = generate_self_signed_tls_certificate(common_name="host.example")
+    malformed = bundle.private_key_pem.replace(b"END PRIVATE", b"END MARKER")
+
+    for certificate_pem in (bundle.certificate_pem, malformed):
+        with pytest.raises(InvalidEncryptionKeyMaterialError) as exc_info:
+            await services.service.import_tls_certificate(
+                name="cert", certificate_pem=certificate_pem, private_key_pem=malformed
+            )
+        assert "MARKER" not in str(exc_info.value)
 
 
 async def test_import_keypair_rejects_malformed_pem(services: _Services):

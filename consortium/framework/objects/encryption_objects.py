@@ -1,4 +1,5 @@
 import base64
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
@@ -91,7 +92,7 @@ def is_valid_encryption_name(name: str) -> bool:
         return False
     if name != name.strip():
         return False
-    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in name):
+    if any(unicodedata.category(character) == "Cc" for character in name):
         return False
     # Half of a surrogate pair passes for a string, but it cannot be encoded.
     if any(0xD800 <= ord(character) <= 0xDFFF for character in name):
@@ -172,7 +173,9 @@ class EncryptionKey:
             "description": self.description,
             "kind": str(self.kind),
             "algorithm": str(self.algorithm),
-            "public_material": _public_material_base64(self.public_material),
+            "public_material": _public_material_base64(
+                public_material=self.public_material
+            ),
             "issuer_key_id": (
                 str(self.issuer_key_id) if self.issuer_key_id is not None else None
             ),

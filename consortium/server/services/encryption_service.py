@@ -76,10 +76,7 @@ from consortium.framework.service_exceptions.encryption_service_exceptions impor
 from consortium.framework.services.encryption_service import (
     EncryptionServiceProtocol,
 )
-from consortium.server.database.encryption_database import (
-    EncryptionDatabase,
-    KeyDeletionResult,
-)
+from consortium.server.database.encryption_database import EncryptionDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
     DatabaseIntegrityError,
@@ -152,18 +149,20 @@ def _certificates_only(certificate_pem: bytes) -> bytes:
             certificate.public_bytes(encoding=serialization.Encoding.PEM)
             for certificate in x509.load_pem_x509_certificates(certificate_pem)
         )
-    except _CRYPTO_PARSE_ERRORS as exc:
+    except _CRYPTO_PARSE_ERRORS:
+        # Without the parser's own message, which can repeat parts of the input.
         raise InvalidEncryptionKeyMaterialError(
-            message=f"The certificate PEM is invalid: {exc}"
+            message="The certificate is not valid PEM."
         ) from None
 
 
 def _load_private_key(private_key_pem: bytes) -> PrivateKeyTypes:
     try:
         return serialization.load_pem_private_key(private_key_pem, password=None)
-    except _CRYPTO_PARSE_ERRORS as exc:
+    except _CRYPTO_PARSE_ERRORS:
+        # Without the parser's own message, which can repeat parts of the input.
         raise InvalidEncryptionKeyMaterialError(
-            message=f"The private key PEM is invalid: {exc}"
+            message="The private key is not a valid, unencrypted PEM private key."
         ) from None
 
 
@@ -234,9 +233,10 @@ def _public_key_der(public_key_pem: bytes) -> bytes:
     # compare equal regardless of PEM framing or line endings.
     try:
         public_key = serialization.load_pem_public_key(public_key_pem)
-    except _CRYPTO_PARSE_ERRORS as exc:
+    except _CRYPTO_PARSE_ERRORS:
+        # Without the parser's own message, as a private key may have been passed.
         raise InvalidEncryptionKeyMaterialError(
-            message=f"The public key PEM is invalid: {exc}"
+            message="The public key is not a valid PEM public key."
         ) from None
     return public_key.public_bytes(
         encoding=serialization.Encoding.DER,
@@ -253,7 +253,7 @@ def _load_rsa_private_key(
         raise InvalidEncryptionKeyMaterialError(
             message="The private key is not an RSA private key."
         )
-    expected_bits = rsa_modulus_bits(algorithm)
+    expected_bits = rsa_modulus_bits(algorithm=algorithm)
     if private.key_size != expected_bits:
         raise InvalidEncryptionKeyMaterialError(
             message=(
@@ -262,6 +262,22 @@ def _load_rsa_private_key(
             )
         )
     return private
+
+
+# The event puts more levels around the metadata, and pydantic, which serializes it, stops
+# at about 97 in all. This leaves ample room.
+_MAX_METADATA_DEPTH = 64
+
+
+# Stops at the depth it is asked about, so deep or circular data cannot exhaust the stack.
+def _is_nested_deeper_than(value: object, depth: int) -> bool:
+    if isinstance(value, dict):
+        value = list(value.values())
+    elif not isinstance(value, (list, tuple)):
+        return False
+    return depth == 0 or any(
+        _is_nested_deeper_than(value=item, depth=depth - 1) for item in value
+    )
 
 
 # Refuses what could not be stored, or sent in an event afterwards.
@@ -273,6 +289,8 @@ def _validate_metadata(
         "\x00" in description or re.search(r"[\ud800-\udfff]", description)
     ):
         raise InvalidEncryptionMetadataError(field_name="description")
+    if _is_nested_deeper_than(value=data, depth=_MAX_METADATA_DEPTH):
+        raise InvalidEncryptionMetadataError(field_name=data_field)
     try:
         json.dumps(data, allow_nan=False, ensure_ascii=False).encode("utf-8")
     except TypeError, ValueError:
@@ -318,14 +336,14 @@ class EncryptionService(EncryptionServiceProtocol):
 
     @staticmethod
     def _validate_key_name(name: str) -> None:
-        if not is_valid_encryption_name(name):
+        if not is_valid_encryption_name(name=name):
             raise InvalidEncryptionKeyNameError(
                 name=name, max_length=ENCRYPTION_NAME_MAX_LENGTH
             )
 
     @staticmethod
     def _validate_profile_name(name: str) -> None:
-        if not is_valid_encryption_name(name):
+        if not is_valid_encryption_name(name=name):
             raise InvalidEncryptionProfileNameError(
                 name=name, max_length=ENCRYPTION_NAME_MAX_LENGTH
             )
@@ -416,7 +434,7 @@ class EncryptionService(EncryptionServiceProtocol):
         _validate_metadata(
             description=description, data=key_data, data_field="key_data"
         )
-        if algorithm_kind(algorithm) != EncryptionKeyKind.ASYMMETRIC:
+        if algorithm_kind(algorithm=algorithm) != EncryptionKeyKind.ASYMMETRIC:
             raise EncryptionKeyAlgorithmMismatchError(
                 message=f"{algorithm} is not an asymmetric keypair algorithm."
             )
@@ -425,7 +443,7 @@ class EncryptionService(EncryptionServiceProtocol):
         elif algorithm == EncryptionKeyAlgorithm.ED25519:
             keypair = generate_ed25519_keypair()
         else:
-            key_size = rsa_modulus_bits(algorithm)
+            key_size = rsa_modulus_bits(algorithm=algorithm)
             assert key_size is not None
             keypair = await asyncio.to_thread(generate_rsa_keypair, key_size=key_size)
         return await self._store_key(
@@ -454,7 +472,7 @@ class EncryptionService(EncryptionServiceProtocol):
         _validate_metadata(
             description=description, data=key_data, data_field="key_data"
         )
-        if algorithm_kind(algorithm) != EncryptionKeyKind.ASYMMETRIC:
+        if algorithm_kind(algorithm=algorithm) != EncryptionKeyKind.ASYMMETRIC:
             raise EncryptionKeyAlgorithmMismatchError(
                 message=f"{algorithm} is not an asymmetric keypair algorithm."
             )
@@ -470,8 +488,8 @@ class EncryptionService(EncryptionServiceProtocol):
             # Compare parsed DER, so a mathematically identical key in different PEM
             # framing or line endings is accepted.
             mismatched = public_key is not None and _public_key_der(
-                public_key
-            ) != _public_key_der(derived_public)
+                public_key_pem=public_key
+            ) != _public_key_der(public_key_pem=derived_public)
         else:
             secret_material = private_key
             derived_public = _raw_public_key(
@@ -631,7 +649,7 @@ class EncryptionService(EncryptionServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     async def find_key_by_name(self, name: str) -> EncryptionKey | None:
-        if not is_valid_encryption_name(name):
+        if not is_valid_encryption_name(name=name):
             return None
         return await self._run_database_operation(
             operation="retrieve the encryption key",
@@ -682,43 +700,24 @@ class EncryptionService(EncryptionServiceProtocol):
         _validate_metadata(
             description=description, data=key_data, data_field="key_data"
         )
-        current = await self._require_key(key_id=key_id)
-        # Only the fields that differ from the stored key are written, so re-submitting
-        # the key's own values is a no-op that neither bumps `datetime_updated` nor
-        # emits an event.
-        name_change = name if name is not None and name != current.name else None
-        description_change = (
-            description
-            if description is not None and description != current.description
-            else None
-        )
-        key_data_change = (
-            key_data if key_data is not None and key_data != current.key_data else None
-        )
-        if (
-            name_change is None
-            and description_change is None
-            and key_data_change is None
-        ):
-            return current
         try:
-            updated = await self._run_database_operation(
+            updated, changed = await self._run_database_operation(
                 operation="update the encryption key",
                 coro=self._encryption_database.update_key(
                     key_id=key_id,
-                    name=name_change,
-                    description=description_change,
-                    key_data=key_data_change,
+                    name=name,
+                    description=description,
+                    key_data=key_data,
                 ),
             )
         except EncryptionDatabaseError as exc:
-            if name_change is not None and isinstance(
-                exc.__cause__, DatabaseIntegrityError
-            ):
-                raise EncryptionKeyNameAlreadyExistsError(name=name_change) from None
+            if name is not None and isinstance(exc.__cause__, DatabaseIntegrityError):
+                raise EncryptionKeyNameAlreadyExistsError(name=name) from None
             raise
         if updated is None:
             raise EncryptionKeyNotFoundError(identifier=str(key_id))
+        if not changed:
+            return updated
         self._emit(
             event_type=EventType.ENCRYPTION_KEY_UPDATED,
             message=f"Updated encryption key: {updated.key_id}",
@@ -729,14 +728,13 @@ class EncryptionService(EncryptionServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     async def delete_key(self, key_id: str | uuid.UUID) -> None:
-        key = await self._require_key(key_id=key_id)
-        result = await self._run_database_operation(
+        key, deleted = await self._run_database_operation(
             operation="delete the encryption key",
-            coro=self._encryption_database.delete_key(key_id=key.key_id),
+            coro=self._encryption_database.delete_key(key_id=key_id),
         )
-        if result == KeyDeletionResult.NOT_FOUND:
+        if key is None:
             raise EncryptionKeyNotFoundError(identifier=str(key_id))
-        if result == KeyDeletionResult.IN_USE:
+        if not deleted:
             raise EncryptionKeyInUseError(identifier=str(key))
         self._emit(
             event_type=EventType.ENCRYPTION_KEY_DELETED,
@@ -805,7 +803,7 @@ class EncryptionService(EncryptionServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     async def find_profile_by_name(self, name: str) -> EncryptionProfile | None:
-        if not is_valid_encryption_name(name):
+        if not is_valid_encryption_name(name=name):
             return None
         return await self._run_database_operation(
             operation="retrieve the encryption profile",
@@ -849,53 +847,26 @@ class EncryptionService(EncryptionServiceProtocol):
         _validate_metadata(
             description=description, data=profile_data, data_field="profile_data"
         )
-        current = await self.get_profile(profile_id=profile_id)
         normalized_spec = (
             await self._normalize_spec(spec=spec) if spec is not None else None
         )
-        # Only the fields that differ from the stored profile are written, so
-        # re-submitting the profile's own values is a no-op that neither bumps
-        # `datetime_updated` nor emits an event.
-        name_change = name if name is not None and name != current.name else None
-        description_change = (
-            description
-            if description is not None and description != current.description
-            else None
-        )
-        profile_data_change = (
-            profile_data
-            if profile_data is not None and profile_data != current.profile_data
-            else None
-        )
-        spec_change = (
-            normalized_spec
-            if normalized_spec is not None
-            and normalized_spec.model_dump(mode="json")
-            != current.spec.model_dump(mode="json")
-            else None
-        )
-        if (
-            name_change is None
-            and description_change is None
-            and profile_data_change is None
-            and spec_change is None
-        ):
-            return current
         try:
-            updated = await self._run_database_operation(
+            updated, changed = await self._run_database_operation(
                 operation="update the encryption profile",
                 coro=self._encryption_database.update_profile(
                     profile_id=profile_id,
-                    name=name_change,
-                    description=description_change,
-                    spec=spec_change,
-                    profile_data=profile_data_change,
+                    name=name,
+                    description=description,
+                    spec=normalized_spec,
+                    profile_data=profile_data,
                 ),
             )
         except EncryptionDatabaseError as exc:
-            self._raise_profile_write_error(name=name_change, exc=exc)
+            self._raise_profile_write_error(name=name, exc=exc)
         if updated is None:
             raise EncryptionProfileNotFoundError(identifier=str(profile_id))
+        if not changed:
+            return updated
         self._emit(
             event_type=EventType.ENCRYPTION_PROFILE_UPDATED,
             message=f"Updated encryption profile: {updated.profile_id}",
@@ -906,14 +877,11 @@ class EncryptionService(EncryptionServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     async def delete_profile(self, profile_id: str | uuid.UUID) -> None:
-        profile = await self.get_profile(profile_id=profile_id)
-        deleted = await self._run_database_operation(
+        profile = await self._run_database_operation(
             operation="delete the encryption profile",
-            coro=self._encryption_database.delete_profile(
-                profile_id=profile.profile_id
-            ),
+            coro=self._encryption_database.delete_profile(profile_id=profile_id),
         )
-        if not deleted:
+        if profile is None:
             raise EncryptionProfileNotFoundError(identifier=str(profile_id))
         self._emit(
             event_type=EventType.ENCRYPTION_PROFILE_DELETED,
@@ -953,7 +921,7 @@ class EncryptionService(EncryptionServiceProtocol):
             )
         if algorithm == EncryptionKeyAlgorithm.XOR:
             self._reject_aad(algorithm=algorithm, aad=aad)
-            return XorTransform(key=secret.secret_bytes).forward(plaintext)
+            return XorTransform(key=secret.secret_bytes).forward(data=plaintext)
         if algorithm in _AEAD_ALGORITHMS:
             return self._aead_transform(secret=secret).forward(data=plaintext, aad=aad)
         raise EncryptionKeyAlgorithmMismatchError(
@@ -973,7 +941,7 @@ class EncryptionService(EncryptionServiceProtocol):
             )
         if algorithm == EncryptionKeyAlgorithm.XOR:
             self._reject_aad(algorithm=algorithm, aad=aad)
-            return XorTransform(key=secret.secret_bytes).reverse(ciphertext)
+            return XorTransform(key=secret.secret_bytes).reverse(data=ciphertext)
         if algorithm in _AEAD_ALGORITHMS:
             return self._aead_transform(secret=secret).reverse(data=ciphertext, aad=aad)
         raise EncryptionKeyAlgorithmMismatchError(
@@ -1043,7 +1011,7 @@ class EncryptionService(EncryptionServiceProtocol):
 
     @staticmethod
     def _require_symmetric(algorithm: EncryptionKeyAlgorithm) -> None:
-        if algorithm_kind(algorithm) != EncryptionKeyKind.SYMMETRIC:
+        if algorithm_kind(algorithm=algorithm) != EncryptionKeyKind.SYMMETRIC:
             raise EncryptionKeyAlgorithmMismatchError(
                 message=f"{algorithm} is not a symmetric key algorithm."
             )
@@ -1052,14 +1020,14 @@ class EncryptionService(EncryptionServiceProtocol):
     def _validate_symmetric_length(
         algorithm: EncryptionKeyAlgorithm, length: int
     ) -> None:
-        fixed = symmetric_fixed_length(algorithm)
+        fixed = symmetric_fixed_length(algorithm=algorithm)
         if fixed is not None:
             if length != fixed:
                 raise InvalidEncryptionKeyMaterialError(
                     message=f"{algorithm} keys must be exactly {fixed} bytes."
                 )
             return
-        variable = symmetric_variable_length(algorithm)
+        variable = symmetric_variable_length(algorithm=algorithm)
         if variable is not None and length < variable[0]:
             raise InvalidEncryptionKeyMaterialError(
                 message=f"{algorithm} keys must be at least {variable[0]} bytes."
@@ -1068,14 +1036,14 @@ class EncryptionService(EncryptionServiceProtocol):
     def _generate_symmetric(
         self, algorithm: EncryptionKeyAlgorithm, length: int | None
     ) -> bytes:
-        fixed = symmetric_fixed_length(algorithm)
+        fixed = symmetric_fixed_length(algorithm=algorithm)
         if fixed is not None:
             if length is not None and length != fixed:
                 raise InvalidEncryptionKeyMaterialError(
                     message=f"{algorithm} keys must be exactly {fixed} bytes."
                 )
             return generate_symmetric_key(length=fixed)
-        variable = symmetric_variable_length(algorithm)
+        variable = symmetric_variable_length(algorithm=algorithm)
         assert variable is not None
         minimum, default = variable
         resolved = default if length is None else length

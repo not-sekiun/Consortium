@@ -1,4 +1,4 @@
-import enum
+import json
 import uuid
 from collections.abc import Collection, Iterable
 from datetime import UTC, datetime
@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.api.models.encryption_models import (
@@ -27,7 +28,6 @@ from consortium.server.database.database_models import (
 )
 from consortium.server.database.sessions import BaseDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    DatabaseIntegrityError,
     DatabaseReferenceNotFoundError,
 )
 from consortium.server.utils.uuid_utils import parse_uuid
@@ -50,11 +50,9 @@ async def _require_keys(session: AsyncSession, key_ids: Iterable[uuid.UUID]) -> 
             )
 
 
-# The outcome of `delete_key`, which the service maps to a return or a typed error.
-class KeyDeletionResult(enum.Enum):
-    DELETED = enum.auto()
-    NOT_FOUND = enum.auto()
-    IN_USE = enum.auto()
+def _json_key(value: object) -> str:
+    # Python considers 1 and `True` equal, but they are different JSON.
+    return json.dumps(value, sort_keys=True)
 
 
 class EncryptionDatabase(BaseDatabase):
@@ -177,10 +175,11 @@ class EncryptionDatabase(BaseDatabase):
         name: str | None = None,
         description: str | None = None,
         key_data: dict[str, Any] | None = None,
-    ) -> EncryptionKey | None:
+    ) -> tuple[EncryptionKey | None, bool]:
+        """Returns the key, or `None` if there is none, and whether it changed."""
         parsed = parse_uuid(value=key_id)
         if parsed is None:
-            return None
+            return None, False
         try:
             async with self._session(
                 action="update the encryption key", write=True
@@ -189,49 +188,60 @@ class EncryptionDatabase(BaseDatabase):
                     EncryptionKeyDBModel, parsed, with_for_update=True
                 )
                 if key is None:
-                    return None
-                if name is not None:
+                    return None, False
+                changed = False
+                if name is not None and name != key.name:
                     key.name = name
-                if description is not None:
+                    changed = True
+                if description is not None and description != key.description:
                     key.description = description
-                if key_data is not None:
+                    changed = True
+                if key_data is not None and _json_key(value=key_data) != _json_key(
+                    value=key.key_data
+                ):
                     key.key_data = key_data
-                key.datetime_updated = datetime.now(UTC)
-                await session.flush()
-                return key.to_domain_model()
+                    # SQLAlchemy skips a value equal to the old one, as 1 is to True.
+                    flag_modified(key, "key_data")
+                    changed = True
+                if changed:
+                    key.datetime_updated = datetime.now(UTC)
+                    await session.flush()
+                return key.to_domain_model(), changed
         except StaleDataError:
-            return None
+            return None, False
 
-    async def delete_key(self, key_id: str | uuid.UUID) -> KeyDeletionResult:
+    async def delete_key(
+        self, key_id: str | uuid.UUID
+    ) -> tuple[EncryptionKey | None, bool]:
+        """Returns the key, or `None` if there is none, and whether it was deleted.
+
+        A key that a profile references is not deleted.
+        """
         parsed = parse_uuid(value=key_id)
         if parsed is None:
-            return KeyDeletionResult.NOT_FOUND
-        try:
-            async with self._session(
-                action="delete the encryption key", write=True
-            ) as session:
-                references = await session.scalar(
-                    select(func.count())
-                    .select_from(EncryptionProfileKeyDBModel)
-                    .where(EncryptionProfileKeyDBModel.key_id == parsed)
+            return None, False
+        async with self._session(
+            action="delete the encryption key", write=True
+        ) as session:
+            # The lock makes a profile that is about to reference the key wait, so the
+            # count stays right until the delete.
+            row = await session.get(EncryptionKeyDBModel, parsed, with_for_update=True)
+            if row is None:
+                return None, False
+            key = row.to_domain_model()
+            references = await session.scalar(
+                select(func.count())
+                .select_from(EncryptionProfileKeyDBModel)
+                .where(EncryptionProfileKeyDBModel.key_id == parsed)
+            )
+            if references:
+                return key, False
+            await session.execute(
+                delete(EncryptionKeyDBModel).where(
+                    EncryptionKeyDBModel.key_id == parsed
                 )
-                if references:
-                    return KeyDeletionResult.IN_USE
-                # A core DELETE reports how many rows it matched, so a row deleted
-                # concurrently between the count and here is reported as not found
-                # rather than silently as deleted.
-                result = await session.execute(
-                    delete(EncryptionKeyDBModel).where(
-                        EncryptionKeyDBModel.key_id == parsed
-                    )
-                )
-                if not result.rowcount:
-                    return KeyDeletionResult.NOT_FOUND
-        except DatabaseIntegrityError:
-            # The `ON DELETE RESTRICT` backstop fired: a profile referenced the key
-            # between the count above and the delete.
-            return KeyDeletionResult.IN_USE
-        return KeyDeletionResult.DELETED
+            )
+            return key, True
 
     async def create_profile(
         self,
@@ -331,10 +341,11 @@ class EncryptionDatabase(BaseDatabase):
         description: str | None = None,
         spec: PipelineSpecModel | None = None,
         profile_data: dict[str, Any] | None = None,
-    ) -> EncryptionProfile | None:
+    ) -> tuple[EncryptionProfile | None, bool]:
+        """Returns the profile, or `None` if there is none, and whether it changed."""
         parsed = parse_uuid(value=profile_id)
         if parsed is None:
-            return None
+            return None, False
         try:
             async with self._session(
                 action="update the encryption profile", write=True
@@ -343,18 +354,26 @@ class EncryptionDatabase(BaseDatabase):
                     EncryptionProfileDBModel, parsed, with_for_update=True
                 )
                 if profile is None:
-                    return None
-                if name is not None:
+                    return None, False
+                changed = False
+                if name is not None and name != profile.name:
                     profile.name = name
-                if description is not None:
+                    changed = True
+                if description is not None and description != profile.description:
                     profile.description = description
-                if profile_data is not None:
+                    changed = True
+                if profile_data is not None and _json_key(
+                    value=profile_data
+                ) != _json_key(value=profile.profile_data):
                     profile.profile_data = profile_data
-                profile.datetime_updated = datetime.now(UTC)
-                if spec is not None:
+                    # SQLAlchemy skips a value equal to the old one, as 1 is to True.
+                    flag_modified(profile, "profile_data")
+                    changed = True
+                if spec is not None and spec.model_dump(mode="json") != profile.spec:
                     key_ids = {uuid.UUID(ref) for ref in spec.referenced_key_refs()}
                     await _require_keys(session=session, key_ids=key_ids)
                     profile.spec = spec.model_dump(mode="json")
+                    changed = True
                     await session.execute(
                         delete(EncryptionProfileKeyDBModel).where(
                             EncryptionProfileKeyDBModel.profile_id == parsed
@@ -365,24 +384,34 @@ class EncryptionDatabase(BaseDatabase):
                         EncryptionProfileKeyDBModel(profile_id=parsed, key_id=key_id)
                         for key_id in key_ids
                     )
-                await session.flush()
-                return profile.to_domain_model()
+                if changed:
+                    profile.datetime_updated = datetime.now(UTC)
+                    await session.flush()
+                return profile.to_domain_model(), changed
         except StaleDataError:
-            return None
+            return None, False
 
-    async def delete_profile(self, profile_id: str | uuid.UUID) -> bool:
+    async def delete_profile(
+        self, profile_id: str | uuid.UUID
+    ) -> EncryptionProfile | None:
         parsed = parse_uuid(value=profile_id)
         if parsed is None:
-            return False
+            return None
         async with self._session(
             action="delete the encryption profile", write=True
         ) as session:
-            result = await session.execute(
+            row = await session.get(
+                EncryptionProfileDBModel, parsed, with_for_update=True
+            )
+            if row is None:
+                return None
+            profile = row.to_domain_model()
+            await session.execute(
                 delete(EncryptionProfileDBModel).where(
                     EncryptionProfileDBModel.profile_id == parsed
                 )
             )
-            return bool(result.rowcount)
+            return profile
 
     async def find_profile_with_key_secrets(
         self, profile_id: str | uuid.UUID

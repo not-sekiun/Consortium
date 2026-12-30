@@ -102,7 +102,8 @@ class InvalidEncryptionKeyNameError(EncryptionServiceError):
 
 class InvalidEncryptionMetadataError(EncryptionServiceError):
     """Raised when the description or the free-form metadata of a key or profile cannot
-    be stored, such as text that UTF-8 cannot encode or a value that is not JSON.
+    be stored, such as text that UTF-8 cannot encode, a value that is not JSON or
+    metadata nested more than 64 levels deep.
     """
 
     code = "INVALID_ENCRYPTION_METADATA_ERROR"
@@ -111,8 +112,8 @@ class InvalidEncryptionMetadataError(EncryptionServiceError):
         super().__init__(
             message=(
                 f"Invalid encryption field '{field_name}'. The value must be valid "
-                "JSON encodable as UTF-8, and a description must not contain a NUL "
-                "character."
+                "JSON encodable as UTF-8 and nested at most 64 levels deep, and a "
+                "description must not contain a NUL character."
             ),
             detail={"field_name": field_name},
         )
