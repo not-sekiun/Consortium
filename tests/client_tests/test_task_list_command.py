@@ -109,6 +109,26 @@ async def test_listing_all_agents_groups_tasks_and_names_agents_without_any(
     assert fake_server.calls("GET", "/tasks") == 1
 
 
+async def test_a_limited_search_without_matches_says_so(session, fake_server, terminal):
+    _serve(fake_server, [_agent("a-1", "Alpha")], [])
+
+    shown = await _list_tasks(session, terminal, "--search nothing --limit 3")
+
+    assert "No tasks found" in shown
+    assert "Alpha" in shown
+
+
+async def test_the_start_of_a_removed_agents_id_asks_for_the_whole_one(
+    session, fake_server, terminal
+):
+    _serve(fake_server, [], [_task("t-hist", "old-agent", "SUCCEEDED")])
+
+    shown = await _list_tasks(session, terminal, _id("old-agent")[:8])
+
+    assert "whole ID" in shown
+    assert fake_server.calls("GET", "/tasks") == 0
+
+
 async def test_no_agents_still_fetches_and_displays_historical_tasks(
     session, fake_server, terminal
 ):

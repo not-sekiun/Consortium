@@ -565,8 +565,8 @@ class TaskCommand(BaseConnectedCommand):
                     full_id=parsed_args.full_id,
                 )
 
-            # With a limit, an agent with none shown may still have tasks.
-            if agents_with_no_tasks and parsed_args.limit is None:
+            # When a limit cut the tasks, an agent with none shown may still have some.
+            if agents_with_no_tasks and (parsed_args.limit is None or not all_tasks):
                 print_info(
                     "No tasks found for the following agents with the specified "
                     "filters:\n"
@@ -822,6 +822,9 @@ class TaskCommand(BaseConnectedCommand):
                     rest_api=rest_api, typed_id=parsed_args.agent_id
                 )
                 if agent_id is None:
+                    print_info(
+                        "To list the tasks of an agent that was deleted, give its whole ID."
+                    )
                     return ContinueSignal()
                 parsed_args.agent_id = agent_id
         else:

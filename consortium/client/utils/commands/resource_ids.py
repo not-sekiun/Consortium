@@ -38,7 +38,8 @@ async def resolve_id(
     kind: str,
 ) -> str | None:
     if _is_whole_id(typed_id):
-        return typed_id
+        # In the usual form, as client sessions are looked up by that text.
+        return str(uuid.UUID(typed_id))
     if _PREFIX_PATTERN.fullmatch(typed_id) is None:
         print_error(f"'{typed_id}' is not the start of any {kind} ID.")
         return None

@@ -157,6 +157,8 @@ asset delete 0785
   of item. A whole ID does not.
 - A command that takes a name or an ID, such as `role info`, tries the name first, so it
   always needs the permission to list.
+- `task list` finds an agent that was deleted only by its whole ID, which `task list`
+  without an ID shows above the tasks of that agent.
 
 `Tab` completes whole IDs. To see them, add `-f` or `--full-id` to a list command, for
 which the other columns make room.
@@ -180,8 +182,12 @@ task list --reverse --limit 10
 ```
 
 `<command> list --help` names the fields that are searched and the fields to sort by.
-`remote_provider list` has no `--sort`, `channel list` has only `--limit`, and
-`session list` has none of these, as the client holds its sessions itself.
+`remote_provider list` has no `--sort` or `--reverse`, `channel list` has only `--limit`,
+and `session list` has none of these, as the client holds its sessions itself.
+
+`task list` without an agent shows one table for each agent. The order applies within each
+table, and `--limit` to all of them together: `task list --reverse --limit 10` shows the 10
+newest tasks, grouped by agent.
 
 ## Commands and help
 

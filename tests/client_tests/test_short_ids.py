@@ -104,9 +104,20 @@ async def test_a_role_is_given_by_name_or_short_id(
     assert fake_server.calls("GET", f"/roles/{_ID}") == 1
 
 
-async def test_client_sessions_are_given_by_short_id(session, fake_server, capsys):
-    start = session.client_session_id.hex[:8].upper()
+@pytest.mark.parametrize(
+    "write_id",
+    [
+        lambda session_id: session_id.hex[:8].upper(),
+        lambda session_id: str(session_id).upper(),
+        lambda session_id: session_id.hex,
+    ],
+    ids=["short", "upper case", "no dashes"],
+)
+async def test_client_sessions_are_given_by_any_form_of_their_id(
+    session, fake_server, capsys, write_id
+):
+    typed_id = write_id(session.client_session_id)
 
-    await _type(session, capsys, f'session describe {start} "lab"')
+    await _type(session, capsys, f'session describe {typed_id} "lab"')
 
     assert session.description == "lab"
