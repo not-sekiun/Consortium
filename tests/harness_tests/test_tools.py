@@ -668,10 +668,52 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
             assert len(fake.logins) == 1
 
 
+# Filters its lists by `id_prefix` and `search`, as the real server does.
+class _SearchableConsortiumServer(_ReadOnlyConsortiumServer):
+    def __init__(self) -> None:
+        super().__init__()
+        self.whole_lists: list[str] = []
+
+    def build_app(self) -> web.Application:
+        app = super().build_app()
+        app.middlewares.append(self._filter)
+        return app
+
+    @web.middleware
+    async def _filter(self, request: web.Request, handler: Any) -> web.StreamResponse:
+        response = await handler(request)
+        items = json.loads(response.text) if response.status == 200 else None
+        if not isinstance(items, list):
+            return response
+        if not request.query:
+            self.whole_lists.append(request.path)
+        prefix = request.query.get("id_prefix", "").lower()
+        text = request.query.get("search", "").lower()
+        id_fields = {
+            "/api/agents": "agent_id",
+            "/api/listeners": "listener_id",
+            "/api/agent-generators": "agent_generator_id",
+            "/api/agent-templates": "agent_template_id",
+            "/api/listener-templates": "listener_template_id",
+            "/api/tasks": "task_id",
+            "/api/stages": "stage_id",
+        }
+        id_field = id_fields.get(request.path, "resource_id")
+        fields = ("label", "name", "description", "hostname", "key")
+        return web.json_response(
+            [
+                item
+                for item in items
+                if item[id_field].startswith(prefix)
+                and any(text in str(item.get(f) or "").lower() for f in fields)
+            ]
+        )
+
+
 async def test_find_says_what_a_name_or_an_id_refers_to_on_every_server() -> None:
     async with (
-        running_server(fake=_ReadOnlyConsortiumServer()) as lab,
-        running_server(fake=_ReadOnlyConsortiumServer()) as field,
+        running_server(fake=_SearchableConsortiumServer()) as lab,
+        running_server(fake=_SearchableConsortiumServer()) as field,
     ):
         servers = Servers(configs={"lab": lab, "field": field})
         servers.open(name="lab")
@@ -714,6 +756,41 @@ async def test_find_says_what_a_name_or_an_id_refers_to_on_every_server() -> Non
             await servers.close()
 
 
+async def test_find_only_downloads_whole_lists_to_suggest_similar_names() -> None:
+    fake = _SearchableConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            for identifier in ("ws-01", _TASK_ID[:8]):
+                await by_name["find"].ainvoke({"identifier": identifier})
+            assert fake.whole_lists == []
+
+            await by_name["find"].ainvoke({"identifier": "ws-02"})
+            assert "/api/agents" in fake.whole_lists
+            # Tasks have no name to suggest.
+            assert "/api/tasks" not in fake.whole_lists
+
+
+async def test_find_only_takes_a_whole_name_and_names_a_thing_once() -> None:
+    fake = _SearchableConsortiumServer()
+    async with running_server(fake=fake) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+
+            async def find(identifier: str) -> list[dict[str, Any]]:
+                answer = await by_name["find"].ainvoke({"identifier": identifier})
+                return json.loads(answer)["found"]
+
+            # Part of a hostname, and a word of the agent's description.
+            assert await find("ws-0") == []
+            assert await find("Finance") == []
+
+            # A name that is also the start of the same thing's ID.
+            sample_agent = {**_sample_agent(), "hostname": _AGENT_ID[:8]}
+            with patch(f"{__name__}._sample_agent", return_value=sample_agent):
+                assert len(await find(_AGENT_ID[:8])) == 1
+
+
 async def test_find_does_not_call_a_name_missing_when_a_search_failed() -> None:
     # This server only lists agents and listeners; every other request is a 404.
     async with running_server(fake=FakeConsortiumServer()) as server:
@@ -721,7 +798,7 @@ async def test_find_does_not_call_a_name_missing_when_a_search_failed() -> None:
             by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
             result = json.loads(await by_name["find"].ainvoke({"identifier": "ws-99"}))
     assert result["found"] == []
-    assert "tasks on lab" in result["could_not_search"]
+    assert "stages on lab" in result["could_not_search"]
     assert "does not exist" not in result["message"]
 
 
