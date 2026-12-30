@@ -47,6 +47,7 @@ from consortium.server.exceptions.api_exceptions.http_exceptions import (
 )
 from consortium.server.models.union_response_models import (
     CredentialIngestValidationErrorResponse,
+    CredentialListValidationErrorResponse,
     CredentialUpdateValidationErrorResponse,
     RequestValidationErrorResponse,
 )
@@ -91,7 +92,7 @@ def _map_validation_error(
     dependencies=[requires(UserPermissions.READ_ALL_CREDENTIALS)],
     responses={
         200: {"model": list[CredentialModel]},
-        422: {"model": RequestValidationErrorResponse},
+        422: {"model": CredentialListValidationErrorResponse},
     },
     summary="Get All Credentials",
     description=(

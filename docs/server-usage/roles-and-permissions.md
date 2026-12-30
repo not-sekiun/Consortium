@@ -301,6 +301,9 @@ The `read` group does not include `REVEAL_CREDENTIAL_SECRET`. `ADMIN` and `OPERA
 include it by default; `SPECTATOR` does not. Filtering the credential list by secret hash
 requires it as well, because the filter shows whether a guessed secret is right.
 
+`CREATE_CREDENTIAL` can show the same: storing a credential reports whether an identical
+one, with the same realm, username and secret, was already stored.
+
 ### Stages
 
 | Permission        | Grants                                 |

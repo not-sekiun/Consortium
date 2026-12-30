@@ -107,6 +107,15 @@ async def _count_sightings(engine: AsyncEngine, credential_id: uuid.UUID) -> int
         return int(count or 0)
 
 
+def test_a_write_does_not_show_the_secret_or_what_can_guess_it():
+    write = make_write()
+
+    assert write.secret not in repr(write)
+    assert write.secret_hash not in repr(write)
+    assert "secret_hash" not in repr(write)
+    assert "chars" not in repr(write)
+
+
 async def test_create_round_trips_metadata_and_secret(database: CredentialsDatabase):
     data: dict[str, JsonValue] = {"source": "lsass", "nested": [1, 2]}
     credential, created = await database.upsert(

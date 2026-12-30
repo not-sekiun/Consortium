@@ -4,7 +4,10 @@ from collections.abc import AsyncIterator
 from unittest.mock import MagicMock
 
 import pytest
+from pydantic import TypeAdapter
+from pydantic_core import to_json
 
+from consortium.api.models.credential_models import CredentialModel
 from consortium.api.models.enums import CredentialStatus, CredentialType, EventType
 from consortium.framework.objects.credential_objects import CredentialInput
 from consortium.framework.service_exceptions import (
@@ -17,6 +20,7 @@ from consortium.framework.service_exceptions import (
 from consortium.framework.service_exceptions.collection_service_exceptions import (
     InvalidPageError,
 )
+from consortium.server.api.mappers import credential_to_model
 from consortium.server.database.credentials_database import CredentialsDatabase
 from consortium.server.database.engine import create_session_factory
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
@@ -138,6 +142,12 @@ async def test_secret_whitespace_preserved_and_retrievable(
     assert secret.secret == "  spaced  "
     # The redacting repr never prints the plaintext.
     assert "spaced" not in repr(secret)
+    assert "<redacted>" in repr(secret)
+    # A weak secret can be guessed from its hash and length.
+    for shown in (repr(secret), repr(result.credential)):
+        assert secret.secret_hash not in shown
+        assert "secret_hash" not in shown
+        assert "secret_length" not in shown
 
 
 async def test_create_resolves_agent_and_records_sighting(
@@ -293,6 +303,9 @@ async def test_cross_account_reuse_correlates_by_secret_hash(
     )
     await service.create(
         secret="reused", secret_type=CredentialType.PASSWORD, username="bob"
+    )
+    await service.create(
+        secret="unique", secret_type=CredentialType.PASSWORD, username="carol"
     )
     shared_hash = alice.credential.secret_hash
     matches = await service.get_all(secret_hash=shared_hash)
@@ -470,3 +483,58 @@ async def test_update_detects_json_type_change(service: CredentialsService):
 async def test_get_all_rejects_nul_byte_in_filter(service: CredentialsService):
     with pytest.raises(InvalidCredentialFieldError):
         await service.get_all(realm="corp\x00")
+
+
+def _nested(levels: int) -> dict[str, object]:
+    # A mapping is one level, and each list in it one more.
+    value: object = "leaf"
+    for _ in range(levels - 1):
+        value = [value]
+    return {"nested": value}
+
+
+@pytest.mark.parametrize("levels", [65, 100_000])
+async def test_data_nested_too_deeply_is_refused(
+    service: CredentialsService, levels: int
+):
+    existing = await service.create(secret=_SECRET, secret_type=CredentialType.PASSWORD)
+    data = _nested(levels=levels)
+
+    for store in (
+        service.create(
+            secret="other", secret_type=CredentialType.PASSWORD, credential_data=data
+        ),
+        service.create_many(
+            items=[
+                CredentialInput(
+                    secret="other",
+                    secret_type=CredentialType.PASSWORD,
+                    credential_data=data,
+                )
+            ]
+        ),
+        service.update(
+            credential_id=existing.credential.credential_id, credential_data=data
+        ),
+    ):
+        with pytest.raises(InvalidCredentialFieldError, match="nested"):
+            await store
+
+    assert await service.get_all() == [existing.credential]
+
+
+async def test_the_deepest_accepted_data_can_still_be_sent(
+    service: CredentialsService, events_service: RecordingEventsService
+):
+    result = await service.create(
+        secret=_SECRET,
+        secret_type=CredentialType.PASSWORD,
+        credential_data=_nested(levels=64),
+    )
+    await flush_background_tasks()
+
+    # The event and the list response, each with what is around the data.
+    (event,) = events_service.events_of_type(EventType.CREDENTIAL_CREATED)
+    to_json({"type": "event", "data": event.data})
+    models = [credential_to_model(credential=result.credential)]
+    TypeAdapter(list[CredentialModel]).dump_json(models)

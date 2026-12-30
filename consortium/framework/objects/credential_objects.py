@@ -61,8 +61,8 @@ class Credential:
     realm: str | None
     username: str | None
     secret_type: CredentialType
-    secret_hash: str
-    secret_length: int
+    secret_hash: str = field(repr=False)
+    secret_length: int = field(repr=False)
     status: CredentialStatus
     description: str
     tags: tuple[str, ...]
@@ -114,7 +114,7 @@ class CredentialSecret:
             f"CredentialSecret(credential_id={self.credential_id!r}, "
             f"realm={self.realm!r}, username={self.username!r}, "
             f"secret_type={self.secret_type!r}, "
-            f"secret=<redacted {len(self.secret)} chars>)"
+            f"secret=<redacted>)"
         )
 
 
@@ -172,7 +172,7 @@ class CredentialInput:
 
     def __repr__(self) -> str:
         return (
-            f"CredentialInput(secret=<redacted {len(self.secret)} chars>, "
+            f"CredentialInput(secret=<redacted>, "
             f"secret_type={self.secret_type!r}, username={self.username!r}, "
             f"realm={self.realm!r}, status={self.status!r}, "
             f"description={self.description!r}, tags={self.tags!r}, "
