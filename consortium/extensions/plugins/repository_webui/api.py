@@ -306,15 +306,23 @@ def build_api_app(
             },
         }
 
-    @app.get("/resources/{repo}")
-    async def list_resources(
+    # What the server's own list of a repository, which the page also reads, does not have.
+    @app.get("/resources/{repo}/file-info")
+    async def get_file_info_by_resource_id(
         repo: RepositoryKind,
         user: CurrentUser,
-    ) -> list[dict[str, Any]]:
+    ) -> dict[str, dict[str, Any]]:
         spec = _REPO_SPECS[repo]
         auth.require_permission(user, spec.read_all_permission)
         resources = spec.get_all(services)
-        return [await _serialize_resource(resource) for resource in resources]
+
+        def describe_all() -> dict[str, dict[str, Any]]:
+            return {
+                str(resource.resource_id): _describe_resource_file(resource)
+                for resource in resources
+            }
+
+        return await asyncio.to_thread(describe_all)
 
     @app.get("/resources/{repo}/{resource_id}/inspect")
     async def inspect_resource(

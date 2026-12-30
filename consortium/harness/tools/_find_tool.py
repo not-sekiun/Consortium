@@ -2,6 +2,7 @@
 
 import asyncio
 import difflib
+import re
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any
 
@@ -19,36 +20,37 @@ from consortium.harness.tools._consortium_helpers import format_result
 
 _MAX_SIMILAR = 5
 _MAX_HOSTNAMES = 50
-# Shorter beginnings of an ID match by chance.
-_MIN_ID_PREFIX = 4
+# What can be the start of an ID. Shorter ones match by chance.
+_ID_PREFIX_PATTERN = re.compile(r"[0-9a-f][0-9a-f-]{3,35}")
 
-# What can be searched: the kind, how to list it, its ID field, and the fields people name it by.
-_KINDS: list[tuple[str, Callable[[RestAPI], Awaitable[Any]], str, tuple[str, ...]]] = [
-    ("agent", lambda api: api.get_all_agents(), "agent_id", ("hostname", "name")),
-    ("listener", lambda api: api.get_all_listeners(), "listener_id", ("name",)),
+# What can be searched: the kind, how to list it, its ID field, and the fields people name it by,
+# which the server's own search covers.
+_KINDS: list[tuple[str, Callable[..., Awaitable[Any]], str, tuple[str, ...]]] = [
+    ("agent", RestAPI.get_all_agents, "agent_id", ("hostname", "name")),
+    ("listener", RestAPI.get_all_listeners, "listener_id", ("name",)),
     (
         "agent generator",
-        lambda api: api.get_all_agent_generators(),
+        RestAPI.get_all_agent_generators,
         "agent_generator_id",
         ("name",),
     ),
     (
         "agent template",
-        lambda api: api.get_all_agent_templates(),
+        RestAPI.get_all_agent_templates,
         "agent_template_id",
         ("label", "name"),
     ),
     (
         "listener template",
-        lambda api: api.get_all_listener_templates(),
+        RestAPI.get_all_listener_templates,
         "listener_template_id",
         ("label", "name"),
     ),
-    ("task", lambda api: api.get_all_tasks(), "task_id", ()),
-    ("stage", lambda api: api.get_all_stages(), "stage_id", ("key", "name")),
-    ("asset", lambda api: api.get_all_assets(), "resource_id", ("name",)),
-    ("artifact", lambda api: api.get_all_artifacts(), "resource_id", ("name",)),
-    ("payload", lambda api: api.get_all_payloads(), "resource_id", ("name",)),
+    ("task", RestAPI.get_all_tasks, "task_id", ()),
+    ("stage", RestAPI.get_all_stages, "stage_id", ("key", "name")),
+    ("asset", RestAPI.get_all_assets, "resource_id", ("name",)),
+    ("artifact", RestAPI.get_all_artifacts, "resource_id", ("name",)),
+    ("payload", RestAPI.get_all_payloads, "resource_id", ("name",)),
 ]
 
 
@@ -76,28 +78,51 @@ def build_find_tool(servers: Servers) -> BaseTool:
             raise ToolException("The identifier is empty.")
         found: list[dict[str, Any]] = []
         others: dict[str, dict[str, Any]] = {}
-        not_searched: list[str] = []
+        not_searched: set[str] = set()
+
+        def describe(server: str, kind: Any, item: Any) -> dict[str, Any]:
+            label, _, id_field, name_fields = kind
+            names = {f: getattr(item, f) for f in name_fields if getattr(item, f)}
+            return {
+                "kind": label,
+                "server": server,
+                id_field: str(getattr(item, id_field)),
+                **names,
+            }
 
         async def search(server: str, kind: Any) -> None:
-            label, list_all, id_field, name_fields = kind
+            label, list_all, _, name_fields = kind
+            by_id, by_text = [], []
+            try:
+                async with servers.session(name=server).rest_api() as rest_api:
+                    if _ID_PREFIX_PATTERN.fullmatch(wanted):
+                        by_id = await list_all(rest_api, id_prefix=wanted)
+                    if name_fields:
+                        by_text = await list_all(rest_api, search=wanted)
+            except ConsortiumAPIError, HarnessError:
+                not_searched.add(f"{label}s on {server}")
+                return
+            found.extend(describe(server=server, kind=kind, item=i) for i in by_id)
+            # The server also finds the text inside a longer name or a description.
+            for item in by_text:
+                entry = describe(server=server, kind=kind, item=item)
+                names = {entry[f].lower() for f in name_fields if f in entry}
+                if wanted in names and entry not in found:
+                    found.append(entry)
+
+        async def collect_names(server: str, kind: Any) -> None:
+            label, list_all, _, name_fields = kind
             try:
                 async with servers.session(name=server).rest_api() as rest_api:
                     items = await list_all(rest_api)
             except ConsortiumAPIError, HarnessError:
-                not_searched.append(f"{label}s on {server}")
+                not_searched.add(f"{label}s on {server}")
                 return
             for item in items:
-                item_id = str(getattr(item, id_field))
-                names = {f: getattr(item, f) for f in name_fields if getattr(item, f)}
-                entry = {"kind": label, "server": server, id_field: item_id, **names}
-                if wanted in {
-                    item_id.lower(),
-                    *(n.lower() for n in names.values()),
-                } or (
-                    len(wanted) >= _MIN_ID_PREFIX and item_id.lower().startswith(wanted)
-                ):
-                    found.append(entry)
-                others.update({name.lower(): entry for name in names.values()})
+                entry = describe(server=server, kind=kind, item=item)
+                others.update(
+                    {entry[f].lower(): entry for f in name_fields if f in entry}
+                )
 
         names = servers.open_names
         await asyncio.gather(
@@ -105,6 +130,15 @@ def build_find_tool(servers: Servers) -> BaseTool:
         )
         result: dict[str, Any] = {"found": found}
         if not found:
+            # Only now are whole lists needed, to suggest names that are similar.
+            await asyncio.gather(
+                *(
+                    collect_names(server=server, kind=kind)
+                    for server in names
+                    for kind in _KINDS
+                    if kind[3]
+                )
+            )
             result["message"] = (
                 f"'{identifier}' does not exist. All connected servers "
                 f"({', '.join(names) or 'none'}) were searched, and nothing there has "
