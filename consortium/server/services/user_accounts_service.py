@@ -13,9 +13,6 @@ from consortium.api.models.user_account_models import (
 )
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.objects.user_account_objects import UserAccount
-from consortium.framework.service_exceptions.collection_service_exceptions import (
-    InvalidPageError,
-)
 from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     InvalidUserAccountRoleError,
@@ -37,6 +34,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseReferenceNotFoundError,
 )
 from consortium.server.services.logging_service import LoggingService
+from consortium.server.utils.collection_utils import check_page
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -50,6 +48,7 @@ from consortium.server.utils.uuid_utils import (
     canonicalize_uuid,
     normalize_uuid,
     parse_uuid,
+    parse_uuids,
 )
 
 if TYPE_CHECKING:
@@ -130,10 +129,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
         limit: int | None = None,
         offset: int | None = None,
     ) -> list[UserAccount]:
-        if limit is not None and limit < 1:
-            raise InvalidPageError(parameter="limit", minimum=1)
-        if offset is not None and offset < 0:
-            raise InvalidPageError(parameter="offset", minimum=0)
+        check_page(limit=limit, offset=offset)
 
         if role_id is None:
             parsed_role_id = None
@@ -146,13 +142,7 @@ class UserAccountsService(UserAccountsServiceProtocol):
                 )
                 return []
 
-        parsed_ids = None
-        if ids is not None:
-            parsed_ids = [
-                parsed_id
-                for value in ids
-                if (parsed_id := parse_uuid(value=value)) is not None
-            ]
+        parsed_ids = None if ids is None else parse_uuids(values=ids)
 
         try:
             user_accounts = await self._user_accounts_database.get_all(

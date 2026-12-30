@@ -510,6 +510,43 @@ async def test_account_and_role_requests_reach_the_server_as_sent(
                 "offset": 10,
             },
         ),
+        ("get_all_credentials", "/credentials", {}, None),
+        (
+            "get_all_credentials",
+            "/credentials",
+            {
+                "realm": "CORP",
+                "username": "admin",
+                "secret_type": "PASSWORD",
+                "status": "VALID",
+                "tag": "prod",
+                "secret_hash": "ab12",
+                "agent_id": "a-1",
+                "artifact_id": "ar-1",
+                "ids": ["c-1", "c-2"],
+                "id_prefix": "3fa8",
+                "search": "dc01",
+                "sort": "-datetime_last_seen",
+                "limit": 5,
+                "offset": 0,
+            },
+            {
+                "realm": "CORP",
+                "username": "admin",
+                "secret_type": "PASSWORD",
+                "status": "VALID",
+                "tag": "prod",
+                "secret_hash": "ab12",
+                "agent_id": "a-1",
+                "artifact_id": "ar-1",
+                "id": ["c-1", "c-2"],
+                "id_prefix": "3fa8",
+                "search": "dc01",
+                "sort": "-datetime_last_seen",
+                "limit": 5,
+                "offset": 0,
+            },
+        ),
     ],
 )
 async def test_list_parameters_are_sent_as_query_parameters(
@@ -526,7 +563,11 @@ async def test_list_parameters_are_sent_as_query_parameters(
 # A URL cannot say "no IDs", and the server would answer such a request with everything.
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("get_all_tasks", "/tasks"), ("get_all_user_accounts", "/user-accounts")],
+    [
+        ("get_all_tasks", "/tasks"),
+        ("get_all_user_accounts", "/user-accounts"),
+        ("get_all_credentials", "/credentials"),
+    ],
 )
 async def test_an_empty_collection_of_ids_sends_no_request(
     api, fake_server, method, path

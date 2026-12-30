@@ -139,6 +139,7 @@ def register_server_exception_handlers(app: FastAPI) -> None:
                         "result_id": "result",
                         "agent_id": "agent",
                         "resource_id": "resource",
+                        "credential_id": "credential",
                     }
                     resource_name = path_param_to_resource_name_map.get(
                         param_name,

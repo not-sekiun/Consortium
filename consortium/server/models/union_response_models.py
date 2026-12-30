@@ -28,7 +28,9 @@ from consortium.framework.object_exceptions import (
 )
 from consortium.framework.service_exceptions import (
     agent_generators_service_exceptions,
+    agents_service_exceptions,
     authorization_service_exceptions,
+    credentials_service_exceptions,
     listeners_service_exceptions,
     repository_service_exceptions,
     staging_service_exceptions,
@@ -38,6 +40,7 @@ from consortium.server.exceptions.api_exceptions import (
     agent_generators_api_exceptions,
     agent_templates_api_exceptions,
     agents_api_exceptions,
+    credentials_api_exceptions,
     listener_templates_api_exceptions,
     listeners_api_exceptions,
     repository_api_exceptions,
@@ -548,6 +551,58 @@ AssetUploadArchiveFormatErrorResponse = _create_union_response_model(
         _archive_file_format_not_specified_error,
         _invalid_archive_file_format_error,
         _directory_file_not_archive_file_error,
+    ),
+)
+
+# Credentials.
+_empty_credential_secret_error = credentials_api_exceptions.EmptyCredentialSecretError.from_consortium_exception(
+    consortium_exception=credentials_service_exceptions.EmptyCredentialSecretError(),
+)
+_invalid_credential_field_error = (
+    credentials_api_exceptions.InvalidCredentialFieldError.from_consortium_exception(
+        consortium_exception=credentials_service_exceptions.InvalidCredentialFieldError(
+            field_name="<field_name>",
+            reason="<reason>",
+        ),
+    )
+)
+_unknown_credential_agent_error = (
+    credentials_api_exceptions.UnknownCredentialAgentError.from_consortium_exception(
+        consortium_exception=agents_service_exceptions.AgentNotFoundError(
+            agent_id="<agent_id>",
+        ),
+    )
+)
+
+# Ingesting a credential (single or batch): an empty secret, an invalid field, an unknown
+# attributed agent, or a body that fails validation.
+CredentialIngestValidationErrorResponse = _create_union_response_model(
+    "CredentialIngestValidationErrorResponse",
+    (
+        _empty_credential_secret_error,
+        _invalid_credential_field_error,
+        _unknown_credential_agent_error,
+        _unprocessable_entity_error,
+    ),
+)
+
+# Listing credentials: a filter that the service refuses, or a parameter that fails
+# validation.
+CredentialListValidationErrorResponse = _create_union_response_model(
+    "CredentialListValidationErrorResponse",
+    (
+        _invalid_credential_field_error,
+        _unprocessable_entity_error,
+    ),
+)
+
+# Updating a credential: an invalid field on top of the shared request errors.
+CredentialUpdateValidationErrorResponse = _create_union_response_model(
+    "CredentialUpdateValidationErrorResponse",
+    (
+        _invalid_credential_field_error,
+        _invalid_uuid_error,
+        _unprocessable_entity_error,
     ),
 )
 

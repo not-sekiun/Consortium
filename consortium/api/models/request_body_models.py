@@ -1,4 +1,5 @@
 from typing import Any
+from uuid import UUID
 
 from pydantic import (
     UUID4,
@@ -10,7 +11,12 @@ from pydantic import (
 )
 from pydantic_core import PydanticSerializationError, to_json
 
-from consortium.api.models.enums import StageSourceType, UserPermissions
+from consortium.api.models.enums import (
+    CredentialStatus,
+    CredentialType,
+    StageSourceType,
+    UserPermissions,
+)
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 
 
@@ -121,6 +127,54 @@ class UpdateRepositoryResourceRequestBodyModel(RequestModel):
 
     name: str | None = None
     description: str | None = None
+
+
+class CredentialInputModel(RequestModel):
+    """One credential in a bulk-ingest request body."""
+
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    secret: str = Field(repr=False)
+    secret_type: CredentialType
+    username: str | None = None
+    realm: str | None = None
+    status: CredentialStatus = CredentialStatus.UNVERIFIED
+    description: str = ""
+    tags: list[str] = []
+    credential_data: dict[str, JsonValue] | None = None
+    agent_id: UUID4 | None = None
+    task_id: UUID | None = None
+    artifact_id: UUID | None = None
+    host: str | None = None
+    origin: str = ""
+
+
+class CreateCredentialRequestBodyModel(RequestModel):
+    """A single harvested credential to ingest."""
+
+    # NaN and infinity cannot be written back as JSON.
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    secret: str = Field(repr=False)
+    secret_type: CredentialType
+    username: str | None = None
+    realm: str | None = None
+    status: CredentialStatus = CredentialStatus.UNVERIFIED
+    description: str = ""
+    tags: list[str] = []
+    credential_data: dict[str, JsonValue] | None = None
+    agent_id: UUID4 | None = None
+    task_id: UUID | None = None
+    artifact_id: UUID | None = None
+    host: str | None = None
+    origin: str = ""
+
+
+class CreateCredentialsRequestBodyModel(RequestModel):
+    """A batch of harvested credentials to ingest in one transaction."""
+
+    items: list[CredentialInputModel]
 
 
 class CreateStageRequestBodyModel(RequestModel):

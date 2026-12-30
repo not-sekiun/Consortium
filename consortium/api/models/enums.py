@@ -143,6 +143,17 @@ class UserPermissions(StrEnum):
     UPDATE_PAYLOAD = "UPDATE_PAYLOAD"
     DELETE_PAYLOAD = "DELETE_PAYLOAD"
 
+    # Permissions for the /api/credentials endpoint. Reading a credential's metadata and
+    # revealing its raw secret are separate permissions. The secret permission uses the
+    # REVEAL_ verb, not READ_, so it is grouped under its own action and the broad `read`
+    # group never grants plaintext secret access (mirroring READ_ vs DOWNLOAD_ elsewhere).
+    CREATE_CREDENTIAL = "CREATE_CREDENTIAL"
+    READ_ALL_CREDENTIALS = "READ_ALL_CREDENTIALS"
+    READ_CREDENTIAL = "READ_CREDENTIAL"
+    REVEAL_CREDENTIAL_SECRET = "REVEAL_CREDENTIAL_SECRET"
+    UPDATE_CREDENTIAL = "UPDATE_CREDENTIAL"
+    DELETE_CREDENTIAL = "DELETE_CREDENTIAL"
+
     # Permissions for the /api/stages endpoint
     CREATE_STAGE = "CREATE_STAGE"
     READ_ALL_STAGES = "READ_ALL_STAGES"
@@ -197,6 +208,10 @@ class EventType(StrEnum):
         ARTIFACT_CREATED: An artifact is created.
         ARTIFACT_UPDATED: An artifact is updated.
         ARTIFACT_DELETED: An artifact is deleted.
+        CREDENTIAL_CREATED: A credential is created.
+        CREDENTIAL_UPDATED: A credential is updated, or a new harvest merged into it.
+        CREDENTIAL_DELETED: A credential is deleted.
+        CREDENTIALS_BULK_INGESTED: A batch of credentials is ingested in one operation.
         STAGE_CREATED: A stage is created.
         STAGE_UPDATED: A stage is updated.
         STAGE_DELETED: A stage is deleted.
@@ -254,6 +269,11 @@ class EventType(StrEnum):
     ARTIFACT_UPDATED = "ARTIFACT_UPDATED"
     ARTIFACT_DELETED = "ARTIFACT_DELETED"
 
+    CREDENTIAL_CREATED = "CREDENTIAL_CREATED"
+    CREDENTIAL_UPDATED = "CREDENTIAL_UPDATED"
+    CREDENTIAL_DELETED = "CREDENTIAL_DELETED"
+    CREDENTIALS_BULK_INGESTED = "CREDENTIALS_BULK_INGESTED"
+
     STAGE_CREATED = "STAGE_CREATED"
     STAGE_UPDATED = "STAGE_UPDATED"
     STAGE_DELETED = "STAGE_DELETED"
@@ -280,6 +300,27 @@ class TaskState(StrEnum):
     FAILED = "FAILED"
     ERRORED = "ERRORED"
     CANCELLED = "CANCELLED"
+
+
+class CredentialType(StrEnum):
+    """The kind of secret a harvested credential holds."""
+
+    PASSWORD = "PASSWORD"
+    NTLM_HASH = "NTLM_HASH"
+    KERBEROS_KEY = "KERBEROS_KEY"
+    KERBEROS_TICKET = "KERBEROS_TICKET"
+    SSH_KEY = "SSH_KEY"
+    API_TOKEN = "API_TOKEN"
+    HASH = "HASH"
+    OTHER = "OTHER"
+
+
+class CredentialStatus(StrEnum):
+    """Whether a harvested credential has been verified against its target."""
+
+    UNVERIFIED = "UNVERIFIED"
+    VALID = "VALID"
+    INVALID = "INVALID"
 
 
 class OpSecLevel(StrEnum):

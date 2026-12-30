@@ -609,6 +609,7 @@ async def test_losing_an_events_permission_withholds_it_and_keeps_the_connection
         (UserPermissions.READ_PAYLOAD, ("PAYLOAD_",)),
         (UserPermissions.READ_ASSET, ("ASSET_",)),
         (UserPermissions.READ_ARTIFACT, ("ARTIFACT_",)),
+        (UserPermissions.READ_CREDENTIAL, ("CREDENTIAL_", "CREDENTIALS_")),
         (UserPermissions.READ_STAGE, ("STAGE_",)),
     ],
 )

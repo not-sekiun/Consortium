@@ -1,18 +1,19 @@
 import uuid
 from collections.abc import Collection
 
-from sqlalchemy import bindparam, delete, func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.api.models.user_account_models import UserAccountSort
 from consortium.framework.objects.user_account_objects import UserAccount
+from consortium.server.database.collection_queries import filter_sort_and_page
 from consortium.server.database.database_models import RoleDBModel, UserAccountDBModel
 from consortium.server.database.sessions import BaseDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     DatabaseReferenceNotFoundError,
 )
-from consortium.server.utils.uuid_utils import parse_uuid, uuid_prefix_bounds
+from consortium.server.utils.uuid_utils import parse_uuid
 
 
 async def _require_role(session: AsyncSession, role_id: str | uuid.UUID) -> uuid.UUID:
@@ -68,43 +69,20 @@ class UserAccountsDatabase(BaseDatabase):
         statement = select(UserAccountDBModel)
         if role_id is not None:
             statement = statement.where(UserAccountDBModel.role_id == role_id)
-        if ids is not None:
-            if not ids:
-                return []
-            # Written into the statement: there is no maximum, and both databases
-            # limit the number of bound parameters.
-            statement = statement.where(
-                UserAccountDBModel.user_account_id.in_(
-                    bindparam(
-                        key="ids",
-                        value=list(ids),
-                        expanding=True,
-                        literal_execute=True,
-                    )
-                )
-            )
-        if id_prefix is not None:
-            bounds = uuid_prefix_bounds(prefix=id_prefix)
-            if bounds is None:
-                return []
-            statement = statement.where(
-                UserAccountDBModel.user_account_id.between(*bounds)
-            )
-        if search is not None:
-            # No stored text holds a NUL on PostgreSQL, and SQLite would search for
-            # only what comes before it.
-            if "\x00" in search:
-                return []
-            statement = statement.where(
-                UserAccountDBModel.username.icontains(search, autoescape=True)
-            )
-        sort_column = {"username": func.lower(UserAccountDBModel.username)}[
-            sort.removeprefix("-")
-        ]
-        order = (sort_column, UserAccountDBModel.user_account_id)
-        if sort.startswith("-"):
-            order = tuple(column.desc() for column in order)
-        statement = statement.order_by(*order).limit(limit).offset(offset)
+        statement = filter_sort_and_page(
+            statement=statement,
+            id_column=UserAccountDBModel.user_account_id,
+            search_columns=[UserAccountDBModel.username],
+            sort_columns={"username": func.lower(UserAccountDBModel.username)},
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
+        if statement is None:
+            return []
 
         async with self._session(action="get all user accounts") as session:
             result = await session.scalars(statement)

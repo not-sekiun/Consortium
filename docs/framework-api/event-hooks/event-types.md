@@ -95,6 +95,19 @@ Payload, asset, and artifact events all follow the same CRUD pattern.
 | `ARTIFACT_UPDATED` | An artifact's properties are modified |
 | `ARTIFACT_DELETED` | An artifact is deleted                |
 
+## Credential events
+
+Each event for a single credential carries the metadata returned by
+`GET /api/credentials/{credential_id}`: never the secret, its hash or its length. Read those
+with `self.services.credentials.get_secret()`.
+
+| EventType                   | Fires when                                                                 |
+|-----------------------------|----------------------------------------------------------------------------|
+| `CREDENTIAL_CREATED`        | A new credential is stored                                                 |
+| `CREDENTIAL_UPDATED`        | A credential's properties are modified, or a repeated harvest merges into it |
+| `CREDENTIAL_DELETED`        | A credential is deleted                                                    |
+| `CREDENTIALS_BULK_INGESTED` | A batch of credentials is stored. Carries only the counts, and replaces the events for each credential |
+
 ## Stage events
 
 | EventType       | Fires when                                                       |

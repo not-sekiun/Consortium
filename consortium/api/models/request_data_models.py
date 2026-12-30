@@ -1,6 +1,6 @@
-from pydantic import UUID4, Field
+from pydantic import UUID4, ConfigDict, Field, JsonValue
 
-from consortium.api.models.enums import UserPermissions
+from consortium.api.models.enums import CredentialStatus, UserPermissions
 from consortium.api.models.request_body_models import RequestModel
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 
@@ -39,3 +39,18 @@ class UpdateRoleRequestDataModel(RequestModel):
     name: str | None = None
     description: str | None = None
     permissions: list[UserPermissions] | None = None
+
+
+class UpdateCredentialRequestDataModel(RequestModel):
+    """Partial update to a credential's mutable metadata. Omitted fields stay unchanged.
+
+    Supplying `tags` or `credential_data` replaces the current value entirely.
+    """
+
+    # Reject NaN/Infinity in `credential_data` at the boundary, as the create models do.
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    status: CredentialStatus | None = None
+    description: str | None = None
+    tags: list[str] | None = None
+    credential_data: dict[str, JsonValue] | None = None

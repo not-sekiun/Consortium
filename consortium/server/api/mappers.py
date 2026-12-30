@@ -4,6 +4,7 @@
 from consortium.api.models.agent_template_models import (
     AgentTemplateReferenceModel,
 )
+from consortium.api.models.credential_models import CredentialSecretModel
 from consortium.api.models.listener_template_models import (
     ListenerTemplateReferenceModel,
 )
@@ -13,6 +14,7 @@ from consortium.api.models.remote_provider_models import (
 )
 from consortium.api.models.role_models import RoleModel, RoleReferenceModel
 from consortium.api.models.user_account_models import UserAccountModel
+from consortium.framework.objects.credential_objects import CredentialSecret
 from consortium.framework.objects.role_objects import Role, RoleReference
 from consortium.framework.objects.user_account_objects import UserAccount
 from consortium.server.objects.remote_provider_objects import RemoteProvider
@@ -38,6 +40,18 @@ def user_account_to_model(user_account: UserAccount) -> UserAccountModel:
         user_account_id=user_account.user_account_id,
         username=user_account.username,
         role=role_reference_to_model(role=user_account.role),
+    )
+
+
+def credential_secret_to_model(secret: CredentialSecret) -> CredentialSecretModel:
+    return CredentialSecretModel(
+        credential_id=secret.credential_id,
+        realm=secret.realm,
+        username=secret.username,
+        secret_type=secret.secret_type,
+        secret=secret.secret,
+        secret_hash=secret.secret_hash,
+        secret_length=secret.secret_length,
     )
 
 

@@ -83,8 +83,8 @@ permission:
 | A domain and an action  | The permissions that are in both                | `listeners:read` |
 
 The action is the first word of a permission's name, in lowercase: `read`, `create`,
-`update`, `delete`, `start`, `stop`, `cancel`, `task`, `upload`, `download`, `logout` or
-`use`. The domains are:
+`update`, `delete`, `start`, `stop`, `cancel`, `task`, `upload`, `download`, `reveal`,
+`logout` or `use`. The domains are:
 
 | Domain             | Permissions                                                                 |
 |--------------------|-----------------------------------------------------------------------------|
@@ -101,6 +101,7 @@ The action is the first word of a permission's name, in lowercase: `read`, `crea
 | `assets`           | Assets                                                                      |
 | `artifacts`        | Artifacts                                                                   |
 | `payloads`         | Payloads                                                                    |
+| `credentials`      | Harvested credentials                                                       |
 | `stages`           | Stages                                                                      |
 
 A group is shorthand for typing its permissions. The role stores the permissions, not the
@@ -232,6 +233,7 @@ Subscribing to an event also requires the permission to read the object it is ab
 | `PAYLOAD_*`                                                                                      | `READ_PAYLOAD`           |
 | `ASSET_*`                                                                                        | `READ_ASSET`             |
 | `ARTIFACT_*`                                                                                     | `READ_ARTIFACT`          |
+| `CREDENTIAL_*` and `CREDENTIALS_BULK_INGESTED`                                                   | `READ_CREDENTIAL`        |
 | `STAGE_*`                                                                                        | `READ_STAGE`             |
 
 Everyone can subscribe to `USER_UPDATED`, which a session receives when its own display
@@ -283,6 +285,24 @@ without live updates. If it gains the permission, they have to reconnect to get 
 | `READ_PAYLOAD`      | Read a payload by its payload ID.   |
 | `UPDATE_PAYLOAD`    | Update a payload by its payload ID. |
 | `DELETE_PAYLOAD`    | Delete a payload by its payload ID. |
+
+### Credentials
+
+| Permission                 | Grants                                                               |
+|----------------------------|----------------------------------------------------------------------|
+| `CREATE_CREDENTIAL`        | Store credentials, one at a time or in bulk.                         |
+| `READ_ALL_CREDENTIALS`     | List credentials without their secrets.                              |
+| `READ_CREDENTIAL`          | Read a credential and its sightings by its ID, without its secret.   |
+| `REVEAL_CREDENTIAL_SECRET` | Read a credential's plaintext secret, its hash and its length.       |
+| `UPDATE_CREDENTIAL`        | Update a credential's status, description, tags or data.             |
+| `DELETE_CREDENTIAL`        | Delete a credential and its sightings.                               |
+
+The `read` group does not include `REVEAL_CREDENTIAL_SECRET`. `ADMIN` and `OPERATOR`
+include it by default; `SPECTATOR` does not. Filtering the credential list by secret hash
+requires it as well, because the filter shows whether a guessed secret is right.
+
+`CREATE_CREDENTIAL` can show the same: storing a credential reports whether an identical
+one, with the same realm, username and secret, was already stored.
 
 ### Stages
 

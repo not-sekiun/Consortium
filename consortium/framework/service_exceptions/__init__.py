@@ -56,6 +56,13 @@ from consortium.framework.service_exceptions.channels_service_exceptions import 
 from consortium.framework.service_exceptions.collection_service_exceptions import (
     InvalidPageError,
 )
+from consortium.framework.service_exceptions.credentials_service_exceptions import (
+    CredentialNotFoundError,
+    CredentialsDatabaseError,
+    CredentialsServiceError,
+    EmptyCredentialSecretError,
+    InvalidCredentialFieldError,
+)
 from consortium.framework.service_exceptions.database_service_exceptions import (
     DatabaseNotStartedError,
     DatabaseOperationError,
@@ -251,6 +258,11 @@ __all__ = [
     "ChannelNotFoundError",
     "ChannelAlreadyAttachedError",
     "InvalidPageError",
+    "CredentialsServiceError",
+    "CredentialsDatabaseError",
+    "CredentialNotFoundError",
+    "EmptyCredentialSecretError",
+    "InvalidCredentialFieldError",
     "DatabaseServiceError",
     "DatabaseNotStartedError",
     "DatabaseOperationError",

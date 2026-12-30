@@ -4,7 +4,7 @@ import pytest
 
 pytestmark = pytest.mark.anyio
 
-_LISTS = ["/api/tasks", "/api/user-accounts"]
+_LISTS = ["/api/tasks", "/api/user-accounts", "/api/credentials"]
 
 
 @pytest.fixture
@@ -83,6 +83,61 @@ async def test_user_account_list_parameters_reach_the_result(
 
     assert response.status_code == 200, response.text
     assert [account["username"] for account in response.json()] == expected
+
+
+@pytest.fixture
+async def credentials(admin_client):
+    created = []
+    for username in ("bob", "alice"):
+        response = await admin_client.post(
+            "/api/credentials",
+            json={
+                "secret": f"secret-of-{username}",
+                "secret_type": "PASSWORD",
+                "username": username,
+                "realm": "LISTED",
+            },
+        )
+        assert response.status_code == 200, response.text
+        created.append(response.json()["credential"])
+    yield created
+    # The server is shared, and other tests expect it to hold no credentials.
+    for credential in created:
+        response = await admin_client.delete(
+            f"/api/credentials/{credential['credential_id']}"
+        )
+        assert response.is_success, response.text
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ({}, ["bob", "alice"]),
+        ({"sort": "username"}, ["alice", "bob"]),
+        ({"search": "ALI"}, ["alice"]),
+        ({"limit": 1}, ["bob"]),
+        ({"offset": 1}, ["alice"]),
+        ({"id": [1]}, ["alice"]),
+        ({"id_prefix": 0}, ["bob"]),
+    ],
+)
+async def test_credential_list_parameters_reach_the_result(
+    admin_client, credentials, query, expected
+):
+    # An `id` or `id_prefix` in the table is the position of the credential it names.
+    if "id" in query:
+        query = {
+            "id": [credentials[position]["credential_id"] for position in query["id"]]
+        }
+    if "id_prefix" in query:
+        query = {"id_prefix": credentials[query["id_prefix"]]["credential_id"]}
+
+    response = await admin_client.get(
+        "/api/credentials", params={"realm": "LISTED"} | query
+    )
+
+    assert response.status_code == 200, response.text
+    assert [credential["username"] for credential in response.json()] == expected
 
 
 _ID = "00000000-0000-4000-8000-000000000001"
