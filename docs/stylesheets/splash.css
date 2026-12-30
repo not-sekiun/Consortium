@@ -1,11 +1,21 @@
 /* The home page's splash. See javascripts/splash.js for how it moves. */
 
-/* The splash is the whole page and runs from edge to edge. */
+/* The splash is the whole page and runs from edge to edge. Its parents stretch it over all
+   the space under the header, whose height depends on whether it shows the tabs. */
+.md-main:has(.splash),
+.md-content:has(.splash) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
 .md-main__inner:has(.splash) {
+  width: 100%;
   max-width: none;
+  height: auto;
   margin-top: 0;
 }
 .md-content__inner:has(> .splash) {
+  display: flex;
+  flex-direction: column;
   margin: 0;
   padding-top: 0;
 }
@@ -40,6 +50,7 @@ body:has(.splash) .md-footer {
      height to the title's offset from the nearest positioned ancestor, to tell whether the
      title is out of sight. */
   display: grid;
+  flex: 1 0 auto;
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
   background: var(--splash-bg);
@@ -121,7 +132,6 @@ body:has(.splash) .md-footer {
   gap: var(--splash-space-md);
   width: 100%;
   max-width: var(--splash-container);
-  min-height: calc(100svh - 6.4rem);
   margin-inline: auto;
   padding: 1.2rem var(--splash-pad-x) 1rem;
 }

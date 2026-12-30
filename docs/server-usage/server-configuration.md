@@ -209,6 +209,28 @@ accounts. Default roles are only seeded during this initial setup: individually 
 renamed roles are not recreated on subsequent startups. See
 [User Accounts](user-accounts.md#creating-the-first-account) to create the first one.
 
+### Using PostgreSQL
+
+The install scripts can set up PostgreSQL for you: run them with
+[`--with-postgres`](../scripts/install-sh.md#options), or
+[`-WithPostgres`](../scripts/install-ps1.md#options) on Windows. To do it by hand:
+
+1. Install [PostgreSQL](https://www.postgresql.org/download/), then create a role and a
+   database in `psql`:
+
+    ```sql
+    CREATE ROLE consortium WITH LOGIN PASSWORD 'consortium';
+    CREATE DATABASE consortium OWNER consortium;
+    ```
+
+2. Set the URL in the configuration file, or in `CONSORTIUM_DATABASE_URL`:
+
+    ```yaml title="data/server/server_config.yaml"
+    server:
+      database:
+        url: postgresql+asyncpg://consortium:consortium@127.0.0.1:5432/consortium
+    ```
+
 ### Task history durability
 
 Agent task records and their event logs are stored in the server's SQL database, so

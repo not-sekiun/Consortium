@@ -43,7 +43,7 @@ The harness does not pass variables whose names look like secrets on to the agen
 
 Set the `POSTGRES_*` variables in your shell or in a `.env` file beside `docker-compose.yml`.
 Only Docker Compose reads that file: a local install does not. See
-[Docker install](installation.md#docker-install).
+[Running the Server in Docker](../server-usage/running-the-server-in-docker.md).
 
 ## Install scripts
 
