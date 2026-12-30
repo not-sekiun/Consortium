@@ -1549,3 +1549,42 @@ async def test_python_agent_e2e_over_websocket_listener(tmp_path):
                 if proc.returncode is None:
                     proc.kill()
                     await proc.wait()
+
+
+async def test_python_agent_generator_oneliner_uses_zlib_compression():
+    import base64
+    import re
+    import zlib
+
+    created_payloads = []
+
+    class _PayloadsService:
+        async def create_file(self, **kwargs):
+            created_payloads.append(kwargs)
+
+    template = AgentTemplate()
+    template._services = make_extension_services(payloads=_PayloadsService())
+    generator = template.create_agent_generator(
+        parameters={
+            "format": "oneliner",
+            "filename": "beacon",
+            "remote_host": "127.0.0.1",
+            "remote_port": 1337,
+        }
+    )
+
+    await generator.start()
+    await generator.wait_until_stopped()
+
+    assert len(created_payloads) == 1
+    assert created_payloads[0]["name"] == "beacon.txt"
+    oneliner = created_payloads[0]["content"]
+    assert oneliner.startswith('python -c "import base64,zlib;exec(zlib.decompress(')
+    assert len(oneliner) < 32767
+
+    match = re.search(r"base64\.b64decode\('([^']+)'\)", oneliner)
+    assert match is not None
+    decompressed = zlib.decompress(base64.b64decode(match.group(1))).decode("utf-8")
+    compile(decompressed, "agent.py", "exec")
+    assert "REMOTE_HOST = '127.0.0.1'" in decompressed
+    assert "REMOTE_PORT = 1337" in decompressed
