@@ -1,3 +1,20 @@
+"""
+Exception hierarchy:
+
+- [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
+    - [`StagingServiceError`][consortium.framework.service_exceptions.staging_service_exceptions.StagingServiceError]
+        - [`StageNotFoundError`][consortium.framework.service_exceptions.staging_service_exceptions.StageNotFoundError]
+        - [`DuplicateStageKeyError`][consortium.framework.service_exceptions.staging_service_exceptions.DuplicateStageKeyError]
+        - [`InvalidStageKeyError`][consortium.framework.service_exceptions.staging_service_exceptions.InvalidStageKeyError]
+        - [`InvalidStageMaxDownloadsError`][consortium.framework.service_exceptions.staging_service_exceptions.InvalidStageMaxDownloadsError]
+        - [`InvalidStageAllowedListenersError`][consortium.framework.service_exceptions.staging_service_exceptions.InvalidStageAllowedListenersError]
+        - [`InvalidStageDataError`][consortium.framework.service_exceptions.staging_service_exceptions.InvalidStageDataError]
+        - [`StageDisabledError`][consortium.framework.service_exceptions.staging_service_exceptions.StageDisabledError]
+        - [`StageExhaustedError`][consortium.framework.service_exceptions.staging_service_exceptions.StageExhaustedError]
+        - [`StageListenerNotAllowedError`][consortium.framework.service_exceptions.staging_service_exceptions.StageListenerNotAllowedError]
+        - [`StageResourceMissingError`][consortium.framework.service_exceptions.staging_service_exceptions.StageResourceMissingError]
+"""
+
 import uuid
 
 from consortium.framework.service_exceptions.base_service_exception import (

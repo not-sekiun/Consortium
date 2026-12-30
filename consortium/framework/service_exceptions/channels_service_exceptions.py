@@ -1,3 +1,12 @@
+"""
+Exception hierarchy:
+
+- [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
+    - [`ChannelsServiceError`][consortium.framework.service_exceptions.channels_service_exceptions.ChannelsServiceError]
+        - [`ChannelNotFoundError`][consortium.framework.service_exceptions.channels_service_exceptions.ChannelNotFoundError]
+        - [`ChannelAlreadyAttachedError`][consortium.framework.service_exceptions.channels_service_exceptions.ChannelAlreadyAttachedError]
+"""
+
 import uuid
 
 from consortium.framework.service_exceptions.base_service_exception import (
