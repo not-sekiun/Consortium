@@ -25,6 +25,14 @@ repos:
       - id: ruff-check
         args: ["--fix"]
       - id: ruff-format
+  - repo: local
+    hooks:
+      - id: exception-hierarchies
+        name: exception hierarchy docstrings
+        language: python
+        entry: python tools/generate_exception_hierarchy_docstrings.py
+        pass_filenames: false
+        files: ^(consortium/(framework/service_exceptions|server/exceptions)/.*|tools/generate_exception_hierarchy_docstrings)\.py$
   - repo: https://github.com/commitizen-tools/commitizen
     rev: v4.20.5
     hooks:
