@@ -2,14 +2,23 @@ import base64
 import json
 import tempfile
 
+from consortium.api.models.enums import StageSourceType
 from consortium.framework.agents import (
     BaseAgentGenerator,
     BaseAgentGeneratorBuildStep,
 )
+from consortium.framework.service_exceptions import StagingServiceError
+from consortium.framework.signal_exceptions import AgentGeneratorBuildStepRuntimeError
 from consortium.framework.utils.container_utils import (
     build_artifact_in_container,
     build_container_image,
     ensure_container_runtime_available,
+)
+
+from .staging_cradles import (
+    build_stage_url,
+    get_cradle_extension,
+    render_cradle,
 )
 
 ALL_CAPABILITIES: tuple[str, ...] = (
@@ -147,7 +156,7 @@ class ExportAgent(BaseAgentGeneratorBuildStep):
 
     async def build(self, parameters: dict) -> None:
         try:
-            await self.services.agent_templates_payloads.add_file(
+            staged_payload = await self.services.agent_templates_payloads.add_file(
                 path=self.environment.agent_binary_path,
                 name=parameters["filename"]
                 + (".exe" if parameters["os"] == "windows" else ""),
@@ -156,6 +165,66 @@ class ExportAgent(BaseAgentGeneratorBuildStep):
         except BaseException:
             self.environment.agent_binary_path.unlink(missing_ok=True)
             raise
+
+        if not parameters["enable_staging"]:
+            return
+
+        cradle = parameters["staging_cradle"]
+        staging_format = parameters["staging_format"]
+        try:
+            stage = self.services.staging.create(
+                source_type=StageSourceType.PAYLOAD,
+                resource_id=staged_payload.resource_id,
+                key=parameters["staging_key"],
+                name=f"{parameters['filename']} stage",
+                description=(
+                    f"Staged Golang Eula agent for {cradle} ({staging_format})."
+                ),
+                max_downloads=parameters["staging_max_downloads"],
+            )
+        except StagingServiceError as exc:
+            raise AgentGeneratorBuildStepRuntimeError(exc.message) from None
+
+        stage_identifier = stage.key if stage.key is not None else str(stage.stage_id)
+        stage_url = build_stage_url(
+            host=parameters["staging_host"] or parameters["remote_host"],
+            port=(
+                parameters["staging_port"]
+                if parameters["staging_port"] is not None
+                else parameters["remote_port"]
+            ),
+            url_path_prefix=parameters["staging_url_path_prefix"],
+            stage_identifier=stage_identifier,
+        )
+        cradle_content = render_cradle(
+            cradle=cradle,
+            staging_format=staging_format,
+            stage_url=stage_url,
+            is_windows_binary=parameters["os"] == "windows",
+        )
+        extension = get_cradle_extension(
+            cradle=cradle,
+            staging_format=staging_format,
+        )
+        await self.services.agent_templates_payloads.create_file(
+            build_parameters=parameters,
+            content=cradle_content,
+            payload_data={
+                "stage_id": str(stage.stage_id),
+                "stage_key": stage.key,
+                "stage_url": stage_url,
+                "staged_payload_id": str(staged_payload.resource_id),
+                "staging_cradle": cradle,
+                "staging_format": staging_format,
+            },
+            name=f"{parameters['filename']}_stager{extension}",
+        )
+        assert self.event_logger is not None
+        await self.event_logger.info(
+            f"Registered stage '{stage.stage_id}' at {stage_url}"
+        )
+        if staging_format == "oneliner":
+            await self.event_logger.info(f"Stager oneliner: {cradle_content}")
 
 
 class AgentGenerator(BaseAgentGenerator):
