@@ -177,6 +177,19 @@ the usual folder.
 - Each project is staged outside extension discovery and moved into place only once it is
   complete. Temporary clones and extracts are always cleaned up.
 
+### Installing dependencies
+
+An extension lists the Python packages it needs in its own `pyproject.toml`. The server
+installs missing ones when it starts. To install them ahead of time, run:
+
+```shell
+uv sync --all-packages
+```
+
+An extension whose dependencies are not installed is not loaded. If one is missing at
+runtime, check the server log for the reason, then run the command above and restart the
+server.
+
 ## Extension bundles
 
 A bundle ships one or more extensions that belong together, such as a plugin and an event

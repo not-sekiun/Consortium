@@ -1,11 +1,7 @@
 # Quick Start
 
 This guide gets a Consortium server and client running with their default configuration.
-If you have not installed Consortium yet, follow the
-[Installation](installation.md) guide first: the
-[automatic install](installation.md#automatic-install-recommended) is recommended unless
-you need [Docker containerization](installation.md#docker-install). For anything beyond
-the defaults, follow the links to the relevant sections.
+If you have not installed Consortium yet, [install it](installation.md) first.
 
 ## Start the server
 
@@ -49,7 +45,7 @@ Then set the same password in `data/client/client_config.yaml`, which the client
 in. See [User Accounts](../server-usage/user-accounts.md) for more.
 
 !!! note
-    You can skip this step if you used the [install script](installation.md#automatic-install-recommended)
+    You can skip this step if you used the [install script](installation.md)
     and accepted its account creation prompt (which already created `admin` and saved its
     password in `data/client/client_config.yaml`).
 
