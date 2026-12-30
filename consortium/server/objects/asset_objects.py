@@ -104,11 +104,23 @@ class Asset(AssetProtocol):
         when it cannot be resolved). The stored `data` is copied rather than mutated, so
         the resolved view never leaks into what the repository persists to disk.
         """
+        return self.to_json_with_user_account(
+            resolved_user_account=await self.resolve_user_account(),
+            include_checksum=include_checksum,
+            force_checksum_refresh=force_checksum_refresh,
+        )
+
+    # As `to_json`, for a caller that has already looked up the uploading account.
+    def to_json_with_user_account(
+        self,
+        resolved_user_account: UserAccount | None,
+        include_checksum: bool = False,
+        force_checksum_refresh: bool = False,
+    ) -> dict[str, JsonValue]:
         resource_json = self._resource.to_json(
             include_checksum=include_checksum,
             force_checksum_refresh=force_checksum_refresh,
         )
-        resolved_user_account = await self.resolve_user_account()
         resource_json["data"] = {
             **resource_json["data"],
             "resolved_user_account": {

@@ -1,7 +1,7 @@
 import pathlib
 import uuid
 from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TextIO
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TextIO, cast
 
 from loguru import logger
 from pydantic import JsonValue
@@ -258,6 +258,33 @@ class AssetsService(AssetsServiceProtocol):
             Asset(resource=asset, user_accounts_service=self._user_accounts_service)
             for asset in assets
         ]
+
+    # Serializes each asset as its own `to_json` does, but reads the user accounts once
+    # and not once for every asset.
+    @log_and_propagate_error_on_service_method
+    async def serialize_assets(self, assets: list[Asset]) -> list[dict[str, JsonValue]]:
+        user_accounts = (
+            {
+                str(user_account.user_account_id): user_account
+                for user_account in await self._user_accounts_service.get_all()
+            }
+            if any(asset.data.get("user_account") for asset in assets)
+            else {}
+        )
+        serialized_assets = []
+        for asset in assets:
+            reference = cast("dict[str, str] | None", asset.data.get("user_account"))
+            serialized_assets.append(
+                asset.to_json_with_user_account(
+                    resolved_user_account=user_accounts.get(
+                        reference["user_account_id"]
+                    )
+                    if reference
+                    else None
+                )
+            )
+        self._logger.debug("Serialized {} asset(s)", len(serialized_assets))
+        return serialized_assets
 
     @log_and_propagate_error_on_service_method
     def get(
