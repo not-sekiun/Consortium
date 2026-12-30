@@ -99,7 +99,7 @@ def print_option_list(
 
     narrow = console.width < (_NARROW_VERBOSE_WIDTH if verbose else _NARROW_WIDTH)
     marks = set()
-    table = Table(title=title)
+    table = Table(title=title, highlight=True)
     table.add_column("Name", no_wrap=True)
     if not narrow:
         table.add_column("Type", no_wrap=True)
@@ -125,11 +125,10 @@ def print_option_list(
             cells.append(
                 Text("Yes") if option.required else Text("No", style="bright_black")
             )
+        # A value is highlighted by the table, as what it is rather than by its status.
+        text = format_value(option, value)
         cells.append(
-            Text(
-                format_value(option, value),
-                style=_value_style(option, value, status),
-            )
+            Text(text, style=_STATUS_STYLES[status]) if value is None else text
         )
         if not narrow:
             cells.append(Text(status.value, style=_STATUS_STYLES[status]))
