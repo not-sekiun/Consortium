@@ -105,7 +105,7 @@ async def test_create_artifact_records_agent_attribution(
     mock_agent = MagicMock(agent_id=agent_id)
     mock_agent.name = "agent-name"
     mock_agent.agent_type = "test_agent_type"
-    mock_agent.to_json.return_value = {"agent_id": str(agent_id), "name": "agent-name"}
+    mock_agent.to_json_reference.return_value = {"agent_id": str(agent_id)}
     agents_service.get.return_value = mock_agent
 
     owned = await service.create_file(
@@ -121,10 +121,8 @@ async def test_create_artifact_records_agent_attribution(
     agents_service.get.assert_called_once_with(agent_id=agent_id)
 
     serialized = await owned.to_json()
-    assert serialized["data"]["resolved_agent"] == {
-        "agent_id": str(agent_id),
-        "name": "agent-name",
-    }
+    # A reference to the agent, not the whole of it.
+    assert serialized["data"]["resolved_agent"] == {"agent_id": str(agent_id)}
 
 
 async def test_artifact_filesystem_and_metadata_failures_propagate(

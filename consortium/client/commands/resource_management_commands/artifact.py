@@ -90,13 +90,14 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
             else "N/A",
         )
 
-    def _render_extra_info_tables(
-        self, resource: ArtifactModel, parsed_args: Namespace
+    async def _render_extra_info_tables(
+        self, rest_api: RestAPI, resource: ArtifactModel, parsed_args: Namespace
     ) -> None:
         if parsed_args.verbose:
             resolved_agent = resource.data.resolved_agent
             if resolved_agent is not None:
-                display_agent_info(agent=resolved_agent, verbose=False)
+                agent = await rest_api.get_agent(agent_id=resolved_agent.agent_id)
+                display_agent_info(agent=agent, verbose=False)
             else:
                 print_warning(
                     "The agent that produced this artifact no longer exists; "

@@ -1,7 +1,7 @@
 from pydantic import UUID4, BaseModel
 
 from consortium.api.models.agent_template_models import (
-    LiveAgentTemplateReferenceModel,
+    AgentTemplateReferenceModel,
 )
 from consortium.api.models.option_models import OptionModel
 
@@ -22,7 +22,7 @@ class ListenerTemplateModel(BaseModel):
     compatible_framework_version: str
     authors: list[str]
     listener_type: str
-    compatible_agent_templates: list[LiveAgentTemplateReferenceModel]
+    compatible_agent_templates: list[AgentTemplateReferenceModel]
     options: dict[str, OptionModel]
     validating_function: None | str
 

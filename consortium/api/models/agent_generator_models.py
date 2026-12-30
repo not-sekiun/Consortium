@@ -3,7 +3,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from consortium.api.models.agent_template_models import (
-    LiveAgentTemplateReferenceModel,
+    AgentTemplateReferenceModel,
 )
 from consortium.api.models.enums import State
 from consortium.api.models.error_models import ErrorModel
@@ -46,4 +46,4 @@ class AgentGeneratorModel(BaseModel):
     event_log: EventLogModel
     datetime_created: str
     agent_generator_build_steps: list[AgentGeneratorBuildStepModel]
-    creating_agent_template: LiveAgentTemplateReferenceModel
+    creating_agent_template: AgentTemplateReferenceModel

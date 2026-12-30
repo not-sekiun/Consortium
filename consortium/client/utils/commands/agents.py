@@ -82,10 +82,7 @@ def display_agent_info(
     agent: AgentModel,
     verbose: bool,
 ) -> None:
-    # The agent data is passed in already resolved rather than fetched here: callers
-    # source it differently (a direct agent lookup for the agent info command, the
-    # resolved producing-agent embedded in an artifact for the artifact info command),
-    # so this function is purely a renderer over an agent representation.
+    # A renderer only: the caller fetches the agent, and reports a failure to do so.
     agent_info_table = Table(title="Agent Information", highlight=True)
     agent_info_table.add_column("Information")
     agent_info_table.add_column("Data")

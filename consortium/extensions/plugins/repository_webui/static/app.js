@@ -1481,7 +1481,7 @@
               !recorded
                 ? `<span class="muted">N/A</span>`
                 : live
-                  ? `<span style="color:var(--success)">${escapeHtml(live.status || "Registered")}${live.os ? ` · ${escapeHtml(live.os)}` : ""}</span>`
+                  ? `<span style="color:var(--success)">Registered</span>`
                   : `<span style="color:var(--warning)">Not currently registered</span>`
             }</dd>
           </dl>
