@@ -151,11 +151,13 @@ def print_option_list(
     console.print(table)
     legend = []
     if OptionStatus.MISSING in marks:
-        legend.append("! Missing required")
+        legend.append(
+            Text("! Missing required", style=_STATUS_STYLES[OptionStatus.MISSING])
+        )
     if OptionStatus.MODIFIED in marks:
-        legend.append("* Modified")
+        legend.append(Text("* Modified", style=_STATUS_STYLES[OptionStatus.MODIFIED]))
     if legend:
-        console.print(Text("   ".join(legend), style="bright_black"))
+        console.print(Text("   ").join(legend))
     console.print(
         Text(
             f"set <name> to edit {separator} option info <name> for details",
