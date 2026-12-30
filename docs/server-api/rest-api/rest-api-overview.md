@@ -21,9 +21,10 @@ and a hostname or IP address covered by the certificate.
 
     ![ReDoc REST API documentation](../../assets/rest_api_documentation_redoc_endpoint.png)
 
-`GET` requests to `/docs`, `/redoc`, and `/openapi.json` from `127.0.0.1` are permitted
-without authentication. Requests from remote clients must pass standard Bearer token
-authentication (unauthenticated remote requests receive an empty `401 Unauthorized`).
+By default, `/docs`, `/redoc`, and `/openapi.json` open only on the server host, without
+authentication. Set [`server.api_docs`](../../server-usage/server-configuration.md#api-docs)
+to `public` to open them to other hosts, to `authorized` to open them to requests with a
+Bearer token, or to `none` to turn them off.
 
 !!! note
     The [Events WebSocket API](../events-websockets-api/events-websocket-api-overview.md)

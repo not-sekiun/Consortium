@@ -169,6 +169,9 @@ class ServerConfigModel(BaseModel):
     server_header: str | None = None
     # Whether to limit how often an address can log in and ask for websocket tickets.
     rate_limiting: bool = True
+    # Who can open Swagger UI, ReDoc and the OpenAPI schema that both read: anyone, any
+    # host with the Bearer token of a login, only this machine, or no one.
+    api_docs: Literal["public", "authorized", "local", "none"] = "local"
     extensions: ExtensionsConfigModel = ExtensionsConfigModel()
     ssl: SSLConfigModel = SSLConfigModel()
     sessions: SessionsConfigModel = SessionsConfigModel()

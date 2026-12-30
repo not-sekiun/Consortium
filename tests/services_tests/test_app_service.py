@@ -1042,6 +1042,53 @@ async def test_localhost_documentation_needs_no_token_but_keeps_its_method_guard
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("config", "host", "status", "status_with_token"),
+    [
+        ({"api_docs": "public"}, "192.0.2.1", 200, 200),
+        ({"api_docs": "authorized"}, "192.0.2.1", 401, 200),
+        ({"api_docs": "authorized"}, "127.0.0.1", 401, 200),
+        ({"api_docs": "local"}, "127.0.0.1", 200, 200),
+        ({"api_docs": "local"}, "::1", 200, 200),
+        ({"api_docs": "local"}, "192.0.2.1", 401, 404),
+        ({"api_docs": "none"}, "127.0.0.1", 401, 404),
+        (
+            {"api_docs": "public", "remote_host_blacklist": ("192.0.2.1",)},
+            "192.0.2.1",
+            403,
+            403,
+        ),
+        (
+            {"api_docs": "authorized", "remote_host_blacklist": ("192.0.2.1",)},
+            "192.0.2.1",
+            403,
+            403,
+        ),
+        (
+            {"api_docs": "local", "remote_host_whitelist": ("192.0.2.1",)},
+            "127.0.0.1",
+            403,
+            403,
+        ),
+    ],
+)
+async def test_api_docs_are_served_only_to_those_the_setting_allows(
+    server_config, config, host, status, status_with_token
+):
+    app = prepared_app_service(
+        server_config=server_config.model_copy(update=config)
+    ).get()
+    transport = httpx2.ASGITransport(app=app, client=(host, 1234))
+    async with httpx2.AsyncClient(
+        transport=transport, base_url="http://test"
+    ) as client:
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            assert (await client.get(path)).status_code == status
+            response = await client.get(path, headers=auth_headers())
+            assert response.status_code == status_with_token
+
+
+@pytest.mark.anyio
 async def test_mounted_streaming_is_incremental_and_intact(app_service, owner):
     child = FastAPI()
     release = asyncio.Event()

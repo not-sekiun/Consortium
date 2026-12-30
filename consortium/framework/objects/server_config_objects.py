@@ -187,6 +187,12 @@ class ServerConfigProtocol(Protocol):
         """
 
     @property
+    def api_docs(self) -> str:
+        """Who can open `/docs`, `/redoc` and `/openapi.json`: `public`, `authorized`,
+        `local` or `none`.
+        """
+
+    @property
     def extensions(self) -> ExtensionsConfigProtocol:
         """The settings of extensions."""
 
