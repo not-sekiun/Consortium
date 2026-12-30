@@ -29,11 +29,7 @@ from consortium.framework.service_exceptions import (
     agents_service_exceptions as agent_svc_excs,
     credentials_service_exceptions as svc_excs,
 )
-from consortium.server.api.mappers import (
-    credential_secret_to_model,
-    credential_sighting_to_model,
-    credential_to_model,
-)
+from consortium.server.api.mappers import credential_secret_to_model
 from consortium.server.exceptions.api_exceptions import (
     credentials_api_exceptions as api_excs,
 )
@@ -142,7 +138,7 @@ async def get_all_credentials(
         raise _map_validation_error(exc=exc) from None
     except svc_excs.CredentialsDatabaseError:
         raise InternalServerError() from None
-    return [credential_to_model(credential=credential) for credential in credentials]
+    return [CredentialModel(**credential.to_json()) for credential in credentials]
 
 
 @router.post(
@@ -190,7 +186,7 @@ async def create_credential(
     except svc_excs.CredentialsDatabaseError:
         raise InternalServerError() from None
     return CredentialIngestResultModel(
-        credential=credential_to_model(credential=result.credential),
+        credential=CredentialModel(**result.credential.to_json()),
         created=result.created,
     )
 
@@ -247,8 +243,7 @@ async def create_credentials(
         created_count=result.created_count,
         merged_count=result.merged_count,
         credentials=[
-            credential_to_model(credential=credential)
-            for credential in result.credentials
+            CredentialModel(**credential.to_json()) for credential in result.credentials
         ],
     )
 
@@ -278,7 +273,7 @@ async def get_credential(
         ) from None
     except svc_excs.CredentialsDatabaseError:
         raise InternalServerError() from None
-    return credential_to_model(credential=credential)
+    return CredentialModel(**credential.to_json())
 
 
 @router.get(
@@ -334,7 +329,7 @@ async def get_credential_sightings(
         ) from None
     except svc_excs.CredentialsDatabaseError:
         raise InternalServerError() from None
-    return [credential_sighting_to_model(sighting=sighting) for sighting in sightings]
+    return [CredentialSightingModel(**sighting.to_json()) for sighting in sightings]
 
 
 @router.patch(
@@ -369,7 +364,7 @@ async def update_credential(
         ) from None
     except svc_excs.CredentialsDatabaseError:
         raise InternalServerError() from None
-    return credential_to_model(credential=credential)
+    return CredentialModel(**credential.to_json())
 
 
 @router.delete(

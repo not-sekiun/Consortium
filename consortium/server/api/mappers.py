@@ -4,12 +4,7 @@
 from consortium.api.models.agent_template_models import (
     AgentTemplateReferenceModel,
 )
-from consortium.api.models.credential_models import (
-    CredentialAgentReferenceModel,
-    CredentialModel,
-    CredentialSecretModel,
-    CredentialSightingModel,
-)
+from consortium.api.models.credential_models import CredentialSecretModel
 from consortium.api.models.listener_template_models import (
     ListenerTemplateReferenceModel,
 )
@@ -19,12 +14,7 @@ from consortium.api.models.remote_provider_models import (
 )
 from consortium.api.models.role_models import RoleModel, RoleReferenceModel
 from consortium.api.models.user_account_models import UserAccountModel
-from consortium.framework.objects.credential_objects import (
-    Credential,
-    CredentialAgentReference,
-    CredentialSecret,
-    CredentialSighting,
-)
+from consortium.framework.objects.credential_objects import CredentialSecret
 from consortium.framework.objects.role_objects import Role, RoleReference
 from consortium.framework.objects.user_account_objects import UserAccount
 from consortium.server.objects.remote_provider_objects import RemoteProvider
@@ -53,23 +43,6 @@ def user_account_to_model(user_account: UserAccount) -> UserAccountModel:
     )
 
 
-def credential_to_model(credential: Credential) -> CredentialModel:
-    return CredentialModel(
-        credential_id=credential.credential_id,
-        realm=credential.realm,
-        username=credential.username,
-        secret_type=credential.secret_type,
-        status=credential.status,
-        description=credential.description,
-        tags=list(credential.tags),
-        credential_data=dict(credential.credential_data),
-        sighting_count=credential.sighting_count,
-        datetime_first_seen=credential.datetime_first_seen,
-        datetime_last_seen=credential.datetime_last_seen,
-        datetime_updated=credential.datetime_updated,
-    )
-
-
 def credential_secret_to_model(secret: CredentialSecret) -> CredentialSecretModel:
     return CredentialSecretModel(
         credential_id=secret.credential_id,
@@ -79,36 +52,6 @@ def credential_secret_to_model(secret: CredentialSecret) -> CredentialSecretMode
         secret=secret.secret,
         secret_hash=secret.secret_hash,
         secret_length=secret.secret_length,
-    )
-
-
-def credential_agent_reference_to_model(
-    agent: CredentialAgentReference,
-) -> CredentialAgentReferenceModel:
-    return CredentialAgentReferenceModel(
-        agent_id=agent.agent_id,
-        name=agent.name,
-        agent_type=agent.agent_type,
-    )
-
-
-def credential_sighting_to_model(
-    sighting: CredentialSighting,
-) -> CredentialSightingModel:
-    return CredentialSightingModel(
-        sighting_id=sighting.sighting_id,
-        credential_id=sighting.credential_id,
-        agent=(
-            credential_agent_reference_to_model(agent=sighting.agent)
-            if sighting.agent is not None
-            else None
-        ),
-        task_id=sighting.task_id,
-        artifact_id=sighting.artifact_id,
-        host=sighting.host,
-        origin=sighting.origin,
-        datetime_first_seen=sighting.datetime_first_seen,
-        datetime_last_seen=sighting.datetime_last_seen,
     )
 
 

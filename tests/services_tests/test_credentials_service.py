@@ -20,7 +20,6 @@ from consortium.framework.service_exceptions import (
 from consortium.framework.service_exceptions.collection_service_exceptions import (
     InvalidPageError,
 )
-from consortium.server.api.mappers import credential_to_model
 from consortium.server.database.credentials_database import CredentialsDatabase
 from consortium.server.database.engine import create_session_factory
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
@@ -536,5 +535,5 @@ async def test_the_deepest_accepted_data_can_still_be_sent(
     # The event and the list response, each with what is around the data.
     (event,) = events_service.events_of_type(EventType.CREDENTIAL_CREATED)
     to_json({"type": "event", "data": event.data})
-    models = [credential_to_model(credential=result.credential)]
+    models = [CredentialModel(**result.credential.to_json())]
     TypeAdapter(list[CredentialModel]).dump_json(models)
