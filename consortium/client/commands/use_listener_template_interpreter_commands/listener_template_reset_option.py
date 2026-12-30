@@ -6,7 +6,9 @@ from consortium.client.models.template_models import TemplateInUse
 class ListenerTemplateResetOptionCommand(
     BaseTemplateResetOptionCommand[UseListenerTemplateContext]
 ):
-    description = "Reset the current listener template's option to its default value"
+    description = (
+        "Reset the current listener template's options to their default values"
+    )
     group = "Listener Template Management Commands"
     template_kind = "listener template"
 

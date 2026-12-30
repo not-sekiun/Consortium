@@ -7,6 +7,7 @@ from consortium.client.commands.base_commands.base_template_commands import (
     BaseTemplateOptionCommand,
     BaseTemplateResetOptionCommand,
     BaseTemplateSetOptionCommand,
+    BaseTemplateUndoOptionCommand,
     BaseTemplateUnsetOptionCommand,
     BaseTemplateUseCommand,
 )
@@ -22,6 +23,7 @@ __all__ = [
     "BaseTemplateOptionCommand",
     "BaseTemplateResetOptionCommand",
     "BaseTemplateSetOptionCommand",
+    "BaseTemplateUndoOptionCommand",
     "BaseTemplateUnsetOptionCommand",
     "BaseTemplateUseCommand",
 ]

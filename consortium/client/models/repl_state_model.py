@@ -20,4 +20,6 @@ class ReplState:
         default_factory=lambda: client_config.CLIENT_CONFIG_YAML_FILE
     )
     resource_commands: deque[str] = field(default_factory=deque)
+    # Whether the command being run was read from a resource file, not typed.
+    run_from_resource_file: bool = False
     history: History = field(default_factory=InMemoryHistory)

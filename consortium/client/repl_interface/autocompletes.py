@@ -33,6 +33,17 @@ class Autocomplete(Enum):
     ROLE_ID = auto()
     # The options of whichever template the current interpreter is scoped to
     TEMPLATE_OPTION = auto()
+    # The same options, each completing the values it accepts and showing its type and
+    # value in the menu
+    TEMPLATE_OPTION_WITH_VALUES = auto()
+
+
+# A completer for what follows one token, which also says what that token is, so that
+# the menu that offers the token can show it.
+class DescribedCompleter(Completer):
+    description: str
+    # Without values of its own to offer, what follows the token completes as a path.
+    offers_values: bool
 
 
 # The normalized form: a completion tree whose branches terminate in `None` (or in a

@@ -793,9 +793,10 @@ def test_display_agent_info_shows_loaded_summary_and_unloaded_capabilities(
     assert "Loaded" in verbose_plain
     assert "shell (unloaded)" in verbose_plain
     assert "Unloaded" in verbose_plain
+    # Whole color codes, as an age in the table can also read "32m ago".
     if no_color:
-        assert "90m" not in verbose_raw
-        assert "32m" not in verbose_raw
+        assert re.search(r"\x1b\[[\d;]*90m", verbose_raw) is None
+        assert re.search(r"\x1b\[[\d;]*32m", verbose_raw) is None
     else:
-        assert "90m" in verbose_raw
-        assert "32m" in verbose_raw
+        assert re.search(r"\x1b\[[\d;]*90m", verbose_raw)
+        assert re.search(r"\x1b\[[\d;]*32m", verbose_raw)

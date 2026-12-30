@@ -6,7 +6,7 @@ from consortium.client.models.template_models import TemplateInUse
 class AgentTemplateResetOptionCommand(
     BaseTemplateResetOptionCommand[UseAgentTemplateContext]
 ):
-    description = "Reset the current agent template's option to its default value"
+    description = "Reset the current agent template's options to their default values"
     group = "Agent Template Management Commands"
     template_kind = "agent template"
 

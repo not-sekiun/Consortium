@@ -46,7 +46,10 @@ Commands available here:
 | `update <listener_id> <param> <value> [<value> ...]` | Update a non-running listener's parameters                      |
 | `rename <listener_id> <name>`                        | Rename an existing listener                                     |
 | `describe <listener_id> <description>`               | Change an existing listener's description                       |
-| `delete <listener_id>`                               | Delete a non-running listener                                   |
+| `delete [--yes] <listener_id>`                       | Delete a non-running listener                                   |
+
+`delete` asks for confirmation if agents are connected through the listener. Pass `--yes` to
+skip the question.
 
 Listener IDs, template IDs, and (for `update`) parameter names all tab complete.
 

@@ -13,6 +13,9 @@ from consortium.client.commands.use_listener_template_interpreter_commands.liste
 from consortium.client.commands.use_listener_template_interpreter_commands.listener_template_set_option import (
     ListenerTemplateSetOptionCommand,
 )
+from consortium.client.commands.use_listener_template_interpreter_commands.listener_template_undo_option import (
+    ListenerTemplateUndoOptionCommand,
+)
 from consortium.client.commands.use_listener_template_interpreter_commands.listener_template_unset_option import (
     ListenerTemplateUnsetOptionCommand,
 )
@@ -27,6 +30,7 @@ USE_LISTENER_TEMPLATE_INTERPRETER_COMMANDS: tuple[type[BaseCommand], ...] = (
     ListenerTemplateOptionCommand,
     ListenerTemplateResetOptionCommand,
     ListenerTemplateSetOptionCommand,
+    ListenerTemplateUndoOptionCommand,
     ListenerTemplateUnsetOptionCommand,
     ListenerTemplateUseCommand,
 )

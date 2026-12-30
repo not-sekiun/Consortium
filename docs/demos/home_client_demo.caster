@@ -29,7 +29,7 @@ Sleep 0.5
 Type "set local_port 8080"
 Sleep 0.15
 Enter
-Wait "Set listener template option"
+Wait "Set 'local_port'"
 Sleep 0.5
 
 Type "create -n http-edge"
