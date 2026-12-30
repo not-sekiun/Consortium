@@ -44,15 +44,9 @@ _STATUS_STYLES = {
 _STATUS_MARKS = {OptionStatus.MISSING: "!", OptionStatus.MODIFIED: "*"}
 
 
-def _value_style(option: OptionModel, value: Any, status: OptionStatus) -> str:
-    # Anything switched on is green, whether or not it differs from the default.
-    if value is True or (
-        isinstance(option, ToggleableChoicesValueOptionModel)
-        and enabled_choices(value)
-        and status is not OptionStatus.MISSING
-    ):
-        return "green"
-    return _STATUS_STYLES[status]
+# The table highlights a value as what it is, rather than by its status.
+def _value_cell(text: str, value: Any, status: OptionStatus) -> Text | str:
+    return Text(text, style=_STATUS_STYLES[status]) if value is None else text
 
 
 def _is_listed(
@@ -125,10 +119,8 @@ def print_option_list(
             cells.append(
                 Text("Yes") if option.required else Text("No", style="bright_black")
             )
-        # A value is highlighted by the table, as what it is rather than by its status.
-        text = format_value(option, value)
         cells.append(
-            Text(text, style=_STATUS_STYLES[status]) if value is None else text
+            _value_cell(text=format_value(option, value), value=value, status=status)
         )
         if not narrow:
             cells.append(Text(status.value, style=_STATUS_STYLES[status]))
@@ -312,19 +304,27 @@ def print_option_info(template: TemplateInUse, option_name: str) -> None:
             (option_type_label(option), "bright_black"),
         ),
         show_header=False,
+        highlight=True,
     )
     table.add_column(style="bold", no_wrap=True)
     table.add_column()
     if option.description:
         add_table_row(table, "Description", option.description)
     add_table_row(table, "Required", "Yes" if option.required else "No")
-    add_table_row(table, "Default", format_value_in_full(option, option.default_value))
+    add_table_row(
+        table,
+        "Default",
+        _value_cell(
+            text=format_value_in_full(option, option.default_value),
+            value=option.default_value,
+            status=OptionStatus.DEFAULT,
+        ),
+    )
     add_table_row(
         table,
         "Current",
-        Text(
-            format_value_in_full(option, value),
-            style=_value_style(option, value, status),
+        _value_cell(
+            text=format_value_in_full(option, value), value=value, status=status
         ),
     )
     add_table_row(table, "Status", Text(status.value, style=_STATUS_STYLES[status]))
