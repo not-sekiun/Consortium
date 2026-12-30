@@ -199,6 +199,12 @@ server handles missing files.
     with `server.database.in_memory_admin` in the file, or `--admin-username`
     and `--admin-password`) and logs its username.
 
+!!! warning
+    Encryption keys, the private keys of TLS certificates and the secrets of credentials
+    are stored in the database **unencrypted**. Anyone who can read the SQLite file, the
+    PostgreSQL database or a backup of either can read them. Restrict access to the
+    database, and protect its backups in the same way.
+
 If the configured database cannot be reached or set up, the server prints the error and
 exits with code 1.
 
