@@ -1,8 +1,10 @@
 import asyncio
 import uuid
+from collections.abc import Collection
 
 from loguru import logger
 
+from consortium.api.models.extension_models import ExtensionSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.plugins.base_plugin import BasePlugin
 from consortium.framework.service_exceptions.plugins_service_exceptions import (
@@ -16,6 +18,7 @@ from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.kinds.plugin_kind import PluginKind
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -136,10 +139,34 @@ class PluginsService(PluginsServiceProtocol):
         raise PluginNotFoundError(extension_id=label)
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[BasePlugin]:
+    def get_all(
+        self,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ExtensionSort = "label",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[BasePlugin]:
         plugins = self._extension_registry.get_extensions(self._plugin_kind)
-        self._logger.debug(
-            "Retrieved all plugins ({} plugin(s) retrieved)",
-            len(plugins),
+        plugins = filter_sort_and_page_items(
+            items=plugins,
+            get_id=lambda plugin: plugin.plugin_id,
+            get_search_texts=lambda plugin: (
+                plugin.label,
+                plugin.name,
+                plugin.description,
+            ),
+            sort_keys={
+                "label": lambda plugin: plugin.label,
+                "name": lambda plugin: plugin.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
+        self._logger.debug("Retrieved plugins ({} retrieved)", len(plugins))
         return plugins

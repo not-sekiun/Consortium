@@ -1,9 +1,10 @@
 import uuid
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from consortium.api.models.agent_template_models import AgentTemplateSort
     from consortium.framework.objects.agent_template_objects import (
         AgentTemplateProtocol,
     )
@@ -63,10 +64,40 @@ class AgentTemplatesServiceProtocol(Protocol):
     @abstractmethod
     def get_all(
         self,
+        agent_type: str | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentTemplateSort = "label",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> Sequence[AgentTemplateProtocol]:
-        """Returns all currently available agent templates, those of remote providers
-        included.
+        """Returns the agent templates that match every filter, sorted and then paged.
+
+        Without arguments, every agent template is returned, those of remote providers
+        included, ordered by label.
+
+        Args:
+            agent_type: Only agent templates of this agent type.
+            ids: Only agent templates with these IDs. An empty collection matches no
+                agent templates. IDs that no agent template has, and values that are not
+                valid UUIDs, are left out.
+            id_prefix: Only agent templates whose ID starts with this. Case and hyphens
+                do not matter. A prefix that no UUID can have matches no agent
+                templates.
+            search: Only agent templates whose label, name or description contains this
+                text, ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `label` and `name`
+                each ignores case. Agent templates with the same value are ordered by
+                ID.
+            limit: The most agent templates to return. When `None`, all matching agent
+                templates are returned.
+            offset: How many matching agent templates to skip, in the order of `sort`.
+                Agent templates loaded or unloaded between two calls can shift a page.
 
         Returns:
-            All available agent templates. Empty if there are none.
+            The matching agent templates. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """

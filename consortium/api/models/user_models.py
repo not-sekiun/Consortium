@@ -1,8 +1,17 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import UUID4, BaseModel, Field
 
 from consortium.api.models.role_models import RoleReferenceModel
+
+UserSort = Literal[
+    "datetime_connected",
+    "-datetime_connected",
+    "username",
+    "-username",
+]
+"""The order of a list of user sessions: a field, or `-field` for descending."""
 
 
 class UserAccountReferenceModel(BaseModel):

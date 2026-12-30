@@ -375,8 +375,8 @@ async def test_a_referenced_handler_stays_loaded_while_it_is_reused(env):
     with pytest.raises(ExtensionHasDependentsError):
         await env.extensions.unload(label="fake.base")
     assert env.handlers.get_all() == [
-        handlers["base"],
         handlers["agent"],
+        handlers["base"],
     ]
 
     await env.extensions.unload(label="fake.agent")

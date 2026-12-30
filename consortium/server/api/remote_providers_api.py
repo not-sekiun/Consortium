@@ -24,7 +24,7 @@ from consortium.server.exceptions.service_exceptions import (
 from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
-from consortium.server.server_dependencies import Services, requires
+from consortium.server.server_dependencies import CollectionQuery, Services, requires
 
 router = APIRouter(
     prefix="/api/remote-providers",
@@ -51,16 +51,29 @@ _remote_provider_not_found_error = (
     dependencies=[requires(UserPermissions.READ_ALL_REMOTE_PROVIDERS)],
     responses={
         200: {"model": list[RemoteProviderSummaryModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Remote Providers",
-    description="List all connected remote providers, without their full details.",
+    description=(
+        "List connected remote providers, without their full details, in the order "
+        "they connected. They can be filtered by ID, searched by provider name and "
+        "paged."
+    ),
 )
 async def get_all_remote_providers(
     services: Services,
+    collection_query: CollectionQuery,
 ) -> list[RemoteProviderSummaryModel]:
+    remote_providers = services.remote_providers.get_all(
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
     return [
         remote_provider_to_summary_model(remote_provider=remote_provider)
-        for remote_provider in services.remote_providers.get_all()
+        for remote_provider in remote_providers
     ]
 
 

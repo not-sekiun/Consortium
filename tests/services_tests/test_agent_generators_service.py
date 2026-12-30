@@ -59,6 +59,7 @@ def _generator(agent_generator_id: uuid.UUID | None = None):
     generator_id = agent_generator_id or uuid.uuid4()
     return SimpleNamespace(
         agent_generator_id=generator_id,
+        datetime_created=0,
         to_json=lambda: {"agent_generator_id": str(generator_id)},
     )
 
@@ -412,3 +413,42 @@ async def test_updating_agent_generator_rejects_none_for_optional_option_with_de
             generator.agent_generator_id,
             parameters={"with_default": None},
         )
+
+
+async def test_agent_generator_list_filters_searches_and_sorts_by_its_fields(
+    service, templates
+):
+    first, second = (
+        SimpleNamespace(
+            agent_generator_id=uuid.uuid4(),
+            name=name,
+            description=description,
+            agent_type=agent_type,
+            status=SimpleNamespace(state=state),
+            datetime_created=created,
+            to_json=dict,
+        )
+        for created, (name, description, agent_type, state) in enumerate(
+            (
+                ("zulu", "first build", "mock_alpha", State.RUNNING),
+                ("alpha", "second build", "mock_beta", State.INITIALIZED),
+            )
+        )
+    )
+    for generator in (first, second):
+        templates.next_generator = generator
+        _create(service)
+
+    for filters, expected in (
+        ({}, [first, second]),
+        ({"agent_type": "mock_beta"}, [second]),
+        ({"status": State.RUNNING}, [first]),
+        ({"search": "ZUL"}, [first]),
+        ({"search": "second"}, [second]),
+        ({"sort": "-datetime_created"}, [second, first]),
+        ({"sort": "name"}, [second, first]),
+        ({"ids": [second.agent_generator_id]}, [second]),
+        ({"id_prefix": str(first.agent_generator_id)}, [first]),
+        ({"limit": 1, "offset": 1}, [second]),
+    ):
+        assert service.get_all(**filters) == expected, filters

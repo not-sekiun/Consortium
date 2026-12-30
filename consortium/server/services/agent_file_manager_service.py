@@ -1,8 +1,10 @@
 import uuid
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from consortium.api.models.repository_models import ArtifactSort, AssetSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.services.agent_file_manager_service import (
     AgentFileManagerServiceProtocol,
@@ -54,8 +56,25 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
         return f"AgentFileManagerService(agent={self._agent!r})"
 
     @log_and_propagate_error_on_service_method
-    def get_all_assets(self) -> list[Asset]:
-        return self._assets_service.get_all()
+    def get_all_assets(
+        self,
+        user_account_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AssetSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Asset]:
+        return self._assets_service.get_all(
+            user_account_id=user_account_id,
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
 
     @log_and_propagate_error_on_service_method
     def get_asset(
@@ -67,8 +86,25 @@ class AgentFileManagerService(AgentFileManagerServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    def get_all_artifacts(self) -> list[Artifact]:
-        return self._artifacts_service.get_all()
+    def get_all_artifacts(
+        self,
+        agent_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ArtifactSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Artifact]:
+        return self._artifacts_service.get_all(
+            agent_id=agent_id,
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
 
     @log_and_propagate_error_on_service_method
     def get_artifact(

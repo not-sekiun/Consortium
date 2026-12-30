@@ -1,12 +1,13 @@
 import pathlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TextIO, cast
 
 from loguru import logger
 from pydantic import JsonValue
 
 from consortium.api.models.enums import EventType
+from consortium.api.models.repository_models import AssetSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.services.assets_service import (
     AssetsServiceProtocol,
@@ -22,9 +23,11 @@ from consortium.server.objects.repository_objects import (
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.repository_service import RepositoryService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
+from consortium.server.utils.uuid_utils import canonicalize_uuid
 
 if TYPE_CHECKING:
     from consortium.server.services.user_accounts_service import UserAccountsService
@@ -248,12 +251,48 @@ class AssetsService(AssetsServiceProtocol):
         self._logger.debug("Deleted asset: {}", str(resource_id))
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[Asset]:
+    def get_all(
+        self,
+        user_account_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AssetSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Asset]:
         assets = self._repository_service.get_all()
-        self._logger.debug(
-            "Retrieved all assets ({} asset(s) retrieved)",
-            len(assets),
+        if user_account_id is not None:
+            # The uploader recorded on the resource, never looked up. A value that is not
+            # a UUID matches nothing, not even a record without an ID.
+            wanted_id = canonicalize_uuid(value=user_account_id)
+            assets = [
+                asset
+                for asset in assets
+                if wanted_id is not None
+                and (
+                    reference := cast(
+                        "dict[str, str] | None", asset.data.get("user_account")
+                    )
+                )
+                and reference.get("user_account_id") == wanted_id
+            ]
+        assets = filter_sort_and_page_items(
+            items=assets,
+            get_id=lambda asset: asset.resource_id,
+            get_search_texts=lambda asset: (asset.name, asset.description),
+            sort_keys={
+                "datetime_created": lambda asset: asset.datetime_created,
+                "name": lambda asset: asset.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
+        self._logger.debug("Retrieved assets ({} retrieved)", len(assets))
         return [
             Asset(resource=asset, user_accounts_service=self._user_accounts_service)
             for asset in assets

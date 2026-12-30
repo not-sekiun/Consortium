@@ -1,8 +1,11 @@
 import uuid
 from abc import abstractmethod
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from consortium.api.models.enums import State
+    from consortium.api.models.listener_models import ListenerSort
     from consortium.framework.listeners.base_listener import BaseListener
 
 
@@ -24,11 +27,44 @@ class ListenersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all(self) -> list[BaseListener]:
-        """Returns all registered listeners.
+    def get_all(
+        self,
+        listener_type: str | None = None,
+        status: State | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ListenerSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[BaseListener]:
+        """Returns the listeners that match every filter, sorted and then paged.
+
+        Without arguments, every listener is returned, oldest first.
+
+        Args:
+            listener_type: Only listeners of this listener type.
+            status: Only listeners in this state.
+            ids: Only listeners with these IDs. An empty collection matches no
+                listeners. IDs that no listener has, and values that are not valid
+                UUIDs, are left out.
+            id_prefix: Only listeners whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no listeners.
+            search: Only listeners whose name or description contains this text,
+                ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `name` ignores case.
+                Listeners with the same value are ordered by ID.
+            limit: The most listeners to return. When `None`, all matching listeners are
+                returned.
+            offset: How many matching listeners to skip, in the order of `sort`.
+                Listeners created, deleted or renamed between two calls can shift a
+                page.
 
         Returns:
-            A list of all registered listeners. Empty if none exist.
+            The matching listeners. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """
 
     @abstractmethod

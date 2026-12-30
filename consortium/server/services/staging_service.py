@@ -1,7 +1,7 @@
 import asyncio
 import copy
 import uuid
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import Any
 
 from loguru import logger
@@ -9,6 +9,7 @@ from pydantic import JsonValue
 from pydantic_core import PydanticSerializationError, to_json
 
 from consortium.api.models.enums import EventType, StageSourceType
+from consortium.api.models.stage_models import StageSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.utils import utc_now
 from consortium.framework.service_exceptions.repository_service_exceptions import (
@@ -41,10 +42,11 @@ from consortium.server.services.events_service import EventsService
 from consortium.server.services.listeners_service import ListenersService
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
-from consortium.server.utils.uuid_utils import canonicalize_uuid
+from consortium.server.utils.uuid_utils import canonicalize_uuid, parse_uuid
 
 # Sentinel distinguishing an omitted nullable update argument from an explicit `None`
 # that clears the field.
@@ -265,9 +267,43 @@ class StagingService(StagingServiceProtocol):
         return stage
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[Stage]:
+    def get_all(
+        self,
+        resource_id: str | uuid.UUID | None = None,
+        enabled: bool | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: StageSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Stage]:
         stages = list(self._stages.values())
-        self._logger.debug("Retrieved all stages ({} stage(s) found)", len(stages))
+        if resource_id is not None:
+            # A value that is not a UUID parses to None, which no stage hosts.
+            parsed_resource_id = parse_uuid(value=resource_id)
+            stages = [
+                stage for stage in stages if stage.resource_id == parsed_resource_id
+            ]
+        if enabled is not None:
+            stages = [stage for stage in stages if stage.enabled == enabled]
+
+        stages = filter_sort_and_page_items(
+            items=stages,
+            get_id=lambda stage: stage.stage_id,
+            get_search_texts=lambda stage: (stage.name, stage.description, stage.key),
+            sort_keys={
+                "datetime_created": lambda stage: stage.datetime_created,
+                "name": lambda stage: stage.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
+        self._logger.debug("Retrieved stages ({} stage(s) found)", len(stages))
         return stages
 
     @log_and_propagate_error_on_service_method

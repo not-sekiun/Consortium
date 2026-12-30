@@ -1,5 +1,6 @@
 import uuid
 from abc import abstractmethod
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Protocol
 
 from pydantic import JsonValue
@@ -78,11 +79,36 @@ class ChannelsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all(self) -> list[OpenChannel]:
-        """Returns every open channel.
+    def get_all(
+        self,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[OpenChannel]:
+        """Returns the open channels that match every filter, paged.
+
+        Without arguments, every open channel is returned. They are always in the order
+        they were opened.
+
+        Args:
+            ids: Only channels with these IDs. An empty collection matches no channels.
+                IDs that no channel has, and values that are not valid UUIDs, are left
+                out.
+            id_prefix: Only channels whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no channels.
+            search: A channel has no text to search, so no channel matches any value.
+            limit: The most channels to return. When `None`, all matching channels are
+                returned.
+            offset: How many matching channels to skip. Channels opened or ended between
+                two calls can shift a page.
 
         Returns:
-            The open channels, in the order they were opened.
+            The matching channels. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """
 
     @abstractmethod

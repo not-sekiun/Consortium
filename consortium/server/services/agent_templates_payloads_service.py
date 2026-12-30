@@ -1,9 +1,11 @@
 import pathlib
 import uuid
+from collections.abc import Collection
 from typing import Any, BinaryIO, Literal, TextIO
 
 from loguru import logger
 
+from consortium.api.models.repository_models import PayloadSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.services.agent_templates_payloads_service import (
     AgentTemplatesPayloadsServiceProtocol,
@@ -165,5 +167,22 @@ class AgentTemplatesPayloadsService(AgentTemplatesPayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[Payload]:
-        return self._payloads_service.get_all()
+    def get_all(
+        self,
+        agent_type: str | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: PayloadSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Payload]:
+        return self._payloads_service.get_all(
+            agent_type=agent_type,
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )

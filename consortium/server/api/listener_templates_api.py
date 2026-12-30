@@ -2,7 +2,10 @@ from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
-from consortium.api.models.listener_template_models import ListenerTemplateModel
+from consortium.api.models.listener_template_models import (
+    ListenerTemplateModel,
+    ListenerTemplateSort,
+)
 from consortium.framework.service_exceptions import (
     listener_templates_service_exceptions as svc_excs,
 )
@@ -18,6 +21,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     Services,
     requires,
 )
@@ -45,16 +49,34 @@ _listener_template_not_found_error = (
 @router.get(
     "",
     dependencies=[requires(UserPermissions.READ_ALL_LISTENER_TEMPLATES)],
-    responses={200: {"model": list[ListenerTemplateModel]}},
+    responses={
+        200: {"model": list[ListenerTemplateModel]},
+        422: {"model": RequestValidationErrorResponse},
+    },
     summary="Get All Listener Templates",
-    description="List all registered listener templates and their options.",
+    description=(
+        "List registered listener templates and their options. They can be "
+        "filtered, searched by label, name and description, sorted and paged."
+    ),
 )
 async def get_all_listener_templates(
     services: Services,
-):
+    collection_query: CollectionQuery,
+    listener_type: str | None = None,
+    sort: ListenerTemplateSort = "label",
+) -> list[ListenerTemplateModel]:
+    listener_templates = services.listener_templates.get_all(
+        listener_type=listener_type,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
     return [
         ListenerTemplateModel(**listener_template.to_json())
-        for listener_template in services.listener_templates.get_all()
+        for listener_template in listener_templates
     ]
 
 

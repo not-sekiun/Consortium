@@ -1,6 +1,6 @@
 import uuid
 from abc import abstractmethod
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import TYPE_CHECKING, Protocol
 
 from pydantic import JsonValue
@@ -8,6 +8,7 @@ from pydantic import JsonValue
 from consortium.api.models.enums import StageSourceType
 
 if TYPE_CHECKING:
+    from consortium.api.models.stage_models import StageSort
     from consortium.framework.objects.stage_objects import (
         StageDeliveryProtocol,
         StageProtocol,
@@ -97,8 +98,45 @@ class StagingServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all(self) -> list[StageProtocol]:
-        """Return all currently registered stages."""
+    def get_all(
+        self,
+        resource_id: str | uuid.UUID | None = None,
+        enabled: bool | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: StageSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[StageProtocol]:
+        """Return the stages that match every filter, sorted and then paged.
+
+        Without arguments, every stage is returned, oldest first.
+
+        Args:
+            resource_id: Only stages of this payload or asset. A value that is not a
+                valid UUID matches no stages.
+            enabled: Only enabled stages when `True`, only disabled ones when `False`.
+            ids: Only stages with these IDs. An empty collection matches no stages.
+                IDs that no stage has, and values that are not valid UUIDs, are left
+                out.
+            id_prefix: Only stages whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no stages.
+            search: Only stages whose name, description or key contains this text,
+                ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `name` ignores
+                case. Stages with the same value are ordered by ID.
+            limit: The most stages to return. When `None`, all matching stages are
+                returned.
+            offset: How many matching stages to skip, in the order of `sort`.
+                Stages created, deleted or renamed between two calls can shift a page.
+
+        Returns:
+            The matching stages. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
+        """
 
     @abstractmethod
     def update(

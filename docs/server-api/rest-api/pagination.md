@@ -1,10 +1,10 @@
 # Pagination
 
-## Listing tasks, user accounts and credentials
+## Filtering, searching, sorting and paging lists
 
-`GET /api/tasks`, `GET /api/user-accounts` and `GET /api/credentials` can filter,
-search, sort and page their lists. Every parameter is optional, and without any the
-whole list is returned.
+Every list route in the table below can filter, search, sort and page its list with
+these parameters. Every parameter is optional, and without any the whole list is
+returned.
 
 | Parameter   | Behavior |
 |-------------|----------|
@@ -15,11 +15,29 @@ whole list is returned.
 | `limit`     | The most items to return, from `1` to `1000`. A higher value is rejected, not capped. Without it, all matching items are returned. |
 | `offset`    | How many matching items to skip. `0` or more. |
 
-| List                     | `search` looks in | Other filters       | `sort` |
-|--------------------------|-------------------|---------------------|--------|
-| `GET /api/tasks`         | `command`         | `agent_id`, `status` | `datetime_created` (default), `-datetime_created` |
-| `GET /api/user-accounts` | `username`        | `role_id`           | `username` (default), `-username` |
-| `GET /api/credentials`   | `realm`, `username`, `description` | `realm`, `username`, `secret_type`, `status`, `tag`, `secret_hash`, `agent_id`, `artifact_id` | `datetime_first_seen` (default), `datetime_last_seen`, `username`, each also with `-` |
+| List | `search` looks in | Other filters | `sort` |
+|------|-------------------|---------------|--------|
+| `GET /api/agents` | `name`, `description`, `hostname`, `user`, `remote_ip`, `local_ip` | `agent_type`, `status`, `listener_id` | `datetime_first_checked_in` (default), `datetime_last_checked_in`, `name`, each also with `-` |
+| `GET /api/listeners` | `name`, `description` | `listener_type`, `status` | `datetime_created` (default), `name`, each also with `-` |
+| `GET /api/agent-generators` | `name`, `description` | `agent_type`, `status` | `datetime_created` (default), `name`, each also with `-` |
+| `GET /api/agent-templates` | `label`, `name`, `description` | `agent_type` | `label` (default), `name`, each also with `-` |
+| `GET /api/listener-templates` | `label`, `name`, `description` | `listener_type` | `label` (default), `name`, each also with `-` |
+| `GET /api/tasks` | `command` | `agent_id`, `status` | `datetime_created` (default), also with `-` |
+| `GET /api/assets` | `name`, `description` | `user_account_id` | `datetime_created` (default), `name`, each also with `-` |
+| `GET /api/artifacts` | `name`, `description` | `agent_id` | `datetime_created` (default), `name`, each also with `-` |
+| `GET /api/payloads` | `name`, `description` | `agent_type` | `datetime_created` (default), `name`, each also with `-` |
+| `GET /api/stages` | `name`, `description`, `key` | `resource_id`, `enabled` | `datetime_created` (default), `name`, each also with `-` |
+| `GET /api/users` | `username`, `display_name` | `user_account_id` | `datetime_connected` (default), `username`, each also with `-` |
+| `GET /api/user-accounts` | `username` | `role_id` | `username` (default), also with `-` |
+| `GET /api/roles` | `name`, `description` | none | `name` (default), also with `-` |
+| `GET /api/credentials` | `realm`, `username`, `description` | `realm`, `username`, `secret_type`, `status`, `tag`, `secret_hash`, `agent_id`, `artifact_id` | `datetime_first_seen` (default), `datetime_last_seen`, `username`, each also with `-` |
+| `GET /api/remote-providers` | `provider_name` | none | none: the order they connected in |
+| `GET /api/ws/channels` | nothing | none | none: the order they were opened in |
+
+Remote providers and channels have no `sort` parameter. A channel has no text to search,
+so any `search` returns no channels. The `user_account_id` of assets and the `agent_id`
+of artifacts match what was recorded when the file was added, whether or not that
+account or agent still exists.
 
 Filtering credentials by `secret_hash` also requires the `REVEAL_CREDENTIAL_SECRET`
 permission. A secret and its hash are never searched.
@@ -34,8 +52,8 @@ two requests can still shift a page, so an item can appear on two pages or on no
 is no total count: ask for one item more than a page shows to learn whether there are
 more. A value that a parameter does not accept gets a `422` response.
 
-The Python client takes the same parameters in `get_all_tasks`, `get_all_user_accounts`
-and `get_all_credentials`, with `ids` in place of `id`.
+The Python client takes the same parameters in the `get_all_` method of each list, with
+`ids` in place of `id`.
 
 ## Collection vs. detail responses
 

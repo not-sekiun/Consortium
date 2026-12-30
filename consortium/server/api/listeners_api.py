@@ -1,8 +1,8 @@
 from fastapi import APIRouter
 from pydantic import UUID4
 
-from consortium.api.models.enums import UserPermissions
-from consortium.api.models.listener_models import ListenerModel
+from consortium.api.models.enums import State, UserPermissions
+from consortium.api.models.listener_models import ListenerModel, ListenerSort
 from consortium.api.models.request_body_models import (
     CreateListenerRequestBodyModel,
     UpdateListenerRequestBodyModel,
@@ -32,6 +32,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     EventLogPagination,
     Services,
     requires,
@@ -72,19 +73,37 @@ _listener_template_not_found_error = (
     dependencies=[requires(UserPermissions.READ_ALL_LISTENERS)],
     responses={
         200: {"model": list[ListenerModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Listeners",
-    description="List all listeners without event log entries.",
+    description=(
+        "List listeners without event log entries. They can be filtered, searched "
+        "by name and description, sorted and paged."
+    ),
 )
 async def get_all_listeners(
     services: Services,
+    collection_query: CollectionQuery,
+    listener_type: str | None = None,
+    status: State | None = None,
+    sort: ListenerSort = "datetime_created",
 ) -> list[ListenerModel]:
     # Collection responses omit per-resource event log entries so the total response
     # stays bounded regardless of how many listeners exist. Use the detail endpoint to
     # page a specific listener's event log via limit/offset.
+    listeners = services.listeners.get_all(
+        listener_type=listener_type,
+        status=status,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
     return [
         ListenerModel(**listener.to_json(include_event_log_entries=False))
-        for listener in services.listeners.get_all()
+        for listener in listeners
     ]
 
 

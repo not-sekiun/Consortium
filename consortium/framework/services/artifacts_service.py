@@ -1,10 +1,11 @@
 import pathlib
 import uuid
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, BinaryIO, Literal, Protocol, TextIO
 
 if TYPE_CHECKING:
+    from consortium.api.models.repository_models import ArtifactSort
     from consortium.framework.objects.repository_objects import ArtifactProtocol
 
 
@@ -280,11 +281,44 @@ class ArtifactsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all(self) -> Sequence[ArtifactProtocol]:
-        """Returns every artifact currently tracked by the artifacts service.
+    def get_all(
+        self,
+        agent_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ArtifactSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> Sequence[ArtifactProtocol]:
+        """Returns the artifacts that match every filter, sorted and then paged.
+
+        Without arguments, every artifact is returned, oldest first.
+
+        Args:
+            agent_id: Only artifacts recorded as produced by this agent, which may since
+                have been removed. A value that is not a valid UUID matches no
+                artifacts.
+            ids: Only artifacts with these IDs. An empty collection matches no
+                artifacts. IDs that no artifact has, and values that are not valid
+                UUIDs, are left out.
+            id_prefix: Only artifacts whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no artifacts.
+            search: Only artifacts whose name or description contains this text,
+                ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `name` ignores case.
+                Artifacts with the same value are ordered by ID.
+            limit: The most artifacts to return. When `None`, all matching artifacts are
+                returned.
+            offset: How many matching artifacts to skip, in the order of `sort`.
+                Artifacts created, deleted or renamed between two calls can shift a
+                page.
 
         Returns:
-            All artifacts, both files and directories. Empty if no artifacts exist.
+            The matching artifacts, both files and directories. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """
 
     @abstractmethod

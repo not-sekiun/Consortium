@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -13,6 +13,14 @@ from consortium.api.models.listener_template_models import (
     ListenerTemplateReferenceModel,
 )
 from consortium.api.models.runnable_models import StatusModel
+
+ListenerSort = Literal[
+    "datetime_created",
+    "-datetime_created",
+    "name",
+    "-name",
+]
+"""The order of a list of listeners: a field, or `-field` for descending."""
 
 
 class ListenerModel(BaseModel):

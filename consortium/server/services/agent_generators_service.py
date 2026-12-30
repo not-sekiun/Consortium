@@ -1,11 +1,12 @@
 import copy
 import functools
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from loguru import logger
 
+from consortium.api.models.agent_generator_models import AgentGeneratorSort
 from consortium.api.models.enums import EventType, State
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import RunnableLifeCycle
@@ -31,6 +32,7 @@ from consortium.server.remote.remote_agent_generator import RemoteAgentGenerator
 from consortium.server.services.agent_templates_service import AgentTemplatesService
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -145,13 +147,47 @@ class AgentGeneratorsService(AgentGeneratorsServiceProtocol):
     @log_and_propagate_error_on_service_method
     def get_all(
         self,
+        agent_type: str | None = None,
+        status: State | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentGeneratorSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> list[BaseAgentGenerator | RemoteAgentGenerator]:
-        all_agent_generators = list(self._agent_generators.values())
-        self._logger.debug(
-            "Retrieved all agent_generators ({} retrieved)",
-            len(all_agent_generators),
+        agent_generators = list(self._agent_generators.values())
+        if agent_type is not None:
+            agent_generators = [
+                generator
+                for generator in agent_generators
+                if generator.agent_type == agent_type
+            ]
+        if status is not None:
+            agent_generators = [
+                generator
+                for generator in agent_generators
+                if generator.status.state == status
+            ]
+        agent_generators = filter_sort_and_page_items(
+            items=agent_generators,
+            get_id=lambda generator: generator.agent_generator_id,
+            get_search_texts=lambda generator: (generator.name, generator.description),
+            sort_keys={
+                "datetime_created": lambda generator: generator.datetime_created,
+                "name": lambda generator: generator.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
-        return all_agent_generators
+        self._logger.debug(
+            "Retrieved agent generators ({} retrieved)", len(agent_generators)
+        )
+        return agent_generators
 
     @log_and_propagate_error_on_service_method
     def create(

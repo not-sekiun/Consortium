@@ -1,20 +1,44 @@
 import uuid
+from collections.abc import Collection
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.role_models import RoleSort
 from consortium.framework.objects.role_objects import Role
+from consortium.server.database.collection_queries import filter_sort_and_page
 from consortium.server.database.database_models import RoleDBModel
 from consortium.server.database.sessions import BaseDatabase
 
 
 class RolesDatabase(BaseDatabase):
-    async def get_all(self) -> list[Role]:
+    async def get_all(
+        self,
+        ids: Collection[uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: RoleSort = "name",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Role]:
+        statement = filter_sort_and_page(
+            statement=select(RoleDBModel),
+            id_column=RoleDBModel.role_id,
+            search_columns=[RoleDBModel.name, RoleDBModel.description],
+            sort_columns={"name": func.lower(RoleDBModel.name)},
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
+        if statement is None:
+            return []
+
         async with self._session(action="get all roles") as session:
-            result = await session.scalars(
-                select(RoleDBModel).order_by(RoleDBModel.name)
-            )
+            result = await session.scalars(statement)
             return [row.to_domain_model() for row in result.all()]
 
     async def find(self, role_id: uuid.UUID) -> Role | None:
