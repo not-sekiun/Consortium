@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from consortium.framework.agents import BaseAgentTemplate
-from consortium.framework.framework_types import JSONObject
+from consortium.framework.framework_types import JSONObject, Primitive
 from consortium.framework.options import (
     ChoiceValueOption,
     DictionaryValueOption,
@@ -77,6 +77,11 @@ def _check_goos_and_goarch_compatibility(parameters: JSONObject) -> None:
             f"Hint: Available combinations for the provided OS are: "
             f"{', '.join([i for i in go_tool_dist if i.startswith(parameters['os'])])}."
         )
+
+
+def _validate_staging_url_path_prefix(value: Primitive) -> None:
+    assert isinstance(value, str)
+    validate_is_url_path(value)
 
 
 def _validate_agent_template_parameters(parameters: JSONObject) -> None:
@@ -268,6 +273,92 @@ class AgentTemplate(BaseAgentTemplate):
             value_type=str,
             required=False,
             validating_function=validate_is_url_path,
+        ),
+        SingleValueOption(
+            name="enable_staging",
+            description=(
+                "Whether to register the compiled agent binary with StagingService "
+                "and export a script cradle stager."
+            ),
+            default_value=False,
+            value_type=bool,
+            required=False,
+        ),
+        ChoiceValueOption(
+            name="staging_cradle",
+            description=(
+                "Script cradle language used when staging is enabled: 'bash', "
+                "'powershell', or 'batch'."
+            ),
+            default_value="powershell",
+            available_values={"bash", "powershell", "batch"},
+            required=False,
+        ),
+        ChoiceValueOption(
+            name="staging_format",
+            description=(
+                "Export format of the staging cradle: 'oneliner' (single command in "
+                "a .txt file) or 'file' (standalone script file)."
+            ),
+            default_value="oneliner",
+            available_values={"oneliner", "file"},
+            required=False,
+        ),
+        SingleValueOption(
+            name="staging_url_path_prefix",
+            description=(
+                "URL path prefix under which the staging listener serves stages "
+                "(for example, '/stage')."
+            ),
+            default_value="/stage",
+            value_type=str,
+            required=False,
+            validating_function=_validate_staging_url_path_prefix,
+        ),
+        SingleValueOption(
+            name="staging_key",
+            description=(
+                "Optional unique stage key to register with StagingService. When "
+                "omitted, the generated stage UUID is used in the cradle URL."
+            ),
+            default_value=None,
+            value_type=str,
+            minimum_length=1,
+            required=False,
+        ),
+        SingleValueOption(
+            name="staging_host",
+            description=(
+                "Optional host for the staging URL. Defaults to 'remote_host' when "
+                "omitted."
+            ),
+            default_value=None,
+            value_type=str,
+            minimum_length=1,
+            required=False,
+        ),
+        SingleValueOption(
+            name="staging_port",
+            description=(
+                "Optional port for the staging URL. Defaults to 'remote_port' when "
+                "omitted."
+            ),
+            default_value=None,
+            value_type=int,
+            greater_than_or_equal_to=0,
+            less_than_or_equal_to=65535,
+            required=False,
+        ),
+        SingleValueOption(
+            name="staging_max_downloads",
+            description=(
+                "Optional maximum number of downloads allowed for the registered "
+                "stage before it becomes exhausted. Unlimited when omitted."
+            ),
+            default_value=None,
+            value_type=int,
+            greater_than=0,
+            required=False,
         ),
     }
     compatible_listener_types = {"http_consortium", "ws_consortium"}
