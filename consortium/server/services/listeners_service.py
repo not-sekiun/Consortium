@@ -1,12 +1,13 @@
 import copy
 import functools
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from loguru import logger
 
 from consortium.api.models.enums import EventType, State
+from consortium.api.models.listener_models import ListenerSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.runnables import RunnableLifeCycle
 from consortium.framework._core.runnables.runnable_status import RunnableStatusError
@@ -31,6 +32,7 @@ from consortium.server.services.listener_templates_service import (
     ListenerTemplatesService,
 )
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -122,13 +124,45 @@ class ListenersService(ListenersServiceProtocol):
         return listener
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[BaseListener]:
-        all_listeners = list(self._listeners.values())
-        self._logger.debug(
-            "Retrieved all listeners ({} retrieved)",
-            len(all_listeners),
+    def get_all(
+        self,
+        listener_type: str | None = None,
+        status: State | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ListenerSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[BaseListener]:
+        listeners = list(self._listeners.values())
+        if listener_type is not None:
+            listeners = [
+                listener
+                for listener in listeners
+                if listener.listener_type == listener_type
+            ]
+        if status is not None:
+            listeners = [
+                listener for listener in listeners if listener.status.state == status
+            ]
+        listeners = filter_sort_and_page_items(
+            items=listeners,
+            get_id=lambda listener: listener.listener_id,
+            get_search_texts=lambda listener: (listener.name, listener.description),
+            sort_keys={
+                "datetime_created": lambda listener: listener.datetime_created,
+                "name": lambda listener: listener.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
-        return all_listeners
+        self._logger.debug("Retrieved listeners ({} retrieved)", len(listeners))
+        return listeners
 
     @log_and_propagate_error_on_service_method
     def create(

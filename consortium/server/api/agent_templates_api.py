@@ -1,7 +1,10 @@
 from fastapi import APIRouter
 from pydantic import UUID4
 
-from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.agent_template_models import (
+    AgentTemplateModel,
+    AgentTemplateSort,
+)
 from consortium.api.models.enums import UserPermissions
 from consortium.framework.service_exceptions import (
     agent_templates_service_exceptions as svc_excs,
@@ -18,6 +21,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     Services,
     requires,
 )
@@ -47,16 +51,32 @@ _agent_template_not_found_error = (
     dependencies=[requires(UserPermissions.READ_ALL_AGENT_TEMPLATES)],
     responses={
         200: {"model": list[AgentTemplateModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Agent Templates",
-    description="List all registered agent templates and their options.",
+    description=(
+        "List registered agent templates and their options. They can be filtered, "
+        "searched by label, name and description, sorted and paged."
+    ),
 )
 async def get_all_agent_templates(
     services: Services,
+    collection_query: CollectionQuery,
+    agent_type: str | None = None,
+    sort: AgentTemplateSort = "label",
 ) -> list[AgentTemplateModel]:
+    agent_templates = services.agent_templates.get_all(
+        agent_type=agent_type,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
     return [
         AgentTemplateModel(**agent_template.to_json())
-        for agent_template in services.agent_templates.get_all()
+        for agent_template in agent_templates
     ]
 
 

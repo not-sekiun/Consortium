@@ -1,9 +1,11 @@
 import uuid
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from consortium.api.models.agent_generator_models import AgentGeneratorSort
+    from consortium.api.models.enums import State
     from consortium.framework.objects.agent_generator_objects import (
         AgentGeneratorProtocol,
     )
@@ -33,11 +35,43 @@ class AgentGeneratorsServiceProtocol(Protocol):
     @abstractmethod
     def get_all(
         self,
+        agent_type: str | None = None,
+        status: State | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentGeneratorSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> Sequence[AgentGeneratorProtocol]:
-        """Returns all agent generators currently held by the service.
+        """Returns the agent generators that match every filter, sorted and then paged.
+
+        Without arguments, every agent generator is returned, oldest first.
+
+        Args:
+            agent_type: Only agent generators of this agent type.
+            status: Only agent generators in this state.
+            ids: Only agent generators with these IDs. An empty collection matches no
+                agent generators. IDs that no agent generator has, and values that are
+                not valid UUIDs, are left out.
+            id_prefix: Only agent generators whose ID starts with this. Case and hyphens
+                do not matter. A prefix that no UUID can have matches no agent
+                generators.
+            search: Only agent generators whose name or description contains this text,
+                ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `name` ignores case.
+                Agent generators with the same value are ordered by ID.
+            limit: The most agent generators to return. When `None`, all matching agent
+                generators are returned.
+            offset: How many matching agent generators to skip, in the order of `sort`.
+                Agent generators created, deleted or renamed between two calls can shift
+                a page.
 
         Returns:
-            All agent generators. Empty if none exist.
+            The matching agent generators. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """
 
     @abstractmethod

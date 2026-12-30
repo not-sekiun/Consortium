@@ -8,7 +8,7 @@ from consortium.api.models.request_body_models import (
     CreateStageRequestBodyModel,
     UpdateStageRequestBodyModel,
 )
-from consortium.api.models.stage_models import StageModel
+from consortium.api.models.stage_models import StageModel, StageSort
 from consortium.framework.service_exceptions import (
     listeners_service_exceptions,
     repository_service_exceptions,
@@ -28,12 +28,17 @@ from consortium.server.exceptions.api_exceptions.pydantic_validation_api_excepti
     InvalidUUIDError,
 )
 from consortium.server.models.union_response_models import (
+    RequestValidationErrorResponse,
     StageCreationNotFoundErrorResponse,
     StageCreationValidationErrorResponse,
     StageUpdateNotFoundErrorResponse,
     StageUpdateValidationErrorResponse,
 )
-from consortium.server.server_dependencies import Services, requires
+from consortium.server.server_dependencies import (
+    CollectionQuery,
+    Services,
+    requires,
+)
 
 router = APIRouter(
     prefix="/api/stages",
@@ -117,15 +122,32 @@ async def create_stage(
     dependencies=[requires(UserPermissions.READ_ALL_STAGES)],
     responses={
         200: {"model": list[StageModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Stages",
-    description="List all hosted stages.",
+    description=(
+        "List hosted stages. They can be filtered, searched by name, description and "
+        "key, sorted and paged."
+    ),
 )
-async def get_all_stages(services: Services) -> list[StageModel]:
-    return [
-        StageModel.model_validate(stage.to_json())
-        for stage in services.staging.get_all()
-    ]
+async def get_all_stages(
+    services: Services,
+    collection_query: CollectionQuery,
+    resource_id: UUID4 | None = None,
+    enabled: bool | None = None,
+    sort: StageSort = "datetime_created",
+) -> list[StageModel]:
+    stages = services.staging.get_all(
+        resource_id=resource_id,
+        enabled=enabled,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
+    return [StageModel.model_validate(stage.to_json()) for stage in stages]
 
 
 @router.get(

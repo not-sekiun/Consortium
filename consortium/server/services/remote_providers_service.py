@@ -1,5 +1,5 @@
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING, Any, BinaryIO
 
 from loguru import logger
@@ -36,6 +36,7 @@ from consortium.server.services.listener_templates_service import (
 )
 from consortium.server.services.payloads_service import PayloadsService
 from consortium.server.services.release_service import ReleaseService
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -76,8 +77,26 @@ class RemoteProvidersService:
         return "RemoteProvidersService()"
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[RemoteProvider]:
-        return list(self._remote_providers.values())
+    def get_all(
+        self,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[RemoteProvider]:
+        return filter_sort_and_page_items(
+            items=self._remote_providers.values(),
+            get_id=lambda provider: provider.provider_id,
+            get_search_texts=lambda provider: (provider.provider_name,),
+            sort_keys={},
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=None,
+            limit=limit,
+            offset=offset,
+        )
 
     @log_and_propagate_error_on_service_method
     def get(self, provider_id: str | uuid.UUID) -> RemoteProvider:

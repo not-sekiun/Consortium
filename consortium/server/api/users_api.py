@@ -7,7 +7,7 @@ from consortium.api.models.enums import UserPermissions
 from consortium.api.models.request_body_models import (
     UpdateDisplayNameRequestBodyModel,
 )
-from consortium.api.models.user_models import UserModel
+from consortium.api.models.user_models import UserModel, UserSort
 from consortium.framework.service_exceptions import (
     users_service_exceptions as svc_excs,
 )
@@ -22,6 +22,7 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     Services,
     get_current_user,
     requires,
@@ -59,14 +60,30 @@ async def get_own_user(
     dependencies=[requires(UserPermissions.READ_ALL_USERS)],
     responses={
         200: {"model": list[UserModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Users",
-    description="List all active user sessions.",
+    description=(
+        "List active user sessions. They can be filtered, searched by username and "
+        "display name, sorted and paged."
+    ),
 )
 async def get_all_users(
     services: Services,
+    collection_query: CollectionQuery,
+    user_account_id: UUID4 | None = None,
+    sort: UserSort = "datetime_connected",
 ) -> list[UserModel]:
-    return [UserModel(**user.to_json()) for user in services.users.get_all()]
+    users = services.users.get_all(
+        user_account_id=user_account_id,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
+    return [UserModel(**user.to_json()) for user in users]
 
 
 @router.get(

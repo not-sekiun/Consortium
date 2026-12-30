@@ -6,7 +6,7 @@ from consortium.api.models.request_body_models import CreateRoleRequestBodyModel
 from consortium.api.models.request_data_models import (
     UpdateRoleRequestDataModel,
 )
-from consortium.api.models.role_models import RoleModel
+from consortium.api.models.role_models import RoleModel, RoleSort
 from consortium.framework.service_exceptions import (
     authorization_service_exceptions as svc_excs,
 )
@@ -25,7 +25,7 @@ from consortium.server.models.union_response_models import (
     RoleCreationValidationErrorResponse,
     RoleUpdateValidationErrorResponse,
 )
-from consortium.server.server_dependencies import Services, requires
+from consortium.server.server_dependencies import CollectionQuery, Services, requires
 
 router = APIRouter(
     prefix="/api/roles",
@@ -88,13 +88,30 @@ async def create_role(
 @router.get(
     "",
     dependencies=[requires(UserPermissions.READ_ALL_ROLES)],
-    responses={200: {"model": list[RoleModel]}},
+    responses={
+        200: {"model": list[RoleModel]},
+        422: {"model": RequestValidationErrorResponse},
+    },
     summary="Get All Roles",
-    description="List every role and the permissions it grants.",
+    description=(
+        "List roles and the permissions they grant. They can be filtered, searched "
+        "by name and description, sorted and paged."
+    ),
 )
-async def get_all_roles(services: Services) -> list[RoleModel]:
+async def get_all_roles(
+    services: Services,
+    collection_query: CollectionQuery,
+    sort: RoleSort = "name",
+) -> list[RoleModel]:
     try:
-        roles = await services.authorization.get_all_roles()
+        roles = await services.authorization.get_all_roles(
+            ids=collection_query.ids,
+            id_prefix=collection_query.id_prefix,
+            search=collection_query.search,
+            sort=sort,
+            limit=collection_query.limit,
+            offset=collection_query.offset,
+        )
     except svc_excs.RolesDatabaseError:
         raise InternalServerError() from None
     return [role_to_model(role=role) for role in roles]

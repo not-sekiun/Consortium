@@ -1,7 +1,9 @@
 import uuid
+from collections.abc import Collection
 
 from loguru import logger
 
+from consortium.api.models.agent_template_models import AgentTemplateSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.service_exceptions.agent_templates_service_exceptions import (
@@ -19,6 +21,7 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.kinds.agent_template_kind import (
     AgentTemplateKind,
 )
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -145,10 +148,41 @@ class AgentTemplatesService(AgentTemplatesServiceProtocol):
     @log_and_propagate_error_on_service_method
     def get_all(
         self,
+        agent_type: str | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentTemplateSort = "label",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> list[BaseAgentTemplate | RemoteAgentTemplate]:
-        all_agent_templates = self._get_all()
-        self._logger.debug(
-            "Retrieved all agent templates ({} agent template(s) retrieved)",
-            len(all_agent_templates),
+        agent_templates = self._get_all()
+        if agent_type is not None:
+            agent_templates = [
+                template
+                for template in agent_templates
+                if template.agent_type == agent_type
+            ]
+        agent_templates = filter_sort_and_page_items(
+            items=agent_templates,
+            get_id=lambda template: template.agent_template_id,
+            get_search_texts=lambda template: (
+                template.label,
+                template.name,
+                template.description,
+            ),
+            sort_keys={
+                "label": lambda template: template.label,
+                "name": lambda template: template.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
-        return all_agent_templates
+        self._logger.debug(
+            "Retrieved agent templates ({} retrieved)", len(agent_templates)
+        )
+        return agent_templates

@@ -1,12 +1,13 @@
 import pathlib
 import uuid
-from collections.abc import Awaitable, Callable
-from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TextIO
+from collections.abc import Awaitable, Callable, Collection
+from typing import TYPE_CHECKING, Any, BinaryIO, Literal, TextIO, cast
 
 from loguru import logger
 from pydantic import JsonValue
 
 from consortium.api.models.enums import EventType
+from consortium.api.models.repository_models import ArtifactSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.services.artifacts_service import (
     ArtifactsServiceProtocol,
@@ -22,9 +23,11 @@ from consortium.server.objects.repository_objects import (
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.repository_service import RepositoryService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
+from consortium.server.utils.uuid_utils import canonicalize_uuid
 
 if TYPE_CHECKING:
     from consortium.server.services.agents_service import AgentsService
@@ -243,12 +246,48 @@ class ArtifactsService(ArtifactsServiceProtocol):
         self._logger.debug("Deleted artifact: {}", str(resource_id))
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[Artifact]:
+    def get_all(
+        self,
+        agent_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ArtifactSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Artifact]:
         artifacts = self._repository_service.get_all()
-        self._logger.debug(
-            "Retrieved all artifacts ({} artifact(s) retrieved)",
-            len(artifacts),
+        if agent_id is not None:
+            # The agent recorded on the resource, never looked up. A value that is not
+            # a UUID matches nothing, not even a record without an ID.
+            wanted_id = canonicalize_uuid(value=agent_id)
+            artifacts = [
+                artifact
+                for artifact in artifacts
+                if wanted_id is not None
+                and (
+                    reference := cast(
+                        "dict[str, str] | None", artifact.data.get("agent")
+                    )
+                )
+                and reference.get("agent_id") == wanted_id
+            ]
+        artifacts = filter_sort_and_page_items(
+            items=artifacts,
+            get_id=lambda artifact: artifact.resource_id,
+            get_search_texts=lambda artifact: (artifact.name, artifact.description),
+            sort_keys={
+                "datetime_created": lambda artifact: artifact.datetime_created,
+                "name": lambda artifact: artifact.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
+        self._logger.debug("Retrieved artifacts ({} retrieved)", len(artifacts))
         return [
             Artifact(resource=artifact, agents_service=self._agents_service)
             for artifact in artifacts

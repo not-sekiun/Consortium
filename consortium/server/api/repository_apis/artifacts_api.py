@@ -3,7 +3,7 @@ from fastapi.responses import FileResponse
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
-from consortium.api.models.repository_models import ArtifactModel
+from consortium.api.models.repository_models import ArtifactModel, ArtifactSort
 from consortium.api.models.request_body_models import (
     UpdateRepositoryResourceRequestBodyModel,
 )
@@ -22,7 +22,7 @@ from consortium.server.models.union_response_models import (
     RepositoryDownloadServerErrorResponse,
     RequestValidationErrorResponse,
 )
-from consortium.server.server_dependencies import Services, requires
+from consortium.server.server_dependencies import CollectionQuery, Services, requires
 from consortium.server.utils.http_utils import create_repository_download_response
 
 router = APIRouter(
@@ -50,14 +50,31 @@ _resource_not_found_error = (
     dependencies=[requires(UserPermissions.READ_ALL_ARTIFACTS)],
     responses={
         200: {"model": list[ArtifactModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Artifacts",
-    description="List metadata for all artifacts in the repository.",
+    description=(
+        "List metadata for artifacts in the repository. They can be filtered, "
+        "searched by name and description, sorted and paged."
+    ),
 )
-async def get_all_artifacts(services: Services) -> list[ArtifactModel]:
+async def get_all_artifacts(
+    services: Services,
+    collection_query: CollectionQuery,
+    agent_id: UUID4 | None = None,
+    sort: ArtifactSort = "datetime_created",
+) -> list[ArtifactModel]:
+    artifacts = services.artifacts.get_all(
+        agent_id=agent_id,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
     return [
-        ArtifactModel.model_validate(await artifact.to_json())
-        for artifact in services.artifacts.get_all()
+        ArtifactModel.model_validate(await artifact.to_json()) for artifact in artifacts
     ]
 
 

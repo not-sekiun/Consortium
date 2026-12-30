@@ -1,11 +1,13 @@
 import asyncio
 import datetime
 import uuid
+from collections.abc import Collection
 from functools import partial
 
 from loguru import logger
 
 from consortium.api.models.enums import EventType
+from consortium.api.models.user_models import UserSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.utils import utc_now
 from consortium.framework.objects.role_objects import RoleReference
@@ -22,10 +24,11 @@ from consortium.server.objects.user_objects import User
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.logging_service import LoggingService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
-from consortium.server.utils.uuid_utils import normalize_uuid
+from consortium.server.utils.uuid_utils import normalize_uuid, parse_uuid
 
 
 class UsersService(UsersServiceProtocol):
@@ -80,13 +83,43 @@ class UsersService(UsersServiceProtocol):
         raise UserAccessTokenNotFoundError(access_token=access_token)
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[User]:
-        all_users = list(self._users.values())
-        self._logger.debug(
-            "Retrieved all users ({} user(s) retrieved)",
-            len(all_users),
+    def get_all(
+        self,
+        user_account_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: UserSort = "datetime_connected",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[User]:
+        users = list(self._users.values())
+        if user_account_id is not None:
+            # A value that is not a UUID matches nothing, not even a session without an
+            # account.
+            wanted_id = parse_uuid(value=user_account_id)
+            users = [
+                user
+                for user in users
+                if wanted_id is not None and user.user_account_id == wanted_id
+            ]
+        users = filter_sort_and_page_items(
+            items=users,
+            get_id=lambda user: user.user_id,
+            get_search_texts=lambda user: (user.username, user.display_name),
+            sort_keys={
+                "datetime_connected": lambda user: user.datetime_connected,
+                "username": lambda user: user.username,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
-        return all_users
+        self._logger.debug("Retrieved users ({} retrieved)", len(users))
+        return users
 
     @log_and_propagate_error_on_service_method
     def get_all_by_user_account_id(

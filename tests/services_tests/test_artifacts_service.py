@@ -1,5 +1,6 @@
 import pathlib
 import uuid
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -147,3 +148,39 @@ async def test_artifact_filesystem_and_metadata_failures_propagate(
         await service.update(
             resource_id=str(artifact.resource_id), description="updated"
         )
+
+
+async def test_artifact_list_filters_searches_and_sorts_by_its_fields(
+    service: ArtifactsService, agents_service: MagicMock
+):
+    agent = SimpleNamespace(agent_id=uuid.uuid4(), name="agent", agent_type="mock")
+    agents_service.get.return_value = agent
+    first = await service.create_file(
+        content="1", name="zulu", description="first loot", agent_id=agent.agent_id
+    )
+    second = await service.create_file(
+        content="2", name="alpha", description="second loot"
+    )
+    # The agent is gone, and its artifacts are still found by the ID recorded on them.
+    agents_service.reset_mock()
+
+    both = [first.resource_id, second.resource_id]
+
+    def listed(**filters):
+        return [item.resource_id for item in service.get_all(**filters)]
+
+    for filters, expected in (
+        ({}, both),
+        ({"agent_id": str(agent.agent_id).upper()}, both[:1]),
+        # Not even the artifact without an agent.
+        ({"agent_id": "not-a-uuid"}, []),
+        ({"search": "ZUL"}, both[:1]),
+        ({"search": "second"}, both[1:]),
+        ({"sort": "-datetime_created"}, both[::-1]),
+        ({"sort": "name"}, both[::-1]),
+        ({"ids": both[1:]}, both[1:]),
+        ({"id_prefix": str(both[0])}, both[:1]),
+        ({"limit": 1, "offset": 1}, both[1:]),
+    ):
+        assert listed(**filters) == expected, filters
+    agents_service.get.assert_not_called()

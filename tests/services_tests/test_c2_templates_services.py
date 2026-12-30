@@ -1,5 +1,6 @@
 import pathlib
 import shutil
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -109,7 +110,7 @@ def c2(extension_directory):
     extension_services = make_extension_services(
         agent_templates=agent_templates_service,
         # A listener lists its connected agents when serialized; there are none here.
-        agents=SimpleNamespace(get_all=lambda: []),
+        agents=SimpleNamespace(get_all=lambda **_: []),
     )
     return SimpleNamespace(
         agents=agent_templates_service,
@@ -381,3 +382,80 @@ async def test_templates_sharing_a_label_are_all_skipped_by_the_framework_load(c
     await c2.extensions.load_all()
 
     assert _loaded_labels(c2) == [_AGENT_LABEL]
+
+
+# Remote templates are listed like those of extensions, and need no loading.
+async def test_agent_template_list_filters_searches_and_sorts_by_its_fields():
+    service = AgentTemplatesService(
+        extension_registry=ExtensionRegistry(),
+        agent_template_kind=AgentTemplateKind(
+            extension_registry=ExtensionRegistry(),
+            agent_handler_kind=AgentHandlerKind(),
+        ),
+    )
+    first, second = (
+        SimpleNamespace(
+            agent_template_id=uuid.uuid4(),
+            label=template_label,
+            name=name,
+            description=description,
+            agent_type=agent_type,
+        )
+        for template_label, name, description, agent_type in (
+            ("test.b", "alpha", "second template", "mock_beta"),
+            ("test.a", "zulu", "first template", "mock_alpha"),
+        )
+    )
+    service.add_remote(agent_template=first)
+    service.add_remote(agent_template=second)
+
+    for filters, expected in (
+        ({}, [second, first]),
+        ({"agent_type": "mock_beta"}, [first]),
+        ({"search": "TEST.A"}, [second]),
+        ({"search": "alpha"}, [first]),
+        ({"search": "first"}, [second]),
+        ({"sort": "-label"}, [first, second]),
+        ({"sort": "name"}, [first, second]),
+        ({"ids": [first.agent_template_id]}, [first]),
+        ({"id_prefix": str(second.agent_template_id)}, [second]),
+        ({"limit": 1, "offset": 1}, [first]),
+    ):
+        assert service.get_all(**filters) == expected, filters
+
+
+# Remote templates are listed like those of extensions, and need no loading.
+async def test_listener_template_list_filters_searches_and_sorts_by_its_fields():
+    service = ListenerTemplatesService(
+        extension_registry=ExtensionRegistry(),
+        listener_template_kind=ListenerTemplateKind(),
+    )
+    first, second = (
+        SimpleNamespace(
+            listener_template_id=uuid.uuid4(),
+            label=template_label,
+            name=name,
+            description=description,
+            listener_type=listener_type,
+        )
+        for template_label, name, description, listener_type in (
+            ("test.b", "alpha", "second template", "mock_beta"),
+            ("test.a", "zulu", "first template", "mock_alpha"),
+        )
+    )
+    service.add_remote(listener_template=first)
+    service.add_remote(listener_template=second)
+
+    for filters, expected in (
+        ({}, [second, first]),
+        ({"listener_type": "mock_beta"}, [first]),
+        ({"search": "TEST.A"}, [second]),
+        ({"search": "alpha"}, [first]),
+        ({"search": "first"}, [second]),
+        ({"sort": "-label"}, [first, second]),
+        ({"sort": "name"}, [first, second]),
+        ({"ids": [first.listener_template_id]}, [first]),
+        ({"id_prefix": str(second.listener_template_id)}, [second]),
+        ({"limit": 1, "offset": 1}, [first]),
+    ):
+        assert service.get_all(**filters) == expected, filters

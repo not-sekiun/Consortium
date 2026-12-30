@@ -1039,3 +1039,48 @@ async def test_stage_data_and_consume_metadata_are_copied_for_isolation(
     await flush_background_tasks()
     [served] = events_service.events_of_type(EventType.STAGE_SERVED)
     assert served.data["metadata"] == {"tags": ["a"]}
+
+
+async def test_stage_list_filters_searches_and_sorts_by_its_fields(
+    staging_service: StagingService,
+    payloads_service: PayloadsService,
+    assets_service: AssetsService,
+):
+    payload = await payloads_service.create_file(
+        agent_template_id=uuid.uuid4(),
+        build_parameters={},
+        content=b"bytes",
+        name="agent.bin",
+    )
+    asset = await assets_service.create_file(content=b"bytes", name="tool.bin")
+    first = staging_service.create(
+        source_type=StageSourceType.PAYLOAD,
+        resource_id=payload.resource_id,
+        name="zulu",
+        description="first stage",
+        key="updates/one",
+    )
+    second = staging_service.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        name="alpha",
+        description="second stage",
+        enabled=False,
+    )
+
+    for filters, expected in (
+        ({}, [first, second]),
+        ({"resource_id": str(asset.resource_id).upper()}, [second]),
+        ({"resource_id": "not-a-uuid"}, []),
+        ({"enabled": True}, [first]),
+        ({"enabled": False}, [second]),
+        ({"search": "ZUL"}, [first]),
+        ({"search": "second"}, [second]),
+        ({"search": "updates/"}, [first]),
+        ({"sort": "-datetime_created"}, [second, first]),
+        ({"sort": "name"}, [second, first]),
+        ({"ids": [second.stage_id]}, [second]),
+        ({"id_prefix": str(first.stage_id)}, [first]),
+        ({"limit": 1, "offset": 1}, [second]),
+    ):
+        assert staging_service.get_all(**filters) == expected, filters

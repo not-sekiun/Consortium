@@ -1,10 +1,11 @@
 import pathlib
 import uuid
 from abc import abstractmethod
-from collections.abc import Generator, Sequence
+from collections.abc import Collection, Generator, Sequence
 from typing import TYPE_CHECKING, BinaryIO, Literal, Protocol, TextIO
 
 if TYPE_CHECKING:
+    from consortium.api.models.repository_models import ArtifactSort, AssetSort
     from consortium.framework.objects.repository_objects import (
         ArtifactProtocol,
         AssetProtocol,
@@ -20,11 +21,42 @@ class AgentFileManagerServiceProtocol(Protocol):
     """
 
     @abstractmethod
-    def get_all_assets(self) -> Sequence[AssetProtocol]:
-        """Returns all asset resources available to the agent.
+    def get_all_assets(
+        self,
+        user_account_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AssetSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> Sequence[AssetProtocol]:
+        """Returns the assets that match every filter, sorted and then paged.
+
+        Without arguments, every asset is returned, oldest first.
+
+        Args:
+            user_account_id: Only assets recorded as uploaded by this user account,
+                which may since have been deleted. A value that is not a valid UUID
+                matches no assets.
+            ids: Only assets with these IDs. An empty collection matches no assets. IDs
+                that no asset has, and values that are not valid UUIDs, are left out.
+            id_prefix: Only assets whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no assets.
+            search: Only assets whose name or description contains this text, ignoring
+                case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `name` ignores case.
+                Assets with the same value are ordered by ID.
+            limit: The most assets to return. When `None`, all matching assets are
+                returned.
+            offset: How many matching assets to skip, in the order of `sort`. Assets
+                created, deleted or renamed between two calls can shift a page.
 
         Returns:
-            All asset resources. Empty if none have been uploaded.
+            The matching assets, both files and directories. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """
 
     @abstractmethod
@@ -45,11 +77,44 @@ class AgentFileManagerServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all_artifacts(self) -> Sequence[ArtifactProtocol]:
-        """Returns all artifact resources produced by agents.
+    def get_all_artifacts(
+        self,
+        agent_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ArtifactSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> Sequence[ArtifactProtocol]:
+        """Returns the artifacts that match every filter, sorted and then paged.
+
+        Without arguments, every artifact is returned, oldest first.
+
+        Args:
+            agent_id: Only artifacts recorded as produced by this agent, which may since
+                have been removed. A value that is not a valid UUID matches no
+                artifacts.
+            ids: Only artifacts with these IDs. An empty collection matches no
+                artifacts. IDs that no artifact has, and values that are not valid
+                UUIDs, are left out.
+            id_prefix: Only artifacts whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no artifacts.
+            search: Only artifacts whose name or description contains this text,
+                ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `name` ignores case.
+                Artifacts with the same value are ordered by ID.
+            limit: The most artifacts to return. When `None`, all matching artifacts are
+                returned.
+            offset: How many matching artifacts to skip, in the order of `sort`.
+                Artifacts created, deleted or renamed between two calls can shift a
+                page.
 
         Returns:
-            All artifact resources. Empty if none have been created.
+            The matching artifacts, both files and directories. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """
 
     @abstractmethod

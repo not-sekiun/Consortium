@@ -1,9 +1,11 @@
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Collection
 from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 
+from consortium.api.models.agent_models import AgentSort
+from consortium.api.models.enums import AgentStatus
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.agents._task_messages_queue import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
@@ -221,17 +223,28 @@ class ConnectedAgentsService(ConnectedAgentsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[Agent]:
-        all_agents = self._agents_service.get_all()
-        connected_agents = []
-        for agent in all_agents:
-            connected_listener = agent.connected_listener
-            if (
-                connected_listener is not None
-                and connected_listener.listener_id == self._listener.listener_id
-            ):
-                connected_agents.append(agent)
-        return connected_agents
+    def get_all(
+        self,
+        agent_type: str | None = None,
+        status: AgentStatus | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentSort = "datetime_first_checked_in",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Agent]:
+        return self._agents_service.get_all(
+            agent_type=agent_type,
+            status=status,
+            listener_id=self._listener.listener_id,
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
 
     @log_and_propagate_error_on_service_method
     def get(self, agent_id: str | uuid.UUID) -> Agent:

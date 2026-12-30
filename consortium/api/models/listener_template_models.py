@@ -1,9 +1,19 @@
+from typing import Literal
+
 from pydantic import UUID4, BaseModel
 
 from consortium.api.models.agent_template_models import (
     AgentTemplateReferenceModel,
 )
 from consortium.api.models.option_models import OptionModel
+
+ListenerTemplateSort = Literal[
+    "label",
+    "-label",
+    "name",
+    "-name",
+]
+"""The order of a list of listener templates: a field, or `-field` for descending."""
 
 
 class ListenerTemplateModel(BaseModel):

@@ -1,10 +1,12 @@
 import asyncio
 import uuid
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from loguru import logger
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.role_models import RoleSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.objects.role_objects import Role
 from consortium.framework.service_exceptions.authorization_service_exceptions import (
@@ -22,10 +24,15 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     BaseDatabaseError,
     DatabaseIntegrityError,
 )
+from consortium.server.utils.collection_utils import check_page
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
-from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
+from consortium.server.utils.uuid_utils import (
+    canonicalize_uuid,
+    normalize_uuid,
+    parse_uuids,
+)
 
 if TYPE_CHECKING:
     from consortium.server.services.users_service import UsersService
@@ -69,9 +76,26 @@ class AuthorizationService(AuthorizationServiceProtocol):
         self._logger.debug("Loaded role permissions ({} role(s))", len(roles))
 
     @log_and_propagate_error_on_service_method
-    async def get_all_roles(self) -> list[Role]:
+    async def get_all_roles(
+        self,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: RoleSort = "name",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Role]:
+        check_page(limit=limit, offset=offset)
+        parsed_ids = None if ids is None else parse_uuids(values=ids)
         try:
-            return await self._roles_database.get_all()
+            return await self._roles_database.get_all(
+                ids=parsed_ids,
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            )
         except BaseDatabaseError as exc:
             raise RolesDatabaseError(
                 operation="retrieve all roles",

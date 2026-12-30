@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -7,6 +7,16 @@ from consortium.api.models.enums import AgentStatus
 from consortium.api.models.listener_and_agent_reference_models import (
     ListenerReferenceModel,
 )
+
+AgentSort = Literal[
+    "datetime_first_checked_in",
+    "-datetime_first_checked_in",
+    "datetime_last_checked_in",
+    "-datetime_last_checked_in",
+    "name",
+    "-name",
+]
+"""The order of a list of agents: a field, or `-field` for descending."""
 
 
 class AgentModel(BaseModel):

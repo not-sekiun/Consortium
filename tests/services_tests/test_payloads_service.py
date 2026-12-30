@@ -209,3 +209,63 @@ async def test_a_template_updates_the_payload_of_another_without_changing_its_da
     assert (updated.name, updated.description) == ("new", "kept")
     assert updated.data == payload.data
     assert second.get(payload_id=payload.resource_id).name == "new"
+
+
+async def test_payload_list_filters_searches_and_sorts_by_its_fields(
+    service: PayloadsService, agent_templates_service: MagicMock
+):
+    templates = [_make_agent_template(), _make_agent_template()]
+    templates[1].agent_type = "other_type"
+    agent_templates_service.get.side_effect = templates
+    first = await service.create_file(
+        agent_template_id=uuid.uuid4(),
+        build_parameters={},
+        content="1",
+        name="zulu",
+        description="first build",
+    )
+    second = await service.create_file(
+        agent_template_id=uuid.uuid4(),
+        build_parameters={},
+        content="2",
+        name="alpha",
+        description="second build",
+    )
+
+    both = [first.resource_id, second.resource_id]
+
+    def listed(**filters):
+        return [item.resource_id for item in service.get_all(**filters)]
+
+    for filters, expected in (
+        ({}, both),
+        ({"agent_type": "other_type"}, both[1:]),
+        ({"search": "ZUL"}, both[:1]),
+        ({"search": "second"}, both[1:]),
+        ({"sort": "-datetime_created"}, both[::-1]),
+        ({"sort": "name"}, both[::-1]),
+        ({"ids": both[1:]}, both[1:]),
+        ({"id_prefix": str(both[0])}, both[:1]),
+        ({"limit": 1, "offset": 1}, both[1:]),
+    ):
+        assert listed(**filters) == expected, filters
+
+
+def test_the_agent_templates_view_lists_payloads_with_the_parameters_given():
+    payloads_service = MagicMock(spec=PayloadsService)
+    view = AgentTemplatesPayloadsService(
+        agent_template_id=uuid.uuid4(), payloads_service=payloads_service
+    )
+    parameters = {
+        "agent_type": "test_type",
+        "ids": [uuid.uuid4()],
+        "id_prefix": "3fa8",
+        "search": "agent",
+        "sort": "-name",
+        "limit": 5,
+        "offset": 1,
+    }
+
+    assert view.get_all(**parameters) is payloads_service.get_all.return_value
+
+    payloads_service.get_all.assert_called_once_with(**parameters)

@@ -1,4 +1,4 @@
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel
 
@@ -9,6 +9,14 @@ from consortium.api.models.enums import State
 from consortium.api.models.error_models import ErrorModel
 from consortium.api.models.event_log_models import EventLogModel
 from consortium.api.models.runnable_models import StatusModel
+
+AgentGeneratorSort = Literal[
+    "datetime_created",
+    "-datetime_created",
+    "name",
+    "-name",
+]
+"""The order of a list of agent generators: a field, or `-field` for descending."""
 
 
 class AgentGeneratorBuildStepStatusModel(BaseModel):

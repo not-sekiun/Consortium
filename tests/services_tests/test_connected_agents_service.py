@@ -118,17 +118,26 @@ async def test_operations_on_other_agents_are_refused_as_not_found(
         getattr(agents_service, forwards_to).assert_not_called()
 
 
-def test_get_all_agents_lists_only_this_listeners_agents(
+# Which agents match is the agents service's to decide, and is tested there.
+def test_get_all_asks_for_this_listeners_agents_with_the_parameters_given(
     service, agents_service, listener_id
 ):
-    mine = _agent(listener_id)
-    agents_service.get_all.return_value = [
-        mine,
-        _agent(uuid.uuid4()),
-        _agent(None),
-    ]
+    parameters = {
+        "agent_type": "mock_alpha",
+        "status": "ACTIVE",
+        "ids": [uuid.uuid4()],
+        "id_prefix": "3fa8",
+        "search": "dc01",
+        "sort": "-name",
+        "limit": 5,
+        "offset": 1,
+    }
 
-    assert service.get_all() == [mine]
+    assert service.get_all(**parameters) is agents_service.get_all.return_value
+
+    agents_service.get_all.assert_called_once_with(
+        listener_id=listener_id, **parameters
+    )
 
 
 async def test_agents_register_through_this_listener(

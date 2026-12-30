@@ -228,3 +228,34 @@ def test_user_to_json_with_and_without_user_account():
     )
     payload_without = user_without_account.to_json()
     assert payload_without["user_account"] is None
+
+
+async def test_user_list_filters_searches_and_sorts_by_its_fields(
+    users_service: UsersService,
+):
+    account = UserAccount(
+        user_account_id=uuid.uuid4(), username="zulu", password_hash="pw", role=ADMIN
+    )
+    first = users_service.create(user_account=account, display_name="First")
+    second = users_service.create(
+        username="alpha", role=OPERATOR, display_name="Second"
+    )
+
+    def listed(**filters):
+        return [user.user_id for user in users_service.get_all(**filters)]
+
+    both = [first.user_id, second.user_id]
+    for filters, expected in (
+        ({}, both),
+        ({"user_account_id": str(account.user_account_id).upper()}, [first.user_id]),
+        # Not even the session without an account.
+        ({"user_account_id": "not-a-uuid"}, []),
+        ({"search": "ZUL"}, [first.user_id]),
+        ({"search": "second"}, [second.user_id]),
+        ({"sort": "-datetime_connected"}, both[::-1]),
+        ({"sort": "username"}, both[::-1]),
+        ({"ids": [second.user_id]}, [second.user_id]),
+        ({"id_prefix": str(first.user_id)}, [first.user_id]),
+        ({"limit": 1, "offset": 1}, [second.user_id]),
+    ):
+        assert listed(**filters) == expected, filters

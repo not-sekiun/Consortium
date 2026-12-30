@@ -1,11 +1,12 @@
 import pathlib
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from typing import Any, BinaryIO, Literal, TextIO
 
 from loguru import logger
 from pydantic import JsonValue
 
+from consortium.api.models.repository_models import PayloadSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.agents.base_agent_template import BaseAgentTemplate
 from consortium.framework.event_hooks import EventType
@@ -25,6 +26,7 @@ from consortium.server.services.agent_templates_service import AgentTemplatesSer
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.repository_service import RepositoryService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -332,12 +334,39 @@ class PayloadsService(PayloadsServiceProtocol):
         )
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[Payload]:
+    def get_all(
+        self,
+        agent_type: str | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: PayloadSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Payload]:
         payloads = self._repository_service.get_all()
-        self._logger.debug(
-            "Retrieved all payloads ({} payload(s) found)",
-            len(payloads),
+        if agent_type is not None:
+            payloads = [
+                payload
+                for payload in payloads
+                if payload.data["agent_type"] == agent_type
+            ]
+        payloads = filter_sort_and_page_items(
+            items=payloads,
+            get_id=lambda payload: payload.resource_id,
+            get_search_texts=lambda payload: (payload.name, payload.description),
+            sort_keys={
+                "datetime_created": lambda payload: payload.datetime_created,
+                "name": lambda payload: payload.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
+        self._logger.debug("Retrieved payloads ({} retrieved)", len(payloads))
         return [
             Payload(
                 resource=payload,
