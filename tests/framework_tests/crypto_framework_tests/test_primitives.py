@@ -335,7 +335,17 @@ def test_a_certificate_that_is_not_a_ca_cannot_sign():
         )
 
 
-def test_a_ca_whose_key_usage_forbids_signing_cannot_sign():
+@pytest.mark.parametrize(
+    ("key_cert_sign", "starts_in_days", "ends_in_days"),
+    [
+        pytest.param(False, -1, 1, id="key usage forbids it"),
+        pytest.param(True, -2, -1, id="expired"),
+        pytest.param(True, 1, 2, id="not valid yet"),
+    ],
+)
+def test_a_ca_that_may_not_sign_now_cannot_sign(
+    key_cert_sign: bool, starts_in_days: int, ends_in_days: int
+):
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Other CA")])
     now = datetime.datetime.now(datetime.UTC)
@@ -345,8 +355,8 @@ def test_a_ca_whose_key_usage_forbids_signing_cannot_sign():
         .issuer_name(name)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
-        .not_valid_before(now)
-        .not_valid_after(now + datetime.timedelta(days=1))
+        .not_valid_before(now + datetime.timedelta(days=starts_in_days))
+        .not_valid_after(now + datetime.timedelta(days=ends_in_days))
         .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
         .add_extension(
             x509.KeyUsage(
@@ -355,7 +365,7 @@ def test_a_ca_whose_key_usage_forbids_signing_cannot_sign():
                 key_encipherment=False,
                 data_encipherment=False,
                 key_agreement=False,
-                key_cert_sign=False,
+                key_cert_sign=key_cert_sign,
                 crl_sign=True,
                 encipher_only=False,
                 decipher_only=False,

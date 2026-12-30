@@ -177,6 +177,28 @@ Every datetime in the server's API and event payloads uses the `Z` suffix.
 
 Database storage, local logs, CLI output and standalone components (web UI previews, auto updater, agent source) are out of scope.
 
+### Slow RSA Private Key Loading
+
+**Status:** performance concern, deferred on 31 December 2026.
+
+**Touches:** `consortium/framework` (`rsa_oaep_decrypt`); `consortium/server` (`EncryptionService.decrypt`, `import_keypair`, `import_tls_certificate`).
+
+#### Current State & Limitations
+
+Loading an RSA private key checks that its numbers are sound, which includes testing two large primes. That takes about 0.1 to 0.2 seconds for a 2048-bit key and 0.6 to 1.1 seconds for a 4096-bit key, while the decryption itself takes 5 to 25 milliseconds. The key is loaded again for every `decrypt`, and the server handles nothing else in the meantime. `asyncio.to_thread` does not help, because `cryptography` holds the GIL during the check.
+
+The check is kept for now because it also notices a stored key that has become corrupt.
+
+#### Goal
+
+Decrypting with a stored RSA key does not block the server, and a corrupt key is still noticed.
+
+#### Options
+
+1. **Check each key once per server start:** keep the loaded key in memory. Private keys then stay in memory longer, and a deleted key has to be dropped.
+2. **Check in a separate process:** the server stays responsive, but each decrypt takes as long as before, and private keys are passed between processes.
+3. **Skip the check for stored keys:** load them with `unsafe_skip_rsa_key_validation=True`, since they were checked when they were imported or generated. Needs another way to notice corruption, such as a stored checksum.
+
 ---
 
 ## Framework & Extensions

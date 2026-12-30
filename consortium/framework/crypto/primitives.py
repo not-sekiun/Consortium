@@ -804,6 +804,11 @@ def generate_signed_tls_certificate(
                 "sign certificates."
             ),
         )
+    now = datetime.datetime.now(datetime.UTC)
+    if not ca_cert.not_valid_before_utc <= now <= ca_cert.not_valid_after_utc:
+        raise InvalidCryptoParameterError(
+            message="The CA certificate has expired or is not valid yet.",
+        )
     try:
         ca_private_key = serialization.load_pem_private_key(
             ca_private_key_pem,

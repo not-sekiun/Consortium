@@ -103,6 +103,7 @@ The action is the first word of a permission's name, in lowercase: `read`, `crea
 | `payloads`         | Payloads                                                                    |
 | `credentials`      | Harvested credentials                                                       |
 | `stages`           | Stages                                                                      |
+| `encryption`       | The events of encryption keys and profiles                                  |
 
 A group is shorthand for typing its permissions. The role stores the permissions, not the
 group, so a permission added to the group in a later release is not added to the role. The
@@ -235,6 +236,8 @@ Subscribing to an event also requires the permission to read the object it is ab
 | `ARTIFACT_*`                                                                                     | `READ_ARTIFACT`          |
 | `CREDENTIAL_*` and `CREDENTIALS_BULK_INGESTED`                                                   | `READ_CREDENTIAL`        |
 | `STAGE_*`                                                                                        | `READ_STAGE`             |
+| `ENCRYPTION_KEY_*`                                                                               | `READ_ENCRYPTION_KEY`    |
+| `ENCRYPTION_PROFILE_*`                                                                           | `READ_ENCRYPTION_PROFILE` |
 
 Everyone can subscribe to `USER_UPDATED`, which a session receives when its own display
 name, username, role or permissions change. Receiving it for other sessions requires
@@ -316,3 +319,13 @@ one, with the same realm, username and secret, was already stored.
 
 `ADMIN` and `OPERATOR` include all stage permissions by default; `SPECTATOR` includes
 `READ_ALL_STAGES` and `READ_STAGE`.
+
+### Encryption
+
+| Permission                | Grants                                                                         |
+|---------------------------|--------------------------------------------------------------------------------|
+| `READ_ENCRYPTION_KEY`     | Receive the events of encryption keys and certificates, without their secrets. |
+| `READ_ENCRYPTION_PROFILE` | Receive the events of encryption profiles.                                     |
+
+Encryption keys and profiles are managed by extensions and have no REST API. All default
+roles include both permissions.

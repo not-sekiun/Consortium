@@ -32,6 +32,9 @@ from consortium.framework.services.connected_agents_service import (
 from consortium.framework.services.credentials_service import (
     CredentialsServiceProtocol,
 )
+from consortium.framework.services.encryption_service import (
+    EncryptionServiceProtocol,
+)
 from consortium.framework.services.event_hooks_service import EventHooksServiceProtocol
 from consortium.framework.services.events_service import EventsServiceProtocol
 from consortium.framework.services.extension_app_service import (
@@ -84,6 +87,7 @@ __all__ = [
     "ChannelsServiceProtocol",
     "ConnectedAgentsServiceProtocol",
     "CredentialsServiceProtocol",
+    "EncryptionServiceProtocol",
     "EventHooksServiceProtocol",
     "EventsServiceProtocol",
     "ExtensionAppServiceProtocol",

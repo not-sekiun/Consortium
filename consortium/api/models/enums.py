@@ -161,6 +161,10 @@ class UserPermissions(StrEnum):
     UPDATE_STAGE = "UPDATE_STAGE"
     DELETE_STAGE = "DELETE_STAGE"
 
+    # Permissions for encryption events, as encryption keys and profiles have no endpoint
+    READ_ENCRYPTION_KEY = "READ_ENCRYPTION_KEY"
+    READ_ENCRYPTION_PROFILE = "READ_ENCRYPTION_PROFILE"
+
 
 class EventType(StrEnum):
     """Event identifiers shared by WebSocket subscriptions and framework event hooks.
@@ -216,6 +220,12 @@ class EventType(StrEnum):
         STAGE_UPDATED: A stage is updated.
         STAGE_DELETED: A stage is deleted.
         STAGE_SERVED: A stage is served to a consumer.
+        ENCRYPTION_KEY_CREATED: An encryption key or certificate is created.
+        ENCRYPTION_KEY_UPDATED: An encryption key's metadata is updated.
+        ENCRYPTION_KEY_DELETED: An encryption key is deleted.
+        ENCRYPTION_PROFILE_CREATED: An encryption profile is created.
+        ENCRYPTION_PROFILE_UPDATED: An encryption profile is updated.
+        ENCRYPTION_PROFILE_DELETED: An encryption profile is deleted.
     """
 
     SERVER_STARTED = "SERVER_STARTED"
@@ -278,6 +288,14 @@ class EventType(StrEnum):
     STAGE_UPDATED = "STAGE_UPDATED"
     STAGE_DELETED = "STAGE_DELETED"
     STAGE_SERVED = "STAGE_SERVED"
+
+    ENCRYPTION_KEY_CREATED = "ENCRYPTION_KEY_CREATED"
+    ENCRYPTION_KEY_UPDATED = "ENCRYPTION_KEY_UPDATED"
+    ENCRYPTION_KEY_DELETED = "ENCRYPTION_KEY_DELETED"
+
+    ENCRYPTION_PROFILE_CREATED = "ENCRYPTION_PROFILE_CREATED"
+    ENCRYPTION_PROFILE_UPDATED = "ENCRYPTION_PROFILE_UPDATED"
+    ENCRYPTION_PROFILE_DELETED = "ENCRYPTION_PROFILE_DELETED"
 
 
 class EventLogEntryType(StrEnum):
@@ -462,3 +480,43 @@ class StageStatus(StrEnum):
     DISABLED = "DISABLED"
     EXHAUSTED = "EXHAUSTED"
     RESOURCE_MISSING = "RESOURCE_MISSING"
+
+
+class EncryptionKeyKind(StrEnum):
+    """What a managed encryption key holds.
+
+    SYMMETRIC is a single secret key. ASYMMETRIC is a public/private keypair.
+    TLS_CERTIFICATE is an X.509 certificate with its private key.
+    """
+
+    SYMMETRIC = "SYMMETRIC"
+    ASYMMETRIC = "ASYMMETRIC"
+    TLS_CERTIFICATE = "TLS_CERTIFICATE"
+
+
+class EncryptionKeyAlgorithm(StrEnum):
+    """The algorithm a managed encryption key is for.
+
+    Symmetric algorithms are mode-scoped (an AES key for GCM is a different algorithm
+    from the same-sized key for CBC) so a key cannot be reused across cipher modes or
+    across algorithms by accident.
+    """
+
+    AES_128_GCM = "AES_128_GCM"
+    AES_192_GCM = "AES_192_GCM"
+    AES_256_GCM = "AES_256_GCM"
+    AES_128_CBC = "AES_128_CBC"
+    AES_192_CBC = "AES_192_CBC"
+    AES_256_CBC = "AES_256_CBC"
+    CHACHA20_POLY1305 = "CHACHA20_POLY1305"
+    HMAC_SHA256 = "HMAC_SHA256"
+    XOR = "XOR"
+
+    X25519 = "X25519"
+    ED25519 = "ED25519"
+    RSA_2048 = "RSA_2048"
+    RSA_3072 = "RSA_3072"
+    RSA_4096 = "RSA_4096"
+
+    TLS_ECDSA = "TLS_ECDSA"
+    TLS_RSA = "TLS_RSA"

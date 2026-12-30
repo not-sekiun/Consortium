@@ -44,6 +44,8 @@ _SPECTATOR_PERMISSIONS = frozenset(
         UserPermissions.READ_CREDENTIAL,
         UserPermissions.READ_ALL_STAGES,
         UserPermissions.READ_STAGE,
+        UserPermissions.READ_ENCRYPTION_KEY,
+        UserPermissions.READ_ENCRYPTION_PROFILE,
     }
 )
 _OPERATOR_PERMISSIONS = _SPECTATOR_PERMISSIONS | frozenset(
