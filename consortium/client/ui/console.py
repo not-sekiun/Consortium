@@ -31,6 +31,7 @@ class Symbols:
     up: str
     down: str
     navigate: str  # The keys that move the focus
+    sideways: str  # The keys that move it between things on one line
     ellipsis: str
     separator: str  # Between two facts on one line
 
@@ -52,6 +53,7 @@ _UNICODE_SYMBOLS = Symbols(
     up="↑",
     down="↓",
     navigate="↑↓",
+    sideways="←→",
     ellipsis="…",
     separator="·",
 )
@@ -72,6 +74,7 @@ _ASCII_SYMBOLS = Symbols(
     up="^",
     down="v",
     navigate="Up/Down",
+    sideways="Left/Right",
     ellipsis="~",
     separator="-",
 )

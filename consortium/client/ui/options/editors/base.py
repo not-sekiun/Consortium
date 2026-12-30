@@ -6,7 +6,7 @@ from typing import Any, NamedTuple
 from prompt_toolkit.application import Application, get_app
 from prompt_toolkit.formatted_text import FormattedText
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
-from prompt_toolkit.layout import Layout, Window
+from prompt_toolkit.layout import AnyContainer, Layout, Window
 from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.patch_stdout import patch_stdout
@@ -74,14 +74,107 @@ def pad(text: str, width: int) -> str:
     return text + " " * max(0, width - get_cwidth(text))
 
 
-# A search box over a list of rows that scroll inside a small area of the terminal. The
-# subclasses decide what a row looks like, what the keys do and what Enter returns. It
-# draws inline and erases itself when it is done, so that only what the caller prints
-# stays in the scrollback.
-class Picker[TResult](ABC):
-    # Whether Enter needs a row under the focus. A picker of checkboxes applies without.
-    needs_focused_item = True
+# The part of the terminal that an editor draws in.
+class Frame(NamedTuple):
+    indent: str
+    inner: int  # The width that is left after the indent
+    compact: bool
 
+
+def current_frame() -> Frame:
+    width = max(12, min(get_app().output.get_size().columns - 1, _MAX_WIDTH))
+    compact = width < _COMPACT_WIDTH
+    indent = "" if compact else _INDENT
+    return Frame(indent=indent, inner=width - len(indent), compact=compact)
+
+
+def render_rule(frame: Frame) -> Fragments:
+    return [(_DIM_STYLE, frame.indent + console.symbols.line * frame.inner)]
+
+
+# The title, with the status to its right, and the description.
+def render_heading(
+    frame: Frame, title: str, status: str, description: str
+) -> list[Fragments]:
+    title = fit(single_line(title), frame.inner)
+    status = fit(single_line(status), max(0, frame.inner - get_cwidth(title) - 2))
+    gap = " " * max(2, frame.inner - get_cwidth(title) - get_cwidth(status))
+    lines: list[Fragments] = [
+        [(_FOCUS_STYLE, frame.indent + title), ("", gap), (_DIM_STYLE, status)]
+    ]
+    if frame.compact:
+        return lines
+    if description:
+        lines.append(
+            [(_DIM_STYLE, frame.indent + fit(single_line(description), frame.inner))]
+        )
+    lines.append([])
+    return lines
+
+
+def render_hints(frame: Frame, lines: list[list[Hint]]) -> list[Fragments]:
+    if any(
+        sum(len(key) + len(action) + 4 for key, action in line) > frame.inner
+        for line in lines
+    ):
+        flat = [hint for line in lines for hint in line]
+        lines, current, used = [], [], 0
+        for key, action in flat:
+            size = len(key) + len(action) + 4
+            if current and used + size > frame.inner:
+                lines.append(current)
+                current, used = [], 0
+            current.append((key, action))
+            used += size
+        lines.append(current)
+    rendered: list[Fragments] = []
+    for line in lines:
+        fragments: Fragments = [("", frame.indent)]
+        for key, action in line:
+            fragments.extend([("bold", key), (_DIM_STYLE, f" {action}   ")])
+        rendered.append(fragments)
+    return rendered
+
+
+def join_lines(lines: list[Fragments]) -> FormattedText:
+    return FormattedText(
+        [fragment for line in lines for fragment in [*line, ("", "\n")]][:-1]
+    )
+
+
+def add_cancel_bindings(bindings: KeyBindings) -> None:
+    @bindings.add("escape", eager=True)
+    @bindings.add("c-c", eager=True)
+    def cancel(event: KeyPressEvent) -> None:
+        event.app.exit(result=CANCELLED)
+
+
+# Draws inline and erases itself when it is done, so that only what the caller prints
+# stays in the scrollback.
+async def run_inline(container: AnyContainer, bindings: KeyBindings) -> Any:
+    application: Application[Any] = Application(
+        layout=Layout(container),
+        key_bindings=bindings,
+        color_depth=ColorDepth.DEPTH_1_BIT if console.no_color else None,
+        erase_when_done=True,
+        full_screen=False,
+    )
+    # A lone Escape key is told apart from the start of an arrow key by waiting.
+    application.ttimeoutlen = 0.05
+    with patch_stdout(raw=True):
+        return await application.run_async(handle_sigint=False)
+
+
+# Asks for a new value of an option.
+class Editor[TResult](ABC):
+    @abstractmethod
+    async def run(self) -> TResult | Cancelled:
+        """Return the new value, or `CANCELLED` to keep the old one."""
+
+
+# A search box over a list of rows that scroll inside a small area of the terminal. The
+# subclasses decide what a row looks like, what the keys do and what Enter returns.
+class Picker[TResult](Editor[TResult]):
     def __init__(
         self,
         title: str,
@@ -114,11 +207,19 @@ class Picker[TResult](ABC):
     def accept(self, item: PickerItem | None) -> TResult:
         """What Enter returns, given the row under the focus if there is one."""
 
+    # Whether Enter does anything, given the row under the focus if there is one.
+    def can_accept(self, item: PickerItem | None) -> bool:
+        return item is not None
+
     def row_style(self, item: PickerItem) -> str:
         return ""
 
-    def detail_lines(self, item: PickerItem) -> Fragments:
+    # What stands between the list and the keys, one line for each fragment.
+    def detail_lines(self, item: PickerItem | None) -> Fragments:
         return []
+
+    def empty_message(self) -> str:
+        return "No matches. Backspace to widen."
 
     def add_bindings(self, bindings: KeyBindings) -> None:
         return None
@@ -179,18 +280,14 @@ class Picker[TResult](ABC):
         def last(event: KeyPressEvent) -> None:
             self._move(len(self.items), wrap=False)
 
-        @bindings.add("escape", eager=True)
-        @bindings.add("c-c", eager=True)
-        def cancel(event: KeyPressEvent) -> None:
-            event.app.exit(result=CANCELLED)
+        add_cancel_bindings(bindings)
 
         @bindings.add("enter", eager=True)
         @bindings.add("c-j", eager=True)
         def apply(event: KeyPressEvent) -> None:
             item = self.focused_item()
-            if item is None and self.needs_focused_item:
-                return
-            event.app.exit(result=self.accept(item))
+            if self.can_accept(item):
+                event.app.exit(result=self.accept(item))
 
         @bindings.add("backspace")
         def erase(event: KeyPressEvent) -> None:
@@ -211,87 +308,42 @@ class Picker[TResult](ABC):
         return bindings
 
     def _render(self) -> FormattedText:
-        size = get_app().output.get_size()
-        width = max(12, min(size.columns - 1, _MAX_WIDTH))
-        compact = width < _COMPACT_WIDTH
-        indent = "" if compact else _INDENT
-        inner = width - len(indent)
-        symbols = console.symbols
-        rule: Fragments = [(_DIM_STYLE, indent + symbols.line * inner)]
-
-        head: list[Fragments] = []
-        title = fit(single_line(self.title), inner)
-        status = fit(single_line(self.status()), max(0, inner - get_cwidth(title) - 2))
-        gap = " " * max(2, inner - get_cwidth(title) - get_cwidth(status))
-        head.append(
-            [(_FOCUS_STYLE, indent + title), ("", gap), (_DIM_STYLE, status)],
+        frame = current_frame()
+        indent, inner, compact = frame
+        head = render_heading(
+            frame=frame,
+            title=self.title,
+            status=self.status(),
+            description=self.description,
         )
-        if self.description and not compact:
-            head.append(
-                [(_DIM_STYLE, indent + fit(single_line(self.description), inner))]
-            )
-        if not compact:
-            head.append([])
         head.append(
             [
                 (_DIM_STYLE, indent + "Search  "),
                 ("", fit(single_line(self.query), max(1, inner - 9))),
-                (_FOCUS_STYLE, symbols.cursor),
+                (_FOCUS_STYLE, console.symbols.cursor),
             ]
         )
         if not compact:
-            head.append(rule)
+            head.append(render_rule(frame))
 
-        item = self.focused_item()
-        foot: list[Fragments] = [] if compact else [rule]
-        if item is not None:
-            foot.extend(
-                [(style, indent + fit(text, inner))]
-                for style, text in self.detail_lines(item)
-            )
-        foot.extend(self._render_hints(indent=indent, inner=inner))
+        foot: list[Fragments] = [] if compact else [render_rule(frame)]
+        foot.extend(
+            [(style, indent + fit(single_line(text), inner))]
+            for style, text in self.detail_lines(self.focused_item())
+        )
+        foot.extend(render_hints(frame=frame, lines=self.hints()))
 
         # Two more lines may tell how many rows are above and below.
-        room = size.rows - 1 - len(head) - len(foot) - 2
+        room = get_app().output.get_size().rows - 1 - len(head) - len(foot) - 2
         self._capacity = max(1, min(_MAX_ROWS, room))
-        return FormattedText(
-            [
-                fragment
-                for line in [*head, *self._render_rows(indent, inner), *foot]
-                for fragment in [*line, ("", "\n")]
-            ][:-1]
-        )
-
-    def _render_hints(self, indent: str, inner: int) -> list[Fragments]:
-        lines = self.hints()
-        if any(
-            sum(len(key) + len(action) + 4 for key, action in line) > inner
-            for line in lines
-        ):
-            flat = [hint for line in lines for hint in line]
-            lines, current, used = [], [], 0
-            for key, action in flat:
-                size = len(key) + len(action) + 4
-                if current and used + size > inner:
-                    lines.append(current)
-                    current, used = [], 0
-                current.append((key, action))
-                used += size
-            lines.append(current)
-        rendered: list[Fragments] = []
-        for line in lines:
-            fragments: Fragments = [("", indent)]
-            for key, action in line:
-                fragments.extend([("bold", key), (_DIM_STYLE, f" {action}   ")])
-            rendered.append(fragments)
-        return rendered
+        return join_lines([*head, *self._render_rows(indent, inner), *foot])
 
     def _render_rows(self, indent: str, inner: int) -> list[Fragments]:
         symbols = console.symbols
         visible = self.visible()
         if not visible:
             return [
-                [("ansiyellow", indent + fit("No matches. Backspace to widen.", inner))]
+                [("ansiyellow", indent + fit(self.empty_message(), inner))],
             ]
         position = visible.index(self.focus)
         if position < self._top:
@@ -336,24 +388,13 @@ class Picker[TResult](ABC):
         return lines
 
     async def run(self) -> TResult | Cancelled:
-        application: Application[TResult | Cancelled] = Application(
-            layout=Layout(
-                Window(
-                    FormattedTextControl(
-                        self._render, focusable=True, show_cursor=False
-                    ),
-                    dont_extend_height=True,
-                )
+        return await run_inline(
+            container=Window(
+                FormattedTextControl(self._render, focusable=True, show_cursor=False),
+                dont_extend_height=True,
             ),
-            key_bindings=self._create_bindings(),
-            color_depth=ColorDepth.DEPTH_1_BIT if console.no_color else None,
-            erase_when_done=True,
-            full_screen=False,
+            bindings=self._create_bindings(),
         )
-        # A lone Escape key is told apart from the start of an arrow key by waiting.
-        application.ttimeoutlen = 0.05
-        with patch_stdout(raw=True):
-            return await application.run_async(handle_sigint=False)
 
 
 def _fit_fragments(fragments: Fragments, width: int) -> Fragments:

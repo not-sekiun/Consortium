@@ -24,17 +24,21 @@ from consortium.client.ui.messages import print_error, print_info, print_success
 from consortium.client.ui.options.browser import browse_options
 from consortium.client.ui.options.changes import (
     edit_value,
+    modified_option_names,
     reset_value,
+    reset_values,
     set_value,
+    undo_change,
     unset_value,
 )
 from consortium.client.ui.options.feedback import print_unknown_option
+from consortium.client.ui.options.formatting import pluralize
 from consortium.client.ui.options.rendering import (
     print_option_info,
     print_option_list,
     print_raw_option_info,
 )
-from consortium.client.ui.prompts import can_prompt
+from consortium.client.ui.prompts import can_prompt, confirm_yes_no
 from consortium.client.utils.commands.arguments import add_full_id_argument
 from consortium.client.utils.commands.options import (
     convert_option_value_strings_to_option_value,
@@ -279,7 +283,7 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
         )
 
         # list sub-command
-        subparsers.add_parser(
+        parser_list = subparsers.add_parser(
             "list",
             help=(
                 f"List all options for the current {self.template_kind} along with "
@@ -290,8 +294,38 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
                 """
                 Examples:
                   option list
+                  option list --missing
+                  option list --modified --verbose
+                  option list --filter port
                 """,
             ),
+        )
+        parser_list.add_argument(
+            "--modified",
+            help=(
+                "Only list options whose value is not the default. With --missing, "
+                "list the options that are either one."
+            ),
+            action="store_true",
+            default=False,
+        )
+        parser_list.add_argument(
+            "--missing",
+            help="Only list required options that have no value.",
+            action="store_true",
+            default=False,
+        )
+        parser_list.add_argument(
+            "--filter",
+            help="Only list options with this text in their name or description.",
+            metavar="TEXT",
+            default=None,
+        )
+        parser_list.add_argument(
+            "--verbose",
+            help="Show the description of each option.",
+            action="store_true",
+            default=False,
         )
 
         # info sub-command
@@ -324,10 +358,18 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
     @abstractmethod
     def _get_template(self, context: TContext) -> TemplateInUse: ...
 
-    def _handle_list_sub_command(self, context: TContext) -> InterpreterSignal:
+    def _handle_list_sub_command(
+        self,
+        parsed_args: Namespace,
+        context: TContext,
+    ) -> InterpreterSignal:
         print_option_list(
             template=self._get_template(context),
             title=f"{self.template_title} Options",
+            only_modified=parsed_args.modified,
+            only_missing=parsed_args.missing,
+            search=parsed_args.filter,
+            verbose=parsed_args.verbose,
         )
 
         return ContinueSignal()
@@ -364,7 +406,10 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
 
         match parsed_args.sub_command:
             case "list":
-                return self._handle_list_sub_command(context=context)
+                return self._handle_list_sub_command(
+                    parsed_args=parsed_args,
+                    context=context,
+                )
             case "info":
                 return self._handle_info_sub_command(
                     parsed_args=parsed_args,
@@ -533,24 +578,53 @@ class BaseTemplateResetOptionCommand[TContext: ConnectedContext = ConnectedConte
         """
         Examples:
           reset option_name
+          reset --all
         """,
     )
     autocompletes = Autocomplete.TEMPLATE_OPTION
     template_kind: str
 
     def configure_parser(self, parser: ArgumentParser) -> None:
-        parser.add_argument(
+        target = parser.add_mutually_exclusive_group(required=True)
+        target.add_argument(
             "option_name",
             help=f"Name of the {self.template_kind} option to reset.",
-            nargs=1,
+            nargs="?",
+            default=None,
+        )
+        target.add_argument(
+            "--all",
+            help="Reset every option, after asking for confirmation.",
+            action="store_true",
+            default=False,
         )
 
     @abstractmethod
     def _get_template(self, context: TContext) -> TemplateInUse: ...
 
-    async def run(self, context: TContext) -> InterpreterSignal:
+    async def _reset_all(self, context: TContext) -> None:
         template = self._get_template(context)
-        option_name = context.parsed_args.option_name[0]
+        option_names = modified_option_names(template)
+        if not option_names:
+            print_info("Every option already has its default value")
+            return
+        if not can_prompt(from_resource_file=context.repl_state.run_from_resource_file):
+            print_error(
+                "Resetting every option asks for confirmation, which needs an "
+                "interactive terminal. Reset them by name: reset <option>"
+            )
+            return
+        options = pluralize(len(option_names), "option", "options")
+        if await confirm_yes_no(f"Reset {options} to the default value? [y/N]: "):
+            reset_values(template=template, option_names=option_names)
+
+    async def run(self, context: TContext) -> InterpreterSignal:
+        if context.parsed_args.all:
+            await self._reset_all(context)
+            return ContinueSignal()
+
+        template = self._get_template(context)
+        option_name = context.parsed_args.option_name
 
         if option_name not in template.options:
             print_unknown_option(
@@ -561,6 +635,29 @@ class BaseTemplateResetOptionCommand[TContext: ConnectedContext = ConnectedConte
             return ContinueSignal()
 
         reset_value(template=template, option_name=option_name)
+
+        return ContinueSignal()
+
+
+class BaseTemplateUndoOptionCommand[TContext: ConnectedContext = ConnectedContext](
+    BaseConnectedCommand[TContext], ABC
+):
+    name = "undo"
+    epilog = format_argparse_epilog(
+        """
+        Examples:
+          undo
+
+        Notes:
+          Run it again to undo the change before that.
+        """,
+    )
+
+    @abstractmethod
+    def _get_template(self, context: TContext) -> TemplateInUse: ...
+
+    async def run(self, context: TContext) -> InterpreterSignal:
+        undo_change(template=self._get_template(context))
 
         return ContinueSignal()
 

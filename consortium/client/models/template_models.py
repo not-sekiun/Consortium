@@ -17,6 +17,9 @@ class TemplateInUse:
     name: str
     options: dict[str, OptionModel]
     option_values: dict[str, Any] = field(init=False)
+    # The values that each change replaced, by option name and with the last change at
+    # the end, for undoing them one at a time.
+    history: list[dict[str, Any]] = field(init=False, default_factory=list)
 
     def __post_init__(self) -> None:
         self.option_values = {

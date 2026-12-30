@@ -13,7 +13,6 @@ from consortium.client.models.template_models import TemplateInUse
 from consortium.client.repl_interface.autocompletes import DescribedCompleter
 from consortium.client.repl_interface.lexer import TOKEN_WHITESPACE, scan_tokens
 from consortium.client.ui.console import console
-from consortium.client.ui.options.editors import has_editor
 from consortium.client.ui.options.formatting import (
     enabled_choices,
     format_value,
@@ -112,6 +111,6 @@ def option_toolbar_hint(template: TemplateInUse, text: str) -> str | None:
     parts = [option_type_label(option)]
     if isinstance(option, ChoiceValueOptionModel | ToggleableChoicesValueOptionModel):
         parts.append(f"{len(option.available_values)} available")
-    if len(tokens) == 2 and has_editor(option):
-        parts.append("Enter to open selector")
+    if len(tokens) == 2:
+        parts.append("Enter to edit")
     return f" {console.symbols.separator} ".join(parts)

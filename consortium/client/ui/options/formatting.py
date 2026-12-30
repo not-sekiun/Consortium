@@ -34,10 +34,14 @@ class OptionStatus(Enum):
     OPTIONAL = "Optional"
 
 
+def value_type_label(value_type: str | None) -> str:
+    return "Value" if value_type is None else _VALUE_TYPE_LABELS[value_type]
+
+
 def option_type_label(option: OptionModel) -> str:
     match option:
         case SingleValueOptionModel():
-            return _VALUE_TYPE_LABELS.get(option.value_type, "Value")
+            return value_type_label(option.value_type)
         case ChoiceValueOptionModel():
             return "Choice"
         case ToggleableChoicesValueOptionModel():
@@ -76,7 +80,7 @@ def enabled_choices(value: dict[str, bool] | None) -> set[str]:
     return {choice for choice, enabled in value.items() if enabled}
 
 
-def _pluralize(count: int, singular: str, plural: str) -> str:
+def pluralize(count: int, singular: str, plural: str) -> str:
     return f"{count} {singular if count == 1 else plural}"
 
 
@@ -92,10 +96,10 @@ def format_value(option: OptionModel, value: Any) -> str:
             if not value:
                 return EMPTY
             elements = ", ".join(format_primitive(element) for element in value)
-            summary = _pluralize(len(value), "item", "items")
+            summary = pluralize(len(value), "item", "items")
             return truncate(f"{summary} {console.symbols.separator} {elements}")
         case DictionaryValueOptionModel():
-            return _pluralize(len(value), "entry", "entries") if value else EMPTY
+            return pluralize(len(value), "entry", "entries") if value else EMPTY
         case _:
             return truncate(format_primitive(value))
 
@@ -114,10 +118,14 @@ def values_equal(option: OptionModel, left: Any, right: Any) -> bool:
     return left == right
 
 
+def is_modified(option: OptionModel, value: Any) -> bool:
+    return not values_equal(option, value, option.default_value)
+
+
 def option_status(option: OptionModel, value: Any) -> OptionStatus:
     if is_missing(option, value):
         return OptionStatus.MISSING
-    if not values_equal(option, value, option.default_value):
+    if is_modified(option, value):
         return OptionStatus.MODIFIED
     if value is None:
         return OptionStatus.OPTIONAL
@@ -219,12 +227,12 @@ def format_transition(option: OptionModel, before: Any, after: Any) -> str:
         case ListValueOptionModel():
             return (
                 f"{len(before or [])} {arrow} "
-                f"{_pluralize(len(after or []), 'item', 'items')}"
+                f"{pluralize(len(after or []), 'item', 'items')}"
             )
         case DictionaryValueOptionModel():
             return (
                 f"{len(before or {})} {arrow} "
-                f"{_pluralize(len(after or {}), 'entry', 'entries')}"
+                f"{pluralize(len(after or {}), 'entry', 'entries')}"
             )
         case _:
             return (

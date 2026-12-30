@@ -6,6 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from prompt_toolkit.application import create_app_session
+from prompt_toolkit.input import create_pipe_input
+from prompt_toolkit.output import DummyOutput
 from rich.console import Console
 
 import consortium.client.ui.options.rendering as option_rendering_module
@@ -45,6 +48,9 @@ from consortium.client.commands.use_agent_template_interpreter_commands.agent_te
 from consortium.client.commands.use_agent_template_interpreter_commands.agent_template_set_option import (
     AgentTemplateSetOptionCommand,
 )
+from consortium.client.commands.use_agent_template_interpreter_commands.agent_template_undo_option import (
+    AgentTemplateUndoOptionCommand,
+)
 from consortium.client.commands.use_agent_template_interpreter_commands.agent_template_unset_option import (
     AgentTemplateUnsetOptionCommand,
 )
@@ -69,6 +75,9 @@ from consortium.client.commands.use_listener_template_interpreter_commands.liste
 from consortium.client.commands.use_listener_template_interpreter_commands.listener_template_set_option import (
     ListenerTemplateSetOptionCommand,
 )
+from consortium.client.commands.use_listener_template_interpreter_commands.listener_template_undo_option import (
+    ListenerTemplateUndoOptionCommand,
+)
 from consortium.client.commands.use_listener_template_interpreter_commands.listener_template_unset_option import (
     ListenerTemplateUnsetOptionCommand,
 )
@@ -83,6 +92,11 @@ from consortium.client.models.interpreter_signal_models import (
 from consortium.client.models.template_models import TemplateInUse
 from consortium.client.ui.console import ClientConsole
 from consortium.client.ui.formatters import format_datetime_as_human_readable_str
+from consortium.client.ui.options.changes import (
+    reset_value,
+    set_value,
+    unset_value,
+)
 from tests.client_tests.wire_payloads import wire_payload
 
 pytestmark = pytest.mark.anyio
@@ -534,6 +548,105 @@ async def test_template_reset_option_deep_copies_default(
         _context(rest_api, cmd.parse_arguments(["missing"]), **{context_attr: template})
     )
     assert "option not found: 'missing'" in capsys.readouterr().out
+
+
+_RESET_AND_UNDO_COMMANDS = pytest.mark.parametrize(
+    ("reset_cls", "undo_cls", "template_factory", "context_attr"),
+    [
+        (
+            AgentTemplateResetOptionCommand,
+            AgentTemplateUndoOptionCommand,
+            _agent_template,
+            "agent_template",
+        ),
+        (
+            ListenerTemplateResetOptionCommand,
+            ListenerTemplateUndoOptionCommand,
+            _listener_template,
+            "listener_template",
+        ),
+    ],
+)
+
+
+@_RESET_AND_UNDO_COMMANDS
+async def test_template_reset_all_asks_first_and_is_undone_in_one_step(
+    reset_cls, undo_cls, template_factory, context_attr, monkeypatch, capsys
+):
+    monkeypatch.setattr("sys.stdin.isatty", lambda: True)
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    reset, undo = reset_cls(), undo_cls()
+    template = _in_use(template_factory())
+    defaults = dict(template.option_values)
+    set_value(template=template, option_name="port", value=1)
+    set_value(template=template, option_name="tags", value=["a"])
+    changed = dict(template.option_values)
+
+    async def run(command, *arguments):
+        parsed_args = command.parse_arguments(list(arguments))
+        await command.run(_context(None, parsed_args, **{context_attr: template}))
+
+    with (
+        create_pipe_input() as pipe,
+        create_app_session(input=pipe, output=DummyOutput()),
+    ):
+        pipe.send_text("n\n")
+        await run(reset, "--all")
+        assert template.option_values == changed
+
+        pipe.send_text("y\n")
+        await run(reset, "--all")
+        assert template.option_values == defaults
+        assert template.option_values["tags"] is not (
+            template.options["tags"].default_value
+        )
+
+        # Nothing is left to reset, so nothing is asked.
+        await run(reset, "--all")
+
+    await run(undo)
+    assert template.option_values == changed
+    await run(undo)
+    assert template.option_values == changed | {"tags": defaults["tags"]}
+    await run(undo)
+    assert template.option_values == defaults
+    capsys.readouterr()
+    await run(undo)
+    assert template.option_values == defaults
+    assert "no change to undo" in capsys.readouterr().out
+
+
+@_RESET_AND_UNDO_COMMANDS
+async def test_template_undo_skips_commands_that_changed_nothing(
+    reset_cls, undo_cls, template_factory, context_attr
+):
+    template = _in_use(template_factory())
+    set_value(template=template, option_name="port", value=1)
+    unset_value(template=template, option_name="mode")
+    # Neither of these changes a value.
+    set_value(template=template, option_name="port", value=1)
+    reset_value(template=template, option_name="host")
+
+    undo = undo_cls()
+    context = _context(None, undo.parse_arguments([]), **{context_attr: template})
+    await undo.run(context)
+    assert (template.option_values["mode"], template.option_values["port"]) == (
+        "fast",
+        1,
+    )
+    await undo.run(context)
+    assert template.option_values["port"] == 8080
+
+
+async def test_template_reset_all_is_refused_without_a_terminal(capsys):
+    reset = AgentTemplateResetOptionCommand()
+    template = _in_use(_agent_template())
+    set_value(template=template, option_name="port", value=1)
+    context = _context(None, reset.parse_arguments(["--all"]), agent_template=template)
+    context.repl_state.run_from_resource_file = True
+    await reset.run(context)
+    assert template.option_values["port"] == 1
+    assert "interactive terminal" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(

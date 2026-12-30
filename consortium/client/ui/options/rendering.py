@@ -15,12 +15,15 @@ from consortium.api.models.option_models import (
 from consortium.client.models.template_models import TemplateInUse
 from consortium.client.ui.console import console
 from consortium.client.ui.formatters import format_snake_case_to_title
+from consortium.client.ui.messages import print_info
 from consortium.client.ui.options.formatting import (
     OptionStatus,
     enabled_choices,
     format_primitive,
     format_value,
     is_boolean,
+    is_missing,
+    is_modified,
     option_status,
     option_type_label,
     sort_choices,
@@ -50,10 +53,50 @@ def _value_style(option: OptionModel, value: Any, status: OptionStatus) -> str:
     return _STATUS_STYLES[status]
 
 
-def print_option_list(template: TemplateInUse, title: str) -> None:
+def _is_listed(
+    option: OptionModel,
+    value: Any,
+    only_modified: bool,
+    only_missing: bool,
+    search: str | None,
+) -> bool:
+    if (only_modified or only_missing) and not (
+        (only_modified and is_modified(option, value))
+        or (only_missing and is_missing(option, value))
+    ):
+        return False
+    if search is None:
+        return True
+    query = search.casefold()
+    return query in option.name.casefold() or query in option.description.casefold()
+
+
+# With both `only_modified` and `only_missing`, lists the options that are either one.
+def print_option_list(
+    template: TemplateInUse,
+    title: str,
+    only_modified: bool,
+    only_missing: bool,
+    search: str | None,
+    verbose: bool,
+) -> None:
+    names = [
+        name
+        for name in sorted_option_names(template)
+        if _is_listed(
+            option=template.options[name],
+            value=template.option_values[name],
+            only_modified=only_modified,
+            only_missing=only_missing,
+            search=search,
+        )
+    ]
+    if template.options and not names:
+        print_info("No options match")
+        return
+
     narrow = console.width < _NARROW_WIDTH
-    missing = 0
-    modified = 0
+    marks = set()
     table = Table(title=title)
     table.add_column("Name", no_wrap=True)
     if not narrow:
@@ -61,12 +104,13 @@ def print_option_list(template: TemplateInUse, title: str) -> None:
     table.add_column("Value")
     if not narrow:
         table.add_column("Status", no_wrap=True)
-    for name in sorted_option_names(template):
+    if verbose:
+        table.add_column("Description")
+    for name in names:
         option = template.options[name]
         value = template.option_values[name]
         status = option_status(option, value)
-        missing += status is OptionStatus.MISSING
-        modified += status is OptionStatus.MODIFIED
+        marks.add(status)
         label = Text.assemble(
             (_STATUS_MARKS.get(status, " "), _STATUS_STYLES[status]),
             " ",
@@ -83,16 +127,26 @@ def print_option_list(template: TemplateInUse, title: str) -> None:
         )
         if not narrow:
             cells.append(Text(status.value, style=_STATUS_STYLES[status]))
+        if verbose:
+            cells.append(option.description)
         add_table_row(table, *cells)
 
+    # Counts every option, so that a filter does not hide that some are missing.
     separator = console.symbols.separator
-    configured = len(template.options) - missing
-    table.caption = f"{configured} configured {separator} {missing} missing"
+    total = len(template.options)
+    missing = sum(
+        is_missing(option, template.option_values[name])
+        for name, option in template.options.items()
+    )
+    caption = f"{total - missing} configured {separator} {missing} missing"
+    if len(names) < total:
+        caption = f"{len(names)} of {total} shown {separator} {caption}"
+    table.caption = caption
     console.print(table)
     legend = []
-    if missing:
+    if OptionStatus.MISSING in marks:
         legend.append("! Missing required")
-    if modified:
+    if OptionStatus.MODIFIED in marks:
         legend.append("* Modified")
     if legend:
         console.print(Text("   ".join(legend), style="bright_black"))

@@ -85,7 +85,9 @@ class OptionBrowser(Picker[tuple[BrowserAction, str]]):
     def row_prefix(self, item: PickerItem) -> str:
         return _STATUS_PREFIXES.get(self._status_of(item), "  ")
 
-    def detail_lines(self, item: PickerItem) -> Fragments:
+    def detail_lines(self, item: PickerItem | None) -> Fragments:
+        if item is None:
+            return []
         option = self._template.options[item.value]
         lines: Fragments = [("bold", item.label)]
         if option.description:

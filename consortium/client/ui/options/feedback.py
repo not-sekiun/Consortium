@@ -22,7 +22,7 @@ def print_change(
     option: OptionModel,
     before: object,
     after: object,
-    action: Literal["Set", "Reset", "Unset"] = "Set",
+    action: Literal["Set", "Reset", "Unset", "Restored"] = "Set",
 ) -> None:
     name = Text.assemble("'", (option.name, "cyan"), "'")
     if values_equal(option, before, after):

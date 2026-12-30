@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-from argparse import Namespace
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -37,6 +36,7 @@ from consortium.client.ui.options.completion import (
     option_completions,
     option_toolbar_hint,
 )
+from consortium.client.ui.options.editors import create_editor
 from consortium.client.ui.options.editors.base import CANCELLED
 from consortium.client.ui.options.editors.choice import ChoiceEditor
 from consortium.client.ui.options.editors.multi_choice import MultiChoiceEditor
@@ -55,12 +55,16 @@ from consortium.client.ui.options.formatting import (
 pytestmark = pytest.mark.anyio
 
 DOWN = "\x1b[B"
+RIGHT = "\x1b[C"
+SHIFT_UP = "\x1b[1;2A"
 ENTER = "\r"
 ESCAPE = "\x1b"
 CTRL_A = "\x01"
 CTRL_C = "\x03"
+CTRL_E = "\x05"
 CTRL_N = "\x0e"
 CTRL_R = "\x12"
+CTRL_U = "\x15"
 CTRL_X = "\x18"
 TAB = "\t"
 
@@ -90,8 +94,8 @@ async def run_with_keys(editor, *groups: str):
         return await asyncio.wait_for(run, 5)
 
 
-def single_value(name: str, value_type: str, default, required: bool = False):
-    return SingleValueOptionModel(
+def single_value(name: str, value_type: str, default, required: bool = False, **rules):
+    option = SingleValueOptionModel(
         name=name,
         description=f"The {name}.",
         required=required,
@@ -107,6 +111,7 @@ def single_value(name: str, value_type: str, default, required: bool = False):
         validating_function=None,
         option_type=OptionType.SINGLE_VALUE_OPTION,
     )
+    return option.model_copy(update=rules)
 
 
 def choice(name: str, values: list, default, required: bool = True):
@@ -131,8 +136,8 @@ def multi_choice(name: str, values: list[str], default: dict | None):
     )
 
 
-def list_option(name: str, default: list | None):
-    return ListValueOptionModel(
+def list_option(name: str, default: list | None, **rules):
+    option = ListValueOptionModel(
         name=name,
         description=f"The {name}.",
         required=False,
@@ -151,10 +156,11 @@ def list_option(name: str, default: list | None):
         validating_function=None,
         option_type=OptionType.LIST_VALUE_OPTION,
     )
+    return option.model_copy(update=rules)
 
 
-def dictionary(name: str, default: dict | None):
-    return DictionaryValueOptionModel(
+def dictionary(name: str, default: dict | None, **rules):
+    option = DictionaryValueOptionModel(
         name=name,
         description=f"The {name}.",
         required=False,
@@ -167,6 +173,7 @@ def dictionary(name: str, default: dict | None):
         validating_function=None,
         option_type=OptionType.DICTIONARY_VALUE_OPTION,
     )
+    return option.model_copy(update=rules)
 
 
 COLUMNS = ["alpha", "beta", "delta", "gamma"]
@@ -228,6 +235,10 @@ async def test_multi_choice_restores_defaults_and_applies_with_nothing_shown():
     [
         lambda: MultiChoiceEditor(option=COLUMN_OPTION, value=columns("alpha")),
         lambda: ChoiceEditor(option=FORMAT, value="json"),
+        lambda: create_editor(single_value("verbose", "bool", True), True),
+        lambda: create_editor(single_value("title", "str", None), "a"),
+        lambda: create_editor(list_option("tags", None), ["a"]),
+        lambda: create_editor(dictionary("metadata", None), {"a": "1"}),
     ],
 )
 async def test_editors_cancel_with_a_result_no_value_can_be_mistaken_for(
@@ -285,11 +296,198 @@ async def test_edit_value_applies_what_the_editor_returns_and_keeps_it_on_cancel
         assert options.option_values["columns"] == columns("alpha", "beta")
 
 
-async def test_edit_value_leaves_a_type_without_an_editor_alone(capsys):
-    options = template(single_value("limit", "int", 50))
-    await edit_value(options, "limit")
-    assert options.option_values["limit"] == 50
-    assert "set limit <value>" in capsys.readouterr().out
+@pytest.mark.parametrize(
+    ("value", "keys", "expected"),
+    [
+        (True, (ENTER,), True),
+        (True, (" ", ENTER), False),
+        (False, (RIGHT, ENTER), True),
+        (False, ("y", ENTER), True),
+        (True, ("t", ENTER), True),
+        (True, ("n", ENTER), False),
+        (False, ("f", ENTER), False),
+        # Without a value it starts on the default.
+        (None, (ENTER,), True),
+    ],
+)
+async def test_boolean_editor(value, keys, expected):
+    editor = create_editor(option=single_value("verbose", "bool", True), value=value)
+    assert await run_with_keys(editor, *keys) is expected
+
+
+PORT = single_value(
+    "port", "int", 80, greater_than_or_equal_to=1, less_than_or_equal_to=65535
+)
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "keys", "expected"),
+    [
+        (PORT, 80, ("80", ENTER), 8080),
+        (PORT, 80, (CTRL_U, "443", ENTER), 443),
+        # Enter is ignored for as long as the text is not a value the option takes.
+        (PORT, 80, ("80000", ENTER, CTRL_U, "7", ENTER), 7),
+        (PORT, 80, ("x", ENTER, CTRL_U, ENTER, "7", ENTER), 7),
+        (single_value("ratio", "float", 1.5), 1.5, ("5", ENTER), 1.55),
+        (
+            single_value("ratio", "float", 1.5, greater_than=0, less_than=1),
+            1.5,
+            (ENTER, CTRL_U, "nan", ENTER, CTRL_U, "0", ENTER, ".5", ENTER),
+            0.5,
+        ),
+        (
+            single_value("title", "str", None, minimum_length=2, maximum_length=3),
+            None,
+            ("a", ENTER, "bcd", ENTER, "\x7f", ENTER),
+            "abc",
+        ),
+        # The pattern has to match the start of the text only, as on the server.
+        (
+            single_value("title", "str", None, validating_regex="[a-z]"),
+            None,
+            ("1", ENTER, CTRL_U, "a1", ENTER),
+            "a1",
+        ),
+        # Nothing typed leaves an option without a value alone, while text that was
+        # there and is cleared becomes empty.
+        (single_value("title", "str", None), None, (ENTER,), None),
+        (single_value("title", "str", None), "a", (CTRL_U, ENTER), ""),
+        # An option without a type keeps the type of its value.
+        (single_value("any", None, None), 5, ("0", ENTER), 50),
+        (single_value("any", None, None), None, ("50", ENTER), "50"),
+    ],
+)
+async def test_scalar_editor_returns_only_values_the_option_takes(
+    option, value, keys, expected
+):
+    result = await run_with_keys(create_editor(option=option, value=value), *keys)
+    assert result == expected
+    assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "keys", "expected"),
+    [
+        (
+            list_option("tags", None),
+            ["a", "b"],
+            (CTRL_N, "c", ENTER, SHIFT_UP, ENTER),
+            ["a", "c", "b"],
+        ),
+        (
+            list_option("tags", None),
+            ["a", "b"],
+            (CTRL_E, "z", ENTER, ENTER),
+            ["az", "b"],
+        ),
+        (list_option("tags", None), ["a", "b"], (DOWN, CTRL_X, ENTER), ["a"]),
+        # Leaving the text editor keeps the rest of the draft.
+        (
+            list_option("tags", None),
+            ["a", "b"],
+            (CTRL_X, CTRL_N, "c", ESCAPE, ENTER),
+            ["b"],
+        ),
+        # A search decides which element is edited, and does not move any.
+        (
+            list_option("tags", None),
+            ["red", "blue"],
+            ("bl", SHIFT_UP, CTRL_E, "!", ENTER, ENTER),
+            ["red", "blue!"],
+        ),
+        (list_option("tags", None), ["a"], (CTRL_N, "a", ENTER, ENTER), ["a", "a"]),
+        (
+            list_option("tags", None, allow_duplicates=False),
+            ["a"],
+            (CTRL_N, "a", ENTER, "b", ENTER, ENTER),
+            ["a", "ab"],
+        ),
+        (
+            list_option("ports", None, value_type="int", less_than=10),
+            [1],
+            (CTRL_N, "10", ENTER, "\x7f", ENTER, ENTER),
+            [1, 1],
+        ),
+        # Enter waits until there are enough elements, and not too many.
+        (
+            list_option("tags", None, minimum_elements=1, maximum_elements=1),
+            ["a"],
+            (
+                CTRL_X,
+                ENTER,
+                CTRL_N,
+                "b",
+                ENTER,
+                CTRL_N,
+                "c",
+                ENTER,
+                ENTER,
+                CTRL_X,
+                ENTER,
+            ),
+            ["b"],
+        ),
+        (list_option("tags", None, minimum_elements=1), None, (ENTER,), None),
+    ],
+)
+async def test_list_editor_edits_a_draft_within_the_limits(
+    option, value, keys, expected
+):
+    original = None if value is None else list(value)
+    editor = create_editor(option=option, value=value)
+    assert await run_with_keys(editor, *keys) == expected
+    assert value == original
+
+
+@pytest.mark.parametrize(
+    ("option", "value", "keys", "expected"),
+    [
+        (
+            dictionary("metadata", None),
+            None,
+            (CTRL_N, "a", ENTER, "1", ENTER, CTRL_N, "b", ENTER, ENTER, ENTER),
+            {"a": "1", "b": ""},
+        ),
+        # Renames the key and keeps the value.
+        (
+            dictionary("metadata", None),
+            {"a": "1", "b": "2"},
+            (CTRL_E, "x", ENTER, ENTER, ENTER),
+            {"ax": "1", "b": "2"},
+        ),
+        # A key that is in use is refused.
+        (
+            dictionary("metadata", None),
+            {"a": "1"},
+            (CTRL_N, "a", ENTER, "b", ENTER, "2", ENTER, ENTER),
+            {"a": "1", "ab": "2"},
+        ),
+        (
+            dictionary(
+                "metadata",
+                None,
+                key_validating_regex="[a-z]",
+                value_type="int",
+                value_validating_regex="[1-9]",
+            ),
+            {},
+            (
+                *(CTRL_N, "1", ENTER, CTRL_U, "k", ENTER),
+                *("0", ENTER, CTRL_U, "5", ENTER, ENTER),
+            ),
+            {"k": 5},
+        ),
+        (dictionary("metadata", None), {"a": "1"}, (CTRL_X, ENTER), {}),
+        (dictionary("metadata", None), None, (ENTER,), None),
+    ],
+)
+async def test_dictionary_editor_edits_a_draft_within_the_rules(
+    option, value, keys, expected
+):
+    original = None if value is None else dict(value)
+    editor = create_editor(option=option, value=value)
+    assert await run_with_keys(editor, *keys) == expected
+    assert value == original
 
 
 async def test_browser_edits_in_place_and_remembers_search_and_focus():
@@ -496,7 +694,7 @@ def test_toolbar_hints_an_option_once_its_name_is_typed():
     assert "4 available" in hint
     assert "Enter" in hint
     assert "Enter" not in option_toolbar_hint(options, "set columns alpha ")
-    assert option_toolbar_hint(options, "set limit ") == "Integer"
+    assert "Integer" in option_toolbar_hint(options, "set limit ")
 
 
 def test_sparse_toggleable_default_is_equal_to_explicit_false_entries(capsys):
@@ -587,7 +785,7 @@ async def test_option_list_orders_missing_first_and_adapts_to_narrow_width(
     await cmd.run(
         SimpleNamespace(
             client_session=SimpleNamespace(rest_api=SimpleNamespace()),
-            parsed_args=Namespace(sub_command="list"),
+            parsed_args=cmd.parse_arguments(["list"]),
             agent_template=options,
         )
     )
@@ -613,7 +811,7 @@ async def test_option_list_orders_missing_first_and_adapts_to_narrow_width(
     await cmd.run(
         SimpleNamespace(
             client_session=SimpleNamespace(rest_api=SimpleNamespace()),
-            parsed_args=Namespace(sub_command="list"),
+            parsed_args=cmd.parse_arguments(["list"]),
             agent_template=options,
         )
     )
@@ -621,6 +819,53 @@ async def test_option_list_orders_missing_first_and_adapts_to_narrow_width(
     assert "title" in narrow_out
     assert "Type" not in narrow_out
     assert "Status" not in narrow_out
+
+
+@pytest.mark.parametrize(
+    ("arguments", "listed"),
+    [
+        (["--modified"], {"format"}),
+        (["--missing"], {"title"}),
+        (["--modified", "--missing"], {"format", "title"}),
+        # In the name of one and the description of another, whatever the case.
+        (["--filter", "MAT"], {"format", "tags"}),
+        (["--modified", "--filter", "title"], set()),
+    ],
+)
+async def test_option_list_filters(arguments, listed, capsys):
+    options = template(
+        single_value("title", "str", None, required=True),
+        list_option("tags", None, description="Matched against each host."),
+        FORMAT,
+        COLUMN_OPTION,
+    )
+    options.option_values["format"] = "yaml"
+    cmd = AgentTemplateOptionCommand()
+    await cmd.run(
+        SimpleNamespace(
+            parsed_args=cmd.parse_arguments(["list", *arguments]),
+            agent_template=options,
+        )
+    )
+    out = capsys.readouterr().out
+    # The hint under the table has the word "name" but none of the option names.
+    assert {name for name in options.options if f" {name} " in out} == listed
+    assert "Matched against each host." not in out
+
+
+async def test_option_list_shows_descriptions_when_verbose(monkeypatch):
+    capture = ClientConsole(
+        emoji=False, width=120, no_color=True, color_system=None, record=True
+    )
+    monkeypatch.setattr(option_rendering_module, "console", capture)
+    cmd = AgentTemplateOptionCommand()
+    await cmd.run(
+        SimpleNamespace(
+            parsed_args=cmd.parse_arguments(["list", "--verbose"]),
+            agent_template=template(FORMAT),
+        )
+    )
+    assert FORMAT.description in capture.export_text()
 
 
 async def test_option_info_shows_constraints_and_supports_raw(monkeypatch):

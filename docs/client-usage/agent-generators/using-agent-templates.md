@@ -17,29 +17,46 @@ run `create`.
 
 ## Working with options
 
-| Command                              | Description                                              |
-|--------------------------------------|----------------------------------------------------------|
-| `option list`                        | List the template's options and their current values     |
-| `option info <option> [--raw]`       | Show details of a single option                          |
-| `set`                                | Browse and edit options interactively                    |
-| `set <option>`                       | Edit a choice or multi-choice option interactively       |
-| `set <option> <value> [<value> ...]` | Set an option's value                                    |
-| `unset <option>`                     | Clear an option's value                                  |
-| `reset <option>`                     | Reset an option back to its default value                |
-| `create [-n <name>] [-d <desc>]`     | Create an agent generator from the current option values |
-| `template list`                      | List all agent templates                                 |
-| `template info`                      | Show details of the current template                     |
-| `generators`                         | Return to the Generators interpreter                     |
+| Command                                | Description                                                  |
+|----------------------------------------|--------------------------------------------------------------|
+| `option list [--modified] [--missing]` | List the template's options and their current values         |
+| `option list --filter <text>`          | List the options with this text in their name or description |
+| `option list --verbose`                | Also show each option's description                          |
+| `option info <option> [--raw]`         | Show details of a single option                              |
+| `set`                                  | Browse and edit options interactively                        |
+| `set <option>`                         | Edit an option's value interactively                         |
+| `set <option> <value> [<value> ...]`   | Set an option's value                                        |
+| `unset <option>`                       | Clear an option's value                                      |
+| `reset <option>`                       | Reset an option back to its default value                    |
+| `reset --all`                          | Reset every option, after asking for confirmation            |
+| `undo`                                 | Undo the last change to the options                          |
+| `create [-n <name>] [-d <desc>]`       | Create an agent generator from the current option values     |
+| `template list`                        | List all agent templates                                     |
+| `template info`                        | Show details of the current template                         |
+| `generators`                           | Return to the Generators interpreter                         |
 
 Option names and choice values tab complete, showing each option's type and current value.
 In an interactive terminal, running `set` with no arguments opens an inline option
-browser, and running `set <option>` on a choice or multi-choice option opens a searchable
-selector. In resource files and non-interactive input, always pass explicit values.
+browser, and running `set <option>` opens an editor for that option: a searchable selector
+for choices, a line to type on for text and numbers, and a list of entries to add, edit,
+delete and search for lists and dictionaries. The editor checks a value as you type it, and
+shows its keys at the bottom. `Enter` applies the value and `Esc` leaves it as it was. In
+resource files and non-interactive input, always pass explicit values.
+
 Values are typed according to each option's expected value type: use
 `option info <option>` to see the type, constraints, and examples (`--raw` shows the
 option model as sent by the server). Run `set --help` for the value type specification
 or `set --help-full` for detailed examples, including lists, dictionaries, choices,
 inline type annotations, and `-t/--value-type`.
+
+`option list --modified` lists the options whose value is not the default, and
+`option list --missing` the required ones that still need a value. With both, it lists the
+options that are either one.
+
+`undo` takes back the last change made with `set`, `unset` or `reset`, and `reset --all`
+counts as one change. Run it again to undo the change before that. The changes are forgotten
+when you leave the template. `reset --all` needs an interactive terminal, so reset options by
+name in a resource file.
 
 The `option` and `template` commands group their sub-commands, and each sub-command
 carries its own help, for example `option info --help`.

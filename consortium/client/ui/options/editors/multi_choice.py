@@ -12,8 +12,6 @@ _ENABLED_STYLE = "ansigreen"
 # Checkboxes for the choices of a toggleable choices option. Nothing changes until Enter
 # applies the whole draft.
 class MultiChoiceEditor(Picker[dict[str, bool]]):
-    needs_focused_item = False
-
     def __init__(
         self,
         option: ToggleableChoicesValueOptionModel,
@@ -66,6 +64,10 @@ class MultiChoiceEditor(Picker[dict[str, bool]]):
             )
         lines.append([("Enter", "Apply"), ("Esc", "Cancel")])
         return lines
+
+    # The whole draft is applied, whatever the search shows.
+    def can_accept(self, item: PickerItem | None) -> bool:
+        return True
 
     def accept(self, item: PickerItem | None) -> dict[str, bool]:
         return {
