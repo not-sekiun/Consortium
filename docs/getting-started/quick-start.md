@@ -100,6 +100,8 @@ To point the client at a different server or user account, see the
 
 ## Where to go next
 
+- [Core Concepts](core-concepts.md): see how the server, clients, extensions, agents,
+  files, and remote providers fit together.
 - [Server Usage](../server-usage/server-usage-overview.md): configure the server's address, accounts, roles,
   and logging.
 - [Client Usage](../client-usage/client-usage-overview.md): learn the interpreters, commands, and workflow

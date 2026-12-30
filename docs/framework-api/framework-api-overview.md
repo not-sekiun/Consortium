@@ -341,6 +341,8 @@ file under `consortium/extensions/` changes.
 
 ## Where to go next
 
+- See how extensions fit into the rest of the system:
+  [Core Concepts](../getting-started/core-concepts.md).
 - Find the right service for a task: [Working with Services](working-with-services.md), or
   follow a goal-based walkthrough in [Tutorials](tutorials/tutorials-overview.md).
 - Build one end to end: [Listeners](listeners/listeners-overview.md),
