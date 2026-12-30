@@ -3,6 +3,7 @@ import base64
 import pathlib
 import shutil
 import tempfile
+import zlib
 
 import python_minifier
 
@@ -124,11 +125,13 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
                 stage_kind = "executable"
                 is_windows_binary = exe_path.suffix.lower() == ".exe"
         elif parameters["format"] == "oneliner":
+            compressed = base64.b64encode(
+                zlib.compress(source_code.encode("utf-8"), level=9)
+            ).decode("ascii")
             await self.services.agent_templates_payloads.create_file(
                 build_parameters=parameters,
-                content='python -c "import base64; exec(base64.b64decode('
-                + repr(base64.b64encode(source_code.encode()).decode())
-                + '))"',
+                content='python -c "import base64,zlib;exec(zlib.decompress('
+                f'base64.b64decode({compressed!r})))"',
                 name=f"{parameters['filename']}.txt",
             )
             return
