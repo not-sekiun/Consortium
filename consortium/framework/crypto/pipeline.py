@@ -3,8 +3,8 @@ import binascii
 from collections.abc import Callable, Sequence
 from typing import Annotated, Any, Literal
 
-import orjson
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic_core import PydanticSerializationError, from_json, to_json
 
 from consortium.framework.crypto.transforms import (
     AesCbcHmacTransform,
@@ -278,8 +278,8 @@ class TransformPipeline:
             EncodingError: If `value` is not JSON-serializable.
         """
         try:
-            serialized = orjson.dumps(value)
-        except (TypeError, ValueError) as exc:
+            serialized = to_json(value, inf_nan_mode="null")
+        except PydanticSerializationError as exc:
             raise EncodingError(
                 message=f"Failed to serialize value to JSON: {exc}",
             ) from None
@@ -293,8 +293,8 @@ class TransformPipeline:
         """
         raw = self.unpack(data=data, aad=aad)
         try:
-            return orjson.loads(raw)
-        except orjson.JSONDecodeError as exc:
+            return from_json(raw, allow_inf_nan=False)
+        except ValueError as exc:
             raise EncodingError(
                 message=f"Failed to parse JSON payload: {exc}",
             ) from None
