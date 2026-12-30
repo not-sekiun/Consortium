@@ -383,6 +383,30 @@ async def test_the_server_accepts_requests_when_it_announces_its_start(tmp_path,
     assert responses[0].headers["server"] == "custom"
 
 
+# A client that sends its next request just as the server closes the connection gets an error.
+# aiohttp clients keep a connection for 15 seconds. Waiting for longer than the 5 seconds that
+# uvicorn does on its own shows that the server has a limit of its own.
+@pytest.mark.anyio
+async def test_an_idle_connection_is_kept_for_the_next_request(tmp_path, port):
+    server, services = _build(tmp_path, local_port=port)
+    status_lines = []
+
+    async def while_serving():
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        for idle_seconds in (0, 6):
+            await asyncio.sleep(idle_seconds)
+            writer.write(b"GET /docs HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            head = await reader.readuntil(b"\r\n\r\n")
+            status_lines.append(head.split(b"\r\n")[0])
+            length = head.lower().split(b"content-length: ")[1].split(b"\r\n")[0]
+            await reader.readexactly(int(length))
+        writer.close()
+
+    await run_server(server, services, while_serving)
+
+    assert status_lines == [b"HTTP/1.1 200 OK"] * 2
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("is_grpc_port", [False, True])
 async def test_a_taken_port_is_reported_before_anything_loads(

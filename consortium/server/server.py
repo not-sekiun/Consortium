@@ -66,6 +66,10 @@ _PENDING_EVENTS_TIMEOUT_SECONDS = 5.0
 # How long shutdown lets the requests and websockets that are still open finish before it
 # cancels them.
 _OPEN_REQUESTS_TIMEOUT_SECONDS = 5
+# How long an idle connection is kept for its client's next request. Longer than the 15
+# seconds for which aiohttp, and with it our own client, keeps one: a client that sends a
+# request just as the server closes the connection gets an error instead of an answer.
+_IDLE_CONNECTION_TIMEOUT_SECONDS = 20
 # How long shutdown gives the handlers of the server stop event, which is when extensions
 # save their state, and the unfinished tasks, all together. How long a listener, an agent
 # generator or a plugin gets to stop is configured.
@@ -427,6 +431,7 @@ class Server:
                 ssl_keyfile=server_config.ssl.keyfile,
                 ssl_certfile=server_config.ssl.certfile,
                 lifespan="on",
+                timeout_keep_alive=_IDLE_CONNECTION_TIMEOUT_SECONDS,
                 timeout_graceful_shutdown=_OPEN_REQUESTS_TIMEOUT_SECONDS,
             )
         )
