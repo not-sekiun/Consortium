@@ -26,8 +26,12 @@ body:has(.splash) .md-footer {
   --splash-container: 61rem;
   --splash-demo-width: 37.5rem;
   --splash-demo-aspect: 16 / 9.4;
-  --splash-bar-height: 34px;
-  --splash-dot-size: 11px;
+  /* Shares of the window's width, so that its frame shrinks along with the recording in it. */
+  --splash-bar-height: 4.53cqw;
+  --splash-dot-size: 1.47cqw;
+  --splash-dot-gap: 0.93cqw;
+  --splash-inset: 2.27cqw; /* the dots and the text start on the same line */
+  --splash-inset-bottom: 1.33cqw;
   --splash-pad-x: 0.8rem;
   --splash-space-sm: 0.75rem;
   --splash-space-md: 1.2rem;
@@ -278,12 +282,13 @@ body:has(.splash) .md-footer {
   --term-bg: #fff;
   --term-fg: #3c3836;
   --term-grey: #7c6f64;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   aspect-ratio: var(--splash-demo-aspect);
   overflow: hidden;
   border: 0.05rem solid var(--md-default-fg-color--lighter);
-  border-radius: 0.6rem;
+  border-radius: 1.6% / 2.72%; /* round, as the window is 16 / 9.4 */
   background: var(--term-bg);
   box-shadow: 0 0.9rem 2.4rem rgb(0 0 0 / 0.32);
 }
@@ -334,9 +339,9 @@ body:has(.splash) .md-footer {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--splash-dot-gap);
   height: var(--splash-bar-height);
-  padding: 0 0.85rem;
+  padding: 0 var(--splash-inset);
 }
 .splash__bar i {
   width: var(--splash-dot-size);
@@ -353,12 +358,17 @@ body:has(.splash) .md-footer {
   background: #00cc1d;
 }
 
-/* Out of the way until the window is hovered, unless it is paused or nothing can hover. */
+/* Out of the way until the window is hovered, unless it is paused or nothing can hover. Only
+   its icon shrinks with the window. The button stays easy to tap, over the top of the pane. */
 .splash__pause {
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
   width: 1.6rem;
   height: 1.6rem;
-  margin: 0 -0.5rem 0 auto;
-  padding: 0.4rem;
+  margin-left: auto;
   color: var(--term-grey);
   cursor: pointer;
   opacity: 0;
@@ -378,9 +388,7 @@ body:has(.splash) .md-footer {
   color: var(--term-fg);
 }
 .splash__pause svg {
-  display: block;
-  width: 100%;
-  height: 100%;
+  width: max(2.13cqw, 0.5rem);
 }
 
 /* The panes stand side by side. The window slides along them, and back at the end. */
@@ -397,12 +405,15 @@ body:has(.splash) .md-footer {
   min-width: 0;
 }
 .splash__cast {
-  padding: 0 0.7rem 0.5rem;
+  padding: 0 var(--splash-inset) var(--splash-inset-bottom);
 }
 /* So that the player notices when only the height changes. */
 .splash__cast > div,
 .splash__cast .ap-wrapper {
   height: 100%;
+}
+.splash__cast .ap-wrapper {
+  justify-content: flex-start;
 }
 .splash__cast .ap-player {
   border-radius: 0;
@@ -416,7 +427,7 @@ body:has(.splash) .md-footer {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  padding: 0 0.7rem 0.5rem;
+  padding: 0 var(--splash-inset) var(--splash-inset-bottom);
   overflow: hidden;
   color: var(--term-fg);
 }
