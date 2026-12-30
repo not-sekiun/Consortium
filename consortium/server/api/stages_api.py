@@ -78,7 +78,7 @@ async def create_stage(
     services: Services,
 ) -> StageModel:
     try:
-        stage = services.staging.create(
+        stage = await services.staging.create(
             source_type=create_stage_request_body.source_type,
             resource_id=create_stage_request_body.resource_id,
             key=create_stage_request_body.key,
@@ -113,6 +113,8 @@ async def create_stage(
         raise api_excs.InvalidStageAllowedListenersError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
+    except svc_excs.StagingDatabaseError:
+        raise InternalServerError() from None
 
     return StageModel.model_validate(stage.to_json())
 
@@ -137,16 +139,19 @@ async def get_all_stages(
     enabled: bool | None = None,
     sort: StageSort = "datetime_created",
 ) -> list[StageModel]:
-    stages = services.staging.get_all(
-        resource_id=resource_id,
-        enabled=enabled,
-        ids=collection_query.ids,
-        id_prefix=collection_query.id_prefix,
-        search=collection_query.search,
-        sort=sort,
-        limit=collection_query.limit,
-        offset=collection_query.offset,
-    )
+    try:
+        stages = await services.staging.get_all(
+            resource_id=resource_id,
+            enabled=enabled,
+            ids=collection_query.ids,
+            id_prefix=collection_query.id_prefix,
+            search=collection_query.search,
+            sort=sort,
+            limit=collection_query.limit,
+            offset=collection_query.offset,
+        )
+    except svc_excs.StagingDatabaseError:
+        raise InternalServerError() from None
     return [StageModel.model_validate(stage.to_json()) for stage in stages]
 
 
@@ -166,11 +171,13 @@ async def get_stage(
     services: Services,
 ) -> StageModel:
     try:
-        stage = services.staging.get(stage_id=stage_id)
+        stage = await services.staging.get(stage_id=stage_id)
     except svc_excs.StageNotFoundError as exc:
         raise api_excs.StageNotFoundError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
+    except svc_excs.StagingDatabaseError:
+        raise InternalServerError() from None
 
     return StageModel.model_validate(stage.to_json())
 
@@ -217,7 +224,7 @@ async def update_stage(
     update_kwargs["stage_data"] = update_stage_request_body.stage_data
 
     try:
-        stage = services.staging.update(**update_kwargs)
+        stage = await services.staging.update(**update_kwargs)
     except svc_excs.StageNotFoundError as exc:
         raise api_excs.StageNotFoundError.from_consortium_exception(
             consortium_exception=exc,
@@ -242,6 +249,8 @@ async def update_stage(
         raise api_excs.InvalidStageAllowedListenersError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
+    except svc_excs.StagingDatabaseError:
+        raise InternalServerError() from None
 
     return StageModel.model_validate(stage.to_json())
 
@@ -263,8 +272,10 @@ async def delete_stage(
     services: Services,
 ) -> None:
     try:
-        services.staging.delete(stage_id=stage_id)
+        await services.staging.delete(stage_id=stage_id)
     except svc_excs.StageNotFoundError as exc:
         raise api_excs.StageNotFoundError.from_consortium_exception(
             consortium_exception=exc,
         ) from None
+    except svc_excs.StagingDatabaseError:
+        raise InternalServerError() from None

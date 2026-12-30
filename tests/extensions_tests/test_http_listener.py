@@ -22,6 +22,7 @@ from consortium.framework.framework_exceptions.listener_templates_framework_exce
 from consortium.framework.object_exceptions import AgentRegistrationDeniedError
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.repository_database import RepositoryDatabase
+from consortium.server.database.stages_database import StagesDatabase
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.services.assets_service import AssetsService
 from consortium.server.services.payloads_service import PayloadsService
@@ -187,6 +188,9 @@ async def staging_stack(tmp_path: pathlib.Path):
         assets_service=assets_service,
         listeners_service=listeners_service,
         events_service=events_service,
+        stages_database=StagesDatabase(
+            session_factory=create_session_factory(engine=engine)
+        ),
     )
 
     try:
@@ -284,7 +288,7 @@ async def test_staging_disabled_does_not_expose_stage_routes(
         content=b"stage-bytes",
         name="agent.bin",
     )
-    stage = staging_stack.staging_service.create(
+    stage = await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="bootstrap",
@@ -303,6 +307,7 @@ async def test_staging_disabled_does_not_expose_stage_routes(
     finally:
         await listener.on_stopped()
 
+    stage = await staging_stack.staging_service.get(stage_id=stage.stage_id)
     assert stage.download_count == 0
 
 
@@ -314,7 +319,7 @@ async def test_staging_serves_stage_across_multiple_prefixes_and_identifiers(
         content=payload_bytes,
         name="stage.bin",
     )
-    stage = staging_stack.staging_service.create(
+    stage = await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="v1/agent.bin",
@@ -342,6 +347,7 @@ async def test_staging_serves_stage_across_multiple_prefixes_and_identifiers(
     finally:
         await listener.on_stopped()
 
+    stage = await staging_stack.staging_service.get(stage_id=stage.stage_id)
     assert stage.download_count == 3
     served_events = staging_stack.events_service.events_of_type(EventType.STAGE_SERVED)
     assert len(served_events) == 3
@@ -359,12 +365,12 @@ async def test_staging_root_prefix_serves_stages_without_shadowing_core_routes(
         content=b"root-stage",
         name="root.bin",
     )
-    staging_stack.staging_service.create(
+    await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="drop.bin",
     )
-    shadow_stage = staging_stack.staging_service.create(
+    shadow_stage = await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="tasks",
@@ -385,6 +391,9 @@ async def test_staging_root_prefix_serves_stages_without_shadowing_core_routes(
             # Core GET /tasks takes precedence over the root staging route.
             task_resp = await session.get("/tasks", headers={"Cookie": "agent-1"})
             assert task_resp.status == 204
+            shadow_stage = await staging_stack.staging_service.get(
+                stage_id=shadow_stage.stage_id
+            )
             assert shadow_stage.download_count == 0
 
             reg_resp = await session.post("/register", json={"agent_type": "eula"})
@@ -405,7 +414,7 @@ async def test_staging_streams_directory_asset_as_zip_archive(
         archive_file_format="zip",
         name="bundle",
     )
-    staging_stack.staging_service.create(
+    await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="bundle",
@@ -442,19 +451,19 @@ async def test_staging_rejections_all_return_empty_401(
     other_listener_id = uuid.uuid4()
     staging_stack.known_listener_ids.add(other_listener_id)
 
-    disabled_stage = staging_stack.staging_service.create(
+    disabled_stage = await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="disabled",
         enabled=False,
     )
-    burn_stage = staging_stack.staging_service.create(
+    burn_stage = await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="burn",
         max_downloads=1,
     )
-    scoped_stage = staging_stack.staging_service.create(
+    scoped_stage = await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="scoped",
@@ -464,7 +473,7 @@ async def test_staging_rejections_all_return_empty_401(
         content=b"gone",
         name="gone.bin",
     )
-    missing_stage = staging_stack.staging_service.create(
+    missing_stage = await staging_stack.staging_service.create(
         source_type=StageSourceType.ASSET,
         resource_id=missing_asset.resource_id,
         key="missing",

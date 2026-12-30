@@ -7,6 +7,7 @@ from consortium.server.database.credentials_database import CredentialsDatabase
 from consortium.server.database.encryption_database import EncryptionDatabase
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.database.roles_database import RolesDatabase
+from consortium.server.database.stages_database import StagesDatabase
 from consortium.server.database.tasks_database import TasksDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.models.logging_models import LoggingConfigModel
@@ -467,11 +468,13 @@ def build_server_services(
         repository_service=assets_repository_service,
         user_accounts_service=user_accounts_service,
     )
+    stages_database = StagesDatabase(session_factory=database_service.session_factory)
     staging_service = StagingService(
         events_service=events_service,
         payloads_service=payloads_service,
         assets_service=assets_service,
         listeners_service=listeners_service,
+        stages_database=stages_database,
     )
     artifacts_repository_service = RepositoryService(
         repository_directory_path=paths_service.artifacts_directory,

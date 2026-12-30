@@ -9,17 +9,15 @@ import uuid
 import weakref
 import zipfile
 from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from datetime import datetime
+from enum import Enum, auto
 from types import TracebackType
 from typing import TYPE_CHECKING, BinaryIO, Self
 
 from pydantic import JsonValue
 
 from consortium.api.models.enums import StageSourceType, StageStatus
-from consortium.framework._core.utils import (
-    generate_random_human_readable_name,
-    utc_now,
-)
 from consortium.framework.agents._resource_limits import SPOOL_TO_DISK_ABOVE
 from consortium.framework.agents.agent_message_models import Payload
 from consortium.framework.object_exceptions.repository_object_exceptions import (
@@ -129,41 +127,73 @@ def pack_directory_to_spool(
         raise
 
 
+# Why a stage refuses a download.
+class StageRefusal(Enum):
+    DISABLED = auto()
+    EXHAUSTED = auto()
+    LISTENER_NOT_ALLOWED = auto()
+
+
+# A stored stage, detached from the database.
+@dataclass(frozen=True, slots=True)
+class StageRecord:
+    stage_id: uuid.UUID
+    source_type: StageSourceType
+    resource_id: uuid.UUID
+    key: str | None
+    name: str
+    description: str
+    allowed_listener_ids: frozenset[uuid.UUID] | None
+    max_downloads: int | None
+    enabled: bool
+    download_count: int
+    # Goes up with each reset of `download_count`, so that a delivery reserved before
+    # one is not given back after it.
+    reset_generation: int
+    stage_data: dict[str, JsonValue]
+    datetime_created: datetime
+    datetime_last_served: datetime | None
+
+    # The one place that decides whether a download is allowed. The order matters: it
+    # picks the error a caller gets.
+    def refusal(self, listener_id: uuid.UUID | None) -> StageRefusal | None:
+        if not self.enabled:
+            return StageRefusal.DISABLED
+        if self.max_downloads is not None and self.download_count >= self.max_downloads:
+            return StageRefusal.EXHAUSTED
+        if (
+            self.allowed_listener_ids is not None
+            and listener_id not in self.allowed_listener_ids
+        ):
+            return StageRefusal.LISTENER_NOT_ALLOWED
+        return None
+
+
 class Stage(StageProtocol):
     def __init__(
         self,
-        source_type: StageSourceType,
-        resource_id: uuid.UUID,
+        record: StageRecord,
         payloads_service: PayloadsService,
         assets_service: AssetsService,
-        key: str | None = None,
-        name: str | None = None,
-        description: str = "",
-        allowed_listener_ids: frozenset[uuid.UUID] | None = None,
-        max_downloads: int | None = None,
-        enabled: bool = True,
-        stage_data: dict[str, JsonValue] | None = None,
     ) -> None:
+        self._record = record
         self._payloads_service = payloads_service
         self._assets_service = assets_service
-        self.stage_id: uuid.UUID = uuid.uuid4()
-        self.key: str | None = key
-        self.name: str = generate_random_human_readable_name() if name is None else name
-        self.description: str = description
-        self.source_type: StageSourceType = source_type
-        self.resource_id: uuid.UUID = resource_id
-        self.allowed_listener_ids: frozenset[uuid.UUID] | None = allowed_listener_ids
-        self.max_downloads: int | None = max_downloads
-        self.download_count: int = 0
-        # Bumped whenever `download_count` is reset so in-flight delivery rollbacks
-        # from before the reset never decrement the count below zero.
-        self._reset_generation: int = 0
-        self.enabled: bool = enabled
-        self.datetime_created: datetime = utc_now()
-        self.datetime_last_served: datetime | None = None
-        self.stage_data: dict[str, JsonValue] = (
-            {} if stage_data is None else copy.deepcopy(stage_data)
+        self.stage_id: uuid.UUID = record.stage_id
+        self.key: str | None = record.key
+        self.name: str = record.name
+        self.description: str = record.description
+        self.source_type: StageSourceType = record.source_type
+        self.resource_id: uuid.UUID = record.resource_id
+        self.allowed_listener_ids: frozenset[uuid.UUID] | None = (
+            record.allowed_listener_ids
         )
+        self.max_downloads: int | None = record.max_downloads
+        self.download_count: int = record.download_count
+        self.enabled: bool = record.enabled
+        self.datetime_created: datetime = record.datetime_created
+        self.datetime_last_served: datetime | None = record.datetime_last_served
+        self.stage_data: dict[str, JsonValue] = record.stage_data
 
     def __str__(self) -> str:
         return f"'{self.name}' ({self.stage_id})"
@@ -192,11 +222,14 @@ class Stage(StageProtocol):
         # resource back.
         if resource is None or not resource.exists_on_disk:
             return StageStatus.RESOURCE_MISSING
-        if not self.enabled:
-            return StageStatus.DISABLED
-        if self.max_downloads is not None and self.download_count >= self.max_downloads:
-            return StageStatus.EXHAUSTED
-        return StageStatus.ACTIVE
+        # Which listener asks is no part of the status.
+        match self._record.refusal(listener_id=None):
+            case StageRefusal.DISABLED:
+                return StageStatus.DISABLED
+            case StageRefusal.EXHAUSTED:
+                return StageStatus.EXHAUSTED
+            case _:
+                return StageStatus.ACTIVE
 
     def to_json(self) -> dict[str, JsonValue]:
         allowed_listener_ids: list[JsonValue] | None = (

@@ -245,7 +245,8 @@ class BuildStager(BaseAgentGeneratorBuildStep):
 ```
 
 A build step can also register a new stage programmatically instead of taking an existing
-`stage_id`, by calling `self.services.staging.create(source_type=StageSourceType.PAYLOAD, resource_id=...)`
+`stage_id`, by calling
+`await self.services.staging.create(source_type=StageSourceType.PAYLOAD, resource_id=...)`
 with `StageSourceType` from `consortium.api.models.enums`.
 
 ## Transport-level staging in a listener
@@ -308,7 +309,10 @@ RPC for the same transport-level flow.
 
 ## Delivery lifecycle and download accounting
 
-All callers share the same stage state and accounting rules:
+All callers share the same stage state and accounting rules. Stages are stored in the
+server's database and survive a restart. Every method that reads or changes a stage must
+be awaited, and the `Stage` it returns is a snapshot: fetch the stage again to see later
+changes.
 
 - **Metadata reads are free**: `get()`, `get_by_key()`, and `get_all()` never modify
   `download_count`.
@@ -318,7 +322,8 @@ All callers share the same stage state and accounting rules:
   `allowed_listener_ids`.
 - **Atomic reservation**: `consume()` checks eligibility and reserves a download before
   preparing bytes. If two requests arrive with one download remaining, only one succeeds.
-  If preparation fails before `consume()` returns, the server rolls back the count.
+  If preparation fails or is cancelled before `consume()` returns, the server rolls back
+  the count. If the server crashes in between, the download stays counted.
 - **Counted on acquisition**: `STAGE_SERVED` is emitted when `consume()` hands a
   delivery to the caller, not when the remote recipient finishes reading every byte. If
   a network connection drops halfway through streaming, the download still counts and a

@@ -200,6 +200,7 @@ from consortium.framework.service_exceptions.staging_service_exceptions import (
     StageListenerNotAllowedError,
     StageNotFoundError,
     StageResourceMissingError,
+    StagingDatabaseError,
     StagingServiceError,
 )
 from consortium.framework.service_exceptions.tasks_service_exceptions import (
@@ -380,6 +381,7 @@ __all__ = [
     "RepositoryResourceDataSchemaError",
     "RepositoryDatabaseError",
     "StagingServiceError",
+    "StagingDatabaseError",
     "StageNotFoundError",
     "DuplicateStageKeyError",
     "InvalidStageKeyError",

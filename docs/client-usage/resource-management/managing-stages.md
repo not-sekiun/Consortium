@@ -55,7 +55,7 @@ stage create payload 123e4567-e89b-12d3-a456-426614174000 -n drop1 -d "phishing 
 Options supported by `stage create`:
 
 - `-k`, `--key`: Optional unique opaque locator for addressing this stage (for example
-  `win-x64` or `static/app.bin`).
+  `win-x64` or `static/app.bin`). It can be at most 2048 bytes of UTF-8.
 - `-n`, `--name`: Display name for the stage (the server generates one if omitted).
 - `-d`, `--description`: Description for the stage.
 - `-l`, `--allowed-listener-id`: Listener ID permitted to serve the stage (repeatable).
@@ -127,7 +127,12 @@ stage delete 123e4567-e89b-12d3-a456-426614174000
 
 ## Persistence
 
-Stages live in the server's memory for the current run. They are not written to the
-database, so a stage and its download count do not survive a server restart. The backing
-payload or asset is stored in the repository and is unaffected; recreate the stages that
-pointed at it after a restart.
+Stages are stored in the server's database, so a stage, its key and its download count
+survive a server restart. With an [in-memory database](../../server-usage/server-configuration.md)
+they are lost when the server exits.
+
+- A listener gets a new ID each time it is created, also when it is created again at
+  startup. A stage that is limited to certain listeners therefore refuses every listener
+  after a restart, until you update its allowed listeners with `stage update`.
+- A download counts as soon as the server starts to prepare it. If the server crashes
+  before the delivery is ready, it stays counted.

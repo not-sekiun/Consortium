@@ -31,6 +31,7 @@ from consortium.framework.service_exceptions.staging_service_exceptions import (
     StageListenerNotAllowedError,
     StageNotFoundError,
     StageResourceMissingError,
+    StagingDatabaseError,
 )
 from consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions import (
     RemoteListenerRunNotFoundError,
@@ -330,6 +331,12 @@ class ListenerBridgeServicer(pb2_grpc.ListenerBridgeServicer):
             StageResourceMissingError,
         ) as exc:
             await context.abort(grpc.StatusCode.FAILED_PRECONDITION, exc.message)
+        except StagingDatabaseError:
+            # StagingService already logged it. Its message can hold database detail.
+            await context.abort(
+                grpc.StatusCode.INTERNAL,
+                "Failed to access the stage.",
+            )
         except RepositoryResourceFileSystemError:
             # StagingService already logged the underlying filesystem error.
             await context.abort(
