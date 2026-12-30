@@ -4,8 +4,6 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-import orjson
-
 from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
 from consortium.framework.agents.agent_message_models import (
     Payload,
@@ -38,13 +36,7 @@ def _encode_task_message(task_message: TaskMessage) -> bytes:
     # Serialize a message to the JSON the queue stores in place of the model. The payload
     # is left out because it can wrap a live async stream, which must not be buffered to
     # be measured or moved.
-    try:
-        return orjson.dumps(task_message.to_json())
-    except TypeError:
-        # orjson raises on integers outside the 64-bit range, and its `default=` hook is
-        # not consulted for `int` (a natively supported type) so the hook cannot cover
-        # them. Fallback to Pydantic's serializer.
-        return task_message.model_dump_json(exclude={"payload"}).encode()
+    return task_message.model_dump_json(exclude={"payload"}).encode()
 
 
 def _decode_task_message(
@@ -52,9 +44,8 @@ def _decode_task_message(
     message_type: type[TaskMessage],
     payload: Payload | None = None,
 ) -> TaskMessage:
-    # do not use orjson, it will parse integers greater than 64 bits as floats losing
-    # precision. Pydantic parses them exactly, and goes from bytes to model entirely in
-    # Rust, so it is also around twice as fast as orjson.loads plus model construction.
+    # Pydantic parses integers greater than 64 bits exactly, where some JSON parsers turn
+    # them into floats and lose precision.
     task_message = message_type.model_validate_json(json_blob)
     task_message.payload = payload
     return task_message

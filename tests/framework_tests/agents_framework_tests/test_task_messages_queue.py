@@ -1,7 +1,6 @@
 import asyncio
 import uuid
 
-import orjson
 import pytest
 
 from consortium.framework.agents import _task_messages_queue
@@ -66,17 +65,14 @@ async def test_messages_come_back_equal_in_order_and_as_the_type_they_were_put_a
         assert received == message
 
 
-# A 160 bit certificate serial: orjson refuses to encode it, which is what the encoder's
-# fallback exists for, and decoding it through orjson would silently degrade it to a
-# float. It is an identifier that gets compared and looked up, so it has to survive the
-# queue bit for bit.
+# A 160 bit certificate serial: some JSON libraries refuse to encode it, or silently
+# degrade it to a float when decoding. It is an identifier that gets compared and looked
+# up, so it has to survive the queue bit for bit.
 async def test_integers_beyond_64_bits_survive_the_queue_exactly():
     serial = 4324402459395946597462245728957861835611784311
     message = TaskOutputMessageModel(
         task_id=uuid.uuid4(), success=True, data={"serial": serial}
     )
-    with pytest.raises(TypeError):
-        orjson.dumps(message.to_json())
     queue = TaskMessagesQueue()
 
     await queue.put(message)
