@@ -15,16 +15,19 @@
       label: "Assets",
       singular: "Asset",
       desc: "Operator-uploaded files and tool directories",
+      events: ["ASSET_CREATED", "ASSET_UPDATED", "ASSET_DELETED"],
     },
     artifacts: {
       label: "Artifacts",
       singular: "Artifact",
       desc: "Files and outputs collected from agents",
+      events: ["ARTIFACT_CREATED", "ARTIFACT_UPDATED", "ARTIFACT_DELETED"],
     },
     payloads: {
       label: "Payloads",
       singular: "Payload",
       desc: "Generated agent payloads and build metadata",
+      events: ["PAYLOAD_CREATED", "PAYLOAD_UPDATED", "PAYLOAD_DELETED"],
     },
   };
 
@@ -105,6 +108,7 @@
     ws: null,
     wsReconnectTimer: null,
     wsRefreshTimer: null,
+    wsRefreshRepos: new Set(), // repositories with changes that are not loaded yet
     confirmCallback: null,
   };
 
@@ -369,7 +373,11 @@
   }
 
   async function connectWebSocket() {
-    if (!state.token || !state.session?.permissions?.use_events_websocket) {
+    // The server rejects a subscription as a whole if one of its events may not be read.
+    const repos = Object.keys(REPO_META).filter(
+      (repo) => canRepo(repo, "read_all") && canRepo(repo, "read_one")
+    );
+    if (!state.token || !state.session?.permissions?.use_events_websocket || !repos.length) {
       setWsBadge(false, "Sync: Manual");
       return;
     }
@@ -382,18 +390,18 @@
       state.ws = ws;
 
       ws.onopen = () => {
-        setWsBadge(true, "Sync: Live");
+        const events = repos.flatMap((repo) => REPO_META[repo].events);
+        ws.send(JSON.stringify({ action: "subscribe", events }));
       };
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data);
-          const type = String(msg.event_type || msg.type || "");
-          if (
-            type.startsWith("ASSET_") ||
-            type.startsWith("ARTIFACT_") ||
-            type.startsWith("PAYLOAD_")
-          ) {
-            scheduleLiveRefresh(type);
+          if (msg.type === "response") {
+            setWsBadge(msg.success, msg.success ? "Sync: Live" : "Sync: Manual");
+          } else {
+            scheduleLiveRefresh(
+              repos.find((repo) => REPO_META[repo].events.includes(msg.event_type))
+            );
           }
         } catch {
           // ignore non-json frames
@@ -414,26 +422,31 @@
     }
   }
 
-  function scheduleLiveRefresh(eventType) {
+  function scheduleLiveRefresh(repo) {
+    state.wsRefreshRepos.add(repo);
     if (state.wsRefreshTimer) clearTimeout(state.wsRefreshTimer);
-    state.wsRefreshTimer = setTimeout(async () => {
-      const repo = eventType.startsWith("ASSET_")
-        ? "assets"
-        : eventType.startsWith("ARTIFACT_")
-          ? "artifacts"
-          : "payloads";
-      if (canRepo(repo, "read_all")) {
-        await loadRepository(repo, { silent: true });
-        if (state.dirContext && state.dirContext.repo === repo) {
-          await openDirectoryResource(
-            state.dirContext.repo,
-            state.dirContext.resource,
-            state.dirContext.subpath,
-            { silent: true }
-          );
-        }
+    state.wsRefreshTimer = setTimeout(refreshChangedRepositories, 350);
+  }
+
+  async function refreshChangedRepositories() {
+    if ($("insp-edit-form")) {
+      // Drawing the page again would discard what is typed in the edit form.
+      state.wsRefreshTimer = setTimeout(refreshChangedRepositories, 350);
+      return;
+    }
+    const repos = [...state.wsRefreshRepos];
+    state.wsRefreshRepos.clear();
+    for (const repo of repos) {
+      await loadRepository(repo, { silent: true });
+      if (state.dirContext && state.dirContext.repo === repo) {
+        await openDirectoryResource(
+          state.dirContext.repo,
+          state.dirContext.resource,
+          state.dirContext.subpath,
+          { silent: true }
+        );
       }
-    }, 350);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -551,9 +564,11 @@
         subpath: data.subpath,
         entries,
       };
-      state.selectedKeys.clear();
-      state.lastSelectedKey = null;
-      state.editingResourceId = null;
+      if (!silent) {
+        state.selectedKeys.clear();
+        state.lastSelectedKey = null;
+        state.editingResourceId = null;
+      }
     } catch (err) {
       toast(`Could not open directory: ${err.message}`, "error");
       if (state.dirContext) state.dirContext = null;
