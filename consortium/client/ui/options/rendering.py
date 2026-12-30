@@ -292,22 +292,16 @@ def _example_command(option: OptionModel, value: Any) -> str | None:
     return None
 
 
-def print_option_info(template: TemplateInUse, option_name: str) -> None:
+def print_option_info(template: TemplateInUse, option_name: str, title: str) -> None:
     option = template.options[option_name]
     value = template.option_values[option_name]
     status = option_status(option, value)
 
-    table = Table(
-        title=Text.assemble(
-            (format_snake_case_to_title(option.name), "bold cyan"),
-            "   ",
-            (option_type_label(option), "bright_black"),
-        ),
-        show_header=False,
-        highlight=True,
-    )
-    table.add_column(style="bold", no_wrap=True)
-    table.add_column()
+    table = Table(title=f"{title} Option Information", highlight=True)
+    table.add_column("Information", no_wrap=True)
+    table.add_column("Data")
+    add_table_row(table, "Name", option.name)
+    add_table_row(table, "Type", option_type_label(option))
     if option.description:
         add_table_row(table, "Description", option.description)
     add_table_row(table, "Required", "Yes" if option.required else "No")

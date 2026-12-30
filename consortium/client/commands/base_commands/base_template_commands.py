@@ -397,7 +397,11 @@ class BaseTemplateOptionCommand[TContext: ConnectedContext = ConnectedContext](
                 title=self.template_title,
             )
         else:
-            print_option_info(template=template, option_name=option_name)
+            print_option_info(
+                template=template,
+                option_name=option_name,
+                title=self.template_title,
+            )
 
         return ContinueSignal()
 
