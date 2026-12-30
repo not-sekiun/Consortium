@@ -2,15 +2,16 @@ import copy
 import json
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
 from pydantic import JsonValue
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import bindparam, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from consortium.api.models.enums import EventLogEntryType, TaskState
+from consortium.api.models.task_models import TaskSort
 from consortium.framework._core.event_logging.event_log_records import (
     CurrentProgress,
     EventLogEntry,
@@ -30,6 +31,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseReferenceNotFoundError,
     DatabaseStateError,
 )
+from consortium.server.utils.uuid_utils import uuid_prefix_bounds
 
 _PENDING_TASK_STATES = (TaskState.QUEUED, TaskState.RUNNING)
 _TERMINAL_TASK_STATES = frozenset(
@@ -262,16 +264,53 @@ class TasksDatabase(BaseDatabase):
         self,
         agent_id: uuid.UUID | None = None,
         status: TaskState | None = None,
+        ids: Collection[uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: TaskSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> list[Task]:
         statement = select(TaskDBModel)
         if agent_id is not None:
             statement = statement.where(TaskDBModel.agent_id == agent_id)
         if status is not None:
             statement = statement.where(TaskDBModel.state == status)
-        statement = statement.order_by(
-            TaskDBModel.datetime_created,
-            TaskDBModel.task_id,
-        )
+        if ids is not None:
+            if not ids:
+                return []
+            # Written into the statement: there is no maximum, and both databases
+            # limit the number of bound parameters.
+            statement = statement.where(
+                TaskDBModel.task_id.in_(
+                    bindparam(
+                        key="ids",
+                        value=list(ids),
+                        expanding=True,
+                        literal_execute=True,
+                    )
+                )
+            )
+        if id_prefix is not None:
+            bounds = uuid_prefix_bounds(prefix=id_prefix)
+            if bounds is None:
+                return []
+            statement = statement.where(TaskDBModel.task_id.between(*bounds))
+        if search is not None:
+            # No stored text holds a NUL on PostgreSQL, and SQLite would search for
+            # only what comes before it.
+            if "\x00" in search:
+                return []
+            statement = statement.where(
+                TaskDBModel.command.icontains(search, autoescape=True)
+            )
+        sort_column = {"datetime_created": TaskDBModel.datetime_created}[
+            sort.removeprefix("-")
+        ]
+        order = (sort_column, TaskDBModel.task_id)
+        if sort.startswith("-"):
+            order = tuple(column.desc() for column in order)
+        statement = statement.order_by(*order).limit(limit).offset(offset)
 
         async with self._session(action="get all tasks") as session:
             rows = (await session.scalars(statement)).all()

@@ -259,21 +259,23 @@ class AssetsService(AssetsServiceProtocol):
             for asset in assets
         ]
 
-    # Serializes each asset as its own `to_json` does, but reads the user accounts once
-    # and not once for every asset.
+    # Serializes each asset as its own `to_json` does, but reads their uploaders with one
+    # query and not one for every asset.
     @log_and_propagate_error_on_service_method
     async def serialize_assets(self, assets: list[Asset]) -> list[dict[str, JsonValue]]:
-        user_accounts = (
-            {
-                str(user_account.user_account_id): user_account
-                for user_account in await self._user_accounts_service.get_all()
-            }
-            if any(asset.data.get("user_account") for asset in assets)
-            else {}
+        references = [
+            cast("dict[str, str] | None", asset.data.get("user_account"))
+            for asset in assets
+        ]
+        uploaders = await self._user_accounts_service.get_all(
+            ids={reference["user_account_id"] for reference in references if reference}
         )
+        user_accounts = {
+            str(user_account.user_account_id): user_account
+            for user_account in uploaders
+        }
         serialized_assets = []
-        for asset in assets:
-            reference = cast("dict[str, str] | None", asset.data.get("user_account"))
+        for asset, reference in zip(assets, references, strict=True):
             serialized_assets.append(
                 asset.to_json_with_user_account(
                     resolved_user_account=user_accounts.get(

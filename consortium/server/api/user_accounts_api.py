@@ -11,7 +11,10 @@ from consortium.api.models.request_data_models import (
     UpdateOwnUserAccountRequestDataModel,
     UpdateUserAccountRequestDataModel,
 )
-from consortium.api.models.user_account_models import UserAccountModel
+from consortium.api.models.user_account_models import (
+    UserAccountModel,
+    UserAccountSort,
+)
 from consortium.framework.service_exceptions import (
     user_accounts_service_exceptions as svc_excs,
 )
@@ -35,6 +38,7 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     Services,
     get_current_user,
     requires,
@@ -85,15 +89,30 @@ def _revoke_other_account_sessions(
     dependencies=[requires(UserPermissions.READ_ALL_USER_ACCOUNTS)],
     responses={
         200: {"model": list[UserAccountModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All User Accounts",
-    description="List all server user accounts.",
+    description=(
+        "List server user accounts. They can be filtered, searched by username, sorted "
+        "and paged."
+    ),
 )
 async def get_all_user_accounts(
     services: Services,
+    collection_query: CollectionQuery,
+    role_id: UUID4 | None = None,
+    sort: UserAccountSort = "username",
 ) -> list[UserAccountModel]:
     try:
-        user_accounts = await services.user_accounts.get_all()
+        user_accounts = await services.user_accounts.get_all(
+            role_id=role_id,
+            ids=collection_query.ids,
+            id_prefix=collection_query.id_prefix,
+            search=collection_query.search,
+            sort=sort,
+            limit=collection_query.limit,
+            offset=collection_query.offset,
+        )
     except svc_excs.UserAccountsDatabaseError:
         raise InternalServerError() from None
     return [

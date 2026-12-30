@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import UUID4, BaseModel
 
 from consortium.api.models.role_models import RoleReferenceModel
@@ -9,6 +11,10 @@ MAX_PASSWORD_LENGTH = 1024
 # Printable ASCII, without a space at either end. Two usernames that look the same are
 # then the same.
 USERNAME_PATTERN = r"[!-~]([ -~]*[!-~])?"
+
+
+UserAccountSort = Literal["username", "-username"]
+"""The order of a list of user accounts: a field, or `-field` for descending."""
 
 
 class UserAccountModel(BaseModel):

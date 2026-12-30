@@ -1,3 +1,4 @@
+import uuid
 from dataclasses import dataclass
 from typing import Annotated
 
@@ -13,6 +14,7 @@ from fastapi import (
 )
 from fastapi.requests import HTTPConnection
 from fastapi.security import OAuth2PasswordBearer
+from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
 from consortium.server.exceptions.api_exceptions.http_exceptions import ForbiddenError
@@ -29,6 +31,14 @@ from consortium.server.utils.http_utils import (
 # of what a client asks for. Requests above this value are capped to it rather than
 # rejected, so callers that pass a large number to mean "everything" still succeed.
 _MAX_EVENT_LOG_LIMIT = 1000
+
+# Unlike the event log limit, a list limit above the maximum is refused: a page that was
+# cut short looks like the end of the list.
+_MAX_COLLECTION_LIMIT = 1000
+# About 4 KB of URL. Proxies often refuse more than 8 KB.
+_MAX_COLLECTION_IDS = 100
+# The largest offset that PostgreSQL takes.
+_MAX_COLLECTION_OFFSET = 2**31 - 1
 
 _oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/login", auto_error=False)
 
@@ -82,6 +92,85 @@ def get_event_log_pagination(
 EventLogPagination = Annotated[
     EventLogPaginationParams,
     Depends(get_event_log_pagination),
+]
+
+
+# The query parameters that every list route takes. Filters and `sort` differ by type, so
+# each route declares its own.
+@dataclass(frozen=True)
+class CollectionQueryParams:
+    ids: list[uuid.UUID] | None
+    id_prefix: str | None
+    search: str | None
+    limit: int | None
+    offset: int | None
+
+
+def get_collection_query(
+    ids: Annotated[
+        list[UUID4] | None,
+        Query(
+            alias="id",
+            max_length=_MAX_COLLECTION_IDS,
+            description=(
+                "Only the items with these IDs. Repeat the parameter for several. IDs "
+                "that do not exist are left out."
+            ),
+        ),
+    ] = None,
+    id_prefix: Annotated[
+        str | None,
+        Query(
+            min_length=1,
+            max_length=36,
+            pattern="^[0-9a-fA-F][0-9a-fA-F-]*$",
+            description=(
+                "Only the items whose ID starts with this. Case and hyphens do not "
+                "matter."
+            ),
+        ),
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Only the items with this text in a search field, ignoring case. No "
+                "character is a wildcard."
+            ),
+        ),
+    ] = None,
+    limit: Annotated[
+        int | None,
+        Query(
+            ge=1,
+            le=_MAX_COLLECTION_LIMIT,
+            description=(
+                "The most items to return. When omitted, all matching items are "
+                "returned."
+            ),
+        ),
+    ] = None,
+    offset: Annotated[
+        int | None,
+        Query(
+            ge=0,
+            le=_MAX_COLLECTION_OFFSET,
+            description="How many matching items to skip, in the order of `sort`.",
+        ),
+    ] = None,
+) -> CollectionQueryParams:
+    return CollectionQueryParams(
+        ids=ids,
+        id_prefix=id_prefix,
+        search=search,
+        limit=limit,
+        offset=offset,
+    )
+
+
+CollectionQuery = Annotated[
+    CollectionQueryParams,
+    Depends(get_collection_query),
 ]
 
 

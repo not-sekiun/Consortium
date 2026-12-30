@@ -10,6 +10,9 @@ from consortium.framework.framework_exceptions.agent_capabilities_framework_exce
     AgentCapabilityExecutionError,
 )
 from consortium.framework.objects.task_objects import Task, TaskErrorRecord
+from consortium.framework.service_exceptions.collection_service_exceptions import (
+    InvalidPageError,
+)
 from consortium.framework.service_exceptions.tasks_service_exceptions import (
     TaskAlreadyFinishedError,
     TaskNotDeletableError,
@@ -395,4 +398,46 @@ async def test_reading_a_log_during_a_database_outage_raises(services, monkeypat
     )
     with pytest.raises(TasksDatabaseError) as exc_info:
         await event_logger.get_page()
+    assert isinstance(exc_info.value.__cause__, BaseDatabaseError)
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"agent_id": "not-a-uuid"},
+        {"ids": ["not-a-uuid"]},
+        {"ids": []},
+        {"id_prefix": "not-a-prefix"},
+    ],
+)
+async def test_get_all_with_values_no_task_can_have_matches_nothing(services, filters):
+    tasks_service, _, _ = services
+    await _create_task(tasks_service, _StubAgent())
+
+    assert await tasks_service.get_all(**filters) == []
+
+
+async def test_get_all_leaves_out_ids_that_are_not_uuids(services):
+    tasks_service, _, _ = services
+    task = await _create_task(tasks_service, _StubAgent())
+
+    tasks = await tasks_service.get_all(ids=["not-a-uuid", str(task.task_id).upper()])
+
+    assert [found.task_id for found in tasks] == [task.task_id]
+
+
+@pytest.mark.parametrize("page", [{"limit": 0}, {"limit": -1}, {"offset": -1}])
+async def test_get_all_rejects_a_page_below_its_minimum(services, page):
+    tasks_service, _, _ = services
+
+    with pytest.raises(InvalidPageError):
+        await tasks_service.get_all(**page)
+
+
+async def test_listing_tasks_during_a_database_outage_raises(services, monkeypatch):
+    tasks_service, _, tasks_database = services
+
+    _make_unavailable(monkeypatch, tasks_database, name="get_all", failures=1)
+    with pytest.raises(TasksDatabaseError) as exc_info:
+        await tasks_service.get_all()
     assert isinstance(exc_info.value.__cause__, BaseDatabaseError)

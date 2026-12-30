@@ -307,6 +307,7 @@ nav = [
                 "reference/services/service-exceptions/app-service-errors.md",
                 "reference/services/service-exceptions/authorization-service-errors.md",
                 "reference/services/service-exceptions/channels-service-errors.md",
+                "reference/services/service-exceptions/collection-service-errors.md",
                 "reference/services/service-exceptions/database-service-errors.md",
                 "reference/services/service-exceptions/event-hooks-service-errors.md",
                 "reference/services/service-exceptions/events-service-errors.md",

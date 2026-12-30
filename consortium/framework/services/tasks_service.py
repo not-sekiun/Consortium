@@ -1,10 +1,12 @@
 import uuid
 from abc import abstractmethod
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Protocol
 
 from consortium.api.models.enums import TaskState
 
 if TYPE_CHECKING:
+    from consortium.api.models.task_models import TaskSort
     from consortium.framework._core.event_logging.event_log_records import EventLogPage
     from consortium.framework.objects.task_objects import Task
 
@@ -17,21 +19,39 @@ class TasksServiceProtocol(Protocol):
         self,
         agent_id: str | uuid.UUID | None = None,
         status: TaskState | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: TaskSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> list[Task]:
-        """Returns global task records filtered by owner and/or state.
+        """Returns the tasks that match every filter, sorted and then paged.
+
+        Without arguments, every task is returned, oldest first.
 
         Args:
-            agent_id: The ID of the agent whose tasks to return. When `None`, tasks
-                are not filtered by owner. A value that is not a valid UUID matches
+            agent_id: Only tasks of this agent. A value that is not a valid UUID matches
                 no tasks.
-            status: The task state to filter by. When `None`, tasks are not
-                filtered by state.
+            status: Only tasks in this state.
+            ids: Only tasks with these IDs. An empty collection matches no tasks. IDs
+                that no task has, and values that are not valid UUIDs, are left out.
+            id_prefix: Only tasks whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no tasks.
+            search: Only tasks whose command contains this text, ignoring case. No
+                character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. Tasks with the same
+                value are ordered by ID.
+            limit: The most tasks to return. When `None`, all matching tasks are
+                returned.
+            offset: How many matching tasks to skip, in the order of `sort`. Tasks
+                created or deleted between two calls can shift a page.
 
         Returns:
-            The matching immutable task snapshots, oldest first. Empty if none match, or
-            if `agent_id` is not a valid UUID.
+            The matching immutable task snapshots. Empty if none match.
 
         Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
             TasksDatabaseError: If querying the tasks database fails.
         """
 
