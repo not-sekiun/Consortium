@@ -23,6 +23,7 @@ from consortium.client.ui.formatters import (
 from consortium.client.ui.tables import add_table_row
 from consortium.client.utils.commands.arguments import positive_int
 from consortium.client.utils.commands.event_logs import create_event_log_table
+from consortium.client.utils.commands.resource_ids import resolve_listener_id
 
 
 class ListenerInfoCommand(BaseConnectedCommand):
@@ -32,6 +33,7 @@ class ListenerInfoCommand(BaseConnectedCommand):
         """
         Examples:
           info 123e4567-e89b-12d3-a456-426614174000
+          info 123e4567  # The start of an ID is enough
           info 123e4567-e89b-12d3-a456-426614174000 --limit 20  # Show last 20 event log entries (tail)
           info 123e4567-e89b-12d3-a456-426614174000 --offset 0 --limit 5  # Show first 5 event log entries
           info 123e4567-e89b-12d3-a456-426614174000 --offset -5 --limit 10  # Show 10 entries starting from 5th from end
@@ -76,8 +78,14 @@ class ListenerInfoCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
+        listener_id = await resolve_listener_id(
+            rest_api=rest_api, typed_id=parsed_args.listener_id[0]
+        )
+        if listener_id is None:
+            return ContinueSignal()
+
         listener = await rest_api.get_listener(
-            parsed_args.listener_id[0],
+            listener_id,
             limit=parsed_args.limit,
             offset=parsed_args.offset,
         )

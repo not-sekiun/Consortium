@@ -9,6 +9,7 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.utils.commands.agents import display_agent_info
+from consortium.client.utils.commands.resource_ids import resolve_agent_id
 
 
 class AgentInfoCommand(BaseConnectedCommand[InteractAgentContext]):
@@ -52,11 +53,15 @@ class AgentInfoCommand(BaseConnectedCommand[InteractAgentContext]):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
-        agent = await rest_api.get_agent(
-            agent_id=parsed_args.agent_id
-            if parsed_args.agent_id is not None
-            else context.agent.agent_id,
-        )
+        agent_id = context.agent.agent_id
+        if parsed_args.agent_id is not None:
+            agent_id = await resolve_agent_id(
+                rest_api=rest_api, typed_id=parsed_args.agent_id
+            )
+            if agent_id is None:
+                return ContinueSignal()
+
+        agent = await rest_api.get_agent(agent_id=agent_id)
         display_agent_info(
             agent=agent,
             verbose=parsed_args.verbose,

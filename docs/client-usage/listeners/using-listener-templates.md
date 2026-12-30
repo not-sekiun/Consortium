@@ -108,7 +108,7 @@ create --no-start # create the listener without starting it
 ```text
 listeners                       # enter the Listeners interpreter
 template list                   # find the template you want
-use a1b2c3d4-...                # enter the template's context
+use a1b2c3d4                    # enter the template's context
 option list                     # review the configurable options
 set host 0.0.0.0                # configure options as needed
 set port 8443

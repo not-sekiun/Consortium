@@ -5,7 +5,7 @@ import zipfile
 import zlib
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from rich.table import Table
@@ -35,11 +35,18 @@ from consortium.client.utils.archive_utils import (
     extract_zip_archive_to_directory,
     resolve_download_output_path,
 )
-from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    add_limit_argument,
+    add_search_argument,
+    add_sort_arguments,
+    get_sort_value,
+)
 from consortium.client.utils.commands.repository_resources import (
     download_resource_stream_to_file,
     verify_downloaded_resource_checksum,
 )
+from consortium.client.utils.commands.resource_ids import resolve_id
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI
@@ -52,6 +59,8 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     resource_plural: str
     resource_article: str
     resource_list_extra_column: str
+    # The `Literal` of the values the list can be sorted by.
+    resource_sort_type: Any
     info_verbose_help: str | None = None
     info_verbose_epilog_line: str | None = None
 
@@ -69,20 +78,26 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
                 f"""
                 Examples:
                   {self.name} list
+                  {self.name} list --search test --sort name --limit 20
                 """,
             ),
         )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(parser=parser_list, searched_fields="name or description")
+        add_sort_arguments(parser=parser_list, sort_type=self.resource_sort_type)
+        add_limit_argument(parser=parser_list)
 
         # info sub-command
         info_epilog = f"""
                 Examples:
                   {self.name} info 123e4567-e89b-12d3-a456-426614174000
+                  {self.name} info 123e4567  # The start of an ID is enough
         """
         if self.info_verbose_epilog_line:
             info_epilog = f"""
                 Examples:
                   {self.name} info 123e4567-e89b-12d3-a456-426614174000
+                  {self.name} info 123e4567  # The start of an ID is enough
                   {self.name} info 123e4567-e89b-12d3-a456-426614174000 --verbose  # {self.info_verbose_epilog_line}
             """
         parser_info = subparsers.add_parser(
@@ -223,7 +238,9 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         )
 
     @abstractmethod
-    async def _get_all_resources(self, rest_api: RestAPI) -> list[ResourceT]: ...
+    def _get_list_method(
+        self, rest_api: RestAPI
+    ) -> Callable[..., Awaitable[list[ResourceT]]]: ...
 
     @abstractmethod
     async def _get_resource_by_id(
@@ -268,11 +285,27 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     ) -> InterpreterSignal:
         raise AssertionError(f"Unknown {self.name} sub-command '{sub_command}'")
 
+    async def _resolve_resource_id(
+        self, rest_api: RestAPI, typed_id: str
+    ) -> str | None:
+        return await resolve_id(
+            typed_id=typed_id,
+            list_method=self._get_list_method(rest_api),
+            id_field="resource_id",
+            kind=self.name,
+        )
+
     async def _handle_list_sub_command(
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        resources = await self._get_all_resources(rest_api)
+        resources = await self._get_list_method(rest_api)(
+            search=parsed_args.search,
+            sort=get_sort_value(
+                parsed_args=parsed_args, sort_type=self.resource_sort_type
+            ),
+            limit=parsed_args.limit,
+        )
 
         table = Table(title=self.resource_plural.capitalize(), highlight=True)
         add_id_column(table=table)
@@ -306,7 +339,11 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        resource_id = parsed_args.resource_id[0]
+        resource_id = await self._resolve_resource_id(
+            rest_api=rest_api, typed_id=parsed_args.resource_id[0]
+        )
+        if resource_id is None:
+            return ContinueSignal()
         resource = await self._get_resource_by_id(rest_api, resource_id)
 
         size = resource.size
@@ -356,7 +393,11 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        resource_id = parsed_args.resource_id[0]
+        resource_id = await self._resolve_resource_id(
+            rest_api=rest_api, typed_id=parsed_args.resource_id[0]
+        )
+        if resource_id is None:
+            return ContinueSignal()
         resource = await self._get_resource_by_id(rest_api, resource_id)
 
         should_decompress = resource.is_directory and bool(parsed_args.decompress)
@@ -480,7 +521,11 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        resource_id = parsed_args.resource_id[0]
+        resource_id = await self._resolve_resource_id(
+            rest_api=rest_api, typed_id=parsed_args.resource_id[0]
+        )
+        if resource_id is None:
+            return ContinueSignal()
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_name = parsed_args.name[0]
         await self._update_resource_by_id(
@@ -496,7 +541,11 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        resource_id = parsed_args.resource_id[0]
+        resource_id = await self._resolve_resource_id(
+            rest_api=rest_api, typed_id=parsed_args.resource_id[0]
+        )
+        if resource_id is None:
+            return ContinueSignal()
         resource = await self._get_resource_by_id(rest_api, resource_id)
         new_desc = parsed_args.description[0]
         await self._update_resource_by_id(
@@ -512,7 +561,11 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         self, parsed_args: Namespace, context: ConnectedContext
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        resource_id = parsed_args.resource_id[0]
+        resource_id = await self._resolve_resource_id(
+            rest_api=rest_api, typed_id=parsed_args.resource_id[0]
+        )
+        if resource_id is None:
+            return ContinueSignal()
         await self._delete_resource_by_id(rest_api, resource_id)
         print_success(f"Deleted {self.name} '{resource_id}'")
         return ContinueSignal()

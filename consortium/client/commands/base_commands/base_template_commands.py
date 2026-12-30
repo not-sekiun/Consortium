@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
+from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
@@ -39,10 +40,17 @@ from consortium.client.ui.options.rendering import (
     print_raw_option_info,
 )
 from consortium.client.ui.prompts import can_prompt, confirm_yes_no
-from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    add_limit_argument,
+    add_search_argument,
+    add_sort_arguments,
+    get_sort_value,
+)
 from consortium.client.utils.commands.options import (
     convert_option_value_strings_to_option_value,
 )
+from consortium.client.utils.commands.resource_ids import resolve_id
 
 if TYPE_CHECKING:
     from consortium.api.rest import RestAPI
@@ -80,6 +88,8 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
     template_id_arg: str
     template_id_nargs: str | None = None
     use_current_template: bool = False
+    # The `Literal` of the values the list can be sorted by.
+    template_sort_type: Any
 
     def configure_parser(self, parser: ArgumentParser) -> None:
         subparsers = parser.add_subparsers(
@@ -99,6 +109,11 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
             ),
         )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(
+            parser=parser_list, searched_fields="label, name or description"
+        )
+        add_sort_arguments(parser=parser_list, sort_type=self.template_sort_type)
+        add_limit_argument(parser=parser_list)
 
         # info sub-command
         if self.use_current_template:
@@ -145,17 +160,25 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
             default=None,
         )
 
-    def _resolve_template_id(
+    async def _resolve_template_id(
         self,
         parsed_args: Namespace,
         context: TContext,
-    ) -> str:
-        return getattr(parsed_args, self.template_id_arg)
+    ) -> str | None:
+        return await resolve_id(
+            typed_id=getattr(parsed_args, self.template_id_arg),
+            list_method=self._get_list_method(context.client_session.rest_api),
+            id_field=self.template_id_arg,
+            kind=self.template_kind,
+        )
 
     @abstractmethod
-    async def _display_all_templates(
-        self, rest_api: RestAPI, full_id: bool
-    ) -> None: ...
+    def _get_list_method(
+        self, rest_api: RestAPI
+    ) -> Callable[..., Awaitable[list[Any]]]: ...
+
+    @abstractmethod
+    def _display_all_templates(self, templates: list[Any], full_id: bool) -> None: ...
 
     @abstractmethod
     async def _display_template_info(
@@ -169,9 +192,14 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
         parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
-        await self._display_all_templates(
-            rest_api=context.client_session.rest_api, full_id=parsed_args.full_id
+        templates = await self._get_list_method(context.client_session.rest_api)(
+            search=parsed_args.search,
+            sort=get_sort_value(
+                parsed_args=parsed_args, sort_type=self.template_sort_type
+            ),
+            limit=parsed_args.limit,
         )
+        self._display_all_templates(templates=templates, full_id=parsed_args.full_id)
         return ContinueSignal()
 
     async def _handle_info_sub_command(
@@ -179,12 +207,16 @@ class BaseTemplateCommand[TContext: ConnectedContext = ConnectedContext](
         parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
+        template_id = await self._resolve_template_id(
+            parsed_args=parsed_args,
+            context=context,
+        )
+        if template_id is None:
+            return ContinueSignal()
+
         await self._display_template_info(
             rest_api=context.client_session.rest_api,
-            template_id=self._resolve_template_id(
-                parsed_args=parsed_args,
-                context=context,
-            ),
+            template_id=template_id,
         )
         return ContinueSignal()
 
@@ -232,6 +264,11 @@ class BaseTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
         return None
 
     @abstractmethod
+    def _get_list_method(
+        self, rest_api: RestAPI
+    ) -> Callable[..., Awaitable[list[Any]]]: ...
+
+    @abstractmethod
     async def _get_template_by_id(
         self,
         rest_api: RestAPI,
@@ -242,7 +279,14 @@ class BaseTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
     def _build_switch_signal(self, template: Any) -> InterpreterSignal: ...
 
     async def run(self, context: TContext) -> InterpreterSignal:
-        template_id = getattr(context.parsed_args, self.template_id_arg)[0]
+        template_id = await resolve_id(
+            typed_id=getattr(context.parsed_args, self.template_id_arg)[0],
+            list_method=self._get_list_method(context.client_session.rest_api),
+            id_field=self.template_id_arg,
+            kind=self.template_kind,
+        )
+        if template_id is None:
+            return ContinueSignal()
         current_template = self._get_current_template(context)
 
         if current_template is not None and template_id == str(

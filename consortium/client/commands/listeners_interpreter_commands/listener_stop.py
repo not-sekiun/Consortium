@@ -11,6 +11,7 @@ from consortium.client.repl_interface.base_command import (
 )
 from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.ui.messages import print_success
+from consortium.client.utils.commands.resource_ids import resolve_listener_id
 
 
 class ListenerStopCommand(BaseConnectedCommand):
@@ -36,13 +37,19 @@ class ListenerStopCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
+        listener_id = await resolve_listener_id(
+            rest_api=rest_api, typed_id=parsed_args.listener_id[0]
+        )
+        if listener_id is None:
+            return ContinueSignal()
+
         # If listener does not exist, a RESTAPIError is raised and caught by the
         # outer try-except block
         listener = await rest_api.get_listener(
-            parsed_args.listener_id[0],
+            listener_id,
         )
         _ = await rest_api.stop_listener(
-            listener_id=parsed_args.listener_id[0],
+            listener_id=listener_id,
         )
         print_success(
             f"Stopped listener: '{listener.name}' ({listener.listener_id})",

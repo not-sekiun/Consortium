@@ -121,14 +121,14 @@ treated as comments and ignored:
 ```text title="setup.txt"
 # Stand up a listener
 listeners
-use a1b2c3d4-...
+use a1b2c3d4
 set port 8443
 create
 listeners
 
 # Produce an agent
 generators
-use e5f6a7b8-...
+use e5f6a7b8
 set callback_port 8443
 create
 ```

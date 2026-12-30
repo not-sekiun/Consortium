@@ -40,7 +40,9 @@ def _agent(label: str, name: str) -> dict:
     )
 
 
-def _task(label: str, agent_label: str, state: str) -> dict:
+def _task(
+    label: str, agent_label: str, state: str, datetime_created: str = _DATETIME
+) -> dict:
     return wire_payload(
         TaskModel,
         task_id=_id(label),
@@ -48,6 +50,7 @@ def _task(label: str, agent_label: str, state: str) -> dict:
         command="shell",
         arguments={"command": "whoami", "timeout": 10},
         status={"state": state, "error": None},
+        datetime_created=datetime_created,
         datetime_started=_DATETIME,
     )
 
@@ -204,6 +207,57 @@ async def test_status_flags_show_only_matching_tasks(
     assert fake_server.calls("GET", "/tasks") == fetches, fake_server.bodies(
         "GET", "/tasks"
     )
+
+
+# The server takes one status at a time, so several are put together by the client.
+@pytest.mark.parametrize(
+    ("flags", "shown_labels"),
+    [
+        ("--queued --running", ["t-q1", "t-r2", "t-q3", "t-r4"]),
+        ("--queued --running --reverse --limit 3", ["t-r4", "t-q3", "t-r2"]),
+        ("--completed --reverse --limit 1", ["t-ok6"]),
+        ("--completed --limit 1", ["t-ok5"]),
+    ],
+)
+async def test_tasks_of_several_statuses_are_sorted_and_limited_together(
+    session, fake_server, terminal, flags, shown_labels
+):
+    tasks = [
+        _task(label, "a-1", state, datetime_created=f"2026-01-0{label[-1]}T00:00:00Z")
+        for label, state in (
+            ("t-q1", "QUEUED"),
+            ("t-r2", "RUNNING"),
+            ("t-q3", "QUEUED"),
+            ("t-r4", "RUNNING"),
+            ("t-ok5", "SUCCEEDED"),
+            ("t-ok6", "SUCCEEDED"),
+        )
+    ]
+
+    async def task_listing():
+        params = fake_server.bodies("GET", "/tasks")[-1]["params"] or {}
+        matching = [
+            task
+            for task in tasks
+            if params.get("status") in (None, task["status"]["state"])
+        ]
+        if params.get("sort") == "-datetime_created":
+            matching.reverse()
+        return matching[: params.get("limit")]
+
+    fake_server.respond("GET", "/agents", body=[_agent("a-1", "Alpha")])
+    fake_server.respond("GET", "/tasks", body=task_listing)
+
+    shown = await _list_tasks(session, terminal, flags)
+
+    positions = {
+        task["task_id"]: shown.index(task["task_id"])
+        for task in tasks
+        if task["task_id"] in shown
+    }
+    assert sorted(positions, key=positions.__getitem__) == [
+        _id(label) for label in shown_labels
+    ]
 
 
 async def test_a_task_that_moves_between_fetches_is_shown_once(

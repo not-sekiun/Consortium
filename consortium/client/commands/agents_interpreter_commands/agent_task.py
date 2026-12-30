@@ -1,6 +1,7 @@
 import asyncio
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from collections import defaultdict
+from typing import Literal
 from uuid import UUID
 
 from rich.console import Group
@@ -13,7 +14,7 @@ from consortium.api.exceptions import (
     WebsocketsAPIConnectionError,
 )
 from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.task_models import TaskModel
+from consortium.api.models.task_models import TaskModel, TaskSort
 from consortium.api.rest import RestAPI
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -43,12 +44,17 @@ from consortium.client.utils.commands.agent_tasks import (
 )
 from consortium.client.utils.commands.arguments import (
     add_full_id_argument,
+    add_limit_argument,
+    add_search_argument,
+    add_sort_arguments,
+    get_sort_value,
     positive_int,
 )
 from consortium.client.utils.commands.channels import (
     ChannelAttachment,
     attach_to_channels,
 )
+from consortium.client.utils.commands.resource_ids import resolve_agent_id, resolve_id
 
 
 class TaskCommand(BaseConnectedCommand):
@@ -90,6 +96,7 @@ class TaskCommand(BaseConnectedCommand):
         """
         Examples:
           task list  # If no filters are provided, list all tasks across all agents regardless of status.
+          task list --search download --reverse --limit 10  # The 10 newest that match.
           task list --running --completed
             # Lists RUNNING plus terminal SUCCEEDED, FAILED, ERRORED, and CANCELLED tasks.
           task list 123e4567-e89b-12d3-a456-426614174000
@@ -136,6 +143,9 @@ class TaskCommand(BaseConnectedCommand):
             action="store_true",
         )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(parser=parser_list, searched_fields="command")
+        add_sort_arguments(parser=parser_list, sort_type=TaskSort)
+        add_limit_argument(parser=parser_list)
 
         # info sub-command
         parser_info = subparsers.add_parser(
@@ -357,38 +367,47 @@ class TaskCommand(BaseConnectedCommand):
         cls,
         rest_api: RestAPI,
         agent_id: str | None,
-        display_queued: bool,
-        display_running: bool,
-        display_completed: bool,
+        parsed_args: Namespace,
     ) -> list[TaskModel]:
-        if not display_queued and not display_running and not display_completed:
-            return await rest_api.get_all_tasks(agent_id=agent_id)
+        sort = get_sort_value(parsed_args=parsed_args, sort_type=TaskSort)
+        statuses: list[Literal["QUEUED", "RUNNING"]] = []
+        if parsed_args.queued:
+            statuses.append("QUEUED")
+        if parsed_args.running:
+            statuses.append("RUNNING")
 
-        if not display_completed:
+        if not parsed_args.completed:
             tasks_by_id: dict[UUID, TaskModel] = {}
-            if display_queued:
+            # With neither flag, one request for tasks of any status.
+            for status in statuses or [None]:
                 for task in await rest_api.get_all_tasks(
                     agent_id=agent_id,
-                    status="QUEUED",
+                    status=status,
+                    search=parsed_args.search,
+                    sort=sort,
+                    limit=parsed_args.limit,
                 ):
                     tasks_by_id[task.task_id] = task
-            if display_running:
-                for task in await rest_api.get_all_tasks(
-                    agent_id=agent_id,
-                    status="RUNNING",
-                ):
-                    tasks_by_id[task.task_id] = task
-            return list(tasks_by_id.values())
+            # The server can be asked for one status at a time, so the lists of two are
+            # put in order here. Tasks can only be sorted by when they were created.
+            return sorted(
+                tasks_by_id.values(),
+                key=lambda task: task.datetime_created,
+                reverse=parsed_args.reverse,
+            )[: parsed_args.limit]
 
-        allowed_states: set[str] = set(cls._COMPLETED_TASK_STATES)
-        if display_queued:
-            allowed_states.add("QUEUED")
-        if display_running:
-            allowed_states.add("RUNNING")
+        allowed_states = cls._COMPLETED_TASK_STATES.union(statuses)
 
-        # Completed covers every terminal state, so fetch once and filter locally.
-        tasks = await rest_api.get_all_tasks(agent_id=agent_id)
-        return [task for task in tasks if task.status.state in allowed_states]
+        # Completed covers every terminal state, so fetch once, then filter and limit
+        # locally.
+        tasks = await rest_api.get_all_tasks(
+            agent_id=agent_id,
+            search=parsed_args.search,
+            sort=sort,
+        )
+        return [task for task in tasks if task.status.state in allowed_states][
+            : parsed_args.limit
+        ]
 
     @staticmethod
     def _list_tasks(
@@ -505,9 +524,7 @@ class TaskCommand(BaseConnectedCommand):
             all_tasks = await self._get_tasks_to_list(
                 rest_api=rest_api,
                 agent_id=None,
-                display_queued=parsed_args.queued,
-                display_running=parsed_args.running,
-                display_completed=parsed_args.completed,
+                parsed_args=parsed_args,
             )
             if not all_agents and not all_tasks:
                 print_info("No tasks to list. No agents or historical tasks found.")
@@ -548,7 +565,8 @@ class TaskCommand(BaseConnectedCommand):
                     full_id=parsed_args.full_id,
                 )
 
-            if agents_with_no_tasks:
+            # With a limit, an agent with none shown may still have tasks.
+            if agents_with_no_tasks and parsed_args.limit is None:
                 print_info(
                     "No tasks found for the following agents with the specified "
                     "filters:\n"
@@ -579,9 +597,7 @@ class TaskCommand(BaseConnectedCommand):
                 agent_tasks = await self._get_tasks_to_list(
                     rest_api=rest_api,
                     agent_id=agent.agent_id,
-                    display_queued=parsed_args.queued,
-                    display_running=parsed_args.running,
-                    display_completed=parsed_args.completed,
+                    parsed_args=parsed_args,
                 )
                 self._list_tasks(
                     agent_id=agent.agent_id,
@@ -594,9 +610,7 @@ class TaskCommand(BaseConnectedCommand):
                 agent_tasks = await self._get_tasks_to_list(
                     rest_api=rest_api,
                     agent_id=parsed_args.agent_id,
-                    display_queued=parsed_args.queued,
-                    display_running=parsed_args.running,
-                    display_completed=parsed_args.completed,
+                    parsed_args=parsed_args,
                 )
                 if not agent_tasks:
                     print_info(
@@ -800,6 +814,26 @@ class TaskCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         parsed_args = context.parsed_args
+        rest_api = context.client_session.rest_api
+
+        if parsed_args.sub_command == "list":
+            if parsed_args.agent_id is not None:
+                agent_id = await resolve_agent_id(
+                    rest_api=rest_api, typed_id=parsed_args.agent_id
+                )
+                if agent_id is None:
+                    return ContinueSignal()
+                parsed_args.agent_id = agent_id
+        else:
+            task_id = await resolve_id(
+                typed_id=parsed_args.task_id,
+                list_method=rest_api.get_all_tasks,
+                id_field="task_id",
+                kind="task",
+            )
+            if task_id is None:
+                return ContinueSignal()
+            parsed_args.task_id = task_id
 
         match parsed_args.sub_command:
             case "list":

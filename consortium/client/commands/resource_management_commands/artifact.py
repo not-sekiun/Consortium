@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from rich.table import Table
 
-from consortium.api.models.repository_models import ArtifactModel
+from consortium.api.models.repository_models import ArtifactModel, ArtifactSort
 from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.ui.formatters import format_argparse_epilog
@@ -36,6 +36,7 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
         """,
     )
     resource_plural = "artifacts"
+    resource_sort_type = ArtifactSort
     resource_article = "an"
     resource_list_extra_column = "Produced By"
     info_verbose_help = (
@@ -51,8 +52,8 @@ class ArtifactCommand(BaseRepositoryResourceCommand[ArtifactModel]):
         "delete": Autocomplete.ARTIFACT_ID,
     }
 
-    async def _get_all_resources(self, rest_api: RestAPI) -> list[ArtifactModel]:
-        return await rest_api.get_all_artifacts()
+    def _get_list_method(self, rest_api: RestAPI):
+        return rest_api.get_all_artifacts
 
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str

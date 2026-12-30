@@ -42,6 +42,7 @@ from consortium.client.utils.commands.client_sessions import (
     display_all_servers,
     display_client_session_info,
     rename_client_session,
+    resolve_client_session_id,
 )
 
 client_sessions_service = client_singletons.client_sessions_service
@@ -265,11 +266,11 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         )
 
     @abstractmethod
-    def _resolve_client_session_id(
+    async def _resolve_client_session_id(
         self,
         parsed_args: Namespace,
         context: TContext,
-    ) -> str: ...
+    ) -> str | None: ...
 
     @abstractmethod
     def _current_client_session(self, context: TContext) -> ClientSession | None: ...
@@ -387,10 +388,12 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
-        client_session_id = self._resolve_client_session_id(
+        client_session_id = await self._resolve_client_session_id(
             parsed_args=parsed_args,
             context=context,
         )
+        if client_session_id is None:
+            return ContinueSignal()
 
         await disconnect_client_session(client_session_id=client_session_id)
 
@@ -409,10 +412,12 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
-        client_session_id = self._resolve_client_session_id(
+        client_session_id = await self._resolve_client_session_id(
             parsed_args=parsed_args,
             context=context,
         )
+        if client_session_id is None:
+            return ContinueSignal()
         current_session = self._current_client_session(context)
         await display_client_session_info(
             client_session_id=client_session_id,
@@ -428,10 +433,14 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
+        client_session_id = await resolve_client_session_id(
+            parsed_args.client_session_id
+        )
+        if client_session_id is None:
+            return ContinueSignal()
+
         try:
-            client_session = client_sessions_service.get(
-                parsed_args.client_session_id,
-            )
+            client_session = client_sessions_service.get(client_session_id)
         except ClientSessionNotFoundError as exc:
             print_error(str(exc))
             return ContinueSignal()
@@ -456,11 +465,15 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
+        client_session_id = await self._resolve_client_session_id(
+            parsed_args=parsed_args,
+            context=context,
+        )
+        if client_session_id is None:
+            return ContinueSignal()
+
         describe_client_session(
-            client_session_id=self._resolve_client_session_id(
-                parsed_args=parsed_args,
-                context=context,
-            ),
+            client_session_id=client_session_id,
             description=parsed_args.description,
         )
 
@@ -471,11 +484,15 @@ class _BaseSessionCommand[TContext: AnyContext = AnyContext](
         parsed_args: Namespace,
         context: TContext,
     ) -> InterpreterSignal:
+        client_session_id = await self._resolve_client_session_id(
+            parsed_args=parsed_args,
+            context=context,
+        )
+        if client_session_id is None:
+            return ContinueSignal()
+
         rename_client_session(
-            client_session_id=self._resolve_client_session_id(
-                parsed_args=parsed_args,
-                context=context,
-            ),
+            client_session_id=client_session_id,
             name=parsed_args.name,
         )
 
@@ -609,13 +626,13 @@ class ConnectedSessionCommand(
         """,
     )
 
-    def _resolve_client_session_id(
+    async def _resolve_client_session_id(
         self,
         parsed_args: Namespace,
         context: ConnectedContext,
-    ) -> str:
+    ) -> str | None:
         if parsed_args.client_session_id is not None:
-            return parsed_args.client_session_id
+            return await resolve_client_session_id(parsed_args.client_session_id)
         return str(context.client_session.client_session_id)
 
     def _current_client_session(self, context: ConnectedContext) -> ClientSession:
@@ -680,12 +697,12 @@ class DisconnectedSessionCommand(
         """,
     )
 
-    def _resolve_client_session_id(
+    async def _resolve_client_session_id(
         self,
         parsed_args: Namespace,
         context: DisconnectedContext,
-    ) -> str:
-        return parsed_args.client_session_id
+    ) -> str | None:
+        return await resolve_client_session_id(parsed_args.client_session_id)
 
     def _current_client_session(self, context: DisconnectedContext) -> None:
         return None

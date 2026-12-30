@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from consortium.api.models.listener_template_models import (
+    ListenerTemplateModel,
+    ListenerTemplateSort,
+)
 from consortium.client.commands.base_commands import BaseTemplateCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.repl_interface.autocompletes import Autocomplete
@@ -26,10 +30,16 @@ class ListenerTemplateCommand[TContext: ConnectedContext = ConnectedContext](
     template_kind = "listener template"
     template_article = "a"
     template_id_arg = "listener_template_id"
+    template_sort_type = ListenerTemplateSort
 
-    async def _display_all_templates(self, rest_api: RestAPI, full_id: bool) -> None:
+    def _get_list_method(self, rest_api: RestAPI):
+        return rest_api.get_all_listener_templates
+
+    def _display_all_templates(
+        self, templates: list[ListenerTemplateModel], full_id: bool
+    ) -> None:
         display_all_listener_templates(
-            all_listener_templates=await rest_api.get_all_listener_templates(),
+            all_listener_templates=templates,
             full_id=full_id,
         )
 

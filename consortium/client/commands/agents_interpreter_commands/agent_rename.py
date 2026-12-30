@@ -9,6 +9,7 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.utils.commands.agents import rename_agent
+from consortium.client.utils.commands.resource_ids import resolve_agent_id
 
 
 class AgentRenameCommand(BaseConnectedCommand):
@@ -42,9 +43,15 @@ class AgentRenameCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
+        agent_id = await resolve_agent_id(
+            rest_api=rest_api, typed_id=parsed_args.agent_id[0]
+        )
+        if agent_id is None:
+            return ContinueSignal()
+
         await rename_agent(
             rest_api=rest_api,
-            agent_id=parsed_args.agent_id[0],
+            agent_id=agent_id,
             name=parsed_args.name[0],
         )
 

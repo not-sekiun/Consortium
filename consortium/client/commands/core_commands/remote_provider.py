@@ -16,7 +16,12 @@ from consortium.client.ui.formatters import (
     format_list_as_multi_line_bulleted_string,
 )
 from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
-from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    add_limit_argument,
+    add_search_argument,
+)
+from consortium.client.utils.commands.resource_ids import resolve_id
 
 
 class RemoteProviderCommand(BaseConnectedCommand):
@@ -58,6 +63,8 @@ class RemoteProviderCommand(BaseConnectedCommand):
             ),
         )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(parser=parser_list, searched_fields="provider name")
+        add_limit_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -84,7 +91,10 @@ class RemoteProviderCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         remote_providers = (
-            await context.client_session.rest_api.get_all_remote_providers()
+            await context.client_session.rest_api.get_all_remote_providers(
+                search=parsed_args.search,
+                limit=parsed_args.limit,
+            )
         )
         # No event says that a provider connected or disconnected, so the provider IDs
         # to complete are fetched again after each listing.
@@ -120,9 +130,15 @@ class RemoteProviderCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        remote_provider = await rest_api.get_remote_provider(
-            provider_id=parsed_args.provider_id
+        provider_id = await resolve_id(
+            typed_id=parsed_args.provider_id,
+            list_method=rest_api.get_all_remote_providers,
+            id_field="provider_id",
+            kind="remote provider",
         )
+        if provider_id is None:
+            return ContinueSignal()
+        remote_provider = await rest_api.get_remote_provider(provider_id=provider_id)
 
         table = Table(title="Remote Provider Information", highlight=True)
         table.add_column("Information")

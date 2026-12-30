@@ -9,6 +9,7 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.utils.commands.agents import display_agent_info
+from consortium.client.utils.commands.resource_ids import resolve_agent_id
 
 
 class AgentInfoCommand(BaseConnectedCommand):
@@ -18,6 +19,7 @@ class AgentInfoCommand(BaseConnectedCommand):
         """
         Examples:
           info 123e4567-e89b-12d3-a456-426614174000
+          info 123e4567  # The start of an ID is enough
           info 123e4567-e89b-12d3-a456-426614174000 -v
         """,
     )
@@ -47,8 +49,14 @@ class AgentInfoCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
+        agent_id = await resolve_agent_id(
+            rest_api=rest_api, typed_id=parsed_args.agent_id[0]
+        )
+        if agent_id is None:
+            return ContinueSignal()
+
         agent = await rest_api.get_agent(
-            agent_id=parsed_args.agent_id[0],
+            agent_id=agent_id,
         )
         display_agent_info(
             agent=agent,

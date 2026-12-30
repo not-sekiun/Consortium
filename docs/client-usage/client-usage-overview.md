@@ -140,6 +140,49 @@ agents                    # once an agent checks in
 
 <div data-asciinema-cast="demos/interpreters_demo.cast"></div>
 
+## IDs
+
+Lists show the first 8 characters of each ID. That is enough for any command that takes an
+ID:
+
+```text
+info 0785ee10
+asset delete 0785
+```
+
+- Type at least 4 characters. If more than one item has an ID that starts with them, the
+  command asks for more and changes nothing.
+- A command that takes several IDs checks all of them before it changes anything.
+- Looking up the start of an ID uses the list, so it needs the permission to list that kind
+  of item. A whole ID does not.
+- A command that takes a name or an ID, such as `role info`, tries the name first, so it
+  always needs the permission to list.
+
+`Tab` completes whole IDs. To see them, add `-f` or `--full-id` to a list command, for
+which the other columns make room.
+
+## Searching and sorting lists
+
+Most list commands take these options. They apply to the whole list, so `--limit` keeps
+the first items in the order you asked for:
+
+| Option          | Effect                                                              |
+|-----------------|---------------------------------------------------------------------|
+| `--search TEXT` | Only items with this text in one of the searched fields, ignoring case. |
+| `--sort FIELD`  | Order by this field, ascending.                                     |
+| `--reverse`     | The opposite order. On its own, it reverses the default order.      |
+| `--limit N`     | At most this many items, up to 1000.                                |
+
+```text
+list --search dc01 --sort datetime_last_checked_in --reverse --limit 20
+asset list --search beacon
+task list --reverse --limit 10
+```
+
+`<command> list --help` names the fields that are searched and the fields to sort by.
+`remote_provider list` has no `--sort`, `channel list` has only `--limit`, and
+`session list` has none of these, as the client holds its sessions itself.
+
 ## Commands and help
 
 Every command parses its own arguments internally and ships with a built-in help menu.
@@ -158,15 +201,6 @@ IDs, listener IDs, template IDs, option names, and so on). Completions update li
 the
 server emits events, so newly created resources become completable without a manual
 refresh.
-
-Lists show the first 8 characters of each ID. Commands need the whole ID: type its start
-and press `Tab`, or add `-f` or `--full-id` to a list command to show whole IDs, for
-which the other columns make room:
-
-```text
-list --full-id
-asset list -f
-```
 
 Press `Ctrl+C` to stop the command that is running and return to the prompt. The client
 stays connected. A request that already reached the server is not undone.
