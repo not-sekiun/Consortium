@@ -1,3 +1,15 @@
+"""
+Exception hierarchy:
+
+- [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
+    - [`TasksServiceError`][consortium.framework.service_exceptions.tasks_service_exceptions.TasksServiceError]
+        - [`TasksDatabaseError`][consortium.framework.service_exceptions.tasks_service_exceptions.TasksDatabaseError]
+        - [`TaskNotFoundError`][consortium.framework.service_exceptions.tasks_service_exceptions.TaskNotFoundError]
+        - [`TaskNotCancellableError`][consortium.framework.service_exceptions.tasks_service_exceptions.TaskNotCancellableError]
+        - [`TaskNotDeletableError`][consortium.framework.service_exceptions.tasks_service_exceptions.TaskNotDeletableError]
+        - [`TaskAlreadyFinishedError`][consortium.framework.service_exceptions.tasks_service_exceptions.TaskAlreadyFinishedError]
+"""
+
 from consortium.api.models.enums import TaskState
 from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
