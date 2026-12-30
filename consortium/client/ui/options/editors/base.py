@@ -21,7 +21,7 @@ _MAX_WIDTH = 72
 # The most rows a picker shows at once. The rest scroll.
 _MAX_ROWS = 8
 _INDENT = "  "
-# Below this width a picker leaves out the indent, the blank line and the rules.
+# Below this width a picker leaves out the indent, the description and the rules.
 _COMPACT_WIDTH = 44
 _FOCUS_STYLE = "bold ansicyan"
 _DIM_STYLE = "ansibrightblack"
@@ -222,6 +222,7 @@ class Picker[TResult](Editor[TResult]):
         return ""
 
     # What stands between the list and the keys, each fragment on lines of its own.
+    # An empty one is a blank line.
     def detail_lines(self, item: PickerItem | None) -> Fragments:
         return []
 
@@ -333,12 +334,15 @@ class Picker[TResult](Editor[TResult]):
         if not compact:
             head.append(render_rule(frame))
 
-        foot: list[Fragments] = [] if compact else [render_rule(frame)]
-        foot.extend(
-            [(style, indent + line)]
-            for style, text in self.detail_lines(self.focused_item())
-            for line in wrap(text, inner)
-        )
+        foot: list[Fragments] = [[] if compact else render_rule(frame)]
+        details = self.detail_lines(self.focused_item())
+        for style, text in details:
+            if text:
+                foot.extend([(style, indent + line)] for line in wrap(text, inner))
+            else:
+                foot.append([])
+        if details:
+            foot.append([])
         foot.extend(render_hints(frame=frame, lines=self.hints()))
 
         # Two more lines may tell how many rows are above and below.

@@ -92,6 +92,7 @@ class OptionBrowser(Picker[tuple[BrowserAction, str]]):
         lines: Fragments = [("bold", item.label)]
         if option.description:
             lines.append(("ansibrightblack", option.description))
+        lines.append(("", ""))
         lines.append(("", f"Default  {format_value(option, option.default_value)}"))
         lines.append(
             (

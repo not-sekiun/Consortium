@@ -122,6 +122,7 @@ class ScalarEditor(Editor[Primitive | None]):
         lines = [] if frame.compact else [render_rule(frame)]
         # Kept when it is empty, so that the keys do not jump as an error comes and goes.
         lines.append([(style, frame.indent + fit(single_line(note), frame.inner))])
+        lines.append([])
         lines.extend(
             render_hints(
                 frame=frame,

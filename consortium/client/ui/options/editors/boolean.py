@@ -71,8 +71,7 @@ class BooleanEditor(Editor[bool]):
             description=self._option.description,
         )
         lines.append(choices)
-        if not frame.compact:
-            lines.append([])
+        lines.append([])
         lines.extend(
             render_hints(
                 frame=frame,
