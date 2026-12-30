@@ -51,7 +51,7 @@ directory. `none` stands for `null` in the flags that accept it.
 | `--blacklist <host>`     | `server.remote_host_blacklist` | IP address or subnet refused a connection; repeat for each.                                      |
 | `--server-header <val>`  | `server.server_header`         | Value of the `Server` HTTP response header.                                                    |
 | `--rate-limiting`, `--no-rate-limiting` | `server.rate_limiting` | [Limit](../server-api/rest-api/limits.md#rate-limits) how often an address can log in and ask for websocket tickets. |
-| `--api-docs <access>`    | `server.api_docs`              | Who can open the [API docs](server-configuration.md#api-docs): `public`, `local` or `none`. |
+| `--api-docs <access>`    | `server.api_docs`              | Who can open the [API docs](server-configuration.md#api-docs): `public`, `authorized`, `local` or `none`. |
 | `--disable-extensions <type>` | `server.extensions.disabled_types` | Extension type not to load (`plugin`, `event-hook`, `listener`, `agent`, `agent-handler` or `all`); repeat for each type. |
 | `--ssl-keyfile <path>`   | `server.ssl.keyfile`           | TLS private key file, or `none`.                                                               |
 | `--ssl-certfile <path>`  | `server.ssl.certfile`          | TLS certificate file, or `none`.                                                               |

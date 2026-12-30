@@ -103,10 +103,10 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
     server.add_argument(
         "--api-docs",
         dest="server.api_docs",
-        choices=("public", "local", "none"),
+        choices=("public", "authorized", "local", "none"),
         help=(
-            "Who can open the API docs (/docs, /redoc and /openapi.json): anyone, only "
-            "this machine, or no one."
+            "Who can open the API docs (/docs, /redoc and /openapi.json): anyone, "
+            "anyone who sends the token of a login, only this machine, or no one."
         ),
     )
     server.add_argument(

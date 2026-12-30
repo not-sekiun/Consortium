@@ -83,7 +83,7 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 | `remote_host_blacklist` | IP addresses or subnets refused a connection over HTTP and WebSockets. | `[]`          |
 | `server_header`         | The value sent in the HTTP header `Server` whenever the server responds to a request. | `null`        |
 | `rate_limiting`         | Whether to [limit](../server-api/rest-api/limits.md#rate-limits) how often an address can log in and ask for websocket tickets. | `true` |
-| `api_docs`              | Who can open the [API docs](#api-docs): `public`, `local` or `none`. | `local` |
+| `api_docs`              | Who can open the [API docs](#api-docs): `public`, `authorized`, `local` or `none`. | `local` |
 | `extensions.disabled_types` | [Extension types](#disabling-extensions) not to load at startup: a list of `plugin`, `event-hook`, `listener`, `agent` and `agent-handler`, or `all`. | `[]` |
 | `extensions.timeouts.setup` | Seconds a plugin or event hook has to set up. See [Extension time limits](#extension-time-limits). | `60` |
 | `extensions.timeouts.start` | Seconds a plugin, listener or agent generator has to start. | `30` |
@@ -112,18 +112,23 @@ selects an in-memory database. The shipped file selects persistent SQLite.
 ### API docs
 
 `server.api_docs` sets who can open Swagger UI (`/docs`), ReDoc (`/redoc`) and the OpenAPI
-schema that both read (`/openapi.json`). None of them asks for a login:
+schema that both read (`/openapi.json`):
 
-| Value    | Who can open them                                                              |
-|----------|--------------------------------------------------------------------------------|
-| `public` | Any host.                                                                      |
-| `local`  | Only the machine that the server runs on, over a loopback address (`127.0.0.1` or `::1`). |
-| `none`   | No one.                                                                        |
+| Value        | Who can open them                                                          |
+|--------------|----------------------------------------------------------------------------|
+| `public`     | Any host, without a login.                                                 |
+| `authorized` | Any host that sends the [Bearer token](../server-api/rest-api/authentication.md) of a login, whatever the role of the user. The server's own machine needs one too. |
+| `local`      | Only the machine that the server runs on, over a loopback address (`127.0.0.1` or `::1`), without a login. |
+| `none`       | No one.                                                                    |
+
+`authorized` suits tools that read `/openapi.json` and can send an `Authorization` header. A
+browser does not send one when you open a page, so opening `/docs` or `/redoc` in it gets an
+empty `401`. To read the docs in a browser, use `local` or `public`.
 
 `remote_host_whitelist` and `remote_host_blacklist` are checked first, so a host they refuse
-cannot open the docs with any value, not even the server's own machine. A host that `api_docs`
-refuses gets an empty `401`, as on any path that needs a login, or a `404` if it sends a valid
-Bearer token.
+cannot open the docs with any value, not even the server's own machine. A request that
+`api_docs` refuses gets an empty `401`, as on any path that needs a login, or a `404` if it
+has a valid Bearer token.
 
 If the server runs in a Docker container with a published port, requests from the Docker host
 do not come from a loopback address, so `local` refuses them.

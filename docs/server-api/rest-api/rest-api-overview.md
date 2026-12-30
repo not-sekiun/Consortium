@@ -23,7 +23,8 @@ and a hostname or IP address covered by the certificate.
 
 By default, `/docs`, `/redoc`, and `/openapi.json` open only on the server host, without
 authentication. Set [`server.api_docs`](../../server-usage/server-configuration.md#api-docs)
-to `public` to open them to other hosts, or to `none` to turn them off.
+to `public` to open them to other hosts, to `authorized` to open them to requests with a
+Bearer token, or to `none` to turn them off.
 
 !!! note
     The [Events WebSocket API](../events-websockets-api/events-websocket-api-overview.md)

@@ -62,13 +62,15 @@ async def check_if_server_is_shutting_down(
 # the request is not authenticated, the server will respond with a 401 Unauthorized. The
 # only exceptions to this are the /api/login endpoint which depending on whether the
 # login is successful or not will return a 200 OK or a 401 Unauthorized response and the
-# API docs, for the hosts that the `api_docs` setting serves them to.
+# API docs, for the hosts that the `api_docs` setting serves them to without a login.
 # `ExtensionDispatcher` checks the endpoints of extensions, which never get here.
 async def check_if_request_is_authenticated(request: Request, call_next) -> Response:
     # Provide access to the endpoint /api/login for hosts that have yet to authenticate.
     if request.url.path == "/api/login" and request.method == "POST":
         return await call_next(request)
-    elif request.url.path in _API_DOCS_PATHS and _can_open_api_docs(request):
+    elif request.url.path in _API_DOCS_PATHS and _can_open_api_docs_without_login(
+        request
+    ):
         # We manually do a check here to prevent the framework from automatically
         # raising a `HTTPException` with a 405 status code. Because we have registered
         # custom exception handlers for `HTTPException` at server_exception_handlers.py,
@@ -87,13 +89,17 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
             return Response(status_code=401)
         # Only a user is told so. Anyone else gets the 401 of every other path, which does
         # not reveal that the server has API docs.
-        if request.url.path in _API_DOCS_PATHS:
+        if (
+            request.url.path in _API_DOCS_PATHS
+            and request.app.state.services.server_config.current.api_docs
+            != "authorized"
+        ):
             error = NotFoundError()
             return JSONResponse(status_code=error.status_code, content=error.to_json())
         return await call_next(request)
 
 
-def _can_open_api_docs(request: Request) -> bool:
+def _can_open_api_docs_without_login(request: Request) -> bool:
     access = request.app.state.services.server_config.current.api_docs
     return access == "public" or (
         access == "local" and is_loopback_address(request.client.host)

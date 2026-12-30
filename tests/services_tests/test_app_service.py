@@ -1046,12 +1046,20 @@ async def test_localhost_documentation_needs_no_token_but_keeps_its_method_guard
     ("config", "host", "status", "status_with_token"),
     [
         ({"api_docs": "public"}, "192.0.2.1", 200, 200),
+        ({"api_docs": "authorized"}, "192.0.2.1", 401, 200),
+        ({"api_docs": "authorized"}, "127.0.0.1", 401, 200),
         ({"api_docs": "local"}, "127.0.0.1", 200, 200),
         ({"api_docs": "local"}, "::1", 200, 200),
         ({"api_docs": "local"}, "192.0.2.1", 401, 404),
         ({"api_docs": "none"}, "127.0.0.1", 401, 404),
         (
             {"api_docs": "public", "remote_host_blacklist": ("192.0.2.1",)},
+            "192.0.2.1",
+            403,
+            403,
+        ),
+        (
+            {"api_docs": "authorized", "remote_host_blacklist": ("192.0.2.1",)},
             "192.0.2.1",
             403,
             403,
@@ -1064,7 +1072,7 @@ async def test_localhost_documentation_needs_no_token_but_keeps_its_method_guard
         ),
     ],
 )
-async def test_api_docs_are_served_only_to_the_configured_hosts(
+async def test_api_docs_are_served_only_to_those_the_setting_allows(
     server_config, config, host, status, status_with_token
 ):
     app = prepared_app_service(
