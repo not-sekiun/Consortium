@@ -139,7 +139,7 @@ def print_option_list(
     if len(names) < total:
         caption = f"{len(names)} of {total} shown {separator} {caption}"
     table.caption = caption
-    console.print(table)
+    console.print(table, "")
     legend = []
     if OptionStatus.MISSING in marks:
         legend.append(
@@ -148,13 +148,15 @@ def print_option_list(
     if OptionStatus.MODIFIED in marks:
         legend.append(Text("* Modified", style=_STATUS_STYLES[OptionStatus.MODIFIED]))
     if legend:
-        console.print(Text("   ").join(legend))
+        console.print(Text("   ").join(legend), "", sep="\n")
     console.print(
         Text(
-            f"set <name> to edit {separator} option info <name> for details",
+            f"set for interactive menu {separator} set <name> to edit "
+            f"{separator} option info <name> for details",
             style="bright_black",
         ),
         "",
+        sep="\n",
     )
 
 
