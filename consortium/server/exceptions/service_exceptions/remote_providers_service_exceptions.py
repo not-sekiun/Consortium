@@ -1,3 +1,16 @@
+"""
+Exception hierarchy:
+
+- [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
+    - [`RemoteProvidersServiceError`][consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions.RemoteProvidersServiceError]
+        - [`RemoteProviderNotFoundError`][consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions.RemoteProviderNotFoundError]
+        - [`InvalidRemoteAgentTemplateError`][consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions.InvalidRemoteAgentTemplateError]
+        - [`RemoteAgentTemplateNotFoundError`][consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions.RemoteAgentTemplateNotFoundError]
+        - [`InvalidRemoteListenerTemplateError`][consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions.InvalidRemoteListenerTemplateError]
+        - [`RemoteListenerRunNotFoundError`][consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions.RemoteListenerRunNotFoundError]
+        - [`RemoteAgentGeneratorRunNotFoundError`][consortium.server.exceptions.service_exceptions.remote_providers_service_exceptions.RemoteAgentGeneratorRunNotFoundError]
+"""
+
 from consortium.framework.service_exceptions.base_service_exception import (
     BaseServiceError,
 )
