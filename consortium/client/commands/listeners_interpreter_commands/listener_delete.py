@@ -17,6 +17,7 @@ from consortium.client.ui.formatters import (
 )
 from consortium.client.ui.messages import print_success, print_warning
 from consortium.client.ui.prompts import confirm_yes_no
+from consortium.client.utils.commands.arguments import add_yes_argument
 
 
 class ListenerDeleteCommand(BaseConnectedCommand):
@@ -26,6 +27,7 @@ class ListenerDeleteCommand(BaseConnectedCommand):
         """
         Examples:
           delete 123e4567-e89b-12d3-a456-426614174000
+          delete --yes 123e4567-e89b-12d3-a456-426614174000
         """,
     )
     group = "Listener Management Commands"
@@ -37,6 +39,7 @@ class ListenerDeleteCommand(BaseConnectedCommand):
             help="ID of the listener to delete.",
             nargs=1,
         )
+        add_yes_argument(parser)
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
@@ -61,7 +64,7 @@ class ListenerDeleteCommand(BaseConnectedCommand):
                 )
                 + "\n"
             )
-            confirmed = await confirm_yes_no(
+            confirmed = parsed_args.yes or await confirm_yes_no(
                 HTML(
                     "Are you sure you want to delete this listener? This will cause "
                     "those agents to be <b><ansired>permanently "

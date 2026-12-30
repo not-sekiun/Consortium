@@ -9,9 +9,11 @@ from prompt_toolkit.output import DummyOutput
 
 import consortium.client.ui.prompts as prompts
 from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.listener_models import ListenerModel
 from consortium.api.models.task_models import TaskModel
 from consortium.client.commands.core_commands.alias import AliasCommand
 from consortium.client.interpreters.agents_interpreter import AgentsInterpreter
+from consortium.client.interpreters.listeners_interpreter import ListenersInterpreter
 from consortium.client.models.alias_models import Alias
 from consortium.client.models.context_models import (
     DisconnectedContext,
@@ -145,13 +147,15 @@ async def test_alias_set_declined_keeps_original_alias_and_file(alias_file):
     assert alias_file.read_bytes() == original_bytes
 
 
-async def test_alias_set_confirmed_overwrites_existing_alias(alias_file):
+# With --yes nothing is typed, so asking would wait until the timeout.
+@pytest.mark.parametrize(("flags", "answer"), [([], "y\n"), (["--yes"], "")])
+async def test_alias_set_confirmed_overwrites_existing_alias(alias_file, flags, answer):
     command = AliasCommand()
     aliases = {"my_alias": Alias(command="help", is_global=False, source=alias_file)}
     context = DisconnectedContext(
         command="alias",
-        arguments=["set", "my_alias", "home"],
-        parsed_args=command.parse_arguments(["set", "my_alias", "home"]),
+        arguments=["set", *flags, "my_alias", "home"],
+        parsed_args=command.parse_arguments(["set", *flags, "my_alias", "home"]),
         raw_input="alias set my_alias home",
         repl_state=ReplState(aliases=aliases),
     )
@@ -160,8 +164,8 @@ async def test_alias_set_confirmed_overwrites_existing_alias(alias_file):
         create_pipe_input() as pipe,
         create_app_session(input=pipe, output=DummyOutput()),
     ):
-        pipe.send_text("y\n")
-        signal = await command.run(context)
+        pipe.send_text(answer)
+        signal = await asyncio.wait_for(command.run(context), 5)
 
     assert isinstance(signal, ContinueSignal)
     assert aliases == {
@@ -255,3 +259,60 @@ async def test_deleting_an_active_agent_asks_first(
         await asyncio.wait_for(interpreter.run(), 5)
 
     assert fake_server.calls("DELETE", path) == deletions
+
+
+async def test_deleting_a_listener_with_agents_asks_first(client_sessions, fake_server):
+    path = f"/listeners/{_TASK_ID}"
+    fake_server.respond(
+        "GET",
+        path,
+        body=wire_payload(
+            ListenerModel,
+            listener_id=_TASK_ID,
+            status={"state": "STOPPED"},
+            connected_agents=[{"agent_id": _TASK_ID}],
+        ),
+    )
+    fake_server.respond("DELETE", path, 204)
+    session = await connect_session(client_sessions)
+    interpreter = ListenersInterpreter(client_session=session, repl_state=ReplState())
+    with typed_input(f"delete {_TASK_ID}", "n", "exit"):
+        await asyncio.wait_for(interpreter.run(), 5)
+
+    assert fake_server.calls("DELETE", path) == 0
+
+
+# From a resource file, whose next line would otherwise not be read until someone answers.
+@pytest.mark.parametrize(
+    ("interpreter_class", "path", "body"),
+    [
+        (
+            AgentsInterpreter,
+            f"/agents/{_TASK_ID}",
+            wire_payload(AgentModel, agent_id=_TASK_ID, status="ACTIVE"),
+        ),
+        (
+            ListenersInterpreter,
+            f"/listeners/{_TASK_ID}",
+            wire_payload(
+                ListenerModel,
+                listener_id=_TASK_ID,
+                status={"state": "STOPPED"},
+                connected_agents=[{"agent_id": _TASK_ID}],
+            ),
+        ),
+    ],
+)
+async def test_delete_with_yes_does_not_ask(
+    client_sessions, fake_server, interpreter_class, path, body
+):
+    fake_server.respond("GET", path, body=body)
+    fake_server.respond("DELETE", path, 204)
+    session = await connect_session(client_sessions)
+    repl_state = ReplState()
+    repl_state.resource_commands.extend([f"delete --yes {_TASK_ID}", "exit"])
+    interpreter = interpreter_class(client_session=session, repl_state=repl_state)
+    with typed_input():
+        await asyncio.wait_for(interpreter.run(), 5)
+
+    assert fake_server.calls("DELETE", path) == 1

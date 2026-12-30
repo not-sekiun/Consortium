@@ -23,6 +23,7 @@ from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.ui.messages import print_error, print_info, print_success
 from consortium.client.ui.prompts import confirm_yes_no
 from consortium.client.ui.tables import add_table_row
+from consortium.client.utils.commands.arguments import add_yes_argument
 
 
 class AliasCommand(BaseCommand[AnyContext]):
@@ -115,7 +116,7 @@ class AliasCommand(BaseCommand[AnyContext]):
             print_error(f"Failed to set alias '{alias}'.", exc=exc)
             return ContinueSignal()
 
-        if alias in aliases:
+        if alias in aliases and not parsed_args.yes:
             if not await confirm_yes_no(
                 f"Alias '{alias}' already exists. Overwrite? [y/N]: "
             ):
@@ -221,6 +222,7 @@ class AliasCommand(BaseCommand[AnyContext]):
             help="Configure whether the current alias being set is a global alias (defaults to False).",
             action="store_true",
         )
+        add_yes_argument(parser_set)
 
         # unset sub-command
         parser_unset = subparsers.add_parser("unset", help="Unset an alias.")
