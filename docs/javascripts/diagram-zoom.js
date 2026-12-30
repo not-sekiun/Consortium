@@ -23,11 +23,32 @@
   }
 
   function openDiagram(diagram) {
-    var place = document.createElement("div");
-    place.className = "mermaid";
-    place.style.height = diagram.offsetHeight + "px";
-    var height = measureHeight(diagram);
-    diagram.replaceWith(place);
+    var isImage = diagram.tagName === "IMG";
+    var place = null;
+    var view = diagram;
+    var baseWidth = WIDTH;
+    var height;
+
+    if (isImage) {
+      var rect = diagram.getBoundingClientRect();
+      if (diagram.naturalWidth && diagram.naturalHeight) {
+        baseWidth = diagram.naturalWidth;
+        height = diagram.naturalHeight;
+      } else {
+        height = baseWidth * (rect.height / rect.width);
+      }
+      view = diagram.cloneNode();
+      view.className = "diagram-zoom__image";
+      view.draggable = false;
+      view.style.width = baseWidth + "px";
+      view.style.height = height + "px";
+    } else {
+      place = document.createElement("div");
+      place.className = "mermaid";
+      place.style.height = diagram.offsetHeight + "px";
+      height = measureHeight(diagram);
+      diagram.replaceWith(place);
+    }
 
     var dialog = document.createElement("dialog");
     dialog.className = "diagram-zoom";
@@ -43,7 +64,7 @@
     var controls = dialog.firstChild;
     var stage = dialog.lastChild;
     var buttons = dialog.querySelectorAll("button");
-    stage.append(diagram);
+    stage.append(view);
     document.body.append(dialog);
     dialog.showModal();
     // The focus would otherwise be on the first button, with an outline around it.
@@ -53,14 +74,14 @@
     var x, y, scale, fitted;
 
     function draw() {
-      diagram.style.transform = "translate(" + x + "px, " + y + "px) scale(" + scale + ")";
+      view.style.transform = "translate(" + x + "px, " + y + "px) scale(" + scale + ")";
     }
 
     function fit() {
       var widest = window.innerWidth * WINDOW_SHARE - 2 * MARGIN;
       var highest = window.innerHeight * WINDOW_SHARE - controls.offsetHeight - 2 * MARGIN;
-      scale = fitted = Math.min(widest / WIDTH, highest / height);
-      stage.style.width = WIDTH * scale + 2 * MARGIN + "px";
+      scale = fitted = Math.min(widest / baseWidth, highest / height);
+      stage.style.width = baseWidth * scale + 2 * MARGIN + "px";
       stage.style.height = height * scale + 2 * MARGIN + "px";
       x = y = MARGIN;
       draw();
@@ -126,15 +147,17 @@
       close();
     });
     dialog.addEventListener("close", function () {
-      diagram.style.transform = "";
-      diagram.style.width = "";
-      place.replaceWith(diagram);
+      if (place) {
+        diagram.style.transform = "";
+        diagram.style.width = "";
+        place.replaceWith(diagram);
+      }
       dialog.remove();
     });
   }
 
   document.addEventListener("click", function (event) {
-    var diagram = event.target.closest("div.mermaid");
+    var diagram = event.target.closest("div.mermaid, img.diagram-zoomable");
     if (diagram && !diagram.closest("dialog")) openDiagram(diagram);
   });
 })();

@@ -23,6 +23,7 @@ nav = [
     { "Getting Started" = [
         "getting-started/installation.md",
         "getting-started/quick-start.md",
+        "getting-started/core-concepts.md",
         "getting-started/updating.md",
         "getting-started/environment-variables.md",
         "getting-started/development-setup.md"
