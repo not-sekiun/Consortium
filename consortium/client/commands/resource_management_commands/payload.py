@@ -78,10 +78,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
         return rest_api.download_payload(resource_id=resource_id)
 
     def _format_list_extra_column(self, resource: PayloadModel) -> str:
-        resolved_agent_template = resource.data.resolved_agent_template
-        if resolved_agent_template is not None:
-            return resolved_agent_template.agent_type
-        return "N/A"
+        return resource.data.agent_type
 
     def _add_extra_info_rows(self, table: Table, resource: PayloadModel) -> None:
         add_table_row(
@@ -92,8 +89,8 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
             ),
         )
 
-    def _render_extra_info_tables(
-        self, resource: PayloadModel, parsed_args: Namespace
+    async def _render_extra_info_tables(
+        self, rest_api: RestAPI, resource: PayloadModel, parsed_args: Namespace
     ) -> None:
         agent_template_reference = resource.data.agent_template
         resolved_agent_template = resource.data.resolved_agent_template
@@ -114,40 +111,38 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
             )
             add_table_row(unresolved_table, "Status", "Agent template no longer exists")
             console.print(unresolved_table, "")
-        elif not parsed_args.verbose:
-            summary_table = Table(title="Agent Template (Summary)", highlight=True)
-            summary_table.add_column("Information")
-            summary_table.add_column("Data")
-            add_table_row(
-                summary_table,
-                "Agent Type",
-                resolved_agent_template.agent_type,
-            )
-            add_table_row(
-                summary_table,
-                "Template ID",
-                str(resolved_agent_template.agent_template_id),
-            )
-            add_table_row(
-                summary_table,
-                "Template Label",
-                resolved_agent_template.label,
-            )
-            add_table_row(summary_table, "Template Name", resolved_agent_template.name)
-            console.print(summary_table, "")
-        else:
-            display_agent_template_info(agent_template=resolved_agent_template)
-            options = resolved_agent_template.options
-            if options:
-                options_table = Table(title="Agent Template Options", highlight=True)
-                options_table.add_column("Option")
-                options_table.add_column("Option Type")
-                options_table.add_column("Description")
-                for option_name, option in options.items():
-                    add_table_row(
-                        options_table,
-                        option_name,
-                        option.option_type,
-                        option.description,
-                    )
-                console.print(options_table, "")
+            return
+
+        summary_table = Table(title="Agent Template (Summary)", highlight=True)
+        summary_table.add_column("Information")
+        summary_table.add_column("Data")
+        add_table_row(summary_table, "Agent Type", resource.data.agent_type)
+        add_table_row(
+            summary_table,
+            "Template ID",
+            str(resolved_agent_template.agent_template_id),
+        )
+        add_table_row(summary_table, "Template Label", resolved_agent_template.label)
+        add_table_row(summary_table, "Template Name", resolved_agent_template.name)
+        console.print(summary_table, "")
+        if not parsed_args.verbose:
+            return
+
+        agent_template = await rest_api.get_agent_template(
+            agent_template_id=str(resolved_agent_template.agent_template_id)
+        )
+        display_agent_template_info(agent_template=agent_template)
+        options = agent_template.options
+        if options:
+            options_table = Table(title="Agent Template Options", highlight=True)
+            options_table.add_column("Option")
+            options_table.add_column("Option Type")
+            options_table.add_column("Description")
+            for option_name, option in options.items():
+                add_table_row(
+                    options_table,
+                    option_name,
+                    option.option_type,
+                    option.description,
+                )
+            console.print(options_table, "")

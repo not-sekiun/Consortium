@@ -4,6 +4,8 @@ import zipfile
 
 import pytest
 
+from consortium.api.models.agent_models import AgentModel
+from consortium.api.models.agent_template_models import AgentTemplateModel
 from consortium.api.models.repository_models import (
     ArtifactModel,
     AssetModel,
@@ -32,7 +34,8 @@ _KINDS = {
     "artifact": "/artifacts",
     "payload": "/payloads",
 }
-_RESOLVED_AGENT = {
+# What the server holds in full. A resource only refers to it by the fields below.
+_AGENT = {
     "agent_id": "agent-1",
     "agent_type": "TestAgent",
     "capabilities": {},
@@ -40,7 +43,7 @@ _RESOLVED_AGENT = {
     "name": "agent",
     "description": "",
     "endpoint": "10.0.0.1",
-    "hostname": "host",
+    "hostname": "full-agent-host",
     "user": "root",
     "is_admin": True,
     "os": "linux",
@@ -56,17 +59,31 @@ _RESOLVED_AGENT = {
     "connected_listener": None,
     "agent_data": {},
 }
-_RESOLVED_TEMPLATE = {
+_TEMPLATE = {
     "agent_template_id": "6b5a4938-2716-4504-93f2-e1d0c9b8a7f6",
     "agent_type": "TestAgent",
-    "label": "lbl",
-    "name": "nam",
-    "description": "",
+    "label": "template-label",
+    "name": "template-name",
+    "description": "full-template-description",
     "authors": [],
     "version": "1",
     "compatible_framework_version": "1",
     "compatible_listener_types": [],
     "options": {},
+}
+_AGENT_REFERENCE = {key: _AGENT[key] for key in ("agent_id", "name", "agent_type")}
+_TEMPLATE_REFERENCE = {
+    key: _TEMPLATE[key] for key in ("agent_template_id", "label", "name")
+}
+# Where the verbose view of each kind gets the full object, and text only that has.
+_ORIGINS = {
+    "artifact": ("/agents/agent-1", AgentModel, _AGENT, "full-agent-host"),
+    "payload": (
+        "/agent-templates/6b5a4938-2716-4504-93f2-e1d0c9b8a7f6",
+        AgentTemplateModel,
+        _TEMPLATE,
+        "full-template-description",
+    ),
 }
 # Each kind's ownership data, with the owner still present or since deleted.
 _DATA = {
@@ -97,20 +114,20 @@ _DATA = {
                 "agent_id": "agent-1",
                 "agent_type": "TestAgent",
             },
-            "resolved_agent": _RESOLVED_AGENT,
+            "resolved_agent": _AGENT_REFERENCE,
         },
         {"agent": None, "resolved_agent": None},
     ],
     "payload": [
         {
             "build_parameters": {"sleep": 5},
-            "agent_template": {"label": "lbl", "name": "nam"},
+            "agent_template": {"label": "template-label", "name": "template-name"},
             "agent_type": "TestAgent",
-            "resolved_agent_template": _RESOLVED_TEMPLATE,
+            "resolved_agent_template": _TEMPLATE_REFERENCE,
         },
         {
             "build_parameters": {},
-            "agent_template": {"label": "lbl", "name": "nam"},
+            "agent_template": {"label": "template-label", "name": "template-name"},
             "agent_type": "TestAgent",
             "resolved_agent_template": None,
         },
@@ -159,6 +176,11 @@ async def _type(session, *lines: str) -> None:
 def _output(capsys) -> str:
     # Rich wraps long lines; join them so messages can be matched as one string.
     return " ".join(capsys.readouterr().out.split())
+
+
+def _serve_origin(fake_server, kind: str) -> None:
+    path, model, origin, _ = _ORIGINS[kind]
+    fake_server.respond("GET", path, body=wire_payload(model, **origin))
 
 
 def _serve_download(fake_server, kind: str, resource: dict, content: bytes) -> None:
@@ -239,6 +261,7 @@ async def test_list_info_and_edits_reach_the_server(
         )
     info_lines = [f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10"]
     if kind != "asset":
+        _serve_origin(fake_server, kind)
         info_lines.append(f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -v")
 
     await _type(
@@ -270,6 +293,79 @@ async def test_list_info_and_edits_reach_the_server(
         fake_server.calls("DELETE", f"{route}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10")
         == 1
     )
+
+
+@pytest.mark.parametrize("kind", list(_ORIGINS))
+async def test_only_a_verbose_view_of_a_resolved_resource_fetches_its_origin(
+    session, fake_server, capsys, kind
+):
+    path, _, _, full_only = _ORIGINS[kind]
+    route = f"{_KINDS[kind]}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10"
+    resolved, unresolved = (
+        wire_payload(_MODELS[kind], **_resource(data=data)) for data in _DATA[kind]
+    )
+    fake_server.respond("GET", route, body=resolved)
+    _serve_origin(fake_server, kind)
+
+    await _type(session, f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10")
+    assert fake_server.calls("GET", path) == 0
+    assert full_only not in _output(capsys)
+
+    await _type(session, f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -v")
+    assert fake_server.calls("GET", path) == 1
+    assert full_only in _output(capsys)
+
+    fake_server.respond("GET", route, body=unresolved)
+    await _type(session, f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -v")
+    assert fake_server.calls("GET", path) == 1
+    assert "no longer exists" in _output(capsys)
+
+
+# Refused for want of the read permission, or deleted since the resource was read.
+@pytest.mark.parametrize(
+    ("status", "code"), [(403, "FORBIDDEN_ERROR"), (404, "NOT_FOUND_ERROR")]
+)
+@pytest.mark.parametrize(
+    ("kind", "still_shown"),
+    [
+        ("artifact", ["my-resource", "agent-1"]),
+        ("payload", ["my-resource", "template-label", "template-name"]),
+    ],
+)
+async def test_a_verbose_view_shows_the_resource_when_its_origin_cannot_be_read(
+    session, fake_server, capsys, kind, still_shown, status, code
+):
+    path = _ORIGINS[kind][0]
+    fake_server.respond(
+        "GET",
+        f"{_KINDS[kind]}/4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10",
+        body=wire_payload(
+            _MODELS[kind], **_resource(name="my-resource", data=_DATA[kind][0])
+        ),
+    )
+    fake_server.fail("GET", path, status, code, "Refused")
+
+    await _type(session, f"{kind} info 4f3e2d1c-0b9a-4877-8665-5d4c3b2a1f10 -v")
+
+    output = _output(capsys)
+    for text in still_shown:
+        assert text in output
+    assert code in output
+
+
+async def test_the_payload_list_shows_the_agent_type_without_its_template(
+    session, fake_server, capsys
+):
+    data = _DATA["payload"][1] | {"agent_type": "GoneType"}
+    fake_server.respond(
+        "GET",
+        "/payloads",
+        body=[wire_payload(PayloadModel, **_resource(data=data))],
+    )
+
+    await _type(session, "payload list")
+
+    assert "GoneType" in _output(capsys)
 
 
 async def test_a_file_download_respects_existing_paths_and_overwrite(

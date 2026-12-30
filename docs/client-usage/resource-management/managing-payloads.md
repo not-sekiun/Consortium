@@ -41,6 +41,10 @@ payload info a1b2c3d4-...       # show payload details and a template summary
 payload info a1b2c3d4-... -v    # also show the full agent template and its options
 ```
 
+The verbose view reads the agent template from the server, so it also needs the
+`READ_AGENT_TEMPLATE` permission. Without it, the payload's details and the template
+summary are shown, followed by the error.
+
 The agent template recorded on a payload is a point-in-time reference. If the template
 has since been deleted the payload remains available and its details still list the
 template's label and name.

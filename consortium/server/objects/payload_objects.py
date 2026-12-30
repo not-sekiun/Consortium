@@ -114,10 +114,10 @@ class Payload(PayloadProtocol):
         agent template.
 
         Produces the wrapped resource's JSON representation and, within its `data` field,
-        adds a `resolved_agent_template` key holding the live generating agent template
-        (or `None` when it cannot be resolved). The stored `data` is copied rather than
-        mutated, so the resolved view never leaks into what the repository persists to
-        disk.
+        adds a `resolved_agent_template` key holding a reference to the live generating
+        agent template (or `None` when it cannot be resolved). The stored `data` is
+        copied rather than mutated, so the resolved view never leaks into what the
+        repository persists to disk.
         """
         resource_json = self._resource.to_json(
             include_checksum=include_checksum,
@@ -126,7 +126,7 @@ class Payload(PayloadProtocol):
         resolved_agent_template = self.resolved_agent_template
         resource_json["data"] = {
             **resource_json["data"],
-            "resolved_agent_template": resolved_agent_template.to_json()
+            "resolved_agent_template": resolved_agent_template.to_json_reference()
             if resolved_agent_template is not None
             else None,
         }

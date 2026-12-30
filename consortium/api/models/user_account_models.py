@@ -17,11 +17,3 @@ class UserAccountModel(BaseModel):
     user_account_id: UUID4
     username: str
     role: RoleReferenceModel
-
-
-class LiveUserAccountReferenceModel(BaseModel):
-    """Current username and role of the account referenced by an asset."""
-
-    user_account_id: UUID4
-    username: str
-    role: RoleReferenceModel

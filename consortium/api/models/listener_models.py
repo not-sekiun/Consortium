@@ -3,11 +3,11 @@ from typing import Any
 from pydantic import BaseModel
 
 from consortium.api.models.agent_template_models import (
-    LiveAgentTemplateReferenceModel,
+    AgentTemplateReferenceModel,
 )
 from consortium.api.models.event_log_models import EventLogModel
 from consortium.api.models.listener_and_agent_reference_models import (
-    LiveAgentReferenceModel,
+    AgentReferenceModel,
 )
 from consortium.api.models.listener_template_models import (
     ListenerTemplateReferenceModel,
@@ -27,10 +27,10 @@ class ListenerModel(BaseModel):
     description: str
     endpoint: str
     listener_type: str
-    compatible_agent_templates: list[LiveAgentTemplateReferenceModel]
+    compatible_agent_templates: list[AgentTemplateReferenceModel]
     parameters: dict[str, Any]
     status: StatusModel
     event_log: EventLogModel
     datetime_created: str
-    connected_agents: list[LiveAgentReferenceModel]
+    connected_agents: list[AgentReferenceModel]
     creating_listener_template: ListenerTemplateReferenceModel
