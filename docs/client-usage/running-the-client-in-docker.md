@@ -191,7 +191,7 @@ Reaching servers elsewhere on the network works normally. See
   [Managing Artifacts](resource-management/managing-artifacts.md), and
   [Managing Payloads](resource-management/managing-payloads.md): the commands that move
   files between the client and the server.
-- [Installation](../getting-started/installation.md#docker-install): the rest of the
-  Docker install, including listener ports and containerized agent builds.
+- [Running the Server in Docker](../server-usage/running-the-server-in-docker.md): the rest
+  of the Docker install, including listener ports and containerized agent builds.
 - [Client Overview](client-usage-overview.md): the interpreters and commands themselves, which
   are identical in both installs.

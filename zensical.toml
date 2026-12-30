@@ -24,12 +24,14 @@ nav = [
         "getting-started/installation.md",
         "getting-started/quick-start.md",
         "getting-started/updating.md",
-        "getting-started/environment-variables.md"
+        "getting-started/environment-variables.md",
+        "getting-started/development-setup.md"
     ] },
     { "Usage" = [
         { "Server" = [
             "server-usage/server-usage-overview.md",
             "server-usage/server-configuration.md",
+            "server-usage/running-the-server-in-docker.md",
             "server-usage/user-accounts.md",
             "server-usage/roles-and-permissions.md",
             "server-usage/logging.md"
