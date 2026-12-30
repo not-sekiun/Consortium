@@ -497,12 +497,17 @@
     if (!canRepo(repo, "read_all")) return;
     if (!silent) showLoading(true);
     try {
-      const items = await apiJson(`${API_BASE}/resources/${repo}`);
-      state.repos[repo] = items.map((item) => ({
-        ...item,
-        _repo: repo,
-        _isSubEntry: false,
-      }));
+      const items = await apiJson(`${CORE_API}/${repo}`);
+      const fileInfo = await apiJson(`${API_BASE}/resources/${repo}/file-info`);
+      state.repos[repo] = items
+        // One without file info was deleted between the two requests.
+        .filter((item) => fileInfo[item.resource_id])
+        .map((item) => ({
+          ...item,
+          file_info: fileInfo[item.resource_id],
+          _repo: repo,
+          _isSubEntry: false,
+        }));
       state.repoLoaded[repo] = true;
     } catch (err) {
       toast(`Failed to load ${REPO_META[repo].label}: ${err.message}`, "error");
