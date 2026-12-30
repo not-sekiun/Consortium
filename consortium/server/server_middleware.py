@@ -21,8 +21,10 @@ from consortium.framework.service_exceptions.extensions_service_exceptions impor
 from consortium.server.exceptions.api_exceptions.http_exceptions import (
     ContentTooLargeError,
     InternalServerError,
+    NotFoundError,
     ServiceUnavailableError,
 )
+from consortium.server.utils.environment_utils import is_loopback_address
 from consortium.server.utils.http_utils import get_logged_in_user, get_websocket_user
 
 if TYPE_CHECKING:
@@ -36,6 +38,9 @@ _rest_api_logger = logger.bind(
 _MAX_LOGIN_BODY_BYTES = 64 * 1024
 # Requests carry settings and arguments. Files are uploaded as assets.
 _MAX_BODY_BYTES = 1024 * 1024
+
+# Swagger UI, ReDoc and the schema that both read.
+_API_DOCS_PATHS = ("/openapi.json", "/docs", "/redoc")
 
 
 # This middleware checks if the server is in the process of shutting down and if so
@@ -57,17 +62,14 @@ async def check_if_server_is_shutting_down(
 # the request is not authenticated, the server will respond with a 401 Unauthorized. The
 # only exceptions to this are the /api/login endpoint which depending on whether the
 # login is successful or not will return a 200 OK or a 401 Unauthorized response and the
-# /docs endpoint for the remote host 127.0.0.1 which is used for the server's Swagger UI
-# and does not require authentication. `ExtensionDispatcher` checks the endpoints of
-# extensions, which never get here.
+# API docs, for the hosts that the `api_docs` setting serves them to without a login.
+# `ExtensionDispatcher` checks the endpoints of extensions, which never get here.
 async def check_if_request_is_authenticated(request: Request, call_next) -> Response:
     # Provide access to the endpoint /api/login for hosts that have yet to authenticate.
     if request.url.path == "/api/login" and request.method == "POST":
         return await call_next(request)
-    # Provide access to the automatic documentation endpoints for localhost only.
-    elif (
-        request.url.path in ("/openapi.json", "/docs", "/redoc")
-        and request.client.host == "127.0.0.1"
+    elif request.url.path in _API_DOCS_PATHS and _can_open_api_docs_without_login(
+        request
     ):
         # We manually do a check here to prevent the framework from automatically
         # raising a `HTTPException` with a 405 status code. Because we have registered
@@ -85,7 +87,23 @@ async def check_if_request_is_authenticated(request: Request, call_next) -> Resp
         )
         if user is None:
             return Response(status_code=401)
+        # Only a user is told so. Anyone else gets the 401 of every other path, which does
+        # not reveal that the server has API docs.
+        if (
+            request.url.path in _API_DOCS_PATHS
+            and request.app.state.services.server_config.current.api_docs
+            != "authorized"
+        ):
+            error = NotFoundError()
+            return JSONResponse(status_code=error.status_code, content=error.to_json())
         return await call_next(request)
+
+
+def _can_open_api_docs_without_login(request: Request) -> bool:
+    access = request.app.state.services.server_config.current.api_docs
+    return access == "public" or (
+        access == "local" and is_loopback_address(request.client.host)
+    )
 
 
 # This middleware refuses a request with a body larger than the API has a use for. FastAPI

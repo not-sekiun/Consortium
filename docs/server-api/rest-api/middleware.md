@@ -18,8 +18,12 @@ Middleware executes in the following order (outermost to innermost):
    extension-registered HTTP or WebSocket path directly to that extension's app, bypassing
    the remaining core middleware below.
 4. **Authentication (`check_if_request_is_authenticated`):** Verifies the Bearer token on
-   all routes except `POST /api/login` and loopback `GET` requests to `/docs`, `/redoc`,
-   and `/openapi.json`. Unauthenticated requests receive an empty `401`.
+   all routes except `POST /api/login` and `GET` requests to `/docs`, `/redoc`, and
+   `/openapi.json` from the hosts that
+   [`server.api_docs`](../../server-usage/server-configuration.md#api-docs) allows without
+   a login. Unauthenticated requests receive an empty `401`. Authenticated requests for the
+   docs from any other host receive a `404` (`NOT_FOUND_ERROR`), unless the setting is
+   `authorized`.
 5. **Request body size (`check_request_body_size`):** Enforces request body size caps and
    `Content-Length` requirements. See [Request and Rate Limits](limits.md).
 6. **Shutdown gating (`check_if_server_is_shutting_down`):** Rejects new requests once

@@ -101,6 +101,15 @@ def _add_config_options(parser: argparse.ArgumentParser) -> None:
         help="Limit how often an address can log in and ask for websocket tickets.",
     )
     server.add_argument(
+        "--api-docs",
+        dest="server.api_docs",
+        choices=("public", "authorized", "local", "none"),
+        help=(
+            "Who can open the API docs (/docs, /redoc and /openapi.json): anyone, "
+            "anyone who sends the token of a login, only this machine, or no one."
+        ),
+    )
+    server.add_argument(
         "--disable-extensions",
         dest="server.extensions.disabled_types",
         action="append",

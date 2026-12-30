@@ -94,6 +94,8 @@ def fuzz_server(
             server_header=None,
             # Every request comes from the same address.
             rate_limiting=False,
+            # Schemathesis reads the schema from an address that is not a loopback one.
+            api_docs="public",
             # Only the extensions the tests load themselves: the ones installed in
             # `consortium/extensions` could contact outside services.
             extensions=ExtensionsConfigModel(disabled_types="all"),
@@ -115,8 +117,8 @@ def fuzz_server(
             services=services, usernames=("operator", "spectator")
         )
         await lifespan_stack.enter_async_context(app.router.lifespan_context(app))
-        # The auth middleware guards every route (including /openapi.json), so a bearer
-        # token is required both to load the schema and to make authorized fuzz requests.
+        # The auth middleware guards every route except the API docs, so a bearer token is
+        # required to make authorized fuzz requests.
         # `create` schedules a background task via `asyncio.create_task`, so it must run
         # inside a coroutine on the portal loop where a loop is running.
         user_account = await services.user_accounts.authenticate(
