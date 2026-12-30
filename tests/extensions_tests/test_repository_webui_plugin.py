@@ -284,7 +284,9 @@ async def test_static_mount_is_public_and_api_mount_requires_auth(webui_env):
 
     # Authenticated API mount rejects unauthenticated requests
     assert (await client.get(f"{API_MOUNT_PATH}/session")).status_code == 401
-    assert (await client.get(f"{API_MOUNT_PATH}/resources/assets")).status_code == 401
+    assert (
+        await client.get(f"{API_MOUNT_PATH}/resources/assets/file-info")
+    ).status_code == 401
 
     # Mounted plugin sub-app does NOT pollute parent OpenAPI schema
     openapi_paths = webui_env.app.openapi()["paths"]
@@ -335,14 +337,13 @@ async def test_list_inspect_preview_and_content_security_headers(webui_env):
         name="pack.zip",
     )
 
-    assets_resp = await client.get(
-        f"{API_MOUNT_PATH}/resources/assets", headers=headers
+    file_info_resp = await client.get(
+        f"{API_MOUNT_PATH}/resources/assets/file-info", headers=headers
     )
-    assert assets_resp.status_code == 200
-    assets_list = assets_resp.json()
-    by_id = {a["resource_id"]: a for a in assets_list}
-    assert by_id[str(txt_asset.resource_id)]["file_info"]["preview_kind"] == "json"
-    assert by_id[str(zip_asset.resource_id)]["file_info"]["preview_kind"] == "archive"
+    assert file_info_resp.status_code == 200
+    file_info = file_info_resp.json()
+    assert file_info[str(txt_asset.resource_id)]["preview_kind"] == "json"
+    assert file_info[str(zip_asset.resource_id)]["preview_kind"] == "archive"
 
     # On-demand MD5 checksum inspection
     inspect_resp = await client.get(
@@ -520,7 +521,9 @@ async def test_rbac_permissions_are_enforced(webui_env):
 
     # Can list & inspect asset metadata
     assert (
-        await client.get(f"{API_MOUNT_PATH}/resources/assets", headers=viewer_headers)
+        await client.get(
+            f"{API_MOUNT_PATH}/resources/assets/file-info", headers=viewer_headers
+        )
     ).status_code == 200
     assert (
         await client.get(
@@ -563,6 +566,6 @@ async def test_rbac_permissions_are_enforced(webui_env):
     # Cannot list artifacts without READ_ALL_ARTIFACTS
     assert (
         await client.get(
-            f"{API_MOUNT_PATH}/resources/artifacts", headers=viewer_headers
+            f"{API_MOUNT_PATH}/resources/artifacts/file-info", headers=viewer_headers
         )
     ).status_code == 403
