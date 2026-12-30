@@ -11,6 +11,7 @@ from prompt_toolkit.layout.controls import FormattedTextControl
 from prompt_toolkit.output import ColorDepth
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.utils import get_cwidth
+from rich.text import Text
 
 from consortium.client.ui.console import console
 from consortium.terminal.text import escape_text
@@ -70,6 +71,11 @@ def fit(text: str, width: int) -> str:
     return shown + ellipsis
 
 
+def wrap(text: str, width: int) -> list[str]:
+    lines = Text(single_line(text)).wrap(console, width)
+    return [line.plain.rstrip() for line in lines]
+
+
 def pad(text: str, width: int) -> str:
     return text + " " * max(0, width - get_cwidth(text))
 
@@ -105,8 +111,9 @@ def render_heading(
     if frame.compact:
         return lines
     if description:
-        lines.append(
-            [(_DIM_STYLE, frame.indent + fit(single_line(description), frame.inner))]
+        lines.extend(
+            [(_DIM_STYLE, frame.indent + line)]
+            for line in wrap(description, frame.inner)
         )
     lines.append([])
     return lines
@@ -214,7 +221,7 @@ class Picker[TResult](Editor[TResult]):
     def row_style(self, item: PickerItem) -> str:
         return ""
 
-    # What stands between the list and the keys, one line for each fragment.
+    # What stands between the list and the keys, each fragment on lines of its own.
     def detail_lines(self, item: PickerItem | None) -> Fragments:
         return []
 
@@ -328,8 +335,9 @@ class Picker[TResult](Editor[TResult]):
 
         foot: list[Fragments] = [] if compact else [render_rule(frame)]
         foot.extend(
-            [(style, indent + fit(single_line(text), inner))]
+            [(style, indent + line)]
             for style, text in self.detail_lines(self.focused_item())
+            for line in wrap(text, inner)
         )
         foot.extend(render_hints(frame=frame, lines=self.hints()))
 

@@ -1,14 +1,17 @@
 import asyncio
 import contextlib
+import io
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from prompt_toolkit.application import create_app_session
 from prompt_toolkit.completion import CompleteEvent
+from prompt_toolkit.data_structures import Size
 from prompt_toolkit.document import Document
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from prompt_toolkit.output.vt100 import Vt100_Output
 
 import consortium.client.ui.options.rendering as option_rendering_module
 from consortium.api.models.enums import OptionType
@@ -73,10 +76,10 @@ TAB = "\t"
 # the moment it needs to start before it is typed at. Used in the test body, not a
 # fixture: prompt_toolkit keeps its input in a context variable.
 @contextlib.asynccontextmanager
-async def keyboard():
+async def keyboard(output=None):
     with (
         create_pipe_input() as pipe_input,
-        create_app_session(input=pipe_input, output=DummyOutput()),
+        create_app_session(input=pipe_input, output=output or DummyOutput()),
     ):
 
         async def press(*groups: str) -> None:
@@ -508,6 +511,21 @@ async def test_browser_edits_in_place_and_remembers_search_and_focus():
     assert options.option_values["format"] == "yaml"
     assert options.option_values["title"] is None
     assert options.option_values["columns"] == {"alpha": True}
+
+
+@pytest.mark.parametrize(
+    "open_menu", [browse_options, lambda t: edit_value(t, "title")]
+)
+async def test_long_descriptions_are_shown_in_full(open_menu):
+    words = [f"word{number}" for number in range(40)]
+    options = template(single_value("title", "str", None, description=" ".join(words)))
+    screen = io.StringIO()
+    output = Vt100_Output(screen, lambda: Size(rows=30, columns=80), enable_cpr=False)
+    async with keyboard(output) as press:
+        run = asyncio.create_task(open_menu(options))
+        await press(ESCAPE)
+        await asyncio.wait_for(run, 5)
+    assert [word for word in words if word not in screen.getvalue()] == []
 
 
 async def test_browser_resets_and_unsets_and_refuses_to_unset_multi_choice(capsys):
