@@ -3,6 +3,7 @@ Exception hierarchy:
 
 - [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
     - [`StagingServiceError`][consortium.framework.service_exceptions.staging_service_exceptions.StagingServiceError]
+        - [`StagingDatabaseError`][consortium.framework.service_exceptions.staging_service_exceptions.StagingDatabaseError]
         - [`StageNotFoundError`][consortium.framework.service_exceptions.staging_service_exceptions.StageNotFoundError]
         - [`DuplicateStageKeyError`][consortium.framework.service_exceptions.staging_service_exceptions.DuplicateStageKeyError]
         - [`InvalidStageKeyError`][consortium.framework.service_exceptions.staging_service_exceptions.InvalidStageKeyError]
@@ -26,6 +27,21 @@ class StagingServiceError(BaseServiceError):
     """Base exception for all errors that occur within the staging service."""
 
     code = "STAGING_SERVICE_ERROR"
+
+
+class StagingDatabaseError(StagingServiceError):
+    """Raised when a staging database operation fails."""
+
+    code = "STAGING_DATABASE_ERROR"
+
+    def __init__(self, operation: str, underlying_error: str) -> None:
+        super().__init__(
+            message=f"Failed to {operation}. {underlying_error}",
+            detail={
+                "operation": operation,
+                "underlying_error": underlying_error,
+            },
+        )
 
 
 class StageNotFoundError(StagingServiceError):
@@ -68,7 +84,7 @@ class InvalidStageKeyError(StagingServiceError):
 
 
 class InvalidStageMaxDownloadsError(StagingServiceError):
-    """Raised when `max_downloads` is not a positive integer."""
+    """Raised when `max_downloads` is not a positive integer of at most 2147483647."""
 
     code = "INVALID_STAGE_MAX_DOWNLOADS_ERROR"
 
@@ -76,7 +92,7 @@ class InvalidStageMaxDownloadsError(StagingServiceError):
         super().__init__(
             message=(
                 f"Invalid stage max_downloads '{max_downloads}'. When provided, "
-                "max_downloads must be a positive integer."
+                "max_downloads must be a positive integer of at most 2147483647."
             ),
         )
 

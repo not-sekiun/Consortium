@@ -6,6 +6,7 @@ import socket
 import subprocess
 import sys
 import uuid
+from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -39,7 +40,10 @@ from consortium.framework.framework_exceptions.agent_templates_framework_excepti
     AgentTemplateOptionValueValidationError,
     AgentTemplateValidatingFunctionError,
 )
+from consortium.server.database.engine import create_session_factory
+from consortium.server.database.stages_database import StagesDatabase
 from consortium.server.services.staging_service import StagingService
+from tests.database_helpers import create_in_memory_test_engine
 from tests.extension_services_helpers import make_extension_services
 from tests.framework_tests.agents_framework_tests.conftest import running_harness
 from tests.services_tests.conftest import RecordingEventsService
@@ -152,14 +156,25 @@ class _InMemoryPayloadsService:
         return self.payloads.get(key)
 
 
+@pytest.fixture
+async def stages_database() -> AsyncIterator[StagesDatabase]:
+    engine = await create_in_memory_test_engine()
+    try:
+        yield StagesDatabase(session_factory=create_session_factory(engine=engine))
+    finally:
+        await engine.dispose()
+
+
 def _make_staging_service(
     payloads_service: _InMemoryPayloadsService,
+    stages_database: StagesDatabase,
 ) -> StagingService:
     return StagingService(
         events_service=RecordingEventsService(),
         payloads_service=payloads_service,
         assets_service=MagicMock(),
         listeners_service=MagicMock(),
+        stages_database=stages_database,
     )
 
 
@@ -266,14 +281,12 @@ def test_build_stage_url_handles_ipv6_and_root_prefix():
     ],
 )
 async def test_python_generator_staging_registers_stage_and_exports_cradle(
-    tmp_path,
-    cradle,
-    staging_format,
-    expected_ext,
-    expected_snippet,
+    tmp_path, cradle, staging_format, expected_ext, expected_snippet, stages_database
 ):
     payloads_service = _InMemoryPayloadsService(root=tmp_path / "payloads")
-    staging_service = _make_staging_service(payloads_service=payloads_service)
+    staging_service = _make_staging_service(
+        payloads_service=payloads_service, stages_database=stages_database
+    )
 
     template = PythonAgentTemplate()
     template._services = make_extension_services(
@@ -306,7 +319,7 @@ async def test_python_generator_staging_registers_stage_and_exports_cradle(
     assert staged_payload.name == "beacon.py"
     assert stager_payload.name == f"beacon_stager{expected_ext}"
 
-    stage = staging_service.get_by_key(key=f"eula-{cradle}-{staging_format}")
+    stage = await staging_service.get_by_key(key=f"eula-{cradle}-{staging_format}")
     assert stage.source_type is StageSourceType.PAYLOAD
     assert stage.resource_id == staged_payload.resource_id
     assert stage.max_downloads == 2
@@ -348,6 +361,7 @@ async def test_golang_generator_staging_registers_stage_and_exports_cradle(
     target_os,
     expected_ext,
     expected_snippet,
+    stages_database,
 ):
     async def _fake_runtime_check():
         return None
@@ -375,7 +389,9 @@ async def test_golang_generator_staging_registers_stage_and_exports_cradle(
     )
 
     payloads_service = _InMemoryPayloadsService(root=tmp_path / "payloads")
-    staging_service = _make_staging_service(payloads_service=payloads_service)
+    staging_service = _make_staging_service(
+        payloads_service=payloads_service, stages_database=stages_database
+    )
 
     template = GolangAgentTemplate()
     template._services = make_extension_services(
@@ -406,7 +422,7 @@ async def test_golang_generator_staging_registers_stage_and_exports_cradle(
     assert staged_payload.name == expected_bin_name
     assert stager_payload.name == f"implant_stager{expected_ext}"
 
-    stages = staging_service.get_all()
+    stages = await staging_service.get_all()
     assert len(stages) == 1
     stage = stages[0]
     assert stage.key is None
@@ -420,9 +436,13 @@ async def test_golang_generator_staging_registers_stage_and_exports_cradle(
         assert "\n" not in stager_content
 
 
-async def test_duplicate_staging_key_fails_build_step_cleanly(tmp_path):
+async def test_duplicate_staging_key_fails_build_step_cleanly(
+    tmp_path, stages_database
+):
     payloads_service = _InMemoryPayloadsService(root=tmp_path / "payloads")
-    staging_service = _make_staging_service(payloads_service=payloads_service)
+    staging_service = _make_staging_service(
+        payloads_service=payloads_service, stages_database=stages_database
+    )
 
     template = PythonAgentTemplate()
     template._services = make_extension_services(
@@ -445,10 +465,12 @@ async def test_duplicate_staging_key_fails_build_step_cleanly(tmp_path):
     assert second.status.state is State.ERRORED
 
 
-async def test_python_eula_e2e_staging_via_http_listener(tmp_path):
+async def test_python_eula_e2e_staging_via_http_listener(tmp_path, stages_database):
     port = _free_local_port()
     payloads_service = _InMemoryPayloadsService(root=tmp_path / "payloads")
-    staging_service = _make_staging_service(payloads_service=payloads_service)
+    staging_service = _make_staging_service(
+        payloads_service=payloads_service, stages_database=stages_database
+    )
 
     template = PythonAgentTemplate()
     template._services = make_extension_services(
@@ -474,7 +496,7 @@ async def test_python_eula_e2e_staging_via_http_listener(tmp_path):
     assert generator.status.state is State.COMPLETED
 
     stager_payload = payloads_service.created[1]
-    stage = staging_service.get_by_key(key="py-live-stage")
+    stage = await staging_service.get_by_key(key="py-live-stage")
     assert stage.download_count == 0
 
     db_dir = tmp_path / "db"
@@ -510,6 +532,7 @@ async def test_python_eula_e2e_staging_via_http_listener(tmp_path):
         )
         try:
             agent = await harness.wait_for_agent(count=1)
+            stage = await staging_service.get(stage_id=stage.stage_id)
             assert stage.download_count == 1
             assert stage.status is StageStatus.EXHAUSTED
 
@@ -532,7 +555,7 @@ async def test_python_eula_e2e_staging_via_http_listener(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("go") is None, reason="Go toolchain not installed")
-async def test_golang_eula_e2e_staging_via_http_listener(tmp_path):
+async def test_golang_eula_e2e_staging_via_http_listener(tmp_path, stages_database):
     port = _free_local_port()
     parameters = {
         "remote_host": "127.0.0.1",
@@ -558,13 +581,15 @@ async def test_golang_eula_e2e_staging_via_http_listener(tmp_path):
     assert build.returncode == 0, build.stderr
 
     payloads_service = _InMemoryPayloadsService(root=tmp_path / "payloads")
-    staging_service = _make_staging_service(payloads_service=payloads_service)
+    staging_service = _make_staging_service(
+        payloads_service=payloads_service, stages_database=stages_database
+    )
     staged_payload = await payloads_service.add_file(
         build_parameters=parameters,
         path=binary,
         name=binary.name,
     )
-    stage = staging_service.create(
+    stage = await staging_service.create(
         source_type=StageSourceType.PAYLOAD,
         resource_id=staged_payload.resource_id,
         key="go-live-stage",
@@ -634,6 +659,7 @@ async def test_golang_eula_e2e_staging_via_http_listener(tmp_path):
         )
         try:
             agent = await harness.wait_for_agent(count=1)
+            stage = await staging_service.get(stage_id=stage.stage_id)
             assert stage.download_count == 1
             assert stage.status is StageStatus.EXHAUSTED
 

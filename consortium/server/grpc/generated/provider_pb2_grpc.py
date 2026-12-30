@@ -189,8 +189,8 @@ class ListenerBridgeStub:
     INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
     if registration is denied or aborted or a requested stage cannot be served (disabled,
     exhausted, listener not allowed, or backing resource missing), with NOT_FOUND if the
-    listener has no such agent or no stage matches, and with INTERNAL if reading or streaming
-    stage content from storage fails.
+    listener has no such agent or no stage matches, and with INTERNAL if the server cannot
+    read a stage from its database, or reading or streaming stage content from storage fails.
     """
 
     def __init__(self, channel):
@@ -234,8 +234,8 @@ class ListenerBridgeServicer:
     INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
     if registration is denied or aborted or a requested stage cannot be served (disabled,
     exhausted, listener not allowed, or backing resource missing), with NOT_FOUND if the
-    listener has no such agent or no stage matches, and with INTERNAL if reading or streaming
-    stage content from storage fails.
+    listener has no such agent or no stage matches, and with INTERNAL if the server cannot
+    read a stage from its database, or reading or streaming stage content from storage fails.
     """
 
     def RegisterAgent(self, request, context):
@@ -314,8 +314,8 @@ class ListenerBridge:
     INVALID_ARGUMENT if a message or metadata payload is not valid, with FAILED_PRECONDITION
     if registration is denied or aborted or a requested stage cannot be served (disabled,
     exhausted, listener not allowed, or backing resource missing), with NOT_FOUND if the
-    listener has no such agent or no stage matches, and with INTERNAL if reading or streaming
-    stage content from storage fails.
+    listener has no such agent or no stage matches, and with INTERNAL if the server cannot
+    read a stage from its database, or reading or streaming stage content from storage fails.
     """
 
     @staticmethod

@@ -37,6 +37,7 @@ from consortium.framework.object_exceptions import (
 from consortium.framework.options import SingleValueOption
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.repository_database import RepositoryDatabase
+from consortium.server.database.stages_database import StagesDatabase
 from consortium.server.database.tasks_database import TasksDatabase
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.models.server_models import ExtensionTimeoutsConfigModel
@@ -742,6 +743,7 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
             payloads_service=payloads_service,
             assets_service=assets_service,
             listeners_service=listeners_service,
+            stages_database=StagesDatabase(session_factory=session_factory),
         )
 
         channels_service = ChannelsService(events_service=events)
@@ -825,7 +827,7 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
             content=stage1_bytes,
             name="eula_full.bin",
         )
-        stage = staging_service.create(
+        stage = await staging_service.create(
             source_type=StageSourceType.ASSET,
             resource_id=stage1_asset.resource_id,
             max_downloads=1,
@@ -862,6 +864,7 @@ async def test_session_based_auto_staging_end_to_end(tmp_path: pathlib.Path):
         assert await launch.payload.read() == stage1_bytes
 
         # 5. Burn-after-read stage is now EXHAUSTED; clean up Stage 0.
+        stage = await staging_service.get(stage_id=stage.stage_id)
         assert stage.download_count == 1
         assert stage.status is StageStatus.EXHAUSTED
         await agents_service.deregister(agent_id=stage0_agent.agent_id)

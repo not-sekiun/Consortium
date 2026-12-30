@@ -33,6 +33,9 @@ from consortium.framework.framework_exceptions.listeners_framework_exceptions im
 from consortium.framework.object_exceptions.repository_object_exceptions import (
     RepositoryResourceFileSystemError,
 )
+from consortium.framework.service_exceptions.staging_service_exceptions import (
+    StagingDatabaseError,
+)
 from consortium.server.grpc.generated import (
     provider_pb2 as pb2,
     provider_pb2_grpc as pb2_grpc,
@@ -789,7 +792,7 @@ async def test_consume_stage_streams_multi_chunk_file_and_records_metadata(
         content=content,
         name="implant.bin",
     )
-    stage = server_services.staging.create(
+    stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="remote/implant",
@@ -826,6 +829,7 @@ async def test_consume_stage_streams_multi_chunk_file_and_records_metadata(
     assert header.filename == "implant.bin"
     assert header.content_type
     assert header.is_archive is False
+    stage = await server_services.staging.get(stage_id=stage.stage_id)
     assert stage.download_count == 1
     assert len(served_events) == 1
     assert served_events[0].data["listener_id"] == str(listener.listener_id)
@@ -844,7 +848,7 @@ async def test_consume_stage_streams_directory_stage_as_zip_archive(
         archive_file_format="zip",
         name="loader_dir",
     )
-    stage = server_services.staging.create(
+    stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
     )
@@ -873,7 +877,7 @@ async def test_consume_stage_streams_empty_file_as_header_only(
         content=b"",
         name="empty.bin",
     )
-    stage = server_services.staging.create(
+    stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="empty",
@@ -893,7 +897,7 @@ async def test_consume_stage_rejects_unknown_or_stopped_run_with_permission_deni
         content=b"payload",
         name="small.bin",
     )
-    stage = server_services.staging.create(
+    stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="run-check",
@@ -910,6 +914,7 @@ async def test_consume_stage_rejects_unknown_or_stopped_run_with_permission_deni
         provider.consume_stage(run_id, stage.key),
         grpc.StatusCode.PERMISSION_DENIED,
     )
+    stage = await server_services.staging.get(stage_id=stage.stage_id)
     assert stage.download_count == 0
 
 
@@ -946,7 +951,7 @@ async def test_consume_stage_rejects_invalid_metadata_with_invalid_argument(
         content=b"payload",
         name="small.bin",
     )
-    stage = server_services.staging.create(
+    stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="meta-check",
@@ -957,6 +962,7 @@ async def test_consume_stage_rejects_invalid_metadata_with_invalid_argument(
         provider.consume_stage(run_id, stage.key, metadata=bad_metadata),
         grpc.StatusCode.INVALID_ARGUMENT,
     )
+    stage = await server_services.staging.get(stage_id=stage.stage_id)
     assert stage.download_count == 0
 
 
@@ -974,19 +980,19 @@ async def test_consume_stage_enforces_status_scoping_exhaustion_and_missing_reso
     )
     other_run_id = await _start_run(listeners, other_listener, provider)
 
-    disabled_stage = server_services.staging.create(
+    disabled_stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="disabled",
         enabled=False,
     )
-    burn_stage = server_services.staging.create(
+    burn_stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="burn",
         max_downloads=1,
     )
-    scoped_stage = server_services.staging.create(
+    scoped_stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="scoped",
@@ -996,7 +1002,7 @@ async def test_consume_stage_enforces_status_scoping_exhaustion_and_missing_reso
         content=b"ephemeral",
         name="ephemeral.bin",
     )
-    missing_stage = server_services.staging.create(
+    missing_stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=missing_asset.resource_id,
         key="missing",
@@ -1029,6 +1035,34 @@ async def test_consume_stage_enforces_status_scoping_exhaustion_and_missing_reso
     )
 
 
+async def test_consume_stage_returns_internal_without_database_detail(
+    provider, server_services, run_id, monkeypatch
+):
+    asset = await server_services.assets.create_file(
+        content=b"payload",
+        name="small.bin",
+    )
+    await server_services.staging.create(
+        source_type=StageSourceType.ASSET,
+        resource_id=asset.resource_id,
+        key="database-error",
+    )
+
+    async def _fail(*args, **kwargs):
+        raise StagingDatabaseError(
+            operation="reserve a stage download",
+            underlying_error="injected database detail",
+        )
+
+    monkeypatch.setattr(server_services.staging, "consume", _fail)
+
+    with pytest.raises(grpc.aio.AioRpcError) as exc_info:
+        await provider.consume_stage(run_id, "database-error")
+
+    assert exc_info.value.code() == grpc.StatusCode.INTERNAL
+    assert "injected" not in exc_info.value.details()
+
+
 async def test_consume_stage_returns_internal_on_pre_header_and_mid_stream_fs_errors(
     provider, server_services, run_id, monkeypatch
 ):
@@ -1037,14 +1071,14 @@ async def test_consume_stage_returns_internal_on_pre_header_and_mid_stream_fs_er
         content=content,
         name="failing.bin",
     )
-    stage = server_services.staging.create(
+    stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="fs-error",
     )
 
     # Pre-header filesystem error during consume rolls back the download count.
-    async def _fail_build_delivery(stage, resource):
+    async def _fail_build_delivery(record, resource):
         raise RepositoryResourceFileSystemError(
             operation="read stage",
             path=str(resource.path),
@@ -1058,6 +1092,7 @@ async def test_consume_stage_returns_internal_on_pre_header_and_mid_stream_fs_er
         provider.consume_stage(run_id, stage.key),
         grpc.StatusCode.INTERNAL,
     )
+    stage = await server_services.staging.get(stage_id=stage.stage_id)
     assert stage.download_count == 0
     monkeypatch.undo()
 
@@ -1124,7 +1159,7 @@ async def test_consume_stage_cancels_and_refunds_when_listener_run_ends_during_p
         archive_file_format="zip",
         name="slow_dir",
     )
-    stage = server_services.staging.create(
+    stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=asset.resource_id,
         key="slow-pack",
@@ -1148,6 +1183,7 @@ async def test_consume_stage_cancels_and_refunds_when_listener_run_ends_during_p
         await listeners.cancel(listener_id=listener.listener_id)
         await provider.receive("cancel_listener")
         await _assert_refused(fetching, grpc.StatusCode.PERMISSION_DENIED)
+        stage = await server_services.staging.get(stage_id=stage.stage_id)
         assert stage.download_count == 0
     finally:
         release.set()
@@ -1165,7 +1201,7 @@ async def test_consume_stage_client_cancel_refunds_prep_and_closes_mid_stream(
         archive_file_format="zip",
         name="cancel_dir",
     )
-    dir_stage = server_services.staging.create(
+    dir_stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=dir_asset.resource_id,
         key="cancel-prep",
@@ -1192,7 +1228,9 @@ async def test_consume_stage_client_cancel_refunds_prep_and_closes_mid_stream(
         with pytest.raises((asyncio.CancelledError, grpc.aio.AioRpcError)):
             await reading
         async with asyncio.timeout(5):
-            while dir_stage.download_count != 0:
+            while (
+                await server_services.staging.get(stage_id=dir_stage.stage_id)
+            ).download_count != 0:
                 await asyncio.sleep(0.01)
     finally:
         release.set()
@@ -1203,7 +1241,7 @@ async def test_consume_stage_client_cancel_refunds_prep_and_closes_mid_stream(
         content=b"streaming-bytes-" * 16_000,
         name="stream.bin",
     )
-    file_stage = server_services.staging.create(
+    file_stage = await server_services.staging.create(
         source_type=StageSourceType.ASSET,
         resource_id=file_asset.resource_id,
         key="cancel-stream",

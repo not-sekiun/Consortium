@@ -16,6 +16,9 @@ if TYPE_CHECKING:
 class StageProtocol(Protocol):
     """A hosted stage managed by `StagingService`.
 
+    A snapshot of the stage as it was when it was returned: later changes and downloads
+    do not show on it. Fetch the stage again to see them.
+
     Attributes:
         stage_id: Unique server-assigned UUID of the stage.
         key: Optional unique opaque locator for addressing this stage, or `None`.

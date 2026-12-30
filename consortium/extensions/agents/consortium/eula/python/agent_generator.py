@@ -147,7 +147,7 @@ class BuildAgent(BaseAgentGeneratorBuildStep):
         cradle = parameters["staging_cradle"]
         staging_format = parameters["staging_format"]
         try:
-            stage = self.services.staging.create(
+            stage = await self.services.staging.create(
                 source_type=StageSourceType.PAYLOAD,
                 resource_id=staged_payload.resource_id,
                 key=parameters["staging_key"],
