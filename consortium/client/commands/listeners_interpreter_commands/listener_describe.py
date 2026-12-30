@@ -11,6 +11,7 @@ from consortium.client.repl_interface.base_command import (
 )
 from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.ui.messages import print_success
+from consortium.client.utils.commands.resource_ids import resolve_listener_id
 
 
 # Paired with `rename`: both act on a listener that already exists. Giving a description
@@ -44,11 +45,17 @@ class ListenerDescribeCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
+        listener_id = await resolve_listener_id(
+            rest_api=rest_api, typed_id=parsed_args.listener_id[0]
+        )
+        if listener_id is None:
+            return ContinueSignal()
+
         listener = await rest_api.get_listener(
-            listener_id=parsed_args.listener_id[0],
+            listener_id=listener_id,
         )
         await rest_api.update_listener(
-            listener_id=parsed_args.listener_id[0],
+            listener_id=listener_id,
             description=parsed_args.description[0],
         )
         print_success(

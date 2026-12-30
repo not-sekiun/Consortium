@@ -39,6 +39,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
         """
         Examples:
           task list  # If no filters are provided, list all tasks for the current agent being interacted with regardless of status.
+          task list --search download --reverse --limit 10  # The 10 newest that match.
           task list --running --completed
             # Lists RUNNING plus terminal SUCCEEDED, FAILED, ERRORED, and CANCELLED tasks.
           task list 123e4567-e89b-12d3-a456-426614174000
@@ -63,9 +64,7 @@ class TaskCommand(TaskAgentsInterpreterCommand):
         agent_tasks = await self._get_tasks_to_list(
             rest_api=rest_api,
             agent_id=agent.agent_id,
-            display_queued=parsed_args.queued,
-            display_running=parsed_args.running,
-            display_completed=parsed_args.completed,
+            parsed_args=parsed_args,
         )
         commands_to_required_arguments_map = (
             await self._compute_agent_commands_to_required_arguments_map(

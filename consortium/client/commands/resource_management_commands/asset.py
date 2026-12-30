@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from prompt_toolkit.completion import PathCompleter
 from rich.table import Table
 
-from consortium.api.models.repository_models import AssetModel
+from consortium.api.models.repository_models import AssetModel, AssetSort
 from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -52,6 +52,7 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
         """,
     )
     resource_plural = "assets"
+    resource_sort_type = AssetSort
     resource_article = "an"
     resource_list_extra_column = "Uploaded By"
     autocompletes = {
@@ -99,8 +100,8 @@ class AssetCommand(BaseRepositoryResourceCommand[AssetModel]):
             default="",
         )
 
-    async def _get_all_resources(self, rest_api: RestAPI) -> list[AssetModel]:
-        return await rest_api.get_all_assets()
+    def _get_list_method(self, rest_api: RestAPI):
+        return rest_api.get_all_assets
 
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str

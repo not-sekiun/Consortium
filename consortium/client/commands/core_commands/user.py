@@ -3,6 +3,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from rich.table import Table
 from rich.text import Text
 
+from consortium.api.models.user_models import UserSort
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -18,7 +19,14 @@ from consortium.client.ui.formatters import (
 )
 from consortium.client.ui.messages import print_success
 from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
-from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    add_limit_argument,
+    add_search_argument,
+    add_sort_arguments,
+    get_sort_value,
+)
+from consortium.client.utils.commands.resource_ids import resolve_id
 
 
 class UserCommand(BaseConnectedCommand):
@@ -63,6 +71,11 @@ class UserCommand(BaseConnectedCommand):
             ),
         )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(
+            parser=parser_list, searched_fields="username or display name"
+        )
+        add_sort_arguments(parser=parser_list, sort_type=UserSort)
+        add_limit_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -139,7 +152,11 @@ class UserCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        users = await context.client_session.rest_api.get_all_users()
+        users = await context.client_session.rest_api.get_all_users(
+            search=parsed_args.search,
+            sort=get_sort_value(parsed_args=parsed_args, sort_type=UserSort),
+            limit=parsed_args.limit,
+        )
 
         table = Table(title="Users", highlight=True)
         add_id_column(table=table)
@@ -264,6 +281,17 @@ class UserCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
+
+        if parsed_args.sub_command != "list" and parsed_args.user_id is not None:
+            user_id = await resolve_id(
+                typed_id=parsed_args.user_id,
+                list_method=context.client_session.rest_api.get_all_users,
+                id_field="user_id",
+                kind="user",
+            )
+            if user_id is None:
+                return ContinueSignal()
+            parsed_args.user_id = user_id
 
         match parsed_args.sub_command:
             case "list":

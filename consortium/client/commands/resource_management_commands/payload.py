@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from rich.table import Table
 
-from consortium.api.models.repository_models import PayloadModel
+from consortium.api.models.repository_models import PayloadModel, PayloadSort
 from consortium.client.commands.base_commands import BaseRepositoryResourceCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.ui.console import console
@@ -39,6 +39,7 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
         """,
     )
     resource_plural = "payloads"
+    resource_sort_type = PayloadSort
     resource_article = "a"
     resource_list_extra_column = "Agent Type"
     info_verbose_help = "Display full agent template information including all options."
@@ -52,8 +53,8 @@ class PayloadCommand(BaseRepositoryResourceCommand[PayloadModel]):
         "delete": Autocomplete.PAYLOAD_ID,
     }
 
-    async def _get_all_resources(self, rest_api: RestAPI) -> list[PayloadModel]:
-        return await rest_api.get_all_payloads()
+    def _get_list_method(self, rest_api: RestAPI):
+        return rest_api.get_all_payloads
 
     async def _get_resource_by_id(
         self, rest_api: RestAPI, resource_id: str

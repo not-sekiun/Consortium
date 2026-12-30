@@ -27,6 +27,9 @@ class AgentTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
     template_kind = "agent template"
     template_id_arg = "agent_template_id"
 
+    def _get_list_method(self, rest_api: RestAPI):
+        return rest_api.get_all_agent_templates
+
     async def _get_template_by_id(
         self,
         rest_api: RestAPI,

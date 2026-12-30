@@ -37,8 +37,8 @@ Pass `-v` (or `--verbose`) to display the full agent template including all of i
 options:
 
 ```text
-payload info a1b2c3d4-...       # show payload details and a template summary
-payload info a1b2c3d4-... -v    # also show the full agent template and its options
+payload info a1b2c3d4           # show payload details and a template summary
+payload info a1b2c3d4 -v        # also show the full agent template and its options
 ```
 
 The verbose view reads the agent template from the server, so it also needs the
@@ -56,10 +56,10 @@ are produced as a directory rather than a single file. For those, pass `--decomp
 automatically decompress the downloaded payload directory:
 
 ```text
-payload download a1b2c3d4-...               # download the payload
-payload download a1b2c3d4-... --decompress  # download and decompress a payload directory
-payload download a1b2c3d4-... -o ./out.exe  # download to a specific path
-payload download a1b2c3d4-... -w             # overwrite an existing file
+payload download a1b2c3d4               # download the payload
+payload download a1b2c3d4 --decompress  # download and decompress a payload directory
+payload download a1b2c3d4 -o ./out.exe  # download to a specific path
+payload download a1b2c3d4 -w            # overwrite an existing file
 ```
 
 A payload's name is whatever it was built or renamed as, extension included, and it is the

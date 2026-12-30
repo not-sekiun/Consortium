@@ -27,8 +27,8 @@ Every session operation is a sub-command of `session`:
 | `session describe [session_id] <description>`  | Describe the current or specified session                    |
 | `session disconnect [session_id]`              | Disconnect and remove the current or specified session       |
 
-Sub-command names, server names and session IDs tab complete, so you rarely need to type or paste a
-full UUID. Each sub-command carries its own help:
+Sub-command names, server names and session IDs tab complete, and the
+[start of an ID](../client-usage-overview.md#ids) is enough. Each sub-command carries its own help:
 
 ```text
 session --help           # list the available sub-commands

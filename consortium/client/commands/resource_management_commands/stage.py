@@ -4,7 +4,6 @@ import json
 import os
 import pathlib
 import tempfile
-import uuid
 from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from typing import Any
 
@@ -14,7 +13,7 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.api.models.enums import StageSourceType
-from consortium.api.models.stage_models import StageModel
+from consortium.api.models.stage_models import StageModel, StageSort
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
     ContinueSignal,
@@ -39,11 +38,19 @@ from consortium.client.ui.tables import (
 )
 from consortium.client.utils.commands.arguments import (
     add_full_id_argument,
+    add_limit_argument,
+    add_search_argument,
+    add_sort_arguments,
+    get_sort_value,
     positive_int,
 )
 from consortium.client.utils.commands.repository_resources import (
     archive_directory_to_file,
     report_resource_upload_progress,
+)
+from consortium.client.utils.commands.resource_ids import (
+    resolve_id,
+    resolve_listener_id,
 )
 from consortium.client.utils.environment_utils import (
     print_containerized_missing_path_notice,
@@ -129,6 +136,11 @@ class StageCommand(BaseConnectedCommand):
             ),
         )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(
+            parser=parser_list, searched_fields="name, description or key"
+        )
+        add_sort_arguments(parser=parser_list, sort_type=StageSort)
+        add_limit_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -191,7 +203,6 @@ class StageCommand(BaseConnectedCommand):
             "-l",
             "--allowed-listener-id",
             dest="allowed_listener_ids",
-            type=uuid.UUID,
             help=(
                 "Listener ID permitted to serve this stage; repeat for more. "
                 "Omit to allow any staging-enabled listener."
@@ -262,7 +273,6 @@ class StageCommand(BaseConnectedCommand):
             "-l",
             "--allowed-listener-id",
             dest="allowed_listener_ids",
-            type=uuid.UUID,
             help=(
                 "Listener ID permitted to serve this stage; repeat for more. "
                 "Omit to allow any staging-enabled listener."
@@ -335,7 +345,6 @@ class StageCommand(BaseConnectedCommand):
             "-l",
             "--allowed-listener-id",
             dest="allowed_listener_ids",
-            type=uuid.UUID,
             help="Replace the allowed listener IDs; repeat for more.",
             action="append",
             default=None,
@@ -401,7 +410,11 @@ class StageCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        stages = await context.client_session.rest_api.get_all_stages()
+        stages = await context.client_session.rest_api.get_all_stages(
+            search=parsed_args.search,
+            sort=get_sort_value(parsed_args=parsed_args, sort_type=StageSort),
+            limit=parsed_args.limit,
+        )
 
         table = Table(title="Stages", highlight=True)
         add_id_column(table=table)
@@ -676,8 +689,56 @@ class StageCommand(BaseConnectedCommand):
         print_success(f"Deleted stage '{parsed_args.stage_id}'")
         return ContinueSignal()
 
+    # Puts the whole ID in the place of every typed one, before anything is changed.
+    # False once the reason one could not be was printed.
+    @staticmethod
+    async def _resolve_ids(parsed_args: Namespace, context: ConnectedContext) -> bool:
+        rest_api = context.client_session.rest_api
+
+        if parsed_args.sub_command in ("info", "update", "delete"):
+            stage_id = await resolve_id(
+                typed_id=parsed_args.stage_id,
+                list_method=rest_api.get_all_stages,
+                id_field="stage_id",
+                kind="stage",
+            )
+            if stage_id is None:
+                return False
+            parsed_args.stage_id = stage_id
+
+        if parsed_args.sub_command == "create":
+            resource_id = await resolve_id(
+                typed_id=parsed_args.resource_id,
+                list_method=rest_api.get_all_payloads
+                if parsed_args.source_type == StageSourceType.PAYLOAD.value
+                else rest_api.get_all_assets,
+                id_field="resource_id",
+                kind=parsed_args.source_type.lower(),
+            )
+            if resource_id is None:
+                return False
+            parsed_args.resource_id = resource_id
+
+        if (
+            parsed_args.sub_command in ("create", "upload", "update")
+            and parsed_args.allowed_listener_ids is not None
+        ):
+            listener_ids = []
+            for typed_id in parsed_args.allowed_listener_ids:
+                listener_id = await resolve_listener_id(
+                    rest_api=rest_api, typed_id=typed_id
+                )
+                if listener_id is None:
+                    return False
+                listener_ids.append(listener_id)
+            parsed_args.allowed_listener_ids = listener_ids
+
+        return True
+
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
+        if not await self._resolve_ids(parsed_args=parsed_args, context=context):
+            return ContinueSignal()
 
         match parsed_args.sub_command:
             case "list":

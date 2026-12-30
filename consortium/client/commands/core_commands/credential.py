@@ -3,6 +3,7 @@ from argparse import ArgumentParser, Namespace, RawDescriptionHelpFormatter
 from rich.segment import Segment, Segments
 from rich.table import Table
 
+from consortium.api.models.credential_models import CredentialSort
 from consortium.api.models.enums import CredentialStatus, CredentialType
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -19,8 +20,12 @@ from consortium.client.ui.messages import print_error, print_success, print_warn
 from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
 from consortium.client.utils.commands.arguments import (
     add_full_id_argument,
-    positive_int,
+    add_limit_argument,
+    add_search_argument,
+    add_sort_arguments,
+    get_sort_value,
 )
+from consortium.client.utils.commands.resource_ids import resolve_id
 from consortium.terminal.text import escape_text
 
 _TYPE_CHOICES = [secret_type.value for secret_type in CredentialType]
@@ -38,7 +43,7 @@ class CredentialCommand(BaseConnectedCommand):
           credential info 123e4567-e89b-12d3-a456-426614174000
           credential secret 123e4567-e89b-12d3-a456-426614174000
           credential sightings 123e4567-e89b-12d3-a456-426614174000
-          credential update 123e4567-... --status VALID --tag reused
+          credential update 123e4567 --status VALID --tag reused  # The start of an ID is enough
           credential delete 123e4567-e89b-12d3-a456-426614174000
 
         Notes:
@@ -81,12 +86,12 @@ class CredentialCommand(BaseConnectedCommand):
             help="Only credentials in this status.",
         )
         parser_list.add_argument("--tag", help="Only credentials carrying this tag.")
-        parser_list.add_argument(
-            "--limit",
-            type=positive_int,
-            help="Maximum number of credentials to show.",
-        )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(
+            parser=parser_list, searched_fields="realm, username or description"
+        )
+        add_sort_arguments(parser=parser_list, sort_type=CredentialSort)
+        add_limit_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -177,6 +182,8 @@ class CredentialCommand(BaseConnectedCommand):
             if parsed_args.status is not None
             else None,
             tag=parsed_args.tag,
+            search=parsed_args.search,
+            sort=get_sort_value(parsed_args=parsed_args, sort_type=CredentialSort),
             limit=parsed_args.limit,
         )
         table = Table(title="Credentials", highlight=True)
@@ -351,6 +358,18 @@ class CredentialCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
+
+        # Every other sub-command acts on one credential.
+        if parsed_args.sub_command != "list":
+            credential_id = await resolve_id(
+                typed_id=parsed_args.credential_id,
+                list_method=context.client_session.rest_api.get_all_credentials,
+                id_field="credential_id",
+                kind="credential",
+            )
+            if credential_id is None:
+                return ContinueSignal()
+            parsed_args.credential_id = credential_id
 
         match parsed_args.sub_command:
             case "list":

@@ -112,7 +112,7 @@ create --no-start # create the generator without starting it
 ```text
 generators                      # enter the Generators interpreter
 template list                   # find the template you want
-use a1b2c3d4-...                # enter the template's context
+use a1b2c3d4                    # enter the template's context
 option list                     # review the configurable options
 set callback_host 10.0.0.5      # configure options as needed
 set callback_port 8443

@@ -11,6 +11,7 @@ from consortium.client.repl_interface.base_command import (
 )
 from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.ui.messages import print_success
+from consortium.client.utils.commands.resource_ids import resolve_agent_generator_id
 
 
 class GeneratorDeleteCommand(BaseConnectedCommand):
@@ -36,13 +37,19 @@ class GeneratorDeleteCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
+        agent_generator_id = await resolve_agent_generator_id(
+            rest_api=rest_api, typed_id=parsed_args.agent_generator_id[0]
+        )
+        if agent_generator_id is None:
+            return ContinueSignal()
+
         # If agent generator does not exist, a RESTAPIError is raised and caught by
         # the outer try-except block
         agent_generator = await rest_api.get_agent_generator(
-            parsed_args.agent_generator_id[0],
+            agent_generator_id,
         )
         _ = await rest_api.delete_agent_generator(
-            agent_generator_id=parsed_args.agent_generator_id[0],
+            agent_generator_id=agent_generator_id,
         )
         print_success(
             f"Deleted agent generator: '{agent_generator.name}' "

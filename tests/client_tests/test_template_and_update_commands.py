@@ -160,6 +160,8 @@ _AGENT_TEMPLATE_ID = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
 _LISTENER_TEMPLATE_ID = "b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e"
 _CURRENT_TEMPLATE_ID = "c3d4e5f6-a7b8-4c9d-8e1f-2a3b4c5d6e7f"
 _TARGET_TEMPLATE_ID = "d4e5f6a7-b8c9-4d0e-9f2a-3b4c5d6e7f80"
+_RESOURCE_ID = "e5f6a7b8-c9d0-4e1f-8a2b-3c4d5e6f7a81"
+_GENERATOR_ID = "f6a7b8c9-d0e1-4f2a-9b3c-4d5e6f7a8b92"
 
 
 def _agent_template(template_id=_AGENT_TEMPLATE_ID, name="AgentTpl"):
@@ -330,7 +332,12 @@ async def test_template_use_switches_and_guards_current_template(
         template_factory(template_id=_CURRENT_TEMPLATE_ID, name="Current")
     )
     target = template_factory(template_id=_TARGET_TEMPLATE_ID, name="Target")
-    rest_api = SimpleNamespace(**{rest_method: AsyncMock(return_value=target)})
+    rest_api = SimpleNamespace(
+        **{
+            rest_method: AsyncMock(return_value=target),
+            f"get_all_{context_attr}s": AsyncMock(),
+        }
+    )
 
     standalone = standalone_cls()
     sig1 = await standalone.run(
@@ -816,26 +823,33 @@ async def test_parameter_update_commands_update_and_validate(
                 return_value=template_factory(template_id=_CURRENT_TEMPLATE_ID)
             ),
             update_method: AsyncMock(
-                return_value=_model(resource_model, {resource_id_key: "res-1"})
+                return_value=_model(resource_model, {resource_id_key: _RESOURCE_ID})
             ),
+            f"get_all_{resource_id_key.removesuffix('_id')}s": AsyncMock(),
         }
     )
 
-    await cmd.run(_context(rest_api, cmd.parse_arguments(["res-1", "port", "4444"])))
+    await cmd.run(
+        _context(rest_api, cmd.parse_arguments([_RESOURCE_ID, "port", "4444"]))
+    )
     getattr(rest_api, update_method).assert_awaited_once_with(
         **{
-            resource_id_key: "res-1",
+            resource_id_key: _RESOURCE_ID,
             "parameters": {"port": 4444},
         }
     )
     assert "Updated" in capsys.readouterr().out
 
     getattr(rest_api, update_method).reset_mock()
-    await cmd.run(_context(rest_api, cmd.parse_arguments(["res-1", "unknown", "x"])))
+    await cmd.run(
+        _context(rest_api, cmd.parse_arguments([_RESOURCE_ID, "unknown", "x"]))
+    )
     getattr(rest_api, update_method).assert_not_awaited()
     assert "parameter not found: 'unknown'" in capsys.readouterr().out
 
-    await cmd.run(_context(rest_api, cmd.parse_arguments(["res-1", "port", "bad_int"])))
+    await cmd.run(
+        _context(rest_api, cmd.parse_arguments([_RESOURCE_ID, "port", "bad_int"]))
+    )
     getattr(rest_api, update_method).assert_not_awaited()
     assert capsys.readouterr().out
 
@@ -949,7 +963,7 @@ def _make_agent_generator(
 def _generator_info_context(
     rest_api: SimpleNamespace,
     *,
-    agent_generator_id: str = "gen-1",
+    agent_generator_id: str = _GENERATOR_ID,
     limit: int | None = None,
     offset: int | None = None,
 ) -> SimpleNamespace:
@@ -970,6 +984,7 @@ async def test_generator_info_handles_empty_build_steps(monkeypatch):
     )
 
     rest_api = SimpleNamespace(
+        get_all_agent_generators=AsyncMock(),
         get_agent_generator=AsyncMock(
             return_value=_make_agent_generator(build_steps=[])
         ),
@@ -987,7 +1002,7 @@ async def test_generator_info_handles_empty_build_steps(monkeypatch):
     assert "Agent Generator Build Step Errors" not in output
     assert "0s" in output
     rest_api.get_agent_generator.assert_awaited_once_with(
-        agent_generator_id="gen-1",
+        agent_generator_id=_GENERATOR_ID,
         limit=None,
         offset=None,
     )
@@ -1022,6 +1037,7 @@ async def test_generator_info_formats_elapsed_time_and_forwards_pagination(
         },
     ]
     rest_api = SimpleNamespace(
+        get_all_agent_generators=AsyncMock(),
         get_agent_generator=AsyncMock(
             return_value=_make_agent_generator(
                 build_steps=build_steps,
@@ -1043,7 +1059,7 @@ async def test_generator_info_formats_elapsed_time_and_forwards_pagination(
     started = format_datetime_as_human_readable_str("2026-11-25T00:05:00+00:00")
     assert (started in output) is (first_datetime_started is not None)
     rest_api.get_agent_generator.assert_awaited_once_with(
-        agent_generator_id="gen-1",
+        agent_generator_id=_GENERATOR_ID,
         limit=20,
         offset=-5,
     )
@@ -1075,6 +1091,7 @@ async def test_generator_info_renders_build_step_errors_panel(monkeypatch):
         },
     ]
     rest_api = SimpleNamespace(
+        get_all_agent_generators=AsyncMock(),
         get_agent_generator=AsyncMock(
             return_value=_make_agent_generator(
                 build_steps=build_steps,

@@ -15,11 +15,14 @@ class ListenerTemplateCommand(
 
     # Always retrieve template info from the server rather than cached state because
     # the set of loaded compatible agent templates may have changed.
-    def _resolve_template_id(
+    async def _resolve_template_id(
         self,
         parsed_args: Namespace,
         context: UseListenerTemplateContext,
-    ) -> str:
-        if parsed_args.listener_template_id is not None:
-            return parsed_args.listener_template_id
-        return str(context.listener_template.template_id)
+    ) -> str | None:
+        if parsed_args.listener_template_id is None:
+            return str(context.listener_template.template_id)
+        return await super()._resolve_template_id(
+            parsed_args=parsed_args,
+            context=context,
+        )

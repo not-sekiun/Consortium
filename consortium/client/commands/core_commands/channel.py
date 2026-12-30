@@ -11,12 +11,16 @@ from consortium.client.repl_interface.autocompletes import Autocomplete
 from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.ui.messages import print_error
-from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    add_limit_argument,
+)
 from consortium.client.utils.commands.channels import (
     ChannelAttachment,
     attach_to_channels,
     display_all_channels,
 )
+from consortium.client.utils.commands.resource_ids import resolve_id
 
 
 class ChannelCommand(BaseConnectedCommand):
@@ -49,6 +53,7 @@ class ChannelCommand(BaseConnectedCommand):
             help="List every open channel with its metadata.",
         )
         add_full_id_argument(parser=parser_list)
+        add_limit_argument(parser=parser_list)
 
         parser_attach = subparsers.add_parser(
             "attach",
@@ -88,7 +93,9 @@ class ChannelCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         display_all_channels(
-            channels=await context.client_session.rest_api.get_all_channels(),
+            channels=await context.client_session.rest_api.get_all_channels(
+                limit=parsed_args.limit
+            ),
             full_id=parsed_args.full_id,
         )
         return ContinueSignal()
@@ -99,7 +106,15 @@ class ChannelCommand(BaseConnectedCommand):
         context: ConnectedContext,
     ) -> InterpreterSignal:
         rest_api = context.client_session.rest_api
-        channel = await rest_api.get_channel(channel_id=parsed_args.channel_id)
+        channel_id = await resolve_id(
+            typed_id=parsed_args.channel_id,
+            list_method=rest_api.get_all_channels,
+            id_field="channel_id",
+            kind="channel",
+        )
+        if channel_id is None:
+            return ContinueSignal()
+        channel = await rest_api.get_channel(channel_id=channel_id)
         attachment = ChannelAttachment(
             name=str(channel.channel_id),
             channel_id=str(channel.channel_id),

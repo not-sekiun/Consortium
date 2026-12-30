@@ -26,6 +26,9 @@ class ListenerTemplateUseCommand[TContext: ConnectedContext = ConnectedContext](
     template_kind = "listener template"
     template_id_arg = "listener_template_id"
 
+    def _get_list_method(self, rest_api: RestAPI):
+        return rest_api.get_all_listener_templates
+
     async def _get_template_by_id(
         self,
         rest_api: RestAPI,

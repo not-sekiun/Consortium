@@ -25,6 +25,7 @@ from consortium.client.ui.formatters import (
 from consortium.client.ui.tables import add_table_row
 from consortium.client.utils.commands.arguments import positive_int
 from consortium.client.utils.commands.event_logs import create_event_log_table
+from consortium.client.utils.commands.resource_ids import resolve_agent_generator_id
 
 
 class GeneratorInfoCommand(BaseConnectedCommand):
@@ -34,6 +35,7 @@ class GeneratorInfoCommand(BaseConnectedCommand):
         """
         Examples:
           info 123e4567-e89b-12d3-a456-426614174000
+          info 123e4567  # The start of an ID is enough
           info 123e4567-e89b-12d3-a456-426614174000 --limit 20  # Show last 20 event log entries (tail)
           info 123e4567-e89b-12d3-a456-426614174000 --offset 0 --limit 5  # Show first 5 event log entries
           info 123e4567-e89b-12d3-a456-426614174000 --offset -5 --limit 10  # Show 10 entries starting from 5th from end
@@ -78,8 +80,14 @@ class GeneratorInfoCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
+        agent_generator_id = await resolve_agent_generator_id(
+            rest_api=rest_api, typed_id=parsed_args.agent_generator_id[0]
+        )
+        if agent_generator_id is None:
+            return ContinueSignal()
+
         agent_generator = await rest_api.get_agent_generator(
-            agent_generator_id=parsed_args.agent_generator_id[0],
+            agent_generator_id=agent_generator_id,
             limit=parsed_args.limit,
             offset=parsed_args.offset,
         )

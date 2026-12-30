@@ -73,6 +73,13 @@ class BaseParameterUpdateCommand(BaseConnectedCommand, ABC):
         )
 
     @abstractmethod
+    async def _resolve_resource_id(
+        self,
+        rest_api: RestAPI,
+        typed_id: str,
+    ) -> str | None: ...
+
+    @abstractmethod
     async def _get_template_options(
         self,
         rest_api: RestAPI,
@@ -91,7 +98,12 @@ class BaseParameterUpdateCommand(BaseConnectedCommand, ABC):
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
-        resource_id = getattr(parsed_args, self.resource_id_arg)[0]
+        resource_id = await self._resolve_resource_id(
+            rest_api=rest_api,
+            typed_id=getattr(parsed_args, self.resource_id_arg)[0],
+        )
+        if resource_id is None:
+            return ContinueSignal()
 
         template_options = await self._get_template_options(
             rest_api=rest_api,

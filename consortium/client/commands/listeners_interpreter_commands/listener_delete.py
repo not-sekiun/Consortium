@@ -18,6 +18,7 @@ from consortium.client.ui.formatters import (
 from consortium.client.ui.messages import print_success, print_warning
 from consortium.client.ui.prompts import confirm_yes_no
 from consortium.client.utils.commands.arguments import add_yes_argument
+from consortium.client.utils.commands.resource_ids import resolve_listener_id
 
 
 class ListenerDeleteCommand(BaseConnectedCommand):
@@ -45,10 +46,16 @@ class ListenerDeleteCommand(BaseConnectedCommand):
         parsed_args = context.parsed_args
         rest_api = context.client_session.rest_api
 
+        listener_id = await resolve_listener_id(
+            rest_api=rest_api, typed_id=parsed_args.listener_id[0]
+        )
+        if listener_id is None:
+            return ContinueSignal()
+
         # If listener does not exist, a RESTAPIError is raised and caught by the
         # outer try-except block
         listener = await rest_api.get_listener(
-            parsed_args.listener_id[0],
+            listener_id,
         )
 
         if (
@@ -75,7 +82,7 @@ class ListenerDeleteCommand(BaseConnectedCommand):
                 return ContinueSignal()
 
         _ = await rest_api.delete_listener(
-            listener_id=parsed_args.listener_id[0],
+            listener_id=listener_id,
         )
         print_success(
             f"Deleted listener: '{listener.name}' ({listener.listener_id})",

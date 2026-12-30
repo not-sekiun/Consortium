@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from consortium.client.commands.base_commands import BaseParameterUpdateCommand
 from consortium.client.repl_interface.autocompletes import Autocomplete
+from consortium.client.utils.commands.resource_ids import resolve_agent_generator_id
 
 if TYPE_CHECKING:
     from consortium.api.models.option_models import OptionModel
@@ -19,6 +20,13 @@ class GeneratorUpdateCommand(BaseParameterUpdateCommand):
     resource_kind = "agent generator"
     resource_article = "an"
     resource_id_arg = "agent_generator_id"
+
+    async def _resolve_resource_id(
+        self,
+        rest_api: RestAPI,
+        typed_id: str,
+    ) -> str | None:
+        return await resolve_agent_generator_id(rest_api=rest_api, typed_id=typed_id)
 
     async def _get_template_options(
         self,

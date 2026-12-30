@@ -8,7 +8,10 @@ from consortium.api.exceptions import (
     RestAPIConnectionError,
     RestAPIError,
 )
-from consortium.api.models.user_account_models import UserAccountModel
+from consortium.api.models.user_account_models import (
+    UserAccountModel,
+    UserAccountSort,
+)
 from consortium.api.rest import RestAPI
 from consortium.client.models.context_models import ConnectedContext
 from consortium.client.models.interpreter_signal_models import (
@@ -24,7 +27,14 @@ from consortium.client.ui.formatters import (
 )
 from consortium.client.ui.messages import print_error, print_success, print_warning
 from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
-from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    add_limit_argument,
+    add_search_argument,
+    add_sort_arguments,
+    get_sort_value,
+)
+from consortium.client.utils.commands.resource_ids import is_id_or_prefix, resolve_id
 
 
 class UserAccountCommand(BaseConnectedCommand):
@@ -74,6 +84,9 @@ class UserAccountCommand(BaseConnectedCommand):
             ),
         )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(parser=parser_list, searched_fields="username")
+        add_sort_arguments(parser=parser_list, sort_type=UserAccountSort)
+        add_limit_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -266,7 +279,11 @@ class UserAccountCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        accounts = await context.client_session.rest_api.get_all_user_accounts()
+        accounts = await context.client_session.rest_api.get_all_user_accounts(
+            search=parsed_args.search,
+            sort=get_sort_value(parsed_args=parsed_args, sort_type=UserAccountSort),
+            limit=parsed_args.limit,
+        )
 
         table = Table(title="User Accounts", highlight=True)
         add_id_column(table=table)
@@ -320,11 +337,18 @@ class UserAccountCommand(BaseConnectedCommand):
 
     @staticmethod
     async def _resolve_role_id(rest_api: RestAPI, role: str) -> str | None:
-        # Accepts a role name or ID; prints the available roles when neither matches.
+        # Accepts a role name or ID; prints the available roles when it is neither.
         roles = await rest_api.get_all_roles()
         for candidate in roles:
-            if role in (candidate.name, str(candidate.role_id)):
+            if role == candidate.name:
                 return str(candidate.role_id)
+        if is_id_or_prefix(role):
+            return await resolve_id(
+                typed_id=role,
+                list_method=rest_api.get_all_roles,
+                id_field="role_id",
+                kind="role",
+            )
         available = ", ".join(candidate.name for candidate in roles) or "none"
         print_error(f"Unknown role '{role}'. Available roles: {available}.")
         return None
@@ -486,6 +510,20 @@ class UserAccountCommand(BaseConnectedCommand):
 
     async def run(self, context: ConnectedContext) -> InterpreterSignal:
         parsed_args = context.parsed_args
+
+        if (
+            parsed_args.sub_command not in ("list", "create")
+            and parsed_args.user_account_id is not None
+        ):
+            user_account_id = await resolve_id(
+                typed_id=parsed_args.user_account_id,
+                list_method=context.client_session.rest_api.get_all_user_accounts,
+                id_field="user_account_id",
+                kind="user account",
+            )
+            if user_account_id is None:
+                return ContinueSignal()
+            parsed_args.user_account_id = user_account_id
 
         match parsed_args.sub_command:
             case "list":

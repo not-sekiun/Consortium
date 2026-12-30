@@ -4,6 +4,7 @@ from rich.table import Table
 from rich.text import Text
 
 from consortium.api.models.enums import UserPermissions
+from consortium.api.models.role_models import RoleSort
 from consortium.api.permission_groups import expand_permissions
 from consortium.api.rest import RestAPI
 from consortium.client.models.context_models import ConnectedContext
@@ -20,7 +21,14 @@ from consortium.client.ui.formatters import (
 )
 from consortium.client.ui.messages import print_error, print_success
 from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
-from consortium.client.utils.commands.arguments import add_full_id_argument
+from consortium.client.utils.commands.arguments import (
+    add_full_id_argument,
+    add_limit_argument,
+    add_search_argument,
+    add_sort_arguments,
+    get_sort_value,
+)
+from consortium.client.utils.commands.resource_ids import is_id_or_prefix, resolve_id
 
 _PERMISSION_HELP = (
     "A permission the role grants, ALL, or a group: a domain (listeners), an action "
@@ -64,6 +72,9 @@ class RoleCommand(BaseConnectedCommand):
             help="List all roles along with their essential information.",
         )
         add_full_id_argument(parser=parser_list)
+        add_search_argument(parser=parser_list, searched_fields="name or description")
+        add_sort_arguments(parser=parser_list, sort_type=RoleSort)
+        add_limit_argument(parser=parser_list)
 
         parser_info = subparsers.add_parser(
             "info",
@@ -168,11 +179,18 @@ class RoleCommand(BaseConnectedCommand):
 
     @staticmethod
     async def _resolve_role_id(rest_api: RestAPI, role: str) -> str | None:
-        # Accepts a role name or ID; prints the available roles when neither matches.
+        # Accepts a role name or ID; prints the available roles when it is neither.
         roles = await rest_api.get_all_roles()
         for candidate in roles:
-            if role in (candidate.name, str(candidate.role_id)):
+            if role == candidate.name:
                 return str(candidate.role_id)
+        if is_id_or_prefix(role):
+            return await resolve_id(
+                typed_id=role,
+                list_method=rest_api.get_all_roles,
+                id_field="role_id",
+                kind="role",
+            )
         available = ", ".join(candidate.name for candidate in roles) or "none"
         print_error(f"Unknown role '{role}'. Available roles: {available}.")
         return None
@@ -187,7 +205,11 @@ class RoleCommand(BaseConnectedCommand):
         parsed_args: Namespace,
         context: ConnectedContext,
     ) -> InterpreterSignal:
-        roles = await context.client_session.rest_api.get_all_roles()
+        roles = await context.client_session.rest_api.get_all_roles(
+            search=parsed_args.search,
+            sort=get_sort_value(parsed_args=parsed_args, sort_type=RoleSort),
+            limit=parsed_args.limit,
+        )
         # No event says that a role was created or deleted, so the role IDs to complete
         # are fetched again after each listing and each change made here.
         context.client_session.completion_store.invalidate(Autocomplete.ROLE_ID)
@@ -319,7 +341,7 @@ class RoleCommand(BaseConnectedCommand):
             return ContinueSignal()
         await rest_api.delete_role(role_id=role_id)
         context.client_session.completion_store.invalidate(Autocomplete.ROLE_ID)
-        print_success(f"Deleted role '{parsed_args.role}'")
+        print_success(f"Deleted role '{parsed_args.role}' ({role_id})")
 
         return ContinueSignal()
 

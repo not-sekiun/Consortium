@@ -1,4 +1,7 @@
+from __future__ import annotations
+
 import uuid
+from typing import TYPE_CHECKING
 
 from rich.table import Table
 from rich.text import Text
@@ -23,8 +26,31 @@ from consortium.client.ui.formatters import (
 )
 from consortium.client.ui.messages import print_error, print_error_detail, print_success
 from consortium.client.ui.tables import add_id_column, add_table_row, create_id_cell
+from consortium.client.utils.commands.resource_ids import resolve_id
+
+if TYPE_CHECKING:
+    from consortium.client.client_session import ClientSession
 
 client_sessions_service = client_singletons.client_sessions_service
+
+
+# The client holds its sessions itself, so their IDs are looked up here, by the same rules
+# as those of the server.
+async def resolve_client_session_id(typed_id: str) -> str | None:
+    async def list_client_sessions(id_prefix: str, limit: int) -> list[ClientSession]:
+        prefix = id_prefix.replace("-", "").lower()
+        return [
+            client_session
+            for client_session in client_sessions_service.get_all()
+            if str(client_session.client_session_id).replace("-", "").startswith(prefix)
+        ][:limit]
+
+    return await resolve_id(
+        typed_id=typed_id,
+        list_method=list_client_sessions,
+        id_field="client_session_id",
+        kind="client session",
+    )
 
 
 async def disconnect_client_session(client_session_id: str | uuid.UUID) -> None:
