@@ -64,7 +64,7 @@ def format_primitive(value: Any) -> str:
     if value is None:
         return UNSET
     if isinstance(value, bool):
-        return "On" if value else "Off"
+        return "True" if value else "False"
     if value == "":
         return '""'
     return str(value)

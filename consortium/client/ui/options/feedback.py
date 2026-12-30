@@ -1,5 +1,6 @@
 import difflib
 from collections.abc import Iterable
+from typing import Literal
 
 from rich.text import Text
 
@@ -16,16 +17,21 @@ from consortium.client.ui.options.formatting import (
 _DIFFERENCE_STYLES = {"+": "green", "-": "red", "~": "yellow"}
 
 
-# `[+] limit   100 -> 250`, with what a collection gained and lost underneath.
+# `[+] Set 'limit': 100 -> 250`, with what a collection gained and lost underneath.
 def print_change(
-    option: OptionModel, before: object, after: object, to_default: bool = False
+    option: OptionModel,
+    before: object,
+    after: object,
+    action: Literal["Set", "Reset", "Unset"] = "Set",
 ) -> None:
-    name = Text(option.name, style="cyan")
+    name = Text.assemble("'", (option.name, "cyan"), "'")
     if values_equal(option, before, after):
         print_info(Text.assemble(name, f" is already {format_value(option, after)}"))
         return
-    summary = Text.assemble(name, "   ", format_transition(option, before, after))
-    if to_default:
+    summary = Text.assemble(
+        f"{action} ", name, ": ", format_transition(option, before, after)
+    )
+    if action == "Reset":
         summary.append(" (default)", style="bright_black")
     print_success(summary)
     for line in format_difference(option, before, after):

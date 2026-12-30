@@ -19,7 +19,7 @@ def set_value(template: TemplateInUse, option_name: str, value: Any) -> None:
     option = template.options[option_name]
     before = template.option_values[option_name]
     template.option_values[option_name] = value
-    print_change(option=option, before=before, after=value)
+    print_change(option=option, before=before, after=value, action="Set")
 
 
 def reset_value(template: TemplateInUse, option_name: str) -> None:
@@ -27,7 +27,7 @@ def reset_value(template: TemplateInUse, option_name: str) -> None:
     before = template.option_values[option_name]
     value = copy.deepcopy(option.default_value)
     template.option_values[option_name] = value
-    print_change(option=option, before=before, after=value, to_default=True)
+    print_change(option=option, before=before, after=value, action="Reset")
 
 
 def _unset_value(option: OptionModel) -> Any:
@@ -49,7 +49,7 @@ def unset_value(template: TemplateInUse, option_name: str) -> None:
     before = template.option_values[option_name]
     value = _unset_value(option)
     template.option_values[option_name] = value
-    print_change(option=option, before=before, after=value)
+    print_change(option=option, before=before, after=value, action="Unset")
 
 
 # Opens the editor of the option's type. Cancelling it, with Esc or Ctrl+C, changes

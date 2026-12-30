@@ -337,8 +337,8 @@ async def test_browser_resets_and_unsets_and_refuses_to_unset_multi_choice(capsy
 @pytest.mark.parametrize(
     ("option", "value", "expected"),
     [
-        (single_value("verbose", "bool", False), False, "Off"),
-        (single_value("verbose", "bool", False), True, "On"),
+        (single_value("verbose", "bool", False), False, "False"),
+        (single_value("verbose", "bool", False), True, "True"),
         (single_value("title", "str", None), None, "<unset>"),
         (single_value("title", "str", None), "", '""'),
         (single_value("limit", "int", 5), 100, "100"),
@@ -508,7 +508,19 @@ def test_sparse_toggleable_default_is_equal_to_explicit_false_entries(capsys):
     print_change(COLUMN_OPTION, {"alpha": True}, explicit)
     out = capsys.readouterr().out
     assert out.startswith("[*]")
-    assert "already" in out
+    assert "'columns' is already" in out
+
+    arrow = console.symbols.arrow
+    print_change(FORMAT, "json", "xml", action="Set")
+    assert capsys.readouterr().out == f"[+] Set 'format': json {arrow} xml\n"
+
+    print_change(FORMAT, "xml", "text", action="Reset")
+    assert (
+        capsys.readouterr().out == f"[+] Reset 'format': xml {arrow} text (default)\n"
+    )
+
+    print_change(FORMAT, "text", None, action="Unset")
+    assert capsys.readouterr().out == f"[+] Unset 'format': text {arrow} <unset>\n"
 
 
 def test_print_unknown_option_suggests_close_match(capsys):
