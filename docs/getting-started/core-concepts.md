@@ -2,7 +2,7 @@
 
 How Consortium's pieces fit together, and what each term means across the docs.
 
-## The big picture
+## Architecture
 
 ![Consortium architecture diagram, from top to bottom. Clients and harnesses: REPL clients, the Python client and the agentic harness connect to the Consortium server over its API, and AI harnesses connect over MCP. The Consortium server holds the REST and WebSocket API, the MCP server (mounted by a plugin), the core and framework, storage, extensions and the gRPC server. Operations: generators, agent handlers and listeners run locally, and remote providers run generators and listeners over gRPC. Generators build agents, agent handlers task them, and listeners exchange C2 traffic with them. Agents and implants: the built-in Python and Golang Eula agents, and custom agents in any language.](../assets/architecture_light.svg#only-light){ .diagram-zoomable }
 ![Consortium architecture diagram, from top to bottom. Clients and harnesses: REPL clients, the Python client and the agentic harness connect to the Consortium server over its API, and AI harnesses connect over MCP. The Consortium server holds the REST and WebSocket API, the MCP server (mounted by a plugin), the core and framework, storage, extensions and the gRPC server. Operations: generators, agent handlers and listeners run locally, and remote providers run generators and listeners over gRPC. Generators build agents, agent handlers task them, and listeners exchange C2 traffic with them. Agents and implants: the built-in Python and Golang Eula agents, and custom agents in any language.](../assets/architecture_dark.svg#only-dark){ .diagram-zoomable }
