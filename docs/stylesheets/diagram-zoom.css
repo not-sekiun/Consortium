@@ -3,6 +3,9 @@ div.mermaid {
   cursor: zoom-in;
   animation: diagram-zoom-fade 0.2s ease-out;
 }
+img.diagram-zoomable {
+  cursor: zoom-in;
+}
 .diagram-zoom {
   max-width: none;
   max-height: none;
@@ -34,7 +37,10 @@ div.mermaid {
 .diagram-zoom__stage:active {
   cursor: grabbing;
 }
-.diagram-zoom__stage div.mermaid {
+.diagram-zoom__stage div.mermaid,
+.diagram-zoom__stage .diagram-zoom__image {
+  display: block;
+  max-width: none;
   margin: 0;
   cursor: inherit;
   animation: none;
