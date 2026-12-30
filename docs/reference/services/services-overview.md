@@ -3,6 +3,11 @@
 Services are how an extension acts on the server: starting listeners, tasking agents,
 reading assets, emitting events and so on. Each page documents one service.
 
+To find the right service by what you want to do, see
+[Working with Services](../../framework-api/working-with-services.md). For worked
+examples that combine several services, see
+[Tutorials](../../framework-api/tutorials/tutorials-overview.md).
+
 `consortium.framework.services` describes the services as protocols, which the server
 implements. Your extension uses them through `self.services` and never creates one.
 Import a protocol to name a service in a type hint, for example in a helper function:

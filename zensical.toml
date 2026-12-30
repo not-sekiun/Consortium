@@ -151,8 +151,17 @@ nav = [
     ] },
     { "Framework API" = [
         "framework-api/framework-api-overview.md",
+        "framework-api/working-with-services.md",
         "framework-api/runnable-lifecycle.md",
         "framework-api/persisting-extension-data.md",
+        { "Tutorials" = [
+            "framework-api/tutorials/tutorials-overview.md",
+            "framework-api/tutorials/survey-every-new-agent.md",
+            "framework-api/tutorials/set-up-an-operation-in-one-step.md",
+            "framework-api/tutorials/collect-files-and-credentials.md",
+            "framework-api/tutorials/build-a-live-status-page.md",
+            "framework-api/tutorials/give-every-agent-its-own-key.md"
+        ] },
         { "Listeners" = [
             "framework-api/listeners/listeners-overview.md",
             { "Building a Listener Profile" = [
@@ -286,6 +295,7 @@ nav = [
             "reference/services/authorization-service-reference.md",
             "reference/services/channels-service-reference.md",
             "reference/services/connected-agents-service-reference.md",
+            "reference/services/credentials-service-reference.md",
             "reference/services/encryption-service-reference.md",
             "reference/services/event-hooks-service-reference.md",
             "reference/services/events-service-reference.md",
@@ -313,6 +323,7 @@ nav = [
                 "reference/services/service-exceptions/authorization-service-errors.md",
                 "reference/services/service-exceptions/channels-service-errors.md",
                 "reference/services/service-exceptions/collection-service-errors.md",
+                "reference/services/service-exceptions/credentials-service-errors.md",
                 "reference/services/service-exceptions/database-service-errors.md",
                 "reference/services/service-exceptions/encryption-service-errors.md",
                 "reference/services/service-exceptions/event-hooks-service-errors.md",
