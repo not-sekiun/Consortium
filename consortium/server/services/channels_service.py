@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Collection
 
 from loguru import logger
 from pydantic import JsonValue
@@ -19,6 +20,7 @@ from consortium.framework.services.channels_service import (
 )
 from consortium.server.services.events_service import EventsService
 from consortium.server.utils.background_task_utils import run_async_background_task
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -97,8 +99,26 @@ class ChannelsService(ChannelsServiceProtocol):
             self.dispose(channel_id=channel.channel_id)
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[OpenChannel]:
-        return list(self._channels.values())
+    def get_all(
+        self,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[OpenChannel]:
+        return filter_sort_and_page_items(
+            items=self._channels.values(),
+            get_id=lambda channel: channel.channel_id,
+            get_search_texts=lambda channel: (),
+            sort_keys={},
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=None,
+            limit=limit,
+            offset=offset,
+        )
 
     @log_and_propagate_error_on_service_method
     def get(self, channel_id: str | uuid.UUID) -> OpenChannel:

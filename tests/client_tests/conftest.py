@@ -588,7 +588,7 @@ class FakeServer:
                 UserModel, username=user or "", role={"name": "ADMIN"}
             )
         # Every collection, such as `/agents`.
-        if method == "GET" and path.count("/") == 1:
+        if method == "GET" and (path.count("/") == 1 or path == "/ws/channels"):
             return 200, []
         return 204, None
 

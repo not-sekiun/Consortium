@@ -1,5 +1,6 @@
 import asyncio
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -437,3 +438,42 @@ async def test_updating_listener_rejects_none_for_optional_option_with_default()
             listener.listener_id,
             parameters={"with_default": None},
         )
+
+
+async def test_listener_list_filters_searches_and_sorts_by_its_fields():
+    first, second = (
+        SimpleNamespace(
+            listener_id=uuid.uuid4(),
+            name=name,
+            description=description,
+            listener_type=listener_type,
+            status=SimpleNamespace(state=state),
+            datetime_created=created,
+            to_json=dict,
+        )
+        for created, (name, description, listener_type, state) in enumerate(
+            (
+                ("zulu", "first port", "tcp", State.RUNNING),
+                ("alpha", "second port", "udp", State.INITIALIZED),
+            )
+        )
+    )
+    template = MagicMock(spec=["create_listener"])
+    template.create_listener.side_effect = [first, second]
+    service, _ = _make_service(template)
+    for _ in range(2):
+        service.create(listener_template_id=uuid.uuid4(), parameters={})
+
+    for filters, expected in (
+        ({}, [first, second]),
+        ({"listener_type": "udp"}, [second]),
+        ({"status": State.RUNNING}, [first]),
+        ({"search": "ZUL"}, [first]),
+        ({"search": "second"}, [second]),
+        ({"sort": "-datetime_created"}, [second, first]),
+        ({"sort": "name"}, [second, first]),
+        ({"ids": [second.listener_id]}, [second]),
+        ({"id_prefix": str(first.listener_id)}, [first]),
+        ({"limit": 1, "offset": 1}, [second]),
+    ):
+        assert service.get_all(**filters) == expected, filters

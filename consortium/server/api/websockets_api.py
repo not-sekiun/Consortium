@@ -29,6 +29,7 @@ from consortium.server.models.union_response_models import (
 )
 from consortium.server.objects.user_objects import User
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     Services,
     get_current_user,
     is_rate_limiting_disabled,
@@ -145,18 +146,30 @@ async def websocket_endpoint(
 @router.get(
     "/channels",
     dependencies=[requires(UserPermissions.USE_CHANNELS_WEBSOCKET)],
-    responses={200: {"model": list[ChannelModel]}},
+    responses={
+        200: {"model": list[ChannelModel]},
+        422: {"model": RequestValidationErrorResponse},
+    },
     tags=["Channels"],
     summary="Get All Channels",
     description=(
-        "List every open channel with its metadata: what is open, attached or backed "
-        "up, never what a channel is for."
+        "List open channels with their metadata, in the order they were opened: "
+        "what is open, attached or backed up, never what a channel is for. They can "
+        "be filtered by ID and paged."
     ),
 )
-async def get_all_channels(services: Services) -> list[ChannelModel]:
-    return [
-        ChannelModel(**channel.to_json()) for channel in services.channels.get_all()
-    ]
+async def get_all_channels(
+    services: Services,
+    collection_query: CollectionQuery,
+) -> list[ChannelModel]:
+    channels = services.channels.get_all(
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
+    return [ChannelModel(**channel.to_json()) for channel in channels]
 
 
 @router.get(

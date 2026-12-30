@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
-from consortium.api.models.repository_models import AssetModel
+from consortium.api.models.repository_models import AssetModel, AssetSort
 from consortium.api.models.request_body_models import (
     UpdateRepositoryResourceRequestBodyModel,
 )
@@ -35,7 +35,12 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.objects.user_objects import User
-from consortium.server.server_dependencies import Services, get_current_user, requires
+from consortium.server.server_dependencies import (
+    CollectionQuery,
+    Services,
+    get_current_user,
+    requires,
+)
 from consortium.server.utils.http_utils import create_repository_download_response
 
 router = APIRouter(
@@ -71,19 +76,35 @@ _resource_not_found_error = (
     dependencies=[requires(UserPermissions.READ_ALL_ASSETS)],
     responses={
         200: {"model": list[AssetModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Assets",
-    description="List metadata for all assets in the repository.",
+    description=(
+        "List metadata for assets in the repository. They can be filtered, searched "
+        "by name and description, sorted and paged."
+    ),
 )
-async def get_all_assets(services: Services) -> list[AssetModel]:
+async def get_all_assets(
+    services: Services,
+    collection_query: CollectionQuery,
+    user_account_id: UUID4 | None = None,
+    sort: AssetSort = "datetime_created",
+) -> list[AssetModel]:
     try:
-        assets = await services.assets.serialize_assets(
-            assets=services.assets.get_all()
+        assets = services.assets.get_all(
+            user_account_id=user_account_id,
+            ids=collection_query.ids,
+            id_prefix=collection_query.id_prefix,
+            search=collection_query.search,
+            sort=sort,
+            limit=collection_query.limit,
+            offset=collection_query.offset,
         )
+        serialized_assets = await services.assets.serialize_assets(assets=assets)
     except UserAccountsDatabaseError:
         raise InternalServerError() from None
 
-    return [AssetModel.model_validate(asset) for asset in assets]
+    return [AssetModel.model_validate(asset) for asset in serialized_assets]
 
 
 @router.get(

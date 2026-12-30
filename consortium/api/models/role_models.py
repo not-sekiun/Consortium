@@ -1,6 +1,14 @@
+from typing import Literal
+
 from pydantic import UUID4, BaseModel
 
 from consortium.api.models.enums import UserPermissions
+
+RoleSort = Literal[
+    "name",
+    "-name",
+]
+"""The order of a list of roles: a field, or `-field` for descending."""
 
 
 class RoleReferenceModel(BaseModel):

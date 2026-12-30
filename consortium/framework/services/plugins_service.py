@@ -1,8 +1,10 @@
 import uuid
 from abc import abstractmethod
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from consortium.api.models.extension_models import ExtensionSort
     from consortium.framework.plugins.base_plugin import BasePlugin
 
 
@@ -144,9 +146,37 @@ class PluginsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all(self) -> list[BasePlugin]:
-        """Returns a list of all plugins loaded in the service.
+    def get_all(
+        self,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ExtensionSort = "label",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[BasePlugin]:
+        """Returns the loaded plugins that match every filter, sorted and then paged.
+
+        Without arguments, every loaded plugin is returned, ordered by label.
+
+        Args:
+            ids: Only plugins with these IDs. An empty collection matches no plugins.
+                IDs that no plugin has, and values that are not valid UUIDs, are left
+                out.
+            id_prefix: Only plugins whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no plugins.
+            search: Only plugins whose label, name or description contains this text,
+                ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `label` and `name`
+                each ignores case. Plugins with the same value are ordered by ID.
+            limit: The most plugins to return. When `None`, all matching plugins are
+                returned.
+            offset: How many matching plugins to skip, in the order of `sort`. Plugins
+                loaded or unloaded between two calls can shift a page.
 
         Returns:
-            A list of all plugins loaded in the service.
+            The matching plugins. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """

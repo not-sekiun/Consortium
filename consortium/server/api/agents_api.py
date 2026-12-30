@@ -3,8 +3,9 @@ from pydantic import UUID4
 
 from consortium.api.models.agent_models import (
     AgentModel,
+    AgentSort,
 )
-from consortium.api.models.enums import UserPermissions
+from consortium.api.models.enums import AgentStatus, UserPermissions
 from consortium.api.models.request_body_models import (
     AgentTaskRequestBodyModel,
     UpdateAgentRequestBodyModel,
@@ -30,6 +31,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     Services,
     requires,
 )
@@ -55,14 +57,34 @@ _agent_not_found_error = api_excs.AgentNotFoundError.from_consortium_exception(
     dependencies=[requires(UserPermissions.READ_ALL_AGENTS)],
     responses={
         200: {"model": list[AgentModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Agents",
-    description="List all registered agents.",
+    description=(
+        "List registered agents. They can be filtered, searched by name, description, "
+        "hostname, user, remote IP and local IP, sorted and paged."
+    ),
 )
 async def get_all_agents(
     services: Services,
+    collection_query: CollectionQuery,
+    agent_type: str | None = None,
+    status: AgentStatus | None = None,
+    listener_id: UUID4 | None = None,
+    sort: AgentSort = "datetime_first_checked_in",
 ):
-    return [AgentModel(**agent.to_json()) for agent in services.agents.get_all()]
+    agents = services.agents.get_all(
+        agent_type=agent_type,
+        status=status,
+        listener_id=listener_id,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
+    return [AgentModel(**agent.to_json()) for agent in agents]
 
 
 @router.get(

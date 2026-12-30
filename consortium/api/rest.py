@@ -31,9 +31,15 @@ from consortium.api.exceptions import (
     RestAPIProtocolError,
     RestAPITLSError,
 )
-from consortium.api.models.agent_generator_models import AgentGeneratorModel
-from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.agent_template_models import AgentTemplateModel
+from consortium.api.models.agent_generator_models import (
+    AgentGeneratorModel,
+    AgentGeneratorSort,
+)
+from consortium.api.models.agent_models import AgentModel, AgentSort
+from consortium.api.models.agent_template_models import (
+    AgentTemplateModel,
+    AgentTemplateSort,
+)
 from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.credential_models import (
     CredentialBulkIngestResultModel,
@@ -48,26 +54,32 @@ from consortium.api.models.enums import (
     CredentialType,
     StageSourceType,
 )
-from consortium.api.models.listener_models import ListenerModel
-from consortium.api.models.listener_template_models import ListenerTemplateModel
+from consortium.api.models.listener_models import ListenerModel, ListenerSort
+from consortium.api.models.listener_template_models import (
+    ListenerTemplateModel,
+    ListenerTemplateSort,
+)
 from consortium.api.models.remote_provider_models import (
     RemoteProviderModel,
     RemoteProviderSummaryModel,
 )
 from consortium.api.models.repository_models import (
     ArtifactModel,
+    ArtifactSort,
     AssetModel,
+    AssetSort,
     PayloadModel,
+    PayloadSort,
 )
-from consortium.api.models.role_models import RoleModel
+from consortium.api.models.role_models import RoleModel, RoleSort
 from consortium.api.models.server_models import ReleaseModel, ServerConfigResponseModel
-from consortium.api.models.stage_models import StageModel
+from consortium.api.models.stage_models import StageModel, StageSort
 from consortium.api.models.task_models import TaskModel, TaskSort
 from consortium.api.models.user_account_models import (
     UserAccountModel,
     UserAccountSort,
 )
-from consortium.api.models.user_models import UserModel
+from consortium.api.models.user_models import UserModel, UserSort
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 
 # The `logger_type` this transport's log records are bound with.
@@ -417,15 +429,49 @@ class RestAPI:
         """
         return await self._request_model("POST", "/ws/tickets", WebsocketTicketModel)
 
-    async def get_all_channels(self) -> list[ChannelModel]:
-        """List every open channel with its metadata.
+    async def get_all_channels(
+        self,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[ChannelModel]:
+        """List open channels with their metadata, in the order they were opened.
 
         Requires the `USE_CHANNELS_WEBSOCKET` permission.
 
+        Args:
+            ids: Only return channels with these IDs, at most 100. IDs that do not exist
+                are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return channels whose ID starts with this. Case and hyphens
+                do not matter.
+            search: A channel has no text to search, so no channel matches any value.
+            limit: The most channels to return, from 1 to 1000. All when `None`.
+            offset: How many matching channels to skip.
+
         Returns:
-            The open channels.
+            The matching channels.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/ws/channels", _CHANNEL_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/ws/channels",
+            _CHANNEL_LIST,
+            params=_without_none(
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def get_channel(self, channel_id: str) -> ChannelModel:
         """Return the metadata of the specified open channel.
@@ -470,16 +516,58 @@ class RestAPI:
             "GET", "/server/config", ServerConfigResponseModel
         )
 
-    async def get_all_listener_templates(self) -> list[ListenerTemplateModel]:
-        """List all registered listener templates and their declared options.
+    async def get_all_listener_templates(
+        self,
+        listener_type: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ListenerTemplateSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[ListenerTemplateModel]:
+        """List registered listener templates and their declared options.
 
-        Requires the `READ_ALL_LISTENER_TEMPLATES` permission.
+        Requires the `READ_ALL_LISTENER_TEMPLATES` permission. Every filter narrows the
+        result; omitted ones do not filter.
+
+        Args:
+            listener_type: Only return listener templates of this listener type.
+            ids: Only return listener templates with these IDs, at most 100. IDs that do
+                not exist are left out. An empty collection returns an empty list
+                without a request.
+            id_prefix: Only return listener templates whose ID starts with this. Case
+                and hyphens do not matter.
+            search: Only return listener templates whose label, name or description
+                contains this text, ignoring case.
+            sort: `label`, the default, or `name`, or either of them with a leading `-`
+                for descending.
+            limit: The most listener templates to return, from 1 to 1000. All when
+                `None`.
+            offset: How many matching listener templates to skip.
 
         Returns:
-            Every listener template the server has loaded.
+            The matching listener templates.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
+        if ids is not None and not ids:
+            return []
         return await self._request_model(
-            "GET", "/listener-templates", _LISTENER_TEMPLATE_LIST
+            "GET",
+            "/listener-templates",
+            _LISTENER_TEMPLATE_LIST,
+            params=_without_none(
+                listener_type=listener_type,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
         )
 
     async def get_listener_template(
@@ -554,18 +642,75 @@ class RestAPI:
             },
         )
 
-    async def get_all_listeners(self) -> list[ListenerModel]:
-        """List all listeners without their event log entries.
+    async def get_all_listeners(
+        self,
+        listener_type: str | None = None,
+        status: Literal[
+            "INITIALIZED",
+            "STARTED",
+            "RUNNING",
+            "STOPPING",
+            "COMPLETED",
+            "STOPPED",
+            "CANCELLED",
+            "ERRORED",
+            "FATAL",
+        ]
+        | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ListenerSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[ListenerModel]:
+        """List listeners without their event log entries.
 
         The returned listeners carry the event log's total count and progress but an
         empty entries list. Use `get_listener` to read entries.
 
-        Requires the `READ_ALL_LISTENERS` permission.
+        Requires the `READ_ALL_LISTENERS` permission. Every filter narrows the result;
+        omitted ones do not filter.
+
+        Args:
+            listener_type: Only return listeners of this listener type.
+            status: Only return listeners in this state.
+            ids: Only return listeners with these IDs, at most 100. IDs that do not
+                exist are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return listeners whose ID starts with this. Case and hyphens
+                do not matter.
+            search: Only return listeners whose name or description contains this text,
+                ignoring case.
+            sort: `datetime_created` for oldest first, the default, or `name`, or either
+                of them with a leading `-` for descending.
+            limit: The most listeners to return, from 1 to 1000. All when `None`.
+            offset: How many matching listeners to skip.
 
         Returns:
-            Every listener registered on the server.
+            The matching listeners.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/listeners", _LISTENER_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/listeners",
+            _LISTENER_LIST,
+            params=_without_none(
+                listener_type=listener_type,
+                status=status,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def get_listener(
         self,
@@ -735,16 +880,57 @@ class RestAPI:
             ListenerModel,
         )
 
-    async def get_all_agent_templates(self) -> list[AgentTemplateModel]:
-        """List all registered agent templates and their declared options.
+    async def get_all_agent_templates(
+        self,
+        agent_type: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentTemplateSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[AgentTemplateModel]:
+        """List registered agent templates and their declared options.
 
-        Requires the `READ_ALL_AGENT_TEMPLATES` permission.
+        Requires the `READ_ALL_AGENT_TEMPLATES` permission. Every filter narrows the
+        result; omitted ones do not filter.
+
+        Args:
+            agent_type: Only return agent templates of this agent type.
+            ids: Only return agent templates with these IDs, at most 100. IDs that do
+                not exist are left out. An empty collection returns an empty list
+                without a request.
+            id_prefix: Only return agent templates whose ID starts with this. Case and
+                hyphens do not matter.
+            search: Only return agent templates whose label, name or description
+                contains this text, ignoring case.
+            sort: `label`, the default, or `name`, or either of them with a leading `-`
+                for descending.
+            limit: The most agent templates to return, from 1 to 1000. All when `None`.
+            offset: How many matching agent templates to skip.
 
         Returns:
-            Every agent template the server has loaded.
+            The matching agent templates.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
+        if ids is not None and not ids:
+            return []
         return await self._request_model(
-            "GET", "/agent-templates", _AGENT_TEMPLATE_LIST
+            "GET",
+            "/agent-templates",
+            _AGENT_TEMPLATE_LIST,
+            params=_without_none(
+                agent_type=agent_type,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
         )
 
     async def get_agent_template(
@@ -819,19 +1005,74 @@ class RestAPI:
             },
         )
 
-    async def get_all_agent_generators(self) -> list[AgentGeneratorModel]:
-        """List all agent generators without their event log entries.
+    async def get_all_agent_generators(
+        self,
+        agent_type: str | None = None,
+        status: Literal[
+            "INITIALIZED",
+            "STARTED",
+            "RUNNING",
+            "STOPPING",
+            "COMPLETED",
+            "STOPPED",
+            "CANCELLED",
+            "ERRORED",
+            "FATAL",
+        ]
+        | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentGeneratorSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[AgentGeneratorModel]:
+        """List agent generators without their event log entries.
 
-        The returned generators carry the event log's total count and progress but
-        an empty entries list. Use `get_agent_generator` to read entries.
+        The returned generators carry the event log's total count and progress but an
+        empty entries list. Use `get_agent_generator` to read entries.
 
-        Requires the `READ_ALL_AGENT_GENERATORS` permission.
+        Requires the `READ_ALL_AGENT_GENERATORS` permission. Every filter narrows the
+        result; omitted ones do not filter.
+
+        Args:
+            agent_type: Only return agent generators of this agent type.
+            status: Only return agent generators in this state.
+            ids: Only return agent generators with these IDs, at most 100. IDs that do
+                not exist are left out. An empty collection returns an empty list
+                without a request.
+            id_prefix: Only return agent generators whose ID starts with this. Case and
+                hyphens do not matter.
+            search: Only return agent generators whose name or description contains this
+                text, ignoring case.
+            sort: `datetime_created` for oldest first, the default, or `name`, or either
+                of them with a leading `-` for descending.
+            limit: The most agent generators to return, from 1 to 1000. All when `None`.
+            offset: How many matching agent generators to skip.
 
         Returns:
-            Every agent generator registered on the server.
+            The matching agent generators.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
+        if ids is not None and not ids:
+            return []
         return await self._request_model(
-            "GET", "/agent-generators", _AGENT_GENERATOR_LIST
+            "GET",
+            "/agent-generators",
+            _AGENT_GENERATOR_LIST,
+            params=_without_none(
+                agent_type=agent_type,
+                status=status,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
         )
 
     async def get_agent_generator(
@@ -1003,17 +1244,51 @@ class RestAPI:
             f"/agent-generators/{_path_segment(agent_generator_id, 'agent_generator_id')}/cancel"
         )
 
-    async def get_all_remote_providers(self) -> list[RemoteProviderSummaryModel]:
-        """List the remote providers that are connected to the server.
+    async def get_all_remote_providers(
+        self,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[RemoteProviderSummaryModel]:
+        """List the remote providers that are connected to the server, in the order they
+        connected.
 
         Requires the `READ_ALL_REMOTE_PROVIDERS` permission.
 
+        Args:
+            ids: Only return providers with these IDs, at most 100. IDs that do not
+                exist are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return providers whose ID starts with this. Case and hyphens
+                do not matter.
+            search: Only return providers whose provider name contains this text,
+                ignoring case.
+            limit: The most providers to return, from 1 to 1000. All when `None`.
+            offset: How many matching providers to skip.
+
         Returns:
-            A summary of every connected provider. Empty if the server does not let
+            A summary of every matching provider. Empty if the server does not let
             remote providers connect.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
+        if ids is not None and not ids:
+            return []
         return await self._request_model(
-            "GET", "/remote-providers", _REMOTE_PROVIDER_LIST
+            "GET",
+            "/remote-providers",
+            _REMOTE_PROVIDER_LIST,
+            params=_without_none(
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                limit=limit,
+                offset=offset,
+            ),
         )
 
     async def get_remote_provider(self, provider_id: str) -> RemoteProviderModel:
@@ -1031,15 +1306,64 @@ class RestAPI:
             RemoteProviderModel,
         )
 
-    async def get_all_agents(self) -> list[AgentModel]:
-        """List every registered agent.
+    async def get_all_agents(
+        self,
+        agent_type: str | None = None,
+        status: Literal["ACTIVE", "INACTIVE", "UNREACHABLE", "ORPHANED"] | None = None,
+        listener_id: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[AgentModel]:
+        """List registered agents.
 
-        Requires the `READ_ALL_AGENTS` permission.
+        Requires the `READ_ALL_AGENTS` permission. Every filter narrows the result;
+        omitted ones do not filter.
+
+        Args:
+            agent_type: Only return agents of this agent type.
+            status: Only return agents in this status.
+            listener_id: Only return agents connected to this listener.
+            ids: Only return agents with these IDs, at most 100. IDs that do not exist
+                are left out. An empty collection returns an empty list without a request.
+            id_prefix: Only return agents whose ID starts with this. Case and hyphens do
+                not matter.
+            search: Only return agents whose name, description, hostname, user, remote IP
+                or local IP contains this text, ignoring case.
+            sort: `datetime_first_checked_in` for the earliest first check-in first, the
+                default, `datetime_last_checked_in` or `name`, or any of them with a
+                leading `-` for descending.
+            limit: The most agents to return, from 1 to 1000. All when `None`.
+            offset: How many matching agents to skip.
 
         Returns:
-            The registered agents.
+            The matching agents.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/agents", _AGENT_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/agents",
+            _AGENT_LIST,
+            params=_without_none(
+                agent_type=agent_type,
+                status=status,
+                listener_id=listener_id,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def get_agent(self, agent_id: str) -> AgentModel:
         """Return the specified agent.
@@ -1177,19 +1501,21 @@ class RestAPI:
         """
         if ids is not None and not ids:
             return []
-        params = _without_none(
-            agent_id=agent_id,
-            status=status,
-            id=None if ids is None else list(ids),
-            id_prefix=id_prefix,
-            search=search,
-            sort=sort,
-            limit=limit,
-            offset=offset,
+        return await self._request_model(
+            "GET",
+            "/tasks",
+            _TASK_LIST,
+            params=_without_none(
+                agent_id=agent_id,
+                status=status,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
         )
-        if params:
-            return await self._request_model("GET", "/tasks", _TASK_LIST, params=params)
-        return await self._request_model("GET", "/tasks", _TASK_LIST)
 
     async def get_task(
         self,
@@ -1406,27 +1732,27 @@ class RestAPI:
         """
         if ids is not None and not ids:
             return []
-        params = _without_none(
-            realm=realm,
-            username=username,
-            secret_type=secret_type,
-            status=status,
-            tag=tag,
-            secret_hash=secret_hash,
-            agent_id=agent_id,
-            artifact_id=artifact_id,
-            id=None if ids is None else list(ids),
-            id_prefix=id_prefix,
-            search=search,
-            sort=sort,
-            limit=limit,
-            offset=offset,
+        return await self._request_model(
+            "GET",
+            "/credentials",
+            _CREDENTIAL_LIST,
+            params=_without_none(
+                realm=realm,
+                username=username,
+                secret_type=secret_type,
+                status=status,
+                tag=tag,
+                secret_hash=secret_hash,
+                agent_id=agent_id,
+                artifact_id=artifact_id,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
         )
-        if params:
-            return await self._request_model(
-                "GET", "/credentials", _CREDENTIAL_LIST, params=params
-            )
-        return await self._request_model("GET", "/credentials", _CREDENTIAL_LIST)
 
     async def get_credential(self, credential_id: str) -> CredentialModel:
         """Return the specified credential's metadata, without its secret.
@@ -1545,12 +1871,58 @@ class RestAPI:
         """
         return await self._request_model("GET", "/users/me", UserModel)
 
-    async def get_all_users(self) -> list[UserModel]:
-        """List every live user session.
+    async def get_all_users(
+        self,
+        user_account_id: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: UserSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[UserModel]:
+        """List live user sessions.
 
-        Requires the `READ_ALL_USERS` permission.
+        Requires the `READ_ALL_USERS` permission. Every filter narrows the result;
+        omitted ones do not filter.
+
+        Args:
+            user_account_id: Only return sessions of this user account.
+            ids: Only return sessions with these IDs, at most 100. IDs that do not exist
+                are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return sessions whose ID starts with this. Case and hyphens
+                do not matter.
+            search: Only return sessions whose username or display name contains this
+                text, ignoring case.
+            sort: `datetime_connected` for the earliest connected first, the default, or
+                `username`, or either of them with a leading `-` for descending.
+            limit: The most sessions to return, from 1 to 1000. All when `None`.
+            offset: How many matching sessions to skip.
+
+        Returns:
+            The matching sessions.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/users", _USER_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/users",
+            _USER_LIST,
+            params=_without_none(
+                user_account_id=user_account_id,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def update_own_user(self, display_name: str) -> UserModel:
         """Set the display name of the current session.
@@ -1628,20 +2000,20 @@ class RestAPI:
         """
         if ids is not None and not ids:
             return []
-        params = _without_none(
-            role_id=role_id,
-            id=None if ids is None else list(ids),
-            id_prefix=id_prefix,
-            search=search,
-            sort=sort,
-            limit=limit,
-            offset=offset,
+        return await self._request_model(
+            "GET",
+            "/user-accounts",
+            _USER_ACCOUNT_LIST,
+            params=_without_none(
+                role_id=role_id,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
         )
-        if params:
-            return await self._request_model(
-                "GET", "/user-accounts", _USER_ACCOUNT_LIST, params=params
-            )
-        return await self._request_model("GET", "/user-accounts", _USER_ACCOUNT_LIST)
 
     async def get_own_user_account(self) -> UserAccountModel:
         """Return the user account the current session was logged in with.
@@ -1818,12 +2190,53 @@ class RestAPI:
             f"/user-accounts/{_path_segment(user_account_id, 'user_account_id')}"
         )
 
-    async def get_all_roles(self) -> list[RoleModel]:
-        """List every role and the permissions it grants.
+    async def get_all_roles(
+        self,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: RoleSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[RoleModel]:
+        """List roles and the permissions they grant.
 
         Requires the `READ_ALL_ROLES` permission.
+
+        Args:
+            ids: Only return roles with these IDs, at most 100. IDs that do not exist
+                are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return roles whose ID starts with this. Case and hyphens do
+                not matter.
+            search: Only return roles whose name or description contains this text,
+                ignoring case.
+            sort: `name`, the default, or `-name` for descending.
+            limit: The most roles to return, from 1 to 1000. All when `None`.
+            offset: How many matching roles to skip.
+
+        Returns:
+            The matching roles.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/roles", _ROLE_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/roles",
+            _ROLE_LIST,
+            params=_without_none(
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def create_role(
         self,
@@ -1917,16 +2330,60 @@ class RestAPI:
         """
         await self._delete(f"/roles/{_path_segment(role_id, 'role_id')}")
 
-    async def get_all_assets(self) -> list[AssetModel]:
-        """List metadata for every asset (a file or directory an operator uploaded).
+    async def get_all_assets(
+        self,
+        user_account_id: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AssetSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[AssetModel]:
+        """List metadata for assets (files or directories an operator uploaded).
 
-        Requires the `READ_ALL_ASSETS` permission.
+        Requires the `READ_ALL_ASSETS` permission. Every filter narrows the result;
+        omitted ones do not filter.
+
+        Args:
+            user_account_id: Only return assets recorded as uploaded by this user
+                account.
+            ids: Only return assets with these IDs, at most 100. IDs that do not exist
+                are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return assets whose ID starts with this. Case and hyphens do
+                not matter.
+            search: Only return assets whose name or description contains this text,
+                ignoring case.
+            sort: `datetime_created` for oldest first, the default, or `name`, or either
+                of them with a leading `-` for descending.
+            limit: The most assets to return, from 1 to 1000. All when `None`.
+            offset: How many matching assets to skip.
 
         Returns:
-            The assets' metadata, without content. Use
-            `download_asset` to fetch content.
+            The assets' metadata, without content. Use `download_asset` to fetch
+            content.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/assets", _ASSET_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/assets",
+            _ASSET_LIST,
+            params=_without_none(
+                user_account_id=user_account_id,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def get_asset(
         self,
@@ -2083,16 +2540,59 @@ class RestAPI:
             timeout=_RESOURCE_TRANSFER_TIMEOUT,
         )
 
-    async def get_all_artifacts(self) -> list[ArtifactModel]:
-        """List metadata for every artifact (a file or directory an agent produced).
+    async def get_all_artifacts(
+        self,
+        agent_id: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ArtifactSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[ArtifactModel]:
+        """List metadata for artifacts (files or directories an agent produced).
 
-        Requires the `READ_ALL_ARTIFACTS` permission.
+        Requires the `READ_ALL_ARTIFACTS` permission. Every filter narrows the result;
+        omitted ones do not filter.
+
+        Args:
+            agent_id: Only return artifacts recorded as produced by this agent.
+            ids: Only return artifacts with these IDs, at most 100. IDs that do not
+                exist are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return artifacts whose ID starts with this. Case and hyphens
+                do not matter.
+            search: Only return artifacts whose name or description contains this text,
+                ignoring case.
+            sort: `datetime_created` for oldest first, the default, or `name`, or either
+                of them with a leading `-` for descending.
+            limit: The most artifacts to return, from 1 to 1000. All when `None`.
+            offset: How many matching artifacts to skip.
 
         Returns:
-            The artifacts' metadata, without content. Use
-            `download_artifact` to fetch content.
+            The artifacts' metadata, without content. Use `download_artifact` to fetch
+            content.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/artifacts", _ARTIFACT_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/artifacts",
+            _ARTIFACT_LIST,
+            params=_without_none(
+                agent_id=agent_id,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def get_artifact(
         self,
@@ -2182,17 +2682,60 @@ class RestAPI:
             maximum_chunk_size=maximum_chunk_size,
         )
 
-    async def get_all_payloads(self) -> list[PayloadModel]:
-        """List metadata for every payload (a file or directory built from an agent
+    async def get_all_payloads(
+        self,
+        agent_type: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: PayloadSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[PayloadModel]:
+        """List metadata for payloads (files or directories built from an agent
         template).
 
-        Requires the `READ_ALL_PAYLOADS` permission.
+        Requires the `READ_ALL_PAYLOADS` permission. Every filter narrows the result;
+        omitted ones do not filter.
+
+        Args:
+            agent_type: Only return payloads of this agent type.
+            ids: Only return payloads with these IDs, at most 100. IDs that do not exist
+                are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return payloads whose ID starts with this. Case and hyphens
+                do not matter.
+            search: Only return payloads whose name or description contains this text,
+                ignoring case.
+            sort: `datetime_created` for oldest first, the default, or `name`, or either
+                of them with a leading `-` for descending.
+            limit: The most payloads to return, from 1 to 1000. All when `None`.
+            offset: How many matching payloads to skip.
 
         Returns:
-            The payloads' metadata, without content. Use
-            `download_payload` to fetch content.
+            The payloads' metadata, without content. Use `download_payload` to fetch
+            content.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/payloads", _PAYLOAD_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/payloads",
+            _PAYLOAD_LIST,
+            params=_without_none(
+                agent_type=agent_type,
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def get_payload(
         self,
@@ -2338,12 +2881,62 @@ class RestAPI:
         }
         return await self._request_model("POST", "/stages", StageModel, json=body)
 
-    async def get_all_stages(self) -> list[StageModel]:
-        """List all hosted stages.
+    async def get_all_stages(
+        self,
+        resource_id: str | None = None,
+        enabled: bool | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: StageSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[StageModel]:
+        """List hosted stages.
 
-        Requires the `READ_ALL_STAGES` permission.
+        Requires the `READ_ALL_STAGES` permission. Every filter narrows the result;
+        omitted ones do not filter.
+
+        Args:
+            resource_id: Only return stages of this payload or asset.
+            enabled: Only return enabled stages when `True`, only disabled ones when
+                `False`.
+            ids: Only return stages with these IDs, at most 100. IDs that do not exist
+                are left out. An empty collection returns an empty list without a request.
+            id_prefix: Only return stages whose ID starts with this. Case and hyphens do
+                not matter.
+            search: Only return stages whose name, description or key contains this
+                text, ignoring case.
+            sort: `datetime_created` for oldest first, the default, or `name`, or either of
+                them with a leading `-` for descending.
+            limit: The most stages to return, from 1 to 1000. All when `None`.
+            offset: How many matching stages to skip.
+
+        Returns:
+            The matching stages.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        return await self._request_model("GET", "/stages", _STAGE_LIST)
+        if ids is not None and not ids:
+            return []
+        return await self._request_model(
+            "GET",
+            "/stages",
+            _STAGE_LIST,
+            params=_without_none(
+                resource_id=resource_id,
+                # A query value cannot be a bool.
+                enabled=None if enabled is None else str(enabled).lower(),
+                id=None if ids is None else list(ids),
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            ),
+        )
 
     async def get_stage(self, stage_id: str | UUID) -> StageModel:
         """Return metadata for the specified stage.

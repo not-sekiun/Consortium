@@ -1,9 +1,11 @@
 import uuid
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
-from consortium.api.models.enums import EventType
+from consortium.api.models.enums import AgentStatus, EventType
+from consortium.framework._core.runnables import State
 from consortium.framework.object_exceptions.agent_object_exceptions import (
     AgentCreationParameterTypeError,
     AgentTypeResolutionError,
@@ -134,3 +136,66 @@ async def test_changing_a_serialized_agent_does_not_change_the_agent():
     agent.to_json()["agent_data"]["hosts"].append("b")
 
     assert agent.agent_data == {"hosts": ["a"]}
+
+
+async def test_agent_list_filters_searches_and_sorts_by_its_fields():
+    running, stopped = uuid.uuid4(), uuid.uuid4()
+    listeners = {
+        str(listener_id): SimpleNamespace(
+            listener_id=listener_id,
+            status=SimpleNamespace(state=state),
+            _start_count=1,
+            to_json_reference=dict,
+        )
+        for listener_id, state in ((running, State.RUNNING), (stopped, State.STOPPED))
+    }
+    listeners_service = MagicMock()
+    listeners_service.get.side_effect = lambda listener_id: listeners[str(listener_id)]
+    agent_handlers_service = MagicMock()
+    agent_handlers_service.get_by_agent_type.side_effect = lambda agent_type: (
+        SimpleNamespace(agent_type=agent_type, capabilities={}, hooks=())
+    )
+    service = AgentsService(
+        events_service=RecordingEventsService(),
+        task_execution_service=MagicMock(),
+        listeners_service=listeners_service,
+        payloads_service=MagicMock(),
+        agent_handlers_service=agent_handlers_service,
+        extension_timeouts=ExtensionTimeoutsConfigModel(),
+    )
+    first = await service.register(
+        listener_id=running,
+        agent_type="mock_alpha",
+        name="zulu",
+        description="first agent",
+        hostname="dc01",
+        user="root",
+        remote_ip="203.0.113.1",
+        local_ip="10.0.0.1",
+    )
+    second = await service.register(
+        listener_id=stopped, agent_type="mock_beta", name="alpha"
+    )
+    service.check_in(agent_id=first.agent_id)
+
+    for filters, expected in (
+        ({}, [first, second]),
+        ({"agent_type": "mock_beta"}, [second]),
+        ({"status": AgentStatus.ACTIVE}, [first]),
+        ({"status": AgentStatus.ORPHANED}, [second]),
+        ({"listener_id": str(stopped).upper()}, [second]),
+        ({"listener_id": "not-a-uuid"}, []),
+        ({"search": "ZUL"}, [first]),
+        ({"search": "first"}, [first]),
+        ({"search": "DC01"}, [first]),
+        ({"search": "root"}, [first]),
+        ({"search": "203.0.113"}, [first]),
+        ({"search": "10.0.0"}, [first]),
+        ({"sort": "-datetime_first_checked_in"}, [second, first]),
+        ({"sort": "datetime_last_checked_in"}, [second, first]),
+        ({"sort": "name"}, [second, first]),
+        ({"ids": [second.agent_id]}, [second]),
+        ({"id_prefix": str(first.agent_id)}, [first]),
+        ({"limit": 1, "offset": 1}, [second]),
+    ):
+        assert service.get_all(**filters) == expected, filters

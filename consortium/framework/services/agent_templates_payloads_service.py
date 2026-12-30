@@ -1,10 +1,11 @@
 import pathlib
 import uuid
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Any, BinaryIO, Literal, Protocol, TextIO
 
 if TYPE_CHECKING:
+    from consortium.api.models.repository_models import PayloadSort
     from consortium.framework.objects.repository_objects import PayloadProtocol
 
 
@@ -310,9 +311,40 @@ class AgentTemplatesPayloadsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all(self) -> Sequence[PayloadProtocol]:
-        """Returns every payload, whichever agent template it was built from.
+    def get_all(
+        self,
+        agent_type: str | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: PayloadSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> Sequence[PayloadProtocol]:
+        """Returns the payloads that match every filter, sorted and then paged.
+
+        Without arguments, every payload is returned, oldest first, whichever agent
+        template each was built from.
+
+        Args:
+            agent_type: Only payloads of this agent type.
+            ids: Only payloads with these IDs. An empty collection matches no payloads.
+                IDs that no payload has, and values that are not valid UUIDs, are left
+                out.
+            id_prefix: Only payloads whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no payloads.
+            search: Only payloads whose name or description contains this text, ignoring
+                case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `name` ignores case.
+                Payloads with the same value are ordered by ID.
+            limit: The most payloads to return. When `None`, all matching payloads are
+                returned.
+            offset: How many matching payloads to skip, in the order of `sort`. Payloads
+                created, deleted or renamed between two calls can shift a page.
 
         Returns:
-            All payloads. Empty if no payloads exist.
+            The matching payloads, both files and directories. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """

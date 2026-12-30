@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import UUID4, BaseModel, JsonValue
 
@@ -7,6 +8,32 @@ from consortium.api.models.listener_and_agent_reference_models import (
     AgentReferenceModel,
 )
 from consortium.api.models.user_account_models import UserAccountModel
+
+AssetSort = Literal[
+    "datetime_created",
+    "-datetime_created",
+    "name",
+    "-name",
+]
+"""The order of a list of assets: a field, or `-field` for descending."""
+
+
+ArtifactSort = Literal[
+    "datetime_created",
+    "-datetime_created",
+    "name",
+    "-name",
+]
+"""The order of a list of artifacts: a field, or `-field` for descending."""
+
+
+PayloadSort = Literal[
+    "datetime_created",
+    "-datetime_created",
+    "name",
+    "-name",
+]
+"""The order of a list of payloads: a field, or `-field` for descending."""
 
 
 class RepositoryResourceModel(BaseModel):

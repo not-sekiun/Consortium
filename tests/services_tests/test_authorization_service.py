@@ -12,6 +12,9 @@ from consortium.framework.service_exceptions.authorization_service_exceptions im
     RoleInUseError,
     RoleNameAlreadyExistsError,
 )
+from consortium.framework.service_exceptions.collection_service_exceptions import (
+    InvalidPageError,
+)
 from consortium.server.database.engine import create_session_factory
 from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
@@ -200,3 +203,33 @@ async def test_load_roles_picks_up_roles_written_by_another_process(
     await service.load_roles()
 
     assert service.has_permission(role_id=role.role_id, permission=READ_ALL_USERS)
+
+
+async def test_role_list_is_searched_sorted_and_paged_in_the_database(
+    service: AuthorizationService,
+):
+    zulu = await service.create_role(
+        name="Zulu", description="100% access", permissions=[]
+    )
+    alpha = await service.create_role(name="alpha", description="a_b", permissions=[])
+    mike = await service.create_role(name="Mike", description="axb", permissions=[])
+
+    for filters, expected in (
+        # By name, ignoring case.
+        ({}, [alpha, mike, zulu]),
+        ({"sort": "-name"}, [zulu, mike, alpha]),
+        ({"search": "MIK"}, [mike]),
+        ({"search": "access"}, [zulu]),
+        ({"search": "%"}, [zulu]),
+        ({"search": "a_b"}, [alpha]),
+        ({"ids": [zulu.role_id, str(alpha.role_id).upper()]}, [alpha, zulu]),
+        ({"ids": []}, []),
+        ({"ids": ["not-a-uuid"]}, []),
+        ({"id_prefix": str(mike.role_id)}, [mike]),
+        ({"id_prefix": "xyz"}, []),
+        ({"limit": 1, "offset": 1}, [mike]),
+    ):
+        assert await service.get_all_roles(**filters) == expected, filters
+
+    with pytest.raises(InvalidPageError):
+        await service.get_all_roles(limit=0)

@@ -1,9 +1,10 @@
 import uuid
 from abc import abstractmethod
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from consortium.api.models.user_models import UserSort
     from consortium.framework.objects.role_objects import RoleReference
     from consortium.framework.objects.user_account_objects import UserAccount
     from consortium.framework.objects.user_objects import UserProtocol
@@ -46,11 +47,43 @@ class UsersServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all(self) -> Sequence[UserProtocol]:
-        """Returns all currently logged-in users.
+    def get_all(
+        self,
+        user_account_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: UserSort = "datetime_connected",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> Sequence[UserProtocol]:
+        """Returns the logged-in users that match every filter, sorted and then paged.
+
+        Without arguments, every active user session is returned, the earliest connected
+        first.
+
+        Args:
+            user_account_id: Only sessions of this user account. A value that is not a
+                valid UUID matches no sessions.
+            ids: Only sessions with these IDs. An empty collection matches no sessions.
+                IDs that no session has, and values that are not valid UUIDs, are left
+                out.
+            id_prefix: Only sessions whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no sessions.
+            search: Only sessions whose username or display name contains this text,
+                ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `username` ignores
+                case. Sessions with the same value are ordered by ID.
+            limit: The most sessions to return. When `None`, all matching sessions are
+                returned.
+            offset: How many matching sessions to skip, in the order of `sort`. Sessions
+                started, ended or renamed between two calls can shift a page.
 
         Returns:
-            A list of all active user sessions. Empty if no users are logged in.
+            The matching user sessions. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """
 
     @abstractmethod

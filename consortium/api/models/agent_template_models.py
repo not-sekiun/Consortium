@@ -1,6 +1,16 @@
+from typing import Literal
+
 from pydantic import UUID4, BaseModel
 
 from consortium.api.models.option_models import OptionModel
+
+AgentTemplateSort = Literal[
+    "label",
+    "-label",
+    "name",
+    "-name",
+]
+"""The order of a list of agent templates: a field, or `-field` for descending."""
 
 
 class AgentTemplateModel(BaseModel):

@@ -3,7 +3,7 @@ from fastapi.responses import FileResponse
 from pydantic import UUID4
 
 from consortium.api.models.enums import UserPermissions
-from consortium.api.models.repository_models import PayloadModel
+from consortium.api.models.repository_models import PayloadModel, PayloadSort
 from consortium.api.models.request_body_models import (
     UpdateRepositoryResourceRequestBodyModel,
 )
@@ -25,7 +25,7 @@ from consortium.server.models.union_response_models import (
     RepositoryDownloadServerErrorResponse,
     RequestValidationErrorResponse,
 )
-from consortium.server.server_dependencies import Services, requires
+from consortium.server.server_dependencies import CollectionQuery, Services, requires
 from consortium.server.utils.http_utils import create_repository_download_response
 
 router = APIRouter(
@@ -56,14 +56,31 @@ _invalid_uuid_error = InvalidUUIDError(
     dependencies=[requires(UserPermissions.READ_ALL_PAYLOADS)],
     responses={
         200: {"model": list[PayloadModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Payloads",
-    description="List metadata for all payloads in the repository.",
+    description=(
+        "List metadata for payloads in the repository. They can be filtered, "
+        "searched by name and description, sorted and paged."
+    ),
 )
-async def get_all_payloads(services: Services) -> list[PayloadModel]:
+async def get_all_payloads(
+    services: Services,
+    collection_query: CollectionQuery,
+    agent_type: str | None = None,
+    sort: PayloadSort = "datetime_created",
+) -> list[PayloadModel]:
+    payloads = services.payloads.get_all(
+        agent_type=agent_type,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
     return [
-        PayloadModel.model_validate(await payload.to_json())
-        for payload in services.payloads.get_all()
+        PayloadModel.model_validate(await payload.to_json()) for payload in payloads
     ]
 
 

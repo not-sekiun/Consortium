@@ -260,3 +260,45 @@ async def test_add_asset_missing_source_raises_resource_error(
         await service.add_file(path=tmp_path / "absent.txt")
     with pytest.raises(RepositoryResourceFileSystemError):
         await service.add_directory(path=tmp_path / "absent_dir")
+
+
+async def test_asset_list_filters_searches_and_sorts_by_its_fields(
+    service: AssetsService, user_accounts_service: MagicMock
+):
+    account = UserAccount(
+        user_account_id=uuid.uuid4(),
+        username="uploader",
+        password_hash="pw",
+        role=RoleReference(role_id=uuid.uuid4(), name="ADMIN", description=""),
+    )
+    user_accounts_service.get.return_value = account
+    first = await service.create_file(
+        content="1",
+        name="zulu",
+        description="first upload",
+        user_account_id=account.user_account_id,
+    )
+    second = await service.create_file(
+        content="2", name="alpha", description="second upload"
+    )
+
+    both = [first.resource_id, second.resource_id]
+
+    def listed(**filters):
+        return [item.resource_id for item in service.get_all(**filters)]
+
+    for filters, expected in (
+        ({}, both),
+        ({"user_account_id": str(account.user_account_id).upper()}, both[:1]),
+        # Not even the asset without an uploader.
+        ({"user_account_id": "not-a-uuid"}, []),
+        ({"search": "ZUL"}, both[:1]),
+        ({"search": "second"}, both[1:]),
+        ({"sort": "-datetime_created"}, both[::-1]),
+        ({"sort": "name"}, both[::-1]),
+        ({"ids": both[1:]}, both[1:]),
+        ({"id_prefix": str(both[0])}, both[:1]),
+        ({"limit": 1, "offset": 1}, both[1:]),
+    ):
+        assert listed(**filters) == expected, filters
+    user_accounts_service.get_all.assert_not_called()

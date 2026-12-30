@@ -265,3 +265,19 @@ async def test_disposal_dominates_close_and_put(channels_service):
     assert not channel.has_work_left
     with pytest.raises(ChannelClosedError):
         await channel.put(b"too late")
+
+
+async def test_channel_list_is_filtered_by_id_and_paged_in_the_order_of_opening(
+    channels_service,
+):
+    first, second = (channels_service.open(spec=_spec(), data={}) for _ in range(2))
+
+    for filters, expected in (
+        ({}, [first, second]),
+        ({"ids": [second.channel_id, first.channel_id]}, [first, second]),
+        ({"id_prefix": str(second.channel_id)}, [second]),
+        # A channel has no text to search.
+        ({"search": "test"}, []),
+        ({"limit": 1, "offset": 1}, [second]),
+    ):
+        assert channels_service.get_all(**filters) == expected, filters

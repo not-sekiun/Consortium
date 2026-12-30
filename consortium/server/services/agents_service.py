@@ -1,13 +1,14 @@
 import asyncio
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Collection
 from typing import Any, get_type_hints
 
 from loguru import logger
 from pydantic import UUID4, BaseModel, JsonValue, ValidationError, field_validator
 from pydantic_core import to_json
 
-from consortium.api.models.enums import EventType
+from consortium.api.models.agent_models import AgentSort
+from consortium.api.models.enums import AgentStatus, EventType
 from consortium.framework._core.extensions import construct_bound
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework._core.utils import utc_now
@@ -57,10 +58,11 @@ from consortium.server.utils.background_task_utils import (
     run_async_background_task,
     run_with_time_limit,
 )
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
-from consortium.server.utils.uuid_utils import normalize_uuid
+from consortium.server.utils.uuid_utils import normalize_uuid, parse_uuid
 
 
 class _AgentParametersModel(BaseModel):
@@ -616,13 +618,62 @@ class AgentsService(AgentsServiceProtocol):
         return agent
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[Agent]:
-        all_agents = list(self._agents.values())
-        self._logger.debug(
-            "Retrieved all agents ({} retrieved)",
-            len(all_agents),
+    def get_all(
+        self,
+        agent_type: str | None = None,
+        status: AgentStatus | None = None,
+        listener_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentSort = "datetime_first_checked_in",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[Agent]:
+        agents = list(self._agents.values())
+        if agent_type is not None:
+            agents = [agent for agent in agents if agent.agent_type == agent_type]
+        if status is not None:
+            agents = [agent for agent in agents if agent.status == status]
+        if listener_id is not None:
+            # A value that is not a UUID parses to None, which no listener has as its ID.
+            parsed_listener_id = parse_uuid(value=listener_id)
+            agents = [
+                agent
+                for agent in agents
+                if (listener := agent.connected_listener) is not None
+                and listener.listener_id == parsed_listener_id
+            ]
+
+        agents = filter_sort_and_page_items(
+            items=agents,
+            get_id=lambda agent: agent.agent_id,
+            get_search_texts=lambda agent: (
+                agent.name,
+                agent.description,
+                agent.hostname,
+                agent.user,
+                agent.remote_ip,
+                agent.local_ip,
+            ),
+            sort_keys={
+                "datetime_first_checked_in": lambda agent: (
+                    agent.datetime_first_checked_in
+                ),
+                "datetime_last_checked_in": lambda agent: (
+                    agent.datetime_last_checked_in
+                ),
+                "name": lambda agent: agent.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
-        return all_agents
+        self._logger.debug("Retrieved agents ({} retrieved)", len(agents))
+        return agents
 
     @log_and_propagate_error_on_service_method
     async def task(

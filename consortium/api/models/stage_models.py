@@ -1,8 +1,12 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import UUID4, BaseModel, JsonValue
 
 from consortium.api.models.enums import StageSourceType, StageStatus
+
+StageSort = Literal["datetime_created", "-datetime_created", "name", "-name"]
+"""The order of a list of stages: a field, or `-field` for descending."""
 
 
 class StageModel(BaseModel):

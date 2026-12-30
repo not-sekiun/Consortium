@@ -188,7 +188,13 @@ def test_each_created_listener_sees_only_its_own_connected_agents():
     agents = []
     template = _bound(
         _ListenerTemplateA(),
-        agents=SimpleNamespace(get_all=lambda: agents),
+        agents=SimpleNamespace(
+            get_all=lambda listener_id, **_: [
+                agent
+                for agent in agents
+                if agent.connected_listener.listener_id == listener_id
+            ]
+        ),
     )
     first = template.create_listener()
     second = template.create_listener()

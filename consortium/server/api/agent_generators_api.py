@@ -1,8 +1,11 @@
 from fastapi import APIRouter
 from pydantic import UUID4
 
-from consortium.api.models.agent_generator_models import AgentGeneratorModel
-from consortium.api.models.enums import UserPermissions
+from consortium.api.models.agent_generator_models import (
+    AgentGeneratorModel,
+    AgentGeneratorSort,
+)
+from consortium.api.models.enums import State, UserPermissions
 from consortium.api.models.request_body_models import (
     CreateAgentGeneratorRequestBodyModel,
     UpdateAgentGeneratorRequestBodyModel,
@@ -35,6 +38,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     EventLogPagination,
     Services,
     requires,
@@ -80,19 +84,37 @@ _agent_template_not_found_error = (
     dependencies=[requires(UserPermissions.READ_ALL_AGENT_GENERATORS)],
     responses={
         200: {"model": list[AgentGeneratorModel]},
+        422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Agent Generators",
-    description="List all agent generators without event log entries.",
+    description=(
+        "List agent generators without event log entries. They can be filtered, "
+        "searched by name and description, sorted and paged."
+    ),
 )
 async def get_all_agent_generators(
     services: Services,
+    collection_query: CollectionQuery,
+    agent_type: str | None = None,
+    status: State | None = None,
+    sort: AgentGeneratorSort = "datetime_created",
 ) -> list[AgentGeneratorModel]:
     # Collection responses omit per-resource event log entries so the total response
     # stays bounded regardless of how many generators exist. Use the detail endpoint to
     # page a specific generator's event log via limit/offset.
+    agent_generators = services.agent_generators.get_all(
+        agent_type=agent_type,
+        status=status,
+        ids=collection_query.ids,
+        id_prefix=collection_query.id_prefix,
+        search=collection_query.search,
+        sort=sort,
+        limit=collection_query.limit,
+        offset=collection_query.offset,
+    )
     return [
         AgentGeneratorModel(**agent_generator.to_json(include_event_log_entries=False))
-        for agent_generator in services.agent_generators.get_all()
+        for agent_generator in agent_generators
     ]
 
 

@@ -1,7 +1,9 @@
 import uuid
+from collections.abc import Collection
 
 from loguru import logger
 
+from consortium.api.models.extension_models import ExtensionSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.event_hooks.base_event_hook import BaseEventHook
 from consortium.framework.services.event_hooks_service import (
@@ -11,6 +13,7 @@ from consortium.server.services.extensions.extension_registry import (
     ExtensionRegistry,
 )
 from consortium.server.services.extensions.kinds.event_hook_kind import EventHookKind
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -46,10 +49,34 @@ class EventHooksService(EventHooksServiceProtocol):
         return event_hook
 
     @log_and_propagate_error_on_service_method
-    def get_all(self) -> list[BaseEventHook]:
+    def get_all(
+        self,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ExtensionSort = "label",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[BaseEventHook]:
         event_hooks = self._extension_registry.get_extensions(self._event_hook_kind)
-        self._logger.debug(
-            "Retrieved all event hooks ({} event hook(s) retrieved)",
-            len(event_hooks),
+        event_hooks = filter_sort_and_page_items(
+            items=event_hooks,
+            get_id=lambda event_hook: event_hook.event_hook_id,
+            get_search_texts=lambda event_hook: (
+                event_hook.label,
+                event_hook.name,
+                event_hook.description,
+            ),
+            sort_keys={
+                "label": lambda event_hook: event_hook.label,
+                "name": lambda event_hook: event_hook.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
+        self._logger.debug("Retrieved event hooks ({} retrieved)", len(event_hooks))
         return event_hooks

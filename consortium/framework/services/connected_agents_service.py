@@ -1,9 +1,11 @@
 import uuid
 from abc import abstractmethod
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Collection, Sequence
 from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
+    from consortium.api.models.agent_models import AgentSort
+    from consortium.api.models.enums import AgentStatus
     from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
     from consortium.framework.agents.agent_message_models import (
         Payload,
@@ -347,11 +349,45 @@ class ConnectedAgentsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    def get_all(self) -> Sequence[AgentProtocol]:
-        """Get all agents connected to this listener.
+    def get_all(
+        self,
+        agent_type: str | None = None,
+        status: AgentStatus | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: AgentSort = "datetime_first_checked_in",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> Sequence[AgentProtocol]:
+        """Get the agents connected to this listener that match every filter, sorted and
+        then paged.
+
+        Without arguments, every agent connected to this listener is returned, in the
+        order they first checked in.
+
+        Args:
+            agent_type: Only agents of this agent type.
+            status: Only agents in this status.
+            ids: Only agents with these IDs. An empty collection matches no agents.
+                IDs that no agent has, and values that are not valid UUIDs, are left
+                out.
+            id_prefix: Only agents whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no agents.
+            search: Only agents whose name, description, hostname, user, remote IP or
+                local IP contains this text, ignoring case. No character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. `name` ignores
+                case. Agents with the same value are ordered by ID.
+            limit: The most agents to return. When `None`, all matching agents are
+                returned.
+            offset: How many matching agents to skip, in the order of `sort`.
+                Agents registered, removed or changed between two calls can shift a page.
 
         Returns:
-            All agents connected to this listener. Empty if there are none.
+            The matching agents. Empty if none match.
+
+        Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
         """
 
     @abstractmethod

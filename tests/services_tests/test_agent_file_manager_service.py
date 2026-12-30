@@ -144,3 +144,35 @@ async def test_the_agent_reads_updates_and_deletes_any_artifact(services):
     await file_manager.delete_artifact(artifact_id=artifact_id)
     with pytest.raises(ResourceNotFoundError):
         file_manager.get_artifact(artifact_id=artifact_id)
+
+
+@pytest.mark.parametrize(
+    ("method", "source", "owner_filter"),
+    [
+        ("get_all_assets", "assets", "user_account_id"),
+        ("get_all_artifacts", "artifacts", "agent_id"),
+    ],
+)
+def test_lists_are_asked_for_with_the_parameters_given(
+    agent, method, source, owner_filter
+):
+    sources = {"assets": MagicMock(), "artifacts": MagicMock()}
+    file_manager = AgentFileManagerService(
+        agent=agent,
+        assets_service=sources["assets"],
+        artifacts_service=sources["artifacts"],
+    )
+    parameters = {
+        owner_filter: uuid.uuid4(),
+        "ids": [uuid.uuid4()],
+        "id_prefix": "3fa8",
+        "search": "loot",
+        "sort": "-name",
+        "limit": 5,
+        "offset": 1,
+    }
+
+    result = getattr(file_manager, method)(**parameters)
+
+    assert result is sources[source].get_all.return_value
+    sources[source].get_all.assert_called_once_with(**parameters)

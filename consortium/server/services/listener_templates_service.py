@@ -1,7 +1,9 @@
 import uuid
+from collections.abc import Collection
 
 from loguru import logger
 
+from consortium.api.models.listener_template_models import ListenerTemplateSort
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.listeners.base_listener_template import BaseListenerTemplate
 from consortium.framework.service_exceptions.listener_templates_service_exceptions import (
@@ -19,6 +21,7 @@ from consortium.server.services.extensions.extension_registry import (
 from consortium.server.services.extensions.kinds.listener_template_kind import (
     ListenerTemplateKind,
 )
+from consortium.server.utils.collection_utils import filter_sort_and_page_items
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
@@ -140,10 +143,41 @@ class ListenerTemplatesService(ListenerTemplatesServiceProtocol):
     @log_and_propagate_error_on_service_method
     def get_all(
         self,
+        listener_type: str | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: ListenerTemplateSort = "label",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> list[BaseListenerTemplate | RemoteListenerTemplate]:
-        all_listener_templates = self._get_all()
-        self._logger.debug(
-            "Retrieved all listener templates ({} listener template(s) retrieved)",
-            len(all_listener_templates),
+        listener_templates = self._get_all()
+        if listener_type is not None:
+            listener_templates = [
+                template
+                for template in listener_templates
+                if template.listener_type == listener_type
+            ]
+        listener_templates = filter_sort_and_page_items(
+            items=listener_templates,
+            get_id=lambda template: template.listener_template_id,
+            get_search_texts=lambda template: (
+                template.label,
+                template.name,
+                template.description,
+            ),
+            sort_keys={
+                "label": lambda template: template.label,
+                "name": lambda template: template.name,
+            },
+            ids=ids,
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
         )
-        return all_listener_templates
+        self._logger.debug(
+            "Retrieved listener templates ({} retrieved)", len(listener_templates)
+        )
+        return listener_templates
