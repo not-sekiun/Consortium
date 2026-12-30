@@ -16,6 +16,9 @@ from consortium.framework.object_exceptions import (
 from consortium.framework.service_exceptions import (
     repository_service_exceptions as svc_excs,
 )
+from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
+    UserAccountsDatabaseError,
+)
 from consortium.server.exceptions.api_exceptions import (
     repository_api_exceptions as api_excs,
 )
@@ -73,10 +76,14 @@ _resource_not_found_error = (
     description="List metadata for all assets in the repository.",
 )
 async def get_all_assets(services: Services) -> list[AssetModel]:
-    return [
-        AssetModel.model_validate(await asset.to_json())
-        for asset in services.assets.get_all()
-    ]
+    try:
+        assets = await services.assets.serialize_assets(
+            assets=services.assets.get_all()
+        )
+    except UserAccountsDatabaseError:
+        raise InternalServerError() from None
+
+    return [AssetModel.model_validate(asset) for asset in assets]
 
 
 @router.get(
