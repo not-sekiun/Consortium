@@ -4,6 +4,7 @@ from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any
 
 from consortium.server.database.credentials_database import CredentialsDatabase
+from consortium.server.database.encryption_database import EncryptionDatabase
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.database.roles_database import RolesDatabase
 from consortium.server.database.tasks_database import TasksDatabase
@@ -37,6 +38,7 @@ from consortium.server.services.channels_websocket_service import (
 from consortium.server.services.connected_agents_service import ConnectedAgentsService
 from consortium.server.services.credentials_service import CredentialsService
 from consortium.server.services.database_service import DatabaseService
+from consortium.server.services.encryption_service import EncryptionService
 from consortium.server.services.event_hooks_service import EventHooksService
 from consortium.server.services.events_service import EventsService
 from consortium.server.services.events_websocket_service import EventsWebsocketService
@@ -114,6 +116,7 @@ class ExtensionServices:
     user_accounts: UserAccountsService
     users: UsersService
     plugins: PluginsService
+    encryption: EncryptionService
     # These two are scoped to the extension these services were bound to, by its label,
     # and shared by every object created from the extension.
     extension_app: ExtensionAppService
@@ -206,6 +209,7 @@ class ServerServices:
     assets_repository: RepositoryService
     artifacts_repository: RepositoryService
     plugins: PluginsService
+    encryption: EncryptionService
     # Only here, not in `ExtensionServices`: the gRPC server is what calls it.
     remote_providers: RemoteProvidersService
     # Only here, not in `ExtensionServices`: an extension must not load or unload others.
@@ -243,6 +247,7 @@ class ServerServices:
             user_accounts=self.user_accounts,
             users=self.users,
             plugins=self.plugins,
+            encryption=self.encryption,
             extension_app=ExtensionAppService(
                 extension_label=extension_label,
                 app_service=self.app,
@@ -492,6 +497,12 @@ def build_server_services(
         plugin_kind=plugin_kind,
         extension_timeouts=extension_timeouts,
     )
+    encryption_service = EncryptionService(
+        events_service=events_service,
+        encryption_database=EncryptionDatabase(
+            session_factory=database_service.session_factory
+        ),
+    )
 
     server_services = ServerServices(
         app=app_service,
@@ -527,6 +538,7 @@ def build_server_services(
         assets_repository=assets_repository_service,
         artifacts_repository=artifacts_repository_service,
         plugins=plugins_service,
+        encryption=encryption_service,
         remote_providers=remote_providers_service,
         extensions=extensions_service,
         plugin_kind=plugin_kind,

@@ -611,6 +611,8 @@ async def test_losing_an_events_permission_withholds_it_and_keeps_the_connection
         (UserPermissions.READ_ARTIFACT, ("ARTIFACT_",)),
         (UserPermissions.READ_CREDENTIAL, ("CREDENTIAL_", "CREDENTIALS_")),
         (UserPermissions.READ_STAGE, ("STAGE_",)),
+        (UserPermissions.READ_ENCRYPTION_KEY, ("ENCRYPTION_KEY_",)),
+        (UserPermissions.READ_ENCRYPTION_PROFILE, ("ENCRYPTION_PROFILE_",)),
     ],
 )
 async def test_each_permission_allows_only_the_events_of_its_objects(

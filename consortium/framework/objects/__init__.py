@@ -15,6 +15,12 @@ from consortium.framework.objects.credential_objects import (
     CredentialSecret,
     CredentialSighting,
 )
+from consortium.framework.objects.encryption_objects import (
+    EncryptionKey,
+    EncryptionKeySecret,
+    EncryptionProfile,
+    EncryptionTlsCertificateInfo,
+)
 from consortium.framework.objects.listener_template_objects import (
     ListenerTemplateProtocol,
 )
@@ -60,6 +66,10 @@ __all__ = [
     "CredentialSecret",
     "CredentialSighting",
     "DatabaseConfigProtocol",
+    "EncryptionKey",
+    "EncryptionKeySecret",
+    "EncryptionProfile",
+    "EncryptionTlsCertificateInfo",
     "ExtensionTimeoutsConfigProtocol",
     "ExtensionsConfigProtocol",
     "GrpcAuthConfigProtocol",

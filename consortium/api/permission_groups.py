@@ -136,6 +136,12 @@ _DOMAINS: dict[str, frozenset[UserPermissions]] = {
             UserPermissions.DELETE_STAGE,
         }
     ),
+    "encryption": frozenset(
+        {
+            UserPermissions.READ_ENCRYPTION_KEY,
+            UserPermissions.READ_ENCRYPTION_PROFILE,
+        }
+    ),
 }
 
 

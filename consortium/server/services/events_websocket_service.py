@@ -40,7 +40,7 @@ _client_action_message_adapter: TypeAdapter[ClientActionMessageModel] = TypeAdap
 )
 
 # The permission to read the object that each event carries, which is the one its REST
-# route requires. The events of the server itself carry nothing.
+# route requires, if it has one. The events of the server itself carry nothing.
 _EVENT_PERMISSIONS: dict[EventType, UserPermissions | None] = {
     EventType.SERVER_STARTED: None,
     EventType.SERVER_STOPPING: None,
@@ -92,6 +92,12 @@ _EVENT_PERMISSIONS: dict[EventType, UserPermissions | None] = {
     EventType.STAGE_UPDATED: UserPermissions.READ_STAGE,
     EventType.STAGE_DELETED: UserPermissions.READ_STAGE,
     EventType.STAGE_SERVED: UserPermissions.READ_STAGE,
+    EventType.ENCRYPTION_KEY_CREATED: UserPermissions.READ_ENCRYPTION_KEY,
+    EventType.ENCRYPTION_KEY_UPDATED: UserPermissions.READ_ENCRYPTION_KEY,
+    EventType.ENCRYPTION_KEY_DELETED: UserPermissions.READ_ENCRYPTION_KEY,
+    EventType.ENCRYPTION_PROFILE_CREATED: UserPermissions.READ_ENCRYPTION_PROFILE,
+    EventType.ENCRYPTION_PROFILE_UPDATED: UserPermissions.READ_ENCRYPTION_PROFILE,
+    EventType.ENCRYPTION_PROFILE_DELETED: UserPermissions.READ_ENCRYPTION_PROFILE,
 }
 
 type _ServerFrame = (

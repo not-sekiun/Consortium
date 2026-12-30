@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -23,6 +24,8 @@ from sqlalchemy.types import TypeDecorator
 from consortium.api.models.enums import (
     CredentialStatus,
     CredentialType,
+    EncryptionKeyAlgorithm,
+    EncryptionKeyKind,
     EventLogEntryType,
     TaskState,
     UserPermissions,
@@ -31,6 +34,7 @@ from consortium.framework._core.event_logging.event_log_records import (
     CurrentProgress,
     EventLogEntry,
 )
+from consortium.framework.crypto import PipelineSpecModel
 from consortium.framework.objects.credential_objects import (
     CREDENTIAL_HOST_MAX_LENGTH,
     CREDENTIAL_ORIGIN_MAX_LENGTH,
@@ -40,6 +44,13 @@ from consortium.framework.objects.credential_objects import (
     CredentialAgentReference,
     CredentialSecret,
     CredentialSighting,
+)
+from consortium.framework.objects.encryption_objects import (
+    ENCRYPTION_NAME_MAX_LENGTH,
+    EncryptionKey,
+    EncryptionKeySecret,
+    EncryptionProfile,
+    EncryptionTlsCertificateInfo,
 )
 from consortium.framework.objects.role_objects import Role, RoleReference
 from consortium.framework.objects.task_objects import Task, TaskErrorRecord
@@ -608,3 +619,147 @@ class CredentialSightingDBModel(Base):
             datetime_first_seen=self.datetime_first_seen,
             datetime_last_seen=self.datetime_last_seen,
         )
+
+
+def _certificate_info_from_json(
+    value: dict[str, Any] | None,
+) -> EncryptionTlsCertificateInfo | None:
+    # Reconstructs the parsed certificate details stored by `EncryptionTlsCertificateInfo.to_json()`.
+    if value is None:
+        return None
+    not_valid_before = datetime.fromisoformat(value["not_valid_before"])
+    not_valid_after = datetime.fromisoformat(value["not_valid_after"])
+    return EncryptionTlsCertificateInfo(
+        subject=value["subject"],
+        issuer=value["issuer"],
+        san_dns_names=tuple(value["san_dns_names"]),
+        san_ip_addresses=tuple(value["san_ip_addresses"]),
+        not_valid_before=not_valid_before.astimezone(UTC),
+        not_valid_after=not_valid_after.astimezone(UTC),
+        fingerprint_sha256=value["fingerprint_sha256"],
+        is_ca=value["is_ca"],
+    )
+
+
+class EncryptionKeyDBModel(Base):
+    """A managed encryption key, keypair or TLS certificate and its secret material.
+
+    `secret_material` holds the symmetric key, the raw or PKCS#8 PEM private key, or the
+    PKCS#8 PEM private key of a certificate. It is never part of the metadata object the
+    database detaches by default.
+    """
+
+    __tablename__ = "encryption_keys"
+
+    key_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(
+        String(ENCRYPTION_NAME_MAX_LENGTH), unique=True, index=True
+    )
+    description: Mapped[str]
+    kind: Mapped[EncryptionKeyKind] = mapped_column(
+        Enum(
+            EncryptionKeyKind,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=lambda members: [member.value for member in members],
+        )
+    )
+    algorithm: Mapped[EncryptionKeyAlgorithm] = mapped_column(
+        Enum(
+            EncryptionKeyAlgorithm,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=lambda members: [member.value for member in members],
+        )
+    )
+    secret_material: Mapped[bytes] = mapped_column(LargeBinary)
+    public_material: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    # SET NULL: deleting a CA leaves any leaf it signed, now without a managed issuer.
+    issuer_key_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("encryption_keys.key_id", ondelete="SET NULL"), nullable=True
+    )
+    certificate_info: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    key_data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    datetime_created: Mapped[datetime]
+    datetime_updated: Mapped[datetime]
+
+    def to_domain_model(self) -> EncryptionKey:
+        """Returns a detached metadata snapshot, without secret material."""
+        return EncryptionKey(
+            key_id=self.key_id,
+            name=self.name,
+            description=self.description,
+            kind=self.kind,
+            algorithm=self.algorithm,
+            public_material=self.public_material,
+            issuer_key_id=self.issuer_key_id,
+            certificate_info=_certificate_info_from_json(self.certificate_info),
+            key_data=copy.deepcopy(self.key_data),
+            datetime_created=self.datetime_created,
+            datetime_updated=self.datetime_updated,
+        )
+
+    def to_secret(self) -> EncryptionKeySecret:
+        """Returns a detached bundle of this key's secret material."""
+        return EncryptionKeySecret(
+            key_id=self.key_id,
+            name=self.name,
+            kind=self.kind,
+            algorithm=self.algorithm,
+            secret_bytes=self.secret_material,
+            public_material=self.public_material,
+        )
+
+
+class EncryptionProfileDBModel(Base):
+    """A named transform-pipeline recipe bound to managed keys by canonical key ID."""
+
+    __tablename__ = "encryption_profiles"
+
+    profile_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(
+        String(ENCRYPTION_NAME_MAX_LENGTH), unique=True, index=True
+    )
+    description: Mapped[str]
+    spec: Mapped[dict[str, Any]] = mapped_column(JSON)
+    profile_data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    datetime_created: Mapped[datetime]
+    datetime_updated: Mapped[datetime]
+
+    def to_domain_model(self) -> EncryptionProfile:
+        """Returns a detached snapshot of this profile."""
+        spec = PipelineSpecModel.model_validate(self.spec)
+        key_ids = tuple(
+            sorted({uuid.UUID(key_ref) for key_ref in spec.referenced_key_refs()})
+        )
+        return EncryptionProfile(
+            profile_id=self.profile_id,
+            name=self.name,
+            description=self.description,
+            spec=spec,
+            key_ids=key_ids,
+            profile_data=copy.deepcopy(self.profile_data),
+            datetime_created=self.datetime_created,
+            datetime_updated=self.datetime_updated,
+        )
+
+
+class EncryptionProfileKeyDBModel(Base):
+    """A key a profile references, so a key cannot be deleted while a profile uses it.
+
+    `ON DELETE RESTRICT` on `key_id` blocks deleting a referenced key even under a race
+    with a concurrent profile write; `ON DELETE CASCADE` on `profile_id` clears these
+    rows when the profile is deleted.
+    """
+
+    __tablename__ = "encryption_profile_keys"
+
+    profile_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("encryption_profiles.profile_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    key_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("encryption_keys.key_id", ondelete="RESTRICT"),
+        primary_key=True,
+        index=True,
+    )

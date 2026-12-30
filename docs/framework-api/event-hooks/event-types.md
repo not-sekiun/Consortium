@@ -117,6 +117,20 @@ with `self.services.credentials.get_secret()`.
 | `STAGE_DELETED` | A hosted stage is deleted                                        |
 | `STAGE_SERVED`  | A hosted stage is acquired for delivery to a listener or caller  |
 
+## Encryption events
+
+The event data describes the key or profile. It holds public keys and certificates, never
+secret key material.
+
+| EventType                    | Fires when                                                    |
+|------------------------------|---------------------------------------------------------------|
+| `ENCRYPTION_KEY_CREATED`     | An encryption key or certificate is created or imported       |
+| `ENCRYPTION_KEY_UPDATED`     | An encryption key's name, description or metadata is modified |
+| `ENCRYPTION_KEY_DELETED`     | An encryption key is deleted                                  |
+| `ENCRYPTION_PROFILE_CREATED` | A new encryption profile is created                           |
+| `ENCRYPTION_PROFILE_UPDATED` | An encryption profile's properties are modified               |
+| `ENCRYPTION_PROFILE_DELETED` | An encryption profile is deleted                              |
+
 ## Usage examples
 
 Subscribe to a single event:
