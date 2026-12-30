@@ -28,9 +28,6 @@ from consortium.server.database.database_models import (
     CredentialSightingDBModel,
 )
 from consortium.server.database.sessions import BaseDatabase
-from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
-    DatabaseIntegrityError,
-)
 
 
 # UTF-8 has no encoding for an unpaired surrogate, so one stored in a metadata column
@@ -105,8 +102,7 @@ class CredentialWrite:
     def __repr__(self) -> str:
         return (
             f"CredentialWrite(realm={self.realm!r}, username={self.username!r}, "
-            f"secret_type={self.secret_type!r}, secret=<redacted "
-            f"{self.secret_length} chars>, secret_hash={self.secret_hash!r}, "
+            f"secret_type={self.secret_type!r}, secret=<redacted>, "
             f"status={self.status!r}, tags={self.tags!r}, "
             f"agent={self.agent!r}, task_id={self.task_id!r}, "
             f"artifact_id={self.artifact_id!r}, host={self.host!r}, "
@@ -121,6 +117,9 @@ _SightingKey = tuple[uuid.UUID, str, str, str, str, str]
 
 # Keeps a lookup under the number of values that a database accepts in one query.
 _LOOKUP_SIZE = 500
+
+# The PostgreSQL advisory lock that stores of credentials hold.
+_STORE_LOCK_KEY = 0x63726564
 
 
 def _identity_key(write: CredentialWrite) -> _IdentityKey:
@@ -167,17 +166,14 @@ class CredentialsDatabase(BaseDatabase):
         created, the number merged, and the unique affected credential snapshots in the
         order they were first seen in the batch.
         """
-        try:
-            return await self._store(writes=writes)
-        except DatabaseIntegrityError:
-            # On PostgreSQL another writer can insert one of the new credentials first.
-            # Nothing was stored, and the second attempt finds that row and merges.
-            return await self._store(writes=writes)
-
-    async def _store(
-        self, writes: Sequence[CredentialWrite]
-    ) -> tuple[int, int, list[Credential]]:
         async with self._session(action="store the credentials", write=True) as session:
+            # SQLite runs write transactions one at a time. PostgreSQL runs them side by
+            # side, where stores of the same new credentials deadlock or collide, so
+            # they take this lock in turn until they commit.
+            if session.get_bind().dialect.name == "postgresql":
+                await session.execute(
+                    select(func.pg_advisory_xact_lock(_STORE_LOCK_KEY))
+                )
             rows = await self._find_rows(session=session, writes=writes)
             sightings = await self._find_sightings(
                 session=session, rows=list(rows.values())
@@ -224,8 +220,7 @@ class CredentialsDatabase(BaseDatabase):
     async def _find_rows(
         self, session: AsyncSession, writes: Sequence[CredentialWrite]
     ) -> dict[_IdentityKey, CredentialDBModel]:
-        # Sorted, so that two batches lock the rows they share in the same order.
-        identity_keys = sorted({_identity_key(write=write) for write in writes})
+        identity_keys = {_identity_key(write=write) for write in writes}
         rows: dict[_IdentityKey, CredentialDBModel] = {}
         for chunk in batched(identity_keys, _LOOKUP_SIZE, strict=False):
             found = await session.scalars(
@@ -237,12 +232,6 @@ class CredentialsDatabase(BaseDatabase):
                         CredentialDBModel.secret_type,
                         CredentialDBModel.secret_hash,
                     ).in_(chunk)
-                )
-                .order_by(
-                    CredentialDBModel.realm_key,
-                    CredentialDBModel.username_key,
-                    CredentialDBModel.secret_type,
-                    CredentialDBModel.secret_hash,
                 )
                 .with_for_update()
             )
@@ -357,8 +346,6 @@ class CredentialsDatabase(BaseDatabase):
         self, credential_id: uuid.UUID
     ) -> list[CredentialSighting] | None:
         async with self._session(action="get the credential sightings") as session:
-            if await session.get(CredentialDBModel, credential_id) is None:
-                return None
             rows = (
                 await session.scalars(
                     select(CredentialSightingDBModel)
@@ -369,6 +356,10 @@ class CredentialsDatabase(BaseDatabase):
                     )
                 )
             ).all()
+            # Checked after the read: PostgreSQL can delete the credential, and its
+            # sightings with it, between the two queries.
+            if await session.get(CredentialDBModel, credential_id) is None:
+                return None
             return [row.to_domain_model() for row in rows]
 
     async def get_all(

@@ -1729,6 +1729,8 @@ class RestAPI:
         Raises:
             RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
                 rejects a parameter.
+            RestAPIOperationError: 422 `INVALID_CREDENTIAL_FIELD_ERROR` if a filter's
+                text holds a NUL or cannot be encoded as UTF-8.
         """
         if ids is not None and not ids:
             return []

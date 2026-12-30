@@ -586,6 +586,16 @@ CredentialIngestValidationErrorResponse = _create_union_response_model(
     ),
 )
 
+# Listing credentials: a filter that the service refuses, or a parameter that fails
+# validation.
+CredentialListValidationErrorResponse = _create_union_response_model(
+    "CredentialListValidationErrorResponse",
+    (
+        _invalid_credential_field_error,
+        _unprocessable_entity_error,
+    ),
+)
+
 # Updating a credential: an invalid field on top of the shared request errors.
 CredentialUpdateValidationErrorResponse = _create_union_response_model(
     "CredentialUpdateValidationErrorResponse",

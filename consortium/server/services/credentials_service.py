@@ -180,6 +180,20 @@ def _validate_write_uuid(
         raise InvalidCredentialFieldError(field_name, "is not a valid UUID") from None
 
 
+# The event and the REST response put more levels around the data, and pydantic, which
+# serializes both, stops at about 97 in all. This leaves them ample room.
+_MAX_DATA_DEPTH = 64
+
+
+# Stops at the depth it is asked about, so deep or circular data cannot exhaust the stack.
+def _is_nested_deeper_than(value: object, depth: int) -> bool:
+    if isinstance(value, dict):
+        value = list(value.values())
+    elif not isinstance(value, (list, tuple)):
+        return False
+    return depth == 0 or any(_is_nested_deeper_than(item, depth - 1) for item in value)
+
+
 def _validate_data(
     value: Mapping[str, JsonValue] | None,
 ) -> dict[str, JsonValue]:
@@ -191,6 +205,11 @@ def _validate_data(
     if any(not isinstance(key, str) for key in data):
         raise InvalidCredentialFieldError(
             "credential_data", "must have only string keys"
+        )
+    if _is_nested_deeper_than(value=data, depth=_MAX_DATA_DEPTH):
+        raise InvalidCredentialFieldError(
+            "credential_data",
+            f"must not be nested more than {_MAX_DATA_DEPTH} levels deep",
         )
     try:
         # Fail here, as a caller error, rather than at flush as a database error: reject
