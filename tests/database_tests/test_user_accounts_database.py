@@ -582,6 +582,27 @@ async def test_get_all_user_accounts_filters_by_role_with_other_filters(
     assert [account.user_account_id for account in accounts] == [_BOB_HIGH]
 
 
+# SQLite's own `lower` leaves these letters as they are, and PostgreSQL's does not.
+@pytest.mark.anyio
+async def test_get_all_user_accounts_ignores_the_case_of_every_letter(
+    database: UserAccountsDatabase, roles: dict[str, RoleReference]
+):
+    for username in ("Éva", "éric"):
+        await database.create(
+            username=username,
+            password_hash="private-password",
+            role_id=roles["OPERATOR"].role_id,
+        )
+
+    found = await database.get_all(search="ÉV")
+    found_in_lowercase = await database.get_all(search="év")
+    ordered = await database.get_all(sort="username")
+
+    assert [account.username for account in found] == ["Éva"]
+    assert [account.username for account in found_in_lowercase] == ["Éva"]
+    assert [account.username for account in ordered] == ["éric", "Éva"]
+
+
 # More than either database takes as bound parameters.
 @pytest.mark.anyio
 async def test_get_all_user_accounts_takes_any_number_of_ids(

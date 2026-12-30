@@ -81,6 +81,10 @@ def _enable_sqlite_wal(cursor: Any) -> None:
             await_only(asyncio.sleep(delay))
 
 
+def _lower(text: str | None) -> str | None:
+    return None if text is None else text.lower()
+
+
 def _configure_sqlite_connection(
     dbapi_connection: Any,
     connection_record: Any,
@@ -93,6 +97,9 @@ def _configure_sqlite_connection(
     # them on; file-backed databases use WAL mode so concurrent readers and writers
     # (for example, CLI commands alongside a running server) do not collide.
     dbapi_connection.isolation_level = None
+    # SQLite's own `lower` only changes the letters A to Z, where PostgreSQL's changes
+    # every letter. Searches and sorts that ignore case use it on both.
+    dbapi_connection.create_function("lower", 1, _lower, deterministic=True)
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA foreign_keys=ON")
