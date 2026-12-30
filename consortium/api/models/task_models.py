@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import UUID4, BaseModel, JsonValue
 
@@ -6,6 +7,9 @@ from consortium.api.models.channel_models import TaskChannelModel
 from consortium.api.models.enums import TaskState
 from consortium.api.models.error_models import ErrorModel
 from consortium.api.models.event_log_models import EventLogModel
+
+TaskSort = Literal["datetime_created", "-datetime_created"]
+"""The order of a list of tasks: a field, or `-field` for descending."""
 
 
 class TaskStatusModel(BaseModel):

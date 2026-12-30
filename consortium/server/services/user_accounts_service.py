@@ -1,6 +1,7 @@
 import asyncio
 import re
 import uuid
+from collections.abc import Collection
 from typing import TYPE_CHECKING
 
 from loguru import logger
@@ -8,9 +9,13 @@ from loguru import logger
 from consortium.api.models.user_account_models import (
     MAX_PASSWORD_LENGTH,
     USERNAME_PATTERN,
+    UserAccountSort,
 )
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.objects.user_account_objects import UserAccount
+from consortium.framework.service_exceptions.collection_service_exceptions import (
+    InvalidPageError,
+)
 from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     InvalidUserAccountRoleError,
@@ -41,7 +46,11 @@ from consortium.server.utils.password_utils import (
     verify_dummy,
     verify_password,
 )
-from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
+from consortium.server.utils.uuid_utils import (
+    canonicalize_uuid,
+    normalize_uuid,
+    parse_uuid,
+)
 
 if TYPE_CHECKING:
     from consortium.server.services.users_service import UsersService
@@ -111,19 +120,60 @@ class UserAccountsService(UserAccountsServiceProtocol):
         return user_account
 
     @log_and_propagate_error_on_service_method
-    async def get_all(self) -> list[UserAccount]:
+    async def get_all(
+        self,
+        role_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: UserAccountSort = "username",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[UserAccount]:
+        if limit is not None and limit < 1:
+            raise InvalidPageError(parameter="limit", minimum=1)
+        if offset is not None and offset < 0:
+            raise InvalidPageError(parameter="offset", minimum=0)
+
+        if role_id is None:
+            parsed_role_id = None
+        else:
+            parsed_role_id = parse_uuid(value=role_id)
+            if parsed_role_id is None:
+                self._logger.debug(
+                    "Retrieved no user accounts: role ID filter {} is not a valid UUID",
+                    role_id,
+                )
+                return []
+
+        parsed_ids = None
+        if ids is not None:
+            parsed_ids = [
+                parsed_id
+                for value in ids
+                if (parsed_id := parse_uuid(value=value)) is not None
+            ]
+
         try:
-            all_user_accounts = await self._user_accounts_database.get_all()
+            user_accounts = await self._user_accounts_database.get_all(
+                role_id=parsed_role_id,
+                ids=parsed_ids,
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
+            )
         except BaseDatabaseError as exc:
             raise UserAccountsDatabaseError(
                 operation="retrieve all user accounts",
                 underlying_error=exc.message,
             ) from exc
         self._logger.debug(
-            "Retrieved all user accounts ({} user account(s) retrieved)",
-            len(all_user_accounts),
+            "Retrieved user accounts ({} user account(s) retrieved)",
+            len(user_accounts),
         )
-        return all_user_accounts
+        return user_accounts
 
     @log_and_propagate_error_on_service_method
     async def create(

@@ -1,8 +1,10 @@
 import uuid
 from abc import abstractmethod
+from collections.abc import Collection
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
+    from consortium.api.models.user_account_models import UserAccountSort
     from consortium.framework.objects.user_account_objects import UserAccount
 
 
@@ -46,13 +48,42 @@ class UserAccountsServiceProtocol(Protocol):
         """
 
     @abstractmethod
-    async def get_all(self) -> list[UserAccount]:
-        """Returns all registered user accounts.
+    async def get_all(
+        self,
+        role_id: str | uuid.UUID | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: UserAccountSort = "username",
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[UserAccount]:
+        """Returns the user accounts that match every filter, sorted and then paged.
+
+        Without arguments, every user account is returned, sorted by username.
+
+        Args:
+            role_id: Only accounts with this role. A value that is not a valid UUID
+                matches no accounts.
+            ids: Only accounts with these IDs. An empty collection matches no accounts.
+                IDs that no account has, and values that are not valid UUIDs, are left
+                out.
+            id_prefix: Only accounts whose ID starts with this. Case and hyphens do not
+                matter. A prefix that no UUID can have matches no accounts.
+            search: Only accounts whose username contains this text, ignoring case. No
+                character is a wildcard.
+            sort: The field to sort by, or `-field` for descending. Usernames are sorted
+                ignoring case, and equal ones by ID.
+            limit: The most accounts to return. When `None`, all matching accounts are
+                returned.
+            offset: How many matching accounts to skip, in the order of `sort`.
+                Accounts created, renamed or deleted between two calls can shift a page.
 
         Returns:
-            A list of all user accounts. Empty if none exist.
+            The matching user accounts. Empty if none match.
 
         Raises:
+            InvalidPageError: If `limit` is below 1 or `offset` is below 0.
             UserAccountsDatabaseError: If retrieving accounts from the database fails.
         """
 

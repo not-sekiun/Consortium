@@ -9,6 +9,9 @@ from argon2 import PasswordHasher
 
 from consortium.api.models.user_account_models import MAX_PASSWORD_LENGTH
 from consortium.framework.objects.role_objects import RoleReference
+from consortium.framework.service_exceptions.collection_service_exceptions import (
+    InvalidPageError,
+)
 from consortium.framework.service_exceptions.user_accounts_service_exceptions import (
     EmptyUserAccountPasswordError,
     InvalidUserAccountRoleError,
@@ -810,3 +813,37 @@ async def test_an_overlong_login_password_is_refused_without_hashing(
             )
 
     assert hashed == []
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        {"role_id": "not-a-uuid"},
+        {"ids": ["not-a-uuid"]},
+        {"ids": []},
+        {"id_prefix": "not-a-prefix"},
+    ],
+)
+async def test_get_all_with_values_no_account_can_have_matches_nothing(
+    service, filters
+):
+    await _operator(service)
+
+    assert await service.get_all(**filters) == []
+
+
+async def test_get_all_takes_ids_as_strings_and_leaves_out_other_values(service):
+    account = await _operator(service)
+
+    accounts = await service.get_all(
+        role_id=str(OPERATOR.role_id),
+        ids=["not-a-uuid", str(account.user_account_id).upper()],
+    )
+
+    assert accounts == [account]
+
+
+@pytest.mark.parametrize("page", [{"limit": 0}, {"limit": -1}, {"offset": -1}])
+async def test_get_all_rejects_a_page_below_its_minimum(service, page):
+    with pytest.raises(InvalidPageError):
+        await service.get_all(**page)

@@ -229,7 +229,9 @@ async def test_serialized_assets_match_their_own_json_with_one_account_lookup(
 
     serialized = await service.serialize_assets(assets=assets)
 
-    user_accounts_service.get_all.assert_awaited_once_with()
+    user_accounts_service.get_all.assert_awaited_once_with(
+        ids={str(live.user_account_id), str(deleted.user_account_id)}
+    )
     user_accounts_service.get.assert_not_awaited()
     user_accounts_service.get.side_effect = [
         live,
@@ -238,14 +240,16 @@ async def test_serialized_assets_match_their_own_json_with_one_account_lookup(
     assert serialized == [await asset.to_json() for asset in assets]
 
 
-async def test_serialize_assets_skips_account_lookup_when_no_assets_have_accounts(
+async def test_serialize_assets_asks_for_no_account_when_no_assets_have_one(
     service: AssetsService, user_accounts_service: MagicMock
 ):
     asset = await service.create_file(content="asset", name="asset.txt")
+    user_accounts_service.get_all.return_value = []
 
     serialized = await service.serialize_assets(assets=[asset])
 
-    user_accounts_service.get_all.assert_not_awaited()
+    # An empty collection of IDs costs the accounts service no query.
+    user_accounts_service.get_all.assert_awaited_once_with(ids=set())
     assert serialized == [await asset.to_json()]
 
 

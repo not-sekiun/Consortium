@@ -2,7 +2,7 @@ import asyncio
 import pathlib
 import uuid
 from collections.abc import AsyncIterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -1215,3 +1215,100 @@ async def test_a_stored_task_can_always_be_sent_to_a_client(database: TasksDatab
     assert stored.error.message == "bad\ufffd"
     # Only what cannot be sent is replaced.
     assert stored.arguments == {"bad\ufffd": ["\ufffd", {"nul": "a\x00b"}]}
+
+
+_AGENT_A = uuid.UUID("aaaaaaaa-0000-4000-8000-000000000000")
+_AGENT_B = uuid.UUID("bbbbbbbb-0000-4000-8000-000000000000")
+# The IDs are not in the order of creation, and two tasks were created at once.
+_FIRST = uuid.UUID("3fa80000-0000-4000-8000-000000000004")
+_TIE_LOW = uuid.UUID("3fa81000-0000-4000-8000-000000000001")
+_TIE_HIGH = uuid.UUID("3fa90000-0000-4000-8000-000000000002")
+_LAST = uuid.UUID("f0000000-0000-4000-8000-000000000003")
+_ALL = [_FIRST, _TIE_LOW, _TIE_HIGH, _LAST]
+
+
+# Inserted directly, as `create` takes the time from the clock.
+@pytest.fixture
+async def stored_tasks(database: TasksDatabase, engine: AsyncEngine) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    async with AsyncSession(engine) as session, session.begin():
+        for task_id, agent_id, command, minute in (
+            (_LAST, _AGENT_A, "upload", 2),
+            (_TIE_HIGH, _AGENT_B, "Download_all", 1),
+            (_TIE_LOW, _AGENT_A, "download 100%", 1),
+            (_FIRST, _AGENT_A, "ls C:\\temp", 0),
+        ):
+            session.add(
+                TaskDBModel(
+                    task_id=task_id,
+                    agent_id=agent_id,
+                    command=command,
+                    arguments={},
+                    channels={},
+                    state=TaskState.QUEUED,
+                    last_sequence=-1,
+                    datetime_created=start + timedelta(minutes=minute),
+                )
+            )
+
+
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({}, _ALL),
+        ({"sort": "-datetime_created"}, _ALL[::-1]),
+        ({"ids": [_LAST, _FIRST, _FIRST, uuid.UUID(int=0)]}, [_FIRST, _LAST]),
+        ({"ids": []}, []),
+        ({"id_prefix": "3"}, [_FIRST, _TIE_LOW, _TIE_HIGH]),
+        ({"id_prefix": "3FA8"}, [_FIRST, _TIE_LOW]),
+        ({"id_prefix": "3fa81000-00"}, [_TIE_LOW]),
+        ({"id_prefix": str(_TIE_HIGH).upper()}, [_TIE_HIGH]),
+        ({"id_prefix": _TIE_HIGH.hex}, [_TIE_HIGH]),
+        ({"id_prefix": "xyz"}, []),
+        ({"id_prefix": _TIE_HIGH.hex + "0"}, []),
+        ({"search": "DOWNLOAD"}, [_TIE_LOW, _TIE_HIGH]),
+        ({"search": "upload\x00x"}, []),
+        ({"search": "%"}, [_TIE_LOW]),
+        ({"search": "_"}, [_TIE_HIGH]),
+        ({"search": "\\"}, [_FIRST]),
+        ({"limit": 2}, [_FIRST, _TIE_LOW]),
+        ({"offset": 3}, [_LAST]),
+        ({"limit": 2, "offset": 2}, [_TIE_HIGH, _LAST]),
+        ({"offset": 4}, []),
+        # Filtered, then sorted, then paged.
+        (
+            {
+                "agent_id": _AGENT_A,
+                "status": TaskState.QUEUED,
+                "ids": [_FIRST, _TIE_LOW, _TIE_HIGH],
+                "id_prefix": "3fa",
+                "search": "l",
+                "sort": "-datetime_created",
+                "limit": 1,
+                "offset": 1,
+            },
+            [_FIRST],
+        ),
+    ],
+)
+async def test_get_all_tasks_filters_sorts_and_pages(
+    database: TasksDatabase, stored_tasks: None, filters, expected
+):
+    assert [task.task_id for task in await database.get_all(**filters)] == expected
+
+
+# More than either database takes as bound parameters.
+async def test_get_all_tasks_takes_any_number_of_ids(
+    database: TasksDatabase, stored_tasks: None
+):
+    ids = [uuid.uuid4() for _ in range(40_000)] + [_LAST]
+
+    assert [task.task_id for task in await database.get_all(ids=ids)] == [_LAST]
+
+
+async def test_get_all_with_no_ids_does_not_query():
+    database = TasksDatabase(
+        session_factory=Mock(side_effect=AssertionError("A session was opened."))
+    )
+
+    assert await database.get_all(ids=[]) == []

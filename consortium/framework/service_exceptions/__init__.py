@@ -57,6 +57,9 @@ from consortium.framework.service_exceptions.channels_service_exceptions import 
     ChannelNotFoundError,
     ChannelsServiceError,
 )
+from consortium.framework.service_exceptions.collection_service_exceptions import (
+    InvalidPageError,
+)
 from consortium.framework.service_exceptions.database_service_exceptions import (
     DatabaseNotStartedError,
     DatabaseOperationError,
@@ -251,6 +254,7 @@ __all__ = [
     "ChannelsServiceError",
     "ChannelNotFoundError",
     "ChannelAlreadyAttachedError",
+    "InvalidPageError",
     "DatabaseServiceError",
     "DatabaseNotStartedError",
     "DatabaseOperationError",

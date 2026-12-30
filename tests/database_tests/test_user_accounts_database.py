@@ -17,7 +17,11 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.framework.objects.role_objects import RoleReference
 from consortium.framework.objects.user_account_objects import UserAccount
-from consortium.server.database.database_models import Base, RoleDBModel
+from consortium.server.database.database_models import (
+    Base,
+    RoleDBModel,
+    UserAccountDBModel,
+)
 from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
@@ -497,3 +501,103 @@ async def test_a_role_cannot_be_deleted_between_its_check_and_the_write(
     finally:
         other_writer.dispose()
         await engine.dispose()
+
+
+_ALICE = uuid.UUID("3fa80000-0000-4000-8000-000000000003")
+# Two names that differ only in case, so the ID decides between them.
+_BOB_LOW = uuid.UUID("3fa81000-0000-4000-8000-000000000001")
+_BOB_HIGH = uuid.UUID("3fa90000-0000-4000-8000-000000000002")
+_CARL = uuid.UUID("f0000000-0000-4000-8000-000000000000")
+_ALL = [_ALICE, _BOB_LOW, _BOB_HIGH, _CARL]
+
+
+# Inserted directly, to choose the IDs.
+@pytest.fixture
+async def listed_accounts(engine: AsyncEngine, roles: dict[str, RoleReference]) -> None:
+    async with create_session_factory(engine=engine).begin() as session:
+        for user_account_id, username, role in (
+            (_CARL, "Carl_x", "ADMIN"),
+            (_BOB_HIGH, "Bob", "OPERATOR"),
+            (_BOB_LOW, "bob", "OPERATOR"),
+            (_ALICE, "alice 100%", "OPERATOR"),
+        ):
+            session.add(
+                UserAccountDBModel(
+                    user_account_id=user_account_id,
+                    username=username,
+                    password_hash="private-password",
+                    role_id=roles[role].role_id,
+                )
+            )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({}, _ALL),
+        ({"sort": "-username"}, _ALL[::-1]),
+        ({"ids": [_CARL, _ALICE, uuid.UUID(int=0)]}, [_ALICE, _CARL]),
+        ({"ids": []}, []),
+        ({"id_prefix": "3FA8-0"}, [_ALICE]),
+        ({"id_prefix": "3"}, [_ALICE, _BOB_LOW, _BOB_HIGH]),
+        ({"id_prefix": str(_CARL)}, [_CARL]),
+        ({"id_prefix": "xyz"}, []),
+        ({"search": "BOB"}, [_BOB_LOW, _BOB_HIGH]),
+        ({"search": "bob\x00x"}, []),
+        ({"search": "%"}, [_ALICE]),
+        ({"search": "_"}, [_CARL]),
+        ({"limit": 2, "offset": 1}, [_BOB_LOW, _BOB_HIGH]),
+        # Filtered, then sorted, then paged.
+        (
+            {
+                "ids": [_ALICE, _BOB_LOW, _CARL],
+                "id_prefix": "3",
+                "sort": "-username",
+                "limit": 1,
+                "offset": 1,
+            },
+            [_ALICE],
+        ),
+    ],
+)
+async def test_get_all_user_accounts_filters_sorts_and_pages(
+    database: UserAccountsDatabase, listed_accounts: None, filters, expected
+):
+    accounts = await database.get_all(**filters)
+
+    assert [account.user_account_id for account in accounts] == expected
+
+
+@pytest.mark.anyio
+async def test_get_all_user_accounts_filters_by_role_with_other_filters(
+    database: UserAccountsDatabase,
+    listed_accounts: None,
+    roles: dict[str, RoleReference],
+):
+    accounts = await database.get_all(
+        role_id=roles["OPERATOR"].role_id, search="b", limit=1, offset=1
+    )
+
+    assert [account.user_account_id for account in accounts] == [_BOB_HIGH]
+
+
+# More than either database takes as bound parameters.
+@pytest.mark.anyio
+async def test_get_all_user_accounts_takes_any_number_of_ids(
+    database: UserAccountsDatabase, listed_accounts: None
+):
+    ids = [uuid.uuid4() for _ in range(40_000)] + [_CARL]
+
+    accounts = await database.get_all(ids=ids)
+
+    assert [account.user_account_id for account in accounts] == [_CARL]
+
+
+@pytest.mark.anyio
+async def test_get_all_with_no_ids_does_not_query():
+    database = UserAccountsDatabase(
+        session_factory=Mock(side_effect=AssertionError("A session was opened."))
+    )
+
+    assert await database.get_all(ids=[]) == []

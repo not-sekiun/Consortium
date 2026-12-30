@@ -458,26 +458,84 @@ async def test_account_and_role_requests_reach_the_server_as_sent(
 
 
 @pytest.mark.parametrize(
-    ("filters", "expected_params"),
+    ("method", "path", "filters", "expected_params"),
     [
-        ({}, None),
-        ({"agent_id": "a-1"}, {"agent_id": "a-1"}),
-        ({"status": "QUEUED"}, {"status": "QUEUED"}),
+        ("get_all_tasks", "/tasks", {}, None),
+        ("get_all_tasks", "/tasks", {"agent_id": "a-1"}, {"agent_id": "a-1"}),
+        ("get_all_tasks", "/tasks", {"status": "QUEUED"}, {"status": "QUEUED"}),
         (
-            {"agent_id": "a-1", "status": "RUNNING"},
-            {"agent_id": "a-1", "status": "RUNNING"},
+            "get_all_tasks",
+            "/tasks",
+            {
+                "agent_id": "a-1",
+                "status": "RUNNING",
+                "ids": ("t-1", "t-2"),
+                "id_prefix": "3fa8",
+                "search": "ls",
+                "sort": "-datetime_created",
+                "limit": 5,
+                "offset": 0,
+            },
+            {
+                "agent_id": "a-1",
+                "status": "RUNNING",
+                "id": ["t-1", "t-2"],
+                "id_prefix": "3fa8",
+                "search": "ls",
+                "sort": "-datetime_created",
+                "limit": 5,
+                "offset": 0,
+            },
+        ),
+        ("get_all_user_accounts", "/user-accounts", {}, None),
+        (
+            "get_all_user_accounts",
+            "/user-accounts",
+            {
+                "role_id": "r-1",
+                "ids": ["ua-1", "ua-2"],
+                "id_prefix": "3fa8",
+                "search": "bo",
+                "sort": "-username",
+                "limit": 5,
+                "offset": 10,
+            },
+            {
+                "role_id": "r-1",
+                "id": ["ua-1", "ua-2"],
+                "id_prefix": "3fa8",
+                "search": "bo",
+                "sort": "-username",
+                "limit": 5,
+                "offset": 10,
+            },
         ),
     ],
 )
-async def test_task_filters_are_sent_as_query_parameters(
-    api, fake_server, filters, expected_params
+async def test_list_parameters_are_sent_as_query_parameters(
+    api, fake_server, method, path, filters, expected_params
 ):
     await api.connect()
 
-    assert await api.get_all_tasks(**filters) == []
+    assert await getattr(api, method)(**filters) == []
 
-    (sent,) = fake_server.bodies("GET", "/tasks")
+    (sent,) = fake_server.bodies("GET", path)
     assert sent.get("params") == expected_params
+
+
+# A URL cannot say "no IDs", and the server would answer such a request with everything.
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("get_all_tasks", "/tasks"), ("get_all_user_accounts", "/user-accounts")],
+)
+async def test_an_empty_collection_of_ids_sends_no_request(
+    api, fake_server, method, path
+):
+    await api.connect()
+
+    assert await getattr(api, method)(ids=set()) == []
+
+    assert fake_server.calls("GET", path) == 0
 
 
 async def test_changing_a_password_needs_both_old_and_new(api, fake_server):
