@@ -1538,10 +1538,9 @@ async def test_python_agent_e2e_over_websocket_listener(tmp_path):
                 assert t.state == TaskState.SUCCEEDED
                 assert upload_dest.read_bytes() == upload_src.read_bytes()
 
-                before_count = len(harness.agents_service.get_all())
                 t, _ = await _run("disconnect", {"duration": 0.0})
                 assert t.state == TaskState.SUCCEEDED
-                agent = await harness.wait_for_agent(count=before_count + 1)
+                agent = await harness.wait_for_agent(replacing=agent)
 
                 t, _ = await _run("kill")
                 assert t.state == TaskState.SUCCEEDED

@@ -167,12 +167,21 @@ class AgentHarness:
             finally:
                 self._attached_listeners.pop(listener.listener_id, None)
 
-    async def wait_for_agent(self, count: int = 1, timeout: float = 10.0) -> Agent:
-        """Wait until at least ``count`` agents have registered and return the latest."""
+    async def wait_for_agent(
+        self, count: int = 1, timeout: float = 10.0, replacing: Agent | None = None
+    ) -> Agent:
+        """Wait until at least ``count`` agents are registered, not counting the one that
+        reconnects as a new one if ``replacing`` is given, and return the latest."""
         async with asyncio.timeout(timeout):
-            while len(self.agents_service.get_all()) < count:
+            while True:
+                agents = [
+                    agent
+                    for agent in self.agents_service.get_all()
+                    if agent is not replacing
+                ]
+                if len(agents) >= count:
+                    return agents[-1]
                 await asyncio.sleep(0.01)
-            return self.agents_service.get_all()[-1]
 
     async def register_agent(self) -> Agent:
         return await self.agents_service.register(

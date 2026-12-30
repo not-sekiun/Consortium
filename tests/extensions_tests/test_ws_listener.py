@@ -9,14 +9,20 @@ from unittest.mock import AsyncMock, MagicMock
 import aiohttp
 import pytest
 
+from consortium.api.models.enums import TaskState
+from consortium.extensions.handlers.consortium.eula.agent_capabilities.kill import (
+    KillCapability,
+)
 from consortium.extensions.listeners.consortium.ws.listener import Listener
 from consortium.extensions.listeners.consortium.ws.listener_template import (
     ListenerTemplate,
 )
 from consortium.framework.agents import (
+    BaseAgentCapability,
     Payload,
     TaskLaunchMessageModel,
 )
+from consortium.framework.agents._resource_limits import QUEUE_MAX_ITEMS
 from consortium.framework.framework_exceptions.listener_templates_framework_exceptions import (
     ListenerTemplateOptionValueValidationError,
     ListenerTemplateValidatingFunctionError,
@@ -26,6 +32,7 @@ from consortium.framework.object_exceptions import (
     AgentTypeResolutionError,
 )
 from tests.extension_services_helpers import make_extension_services
+from tests.framework_tests.agents_framework_tests.conftest import running_harness
 
 pytestmark = pytest.mark.anyio
 
@@ -221,3 +228,111 @@ async def test_ws_listener_rejects_invalid_or_denied_registration(reg_error):
                 assert ws.close_code == 4401
     finally:
         await listener.on_stopped()
+
+
+def _make_listener(port: int, heartbeat: float = 0.0) -> Listener:
+    return Listener(
+        parameters={
+            "local_host": "127.0.0.1",
+            "local_port": port,
+            "ws_url_paths": ["/ws"],
+            "heartbeat": heartbeat,
+            "enable_staging": False,
+            "staging_url_path_prefixes": ["/stage"],
+        }
+    )
+
+
+def _output_message(task_id: uuid.UUID, **fields) -> str:
+    return json.dumps(
+        {"task_id": str(task_id), "success": True, "message": "", "data": {}, **fields}
+    )
+
+
+# Registers an agent over a real connection, gives it a task, and collects the launch.
+async def _connect_with_running_task(harness, session, port, capability):
+    harness.offer(capability)
+    count = len(harness.agents_service.get_all())
+    ws = await session.ws_connect(
+        f"http://127.0.0.1:{port}/ws", autoping=False, max_msg_size=0
+    )
+    await ws.send_json({"agent_type": harness.agent_handler.agent_type})
+    agent_id = (await ws.receive_json())["agent_id"]
+    assert len(harness.agents_service.get_all()) == count + 1
+    task = await harness.agents_service.task(
+        agent_id=agent_id, command=capability.name, arguments={}
+    )
+    launch = await ws.receive_json()
+    assert launch["task_id"] == str(task.task_id)
+    return ws, task
+
+
+async def test_a_lost_connection_deregisters_the_agent_and_ends_its_task(tmp_path):
+    class _WaitsForItsAgent(BaseAgentCapability):
+        name = "waits"
+        description = "Waits for a message that never comes"
+        authors = {"tests"}
+
+        async def on_execute(self):
+            await self.recv_from_agent()
+
+    port = _free_port()
+    async with (
+        running_harness(tmp_path=tmp_path) as harness,
+        harness.running_listener(_make_listener(port)),
+        aiohttp.ClientSession() as session,
+    ):
+        ws, task = await _connect_with_running_task(
+            harness, session, port, _WaitsForItsAgent
+        )
+        await ws.close()
+
+        ended = await harness.wait_for_terminal(task.task_id)
+        assert ended.state == TaskState.ERRORED
+        assert harness.agents_service.get_all() == []
+
+
+# The listener is then waiting for the task to take a message, not for the connection, so
+# only the heartbeat can tell that the agent is gone.
+async def test_a_connection_lost_behind_a_stuck_task_still_ends_the_task(tmp_path):
+    class _NeverReads(BaseAgentCapability):
+        name = "stuck"
+        description = "Never reads what its agent sends"
+        authors = {"tests"}
+
+        async def on_execute(self):
+            await asyncio.Event().wait()
+
+    port = _free_port()
+    async with (
+        running_harness(tmp_path=tmp_path) as harness,
+        harness.running_listener(_make_listener(port, heartbeat=0.5)),
+        aiohttp.ClientSession() as session,
+    ):
+        ws, task = await _connect_with_running_task(harness, session, port, _NeverReads)
+        for _ in range(QUEUE_MAX_ITEMS + 10):
+            await ws.send_str(_output_message(task.task_id))
+        ws._response.connection.transport.abort()
+
+        ended = await harness.wait_for_terminal(task.task_id)
+        assert ended.state == TaskState.ERRORED
+        assert harness.agents_service.get_all() == []
+
+
+# As an agent does that is told to exit: it answers and is gone.
+async def test_a_result_sent_right_before_disconnecting_is_kept(tmp_path):
+    port = _free_port()
+    async with (
+        running_harness(tmp_path=tmp_path) as harness,
+        harness.running_listener(_make_listener(port)),
+        aiohttp.ClientSession() as session,
+    ):
+        states = []
+        for _ in range(20):
+            ws, task = await _connect_with_running_task(
+                harness, session, port, KillCapability
+            )
+            await ws.send_str(_output_message(task.task_id, message="exiting"))
+            ws._response.connection.transport.close()
+            states.append((await harness.wait_for_terminal(task.task_id)).state)
+        assert states == [TaskState.SUCCEEDED] * 20

@@ -21,6 +21,12 @@ frames, with optional HTTP GET payload staging.
 | `enable_staging`            | `false`      | Serve registered stages over HTTP GET. |
 | `staging_url_path_prefixes` | `["/stage"]` | URL path prefixes used when staging is enabled. |
 
+## Lost connections
+
+An agent that reconnects registers as a new agent. When its connection ends, the listener
+therefore deregisters it, and its unfinished tasks end as `ERRORED`. A connection that is
+lost without being closed is noticed after one and a half `heartbeat` intervals.
+
 ## Compatibility
 
 Compatible with any agent declaring `ws_consortium` (including both bundled Eula agents

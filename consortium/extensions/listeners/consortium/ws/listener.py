@@ -86,6 +86,7 @@ class Listener(BaseListener):
             )
             await ws.prepare(request)
             active_websockets.add(ws)
+            agent_id: str | None = None
             try:
                 # Step 1: Receive and validate the initial registration frame.
                 try:
@@ -272,6 +273,15 @@ class Listener(BaseListener):
                     )
             finally:
                 active_websockets.discard(ws)
+                # The agent registers as a new one when it reconnects, so nothing can
+                # finish what this one was running.
+                if agent_id is not None:
+                    try:
+                        await self.services.connected_agents.deregister(
+                            agent_id=agent_id
+                        )
+                    except AgentNotFoundError:
+                        pass
                 if not ws.closed:
                     await ws.close()
             return ws
@@ -327,7 +337,9 @@ class Listener(BaseListener):
                 app.add_routes([web.get(stage_route, handle_stage_request)])
 
         try:
-            self.environment.runner = web.AppRunner(app)
+            # Without handler cancellation, a connection that is lost while the receive
+            # loop waits for a task to take a message goes unnoticed.
+            self.environment.runner = web.AppRunner(app, handler_cancellation=True)
             await self.environment.runner.setup()
             site = web.TCPSite(self.environment.runner, local_host, local_port)
             await site.start()
