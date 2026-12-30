@@ -1,8 +1,4 @@
-"""
-Exception hierarchy:
-
-- [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
-"""
+"""The exceptions that the services raise. All of them derive from `BaseServiceError`."""
 
 from consortium.framework.service_exceptions.agent_generators_service_exceptions import (
     AgentGeneratorAlreadyExistsError,
