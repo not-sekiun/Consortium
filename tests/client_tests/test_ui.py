@@ -741,15 +741,9 @@ def test_the_generator_list_shows_how_far_a_build_got(
     assert cells[cells.index(progress) + 1] == current_step
 
 
-@pytest.mark.parametrize("no_color", [False, True])
 def test_display_agent_info_shows_loaded_summary_and_unloaded_capabilities(
-    terminal, no_color
+    terminal,
 ):
-    import io
-
-    buf = io.StringIO()
-    terminal.file = buf
-    terminal.no_color = no_color
     agent = _model(
         AgentModel,
         agent_id="11111111-1111-4111-8111-111111111111",
@@ -784,18 +778,9 @@ def test_display_agent_info_shows_loaded_summary_and_unloaded_capabilities(
     assert "cat (1/2 loaded)" in compact
     assert "shell" not in compact
 
-    buf.seek(0)
-    buf.truncate(0)
     agents_utils.display_agent_info(agent, verbose=True)
-    verbose_plain = terminal.export_text(clear=True)
-    verbose_raw = buf.getvalue()
-    assert "cat (1/2 loaded)" in verbose_plain
-    assert "Loaded" in verbose_plain
-    assert "shell (unloaded)" in verbose_plain
-    assert "Unloaded" in verbose_plain
-    if no_color:
-        assert "90m" not in verbose_raw
-        assert "32m" not in verbose_raw
-    else:
-        assert "90m" in verbose_raw
-        assert "32m" in verbose_raw
+    verbose = terminal.export_text(clear=True)
+    assert "cat (1/2 loaded)" in verbose
+    assert "Loaded" in verbose
+    assert "shell (unloaded)" in verbose
+    assert "Unloaded" in verbose

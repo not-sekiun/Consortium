@@ -9,7 +9,7 @@ import functools
 import ssl
 import time
 import urllib.parse
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Collection, Sequence
 from contextlib import asynccontextmanager
 from types import TracebackType
 from typing import IO, Any, Literal, NoReturn, Self
@@ -61,8 +61,11 @@ from consortium.api.models.repository_models import (
 from consortium.api.models.role_models import RoleModel
 from consortium.api.models.server_models import ReleaseModel, ServerConfigResponseModel
 from consortium.api.models.stage_models import StageModel
-from consortium.api.models.task_models import TaskModel
-from consortium.api.models.user_account_models import UserAccountModel
+from consortium.api.models.task_models import TaskModel, TaskSort
+from consortium.api.models.user_account_models import (
+    UserAccountModel,
+    UserAccountSort,
+)
 from consortium.api.models.user_models import UserModel
 from consortium.api.models.websocket_ticket_models import WebsocketTicketModel
 
@@ -106,7 +109,7 @@ def _path_segment(value: str | UUID, name: str) -> str:
     return urllib.parse.quote(segment, safe="")
 
 
-# The body of an update, where a field that is left out keeps its current value.
+# A request body or query without the fields that were not given.
 def _without_none(**fields: Any) -> dict[str, Any]:
     return {name: value for name, value in fields.items() if value is not None}
 
@@ -1140,23 +1143,49 @@ class RestAPI:
             "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ERRORED", "CANCELLED"
         ]
         | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: TaskSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> list[TaskModel]:
         """List tasks across all agents, without their event log entries.
 
         Requires the `READ_ALL_TASKS` permission.
 
         Args:
-            agent_id: Only return tasks of this agent. Unfiltered when `None`.
-            status: Only return tasks in this state. Unfiltered when `None`.
+            agent_id: Only return tasks of this agent.
+            status: Only return tasks in this state.
+            ids: Only return tasks with these IDs, at most 100. IDs that do not exist are
+                left out. An empty collection returns an empty list without a request.
+            id_prefix: Only return tasks whose ID starts with this. Case and hyphens do
+                not matter.
+            search: Only return tasks whose command contains this text, ignoring case.
+            sort: `datetime_created` for oldest first, the default, or
+                `-datetime_created` for newest first.
+            limit: The most tasks to return, from 1 to 1000. All when `None`.
+            offset: How many matching tasks to skip.
 
         Returns:
             The matching tasks. Use `get_task` to read a task's event log.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
-        params: dict[str, str] = {}
-        if agent_id is not None:
-            params["agent_id"] = agent_id
-        if status is not None:
-            params["status"] = status
+        if ids is not None and not ids:
+            return []
+        params = _without_none(
+            agent_id=agent_id,
+            status=status,
+            id=None if ids is None else list(ids),
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
         if params:
             return await self._request_model("GET", "/tasks", _TASK_LIST, params=params)
         return await self._request_model("GET", "/tasks", _TASK_LIST)
@@ -1550,11 +1579,52 @@ class RestAPI:
             json={"display_name": display_name},
         )
 
-    async def get_all_user_accounts(self) -> list[UserAccountModel]:
-        """List every user account on the server.
+    async def get_all_user_accounts(
+        self,
+        role_id: str | None = None,
+        ids: Collection[str] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: UserAccountSort | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> list[UserAccountModel]:
+        """List user accounts on the server.
 
         Requires the `READ_ALL_USER_ACCOUNTS` permission.
+
+        Args:
+            role_id: Only return accounts with this role.
+            ids: Only return accounts with these IDs, at most 100. IDs that do not exist
+                are left out. An empty collection returns an empty list without a
+                request.
+            id_prefix: Only return accounts whose ID starts with this. Case and hyphens
+                do not matter.
+            search: Only return accounts whose username contains this text, ignoring
+                case.
+            sort: `username`, the default, or `-username` for descending.
+            limit: The most accounts to return, from 1 to 1000. All when `None`.
+            offset: How many matching accounts to skip.
+
+        Raises:
+            RestAPIOperationError: 422 `UNPROCESSABLE_ENTITY_ERROR` if the server
+                rejects a parameter.
         """
+        if ids is not None and not ids:
+            return []
+        params = _without_none(
+            role_id=role_id,
+            id=None if ids is None else list(ids),
+            id_prefix=id_prefix,
+            search=search,
+            sort=sort,
+            limit=limit,
+            offset=offset,
+        )
+        if params:
+            return await self._request_model(
+                "GET", "/user-accounts", _USER_ACCOUNT_LIST, params=params
+            )
         return await self._request_model("GET", "/user-accounts", _USER_ACCOUNT_LIST)
 
     async def get_own_user_account(self) -> UserAccountModel:

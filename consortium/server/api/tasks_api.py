@@ -2,7 +2,7 @@ from fastapi import APIRouter
 from pydantic import UUID4
 
 from consortium.api.models.enums import TaskState, UserPermissions
-from consortium.api.models.task_models import TaskModel
+from consortium.api.models.task_models import TaskModel, TaskSort
 from consortium.framework.service_exceptions import (
     tasks_service_exceptions as svc_excs,
 )
@@ -18,6 +18,7 @@ from consortium.server.models.union_response_models import (
     RequestValidationErrorResponse,
 )
 from consortium.server.server_dependencies import (
+    CollectionQuery,
     EventLogPagination,
     Services,
     requires,
@@ -61,15 +62,29 @@ _task_not_cancellable_error = (
         422: {"model": RequestValidationErrorResponse},
     },
     summary="Get All Tasks",
-    description="List tasks, optionally filtered by agent or state, without event log entries.",
+    description=(
+        "List tasks, without event log entries. They can be filtered, searched by "
+        "command, sorted and paged."
+    ),
 )
 async def get_all_tasks(
     services: Services,
+    collection_query: CollectionQuery,
     agent_id: UUID4 | None = None,
     status: TaskState | None = None,
+    sort: TaskSort = "datetime_created",
 ) -> list[TaskModel]:
     try:
-        tasks = await services.tasks.get_all(agent_id=agent_id, status=status)
+        tasks = await services.tasks.get_all(
+            agent_id=agent_id,
+            status=status,
+            ids=collection_query.ids,
+            id_prefix=collection_query.id_prefix,
+            search=collection_query.search,
+            sort=sort,
+            limit=collection_query.limit,
+            offset=collection_query.offset,
+        )
     except svc_excs.TasksDatabaseError:
         raise InternalServerError() from None
     # Collection responses omit event entries so response size is bounded. The detail

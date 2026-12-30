@@ -8,7 +8,6 @@ from uuid import uuid4
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
     AgentMiddleware,
-    SummarizationMiddleware,
     ToolCallLimitMiddleware,
     ToolCallRequest,
     ToolErrorMiddleware,
@@ -16,7 +15,6 @@ from langchain.agents.middleware import (
 from langchain.agents.middleware.human_in_the_loop import Decision as HITLDecision
 from langchain.messages import AIMessage, AnyMessage, HumanMessage, ToolMessage
 from langchain.tools import BaseTool, ToolException
-from langchain_core.messages import BaseMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command, GraphOutput, Interrupt
@@ -24,10 +22,12 @@ from loguru import logger
 
 from consortium.harness.config import HarnessConfig, load_config
 from consortium.harness.exceptions import AgentRunError, ModelConfigError
+from consortium.harness.history import OperatorMessagesSummarization, is_summary
 from consortium.harness.load_model import load_model
 from consortium.harness.permissions.audit import AuditLog
 from consortium.harness.permissions.capability import CapabilityResolver
 from consortium.harness.permissions.middleware import (
+    AnswerWithoutTools,
     PermissionCheck,
     permission_middleware,
 )
@@ -50,6 +50,7 @@ from consortium.harness.permissions.review import (
 from consortium.harness.permissions.rules import compile_rules
 from consortium.harness.permissions.tagging import tool_policy
 from consortium.harness.servers import Servers
+from consortium.harness.system_prompt import DEFAULT_SYSTEM_PROMPT
 from consortium.harness.tools.consortium_tools import build_consortium_tools
 from consortium.harness.tools.file_tools import Workspace, build_file_tools
 from consortium.harness.tools.shell_tool import ShellJobManager, build_shell_tools
@@ -136,11 +137,17 @@ class Engine:
                 exit_behavior="end",
             ),
             gate,
+            AnswerWithoutTools(
+                check=self._check,
+                max_tool_calls=config.permissions.max_tool_calls_per_turn,
+                provider=config.llm.provider,
+            ),
             ToolErrorMiddleware(_tool_error),
         ]
         self.agent = create_agent(
             model=self.model,
             tools=self.tools,
+            system_prompt=config.llm.system_prompt or DEFAULT_SYSTEM_PROMPT,
             middleware=middleware,
             checkpointer=self._checkpointer,
         )
@@ -193,7 +200,7 @@ class Engine:
         earlier = {message.id for message in self._history}
         self._history = list(messages)
         self.summarized = any(
-            _is_summary(message) and message.id not in earlier
+            is_summary(message) and message.id not in earlier
             for message in self._history
         )
 
@@ -318,6 +325,8 @@ class Engine:
                     self._check.approval_context(name, decision.args),
                 )
                 self._check.record_reviewed_edit(call_id, decision.args, edited_context)
+            elif isinstance(decision, Reject):
+                self._check.record_declined(tool=name, args=args)
             self._record_review(call_id, item, decision)
             decisions.append(self._decision(item, decision))
         # Only once every call is reviewed: a review cancelled partway through must
@@ -361,10 +370,14 @@ class Engine:
                     "type": "edit",
                     "edited_action": {"name": item.tool, "args": args},
                 }
-            case Reject(reason=reason) if reason:
-                return {"type": "reject", "message": reason}
-            case _:
-                return {"type": "reject"}
+            case Reject(reason=reason):
+                because = f" The reason given: {reason}" if reason else ""
+                return {
+                    "type": "reject",
+                    "message": "This call was declined. It was not run, and nothing was "
+                    f"changed.{because} Do not make it again. Tell the operator that it "
+                    "was not done because it was declined.",
+                }
 
 
 def _history_middleware(
@@ -376,8 +389,10 @@ def _history_middleware(
     if limit is None:
         return []
     return [
-        SummarizationMiddleware(
+        OperatorMessagesSummarization(
             model,
+            # A part of what a summary frees, or the next step would need another one.
+            max_operator_tokens=(limit - config.history.keep_tokens) // 4,
             trigger=("tokens", limit),
             keep=("tokens", config.history.keep_tokens),
             # Not trimmed: trimming cuts from the start, where the earlier summary
@@ -428,13 +443,6 @@ def _tool_error(error: Exception, request: ToolCallRequest) -> str | None:
     """What the model is told when a tool fails, so it can try something else. Any
     other error is a bug, and ends the turn."""
     return str(error) if isinstance(error, ToolException | OSError) else None
-
-
-def _is_summary(message: BaseMessage) -> bool:
-    return (
-        isinstance(message, HumanMessage)
-        and message.additional_kwargs.get("lc_source") == "summarization"
-    )
 
 
 def _audit_directory(config: HarnessConfig) -> Path | None:

@@ -2,10 +2,14 @@ import io
 import tarfile
 import uuid
 import zipfile
+from unittest.mock import AsyncMock
 
 import pytest
 
 from consortium.api.models.repository_models import AssetModel
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from tests.api_tests.conftest import login_as
 from tests.api_tests.utils import validate_response
 from tests.archive_helpers import zip_bytes
@@ -338,3 +342,56 @@ async def test_asset_resolves_its_uploader_after_a_rename_and_username_reuse(
 
     await admin_client.delete(f"/api/user-accounts/{other_id}")
     await admin_client.delete(f"/api/assets/{resource_id}")
+
+
+async def test_listed_assets_match_those_read_one_by_one(admin_client, operator_client):
+    # Two uploaders, so that giving an asset the account of another one would show.
+    read = []
+    for client in (admin_client, operator_client):
+        response = await client.post(
+            "/api/assets",
+            data={"is_directory": "false"},
+            files={"file": ("test.txt", io.BytesIO(b"test"), "text/plain")},
+        )
+        assert response.status_code == 201, response.text
+        resource_id = response.json()["resource_id"]
+        read.append((await admin_client.get(f"/api/assets/{resource_id}")).json())
+
+    listed = (await admin_client.get("/api/assets")).json()
+
+    assert all(asset in listed for asset in read)
+    assert [asset["data"]["resolved_user_account"]["username"] for asset in read] == [
+        "admin",
+        "operator",
+    ]
+    for asset in read:
+        await admin_client.delete(f"/api/assets/{asset['resource_id']}")
+
+
+# The database is replaced by one that fails, which no request can provoke.
+async def test_listing_assets_hides_a_failure_to_read_their_uploaders(
+    admin_client, services, monkeypatch
+):
+    response = await admin_client.post(
+        "/api/assets",
+        data={"is_directory": "false"},
+        files={"file": ("test.txt", io.BytesIO(b"test"), "text/plain")},
+    )
+    assert response.status_code == 201, response.text
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            services.user_accounts._user_accounts_database,
+            "get_all",
+            AsyncMock(
+                side_effect=BaseDatabaseError(message="Internal database fault.")
+            ),
+        )
+        listed = await admin_client.get("/api/assets")
+
+    validate_response(
+        test_response=listed,
+        expected_error_code="INTERNAL_SERVER_ERROR",
+        expected_status_code=500,
+    )
+    assert "Internal database fault" not in listed.text
+    await admin_client.delete(f"/api/assets/{response.json()['resource_id']}")

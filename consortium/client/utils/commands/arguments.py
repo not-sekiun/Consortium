@@ -24,3 +24,12 @@ def positive_int(value: str) -> int:
         raise ArgumentTypeError(f"'{value}' must be a positive integer greater than 0.")
 
     return parsed_value
+
+
+def add_yes_argument(parser: ArgumentParser) -> None:
+    parser.add_argument(
+        "--yes",
+        help="Do not ask for confirmation.",
+        action="store_true",
+        default=False,
+    )

@@ -94,7 +94,7 @@ The harness reads its configuration from `data/harness/harness_config.yaml`:
 
 | Section       | Purpose                                                       | Reference                                                          |
 |---------------|---------------------------------------------------------------|--------------------------------------------------------------------|
-| `llm`         | Model provider, model and its options.                        | [Harness Configuration](harness-configuration.md#llm-section)      |
+| `llm`         | Model provider, model, its options and the system prompt.     | [Harness Configuration](harness-configuration.md#llm-section)      |
 | `servers`     | The servers the harness can log in to, with their credentials and TLS settings. | [Harness Configuration](harness-configuration.md#servers-section) |
 | `permissions` | Which tool calls run, ask first or are refused, and the audit log. | [Permissions and Approvals](permissions.md)                   |
 | `workspace`   | Folder of the file tools, and the time limit of commands.     | [Workspace and Background Jobs](workspace.md)                      |
@@ -124,6 +124,7 @@ against the current working directory. `none` stands for `null` in the flags tha
 |------|---------|-------------|
 | `--provider <provider>` | `llm.provider` | `openai`, `anthropic` or `ollama`. The `llm.options` in the file are still passed to it. |
 | `--model <name>` | `llm.model` | Model to use. |
+| `--system-prompt <text>` | `llm.system_prompt` | What to tell the model before every conversation, or `none` for the built-in prompt. |
 | `--permission-mode <mode>` | `permissions.mode` | `allow_all`, `ask_risky` or `ask_all`. |
 | `--audit-log <folder>` | `permissions.audit_log` | Folder for the [audit log](audit-log.md), or `none` to turn it off. |
 | `--max-tool-calls <count>` | `permissions.max_tool_calls_per_turn` | End a turn that makes more tool calls than this. |

@@ -1,0 +1,674 @@
+/* The home page's splash. See javascripts/splash.js for how it moves. */
+
+/* The splash is the whole page and runs from edge to edge. */
+.md-main__inner:has(.splash) {
+  max-width: none;
+  margin-top: 0;
+}
+.md-content__inner:has(> .splash) {
+  margin: 0;
+  padding-top: 0;
+}
+.md-content__inner:has(> .splash)::before {
+  display: none;
+}
+body:has(.splash) .md-footer {
+  display: none;
+}
+
+/* One ink color: the docs' own heading color, black on the light theme, white on the dark.
+   splash.js blurs the grid behind the glass, and evens it out behind the panes so that text
+   stays readable on its darkest and brightest parts. */
+.splash {
+  --splash-bg: #f5f5f3;
+  --splash-ink: #0d0d0f;
+  --splash-slide: 0.55s cubic-bezier(0.6, 0, 0.2, 1);
+  --splash-container: 61rem;
+  --splash-demo-width: 37.5rem;
+  --splash-demo-aspect: 16 / 9.4;
+  /* Shares of the window's width, so that its frame shrinks along with the recording in it. */
+  --splash-bar-height: 4.53cqw;
+  --splash-dot-size: 1.47cqw;
+  --splash-dot-gap: 0.93cqw;
+  --splash-inset: 2.27cqw; /* the dots and the text start on the same line */
+  --splash-inset-bottom: 1.33cqw;
+  --splash-pad-x: 0.8rem;
+  --splash-space-sm: 0.75rem;
+  --splash-space-md: 1.2rem;
+  --splash-space-lg: 1.85rem;
+  /* The canvas and the content share one cell. Neither is positioned: the header compares its
+     height to the title's offset from the nearest positioned ancestor, to tell whether the
+     title is out of sight. */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--splash-bg);
+  color: var(--splash-ink);
+}
+[data-md-color-scheme="slate"] .splash {
+  --splash-bg: #050507;
+  --splash-ink: #f4f4f2;
+}
+.splash > * {
+  grid-area: 1 / 1;
+}
+/* No height of its own, so that the canvas never stretches the splash it fills. */
+.splash > canvas {
+  width: 100%;
+  height: 0;
+  min-height: 100%;
+  pointer-events: none;
+}
+/* Subtle bottom-left homage to the Aizawa (Langford) attractor. */
+.splash__mark {
+  z-index: 2;
+  align-self: end;
+  justify-self: start;
+  padding: 0 0 1.05rem 1.35rem;
+  font: 500 0.72rem/1 var(--md-code-font-family);
+  letter-spacing: 0.18em;
+}
+.md-typeset .splash__mark a {
+  position: relative;
+  display: inline-block;
+  color: color-mix(in srgb, var(--splash-ink) 36%, transparent);
+  text-decoration: none;
+  transition: color 0.18s;
+}
+.md-typeset .splash__mark a::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 0.55rem);
+  padding: 0.38rem 0.62rem;
+  border-radius: 0.45rem;
+  border: 1px solid color-mix(in srgb, var(--splash-ink) 22%, transparent);
+  background: color-mix(in srgb, var(--splash-bg) 92%, var(--splash-ink) 4%);
+  color: var(--splash-ink);
+  font: 500 0.64rem/1.2 var(--md-code-font-family);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  box-shadow: 0 0.35rem 1.1rem rgb(0 0 0 / 0.28);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition:
+    opacity 0.18s ease,
+    transform 0.18s ease;
+}
+.md-typeset .splash__mark a:hover,
+.md-typeset .splash__mark a:focus-visible {
+  color: var(--splash-ink);
+}
+.md-typeset .splash__mark a:hover::after,
+.md-typeset .splash__mark a:focus-visible::after {
+  opacity: 1;
+  transform: translateY(0);
+}
+@media (max-width: 59.984375em) {
+  .splash__mark {
+    display: none;
+  }
+}
+/* Centered full-viewport hero + terminal showcase with bottom credit.
+   Keep unpositioned so the header measures h1's true page offset and shows "Consortium". */
+.splash__in {
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: var(--splash-space-md);
+  width: 100%;
+  max-width: var(--splash-container);
+  min-height: calc(100svh - 6.4rem);
+  margin-inline: auto;
+  padding: 1.2rem var(--splash-pad-x) 1rem;
+}
+.splash__top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-block: auto;
+  gap: var(--splash-space-lg);
+}
+.splash__say {
+  text-align: center;
+  max-width: var(--splash-demo-width);
+  margin-inline: auto;
+}
+.splash__demo {
+  width: 100%;
+  max-width: var(--splash-demo-width);
+  margin-inline: auto;
+}
+.md-typeset .splash__credit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  margin: 0;
+  padding-top: var(--splash-space-md);
+  text-align: center;
+  font-size: 0.72rem;
+  color: color-mix(in srgb, var(--splash-ink) 56%, transparent);
+}
+.md-typeset .splash__credit a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: color-mix(in srgb, var(--splash-ink) 66%, transparent);
+  text-decoration: none;
+  transition: color 0.15s;
+}
+.md-typeset .splash__credit a:hover {
+  color: var(--splash-ink);
+}
+.splash__credit-sep {
+  opacity: 0.55;
+}
+.splash__credit svg {
+  width: 0.95rem;
+  height: 0.95rem;
+  flex: none;
+}
+.splash :focus-visible {
+  outline: 0.1rem solid var(--md-accent-fg-color);
+  outline-offset: 0.15rem;
+}
+
+/* The words. */
+.md-typeset .splash__say h1 {
+  max-width: 24rem;
+  margin: 0 auto;
+  line-height: 0;
+  color: inherit;
+}
+.splash__say h1 svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+/* The wordmark fills the line, so its permalink would wrap onto the logo. */
+.splash__say h1 .headerlink {
+  display: none;
+}
+.md-typeset .splash__say > p {
+  margin: var(--splash-space-md) 0 0;
+  font-size: 0.85rem;
+  line-height: 1.55;
+  text-wrap: pretty;
+  color: var(--md-default-fg-color);
+}
+.md-typeset .splash__say > p + p {
+  margin-top: var(--splash-space-xs);
+}
+.md-typeset .splash__say > .splash__cta {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--splash-space-sm);
+  min-width: 15.5rem;
+  margin-top: var(--splash-space-md);
+}
+
+/* Pill buttons and the tab switch that slides along it. */
+.md-typeset .splash__cta .md-button,
+.splash__tabs {
+  border: 1px solid color-mix(in srgb, var(--splash-ink) 26%, transparent);
+  background: color-mix(in srgb, var(--md-default-bg-color) 58%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.22),
+    0 0.2rem 0.8rem rgb(0 0 0 / 0.14);
+}
+.md-typeset .splash__cta .md-button {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin: 0;
+  white-space: nowrap;
+  text-align: center;
+  border-radius: 999px;
+  padding: 0.52rem 1.25rem;
+  font-size: 0.76rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--splash-ink);
+}
+.md-typeset .splash__cta .md-button--primary,
+.splash__tabs::before {
+  background: color-mix(in srgb, var(--splash-ink) 86%, transparent);
+}
+.md-typeset .splash__cta .md-button--primary {
+  color: var(--md-default-bg-color);
+}
+.splash__tabs {
+  position: relative;
+  display: flex;
+  width: max-content;
+  margin: calc(var(--splash-space-sm) - var(--splash-space-lg)) auto 0;
+  padding: 0.15rem;
+  border-radius: 1.2rem;
+}
+.splash__tabs::before {
+  content: "";
+  position: absolute;
+  inset-block: 0.15rem;
+  left: 0;
+  width: var(--width, 0);
+  border-radius: 1rem;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.3);
+  transform: translateX(var(--from, 0));
+  transition:
+    transform var(--splash-slide),
+    width var(--splash-slide);
+}
+.splash__tabs button {
+  position: relative;
+  padding: 0.3rem 0.8rem;
+  border-radius: 1rem;
+  font: 500 0.65rem var(--md-text-font-family);
+  color: var(--splash-ink);
+  cursor: pointer;
+  transition: color 0.2s 0.2s;
+}
+.splash__tabs button[aria-selected="true"] {
+  color: var(--md-default-bg-color);
+}
+
+/* The window. Gruvbox's text colors, dark or light, on the docs' own black or white. */
+.splash__demo {
+  --term-bg: #fff;
+  --term-fg: #3c3836;
+  --term-grey: #7c6f64;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: var(--splash-demo-aspect);
+  overflow: hidden;
+  border: 0.05rem solid var(--md-default-fg-color--lighter);
+  border-radius: 1.6% / 2.72%; /* round, as the window is 16 / 9.4 */
+  background: var(--term-bg);
+  box-shadow: 0 0.9rem 2.4rem rgb(0 0 0 / 0.32);
+}
+[data-md-color-scheme="slate"] .splash__demo {
+  --term-bg: #0b0c0f;
+  --term-fg: #ebdbb2;
+  --term-grey: #928374;
+}
+.asciinema-player-theme-splash {
+  --term-color-foreground: var(--term-fg);
+  --term-color-background: var(--term-bg);
+  --term-color-0: #fbf1c7;
+  --term-color-1: #cc241d;
+  --term-color-2: #79740e;
+  --term-color-3: #b57614;
+  --term-color-4: #076678;
+  --term-color-5: #8f3f71;
+  --term-color-6: #427b58;
+  --term-color-7: #3c3836;
+  --term-color-8: #7c6f64;
+  --term-color-9: #9d0006;
+  --term-color-10: #79740e;
+  --term-color-11: #b57614;
+  --term-color-12: #076678;
+  --term-color-13: #8f3f71;
+  --term-color-14: #427b58;
+  --term-color-15: #3c3836;
+}
+[data-md-color-scheme="slate"] .asciinema-player-theme-splash {
+  --term-color-0: #1d2021;
+  --term-color-1: #cc241d;
+  --term-color-2: #98971a;
+  --term-color-3: #d79921;
+  --term-color-4: #458588;
+  --term-color-5: #b16286;
+  --term-color-6: #689d6a;
+  --term-color-7: #ebdbb2;
+  --term-color-8: #928374;
+  --term-color-9: #fb4934;
+  --term-color-10: #b8bb26;
+  --term-color-11: #fabd2f;
+  --term-color-12: #83a598;
+  --term-color-13: #d3869b;
+  --term-color-14: #8ec07c;
+  --term-color-15: #ebdbb2;
+}
+.splash__bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--splash-dot-gap);
+  height: var(--splash-bar-height);
+  padding: 0 var(--splash-inset);
+}
+.splash__bar i {
+  width: var(--splash-dot-size);
+  height: var(--splash-dot-size);
+  border-radius: 50%;
+}
+.splash__bar i:nth-child(1) {
+  background: #ff4f4d;
+}
+.splash__bar i:nth-child(2) {
+  background: #febb00;
+}
+.splash__bar i:nth-child(3) {
+  background: #00cc1d;
+}
+
+/* Out of the way until the window is hovered, unless it is paused or nothing can hover. Only
+   its icon shrinks with the window. The button stays easy to tap, over the top of the pane. */
+.splash__pause {
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-left: auto;
+  color: var(--term-grey);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.splash__demo:hover .splash__pause,
+.splash__pause:focus-visible,
+.splash__pause[aria-label^="Play"] {
+  opacity: 1;
+}
+@media (hover: none) {
+  .splash__pause {
+    opacity: 1;
+  }
+}
+.splash__pause:hover {
+  color: var(--term-fg);
+}
+.splash__pause svg {
+  width: max(2.13cqw, 0.5rem);
+}
+
+/* The panes stand side by side. The window slides along them, and back at the end. */
+.splash__track {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+  transform: translateX(calc(var(--pane, 0) * -100%));
+  transition: transform var(--splash-slide);
+}
+.splash__track > * {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  min-width: 0;
+}
+.splash__cast {
+  padding: 0 var(--splash-inset) var(--splash-inset-bottom);
+}
+/* So that the player notices when only the height changes. */
+.splash__cast > div,
+.splash__cast .ap-wrapper {
+  height: 100%;
+}
+.splash__cast .ap-wrapper {
+  justify-content: flex-start;
+}
+.splash__cast .ap-player {
+  border-radius: 0;
+}
+.splash__cast .ap-player .ap-terminal {
+  border-width: 0;
+}
+
+/* The code: authentic Neovim + NERDTree Gruvbox buffer inset identically to .splash__cast. */
+.splash__code {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  padding: 0 var(--splash-inset) var(--splash-inset-bottom);
+  overflow: hidden;
+  color: var(--term-fg);
+}
+.splash__nvim-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: stretch;
+  font-family: var(--md-code-font-family);
+  font-size: 1.56cqw;
+  line-height: 1.12;
+}
+.splash__nvim-tree {
+  flex: none;
+  width: 24ch;
+  padding: 0.15rem 0.65em 0 0;
+  margin-right: 0.35em;
+  border-right: 1px solid color-mix(in srgb, var(--term-grey) 42%, transparent);
+  overflow: hidden;
+  white-space: pre;
+  color: var(--term-fg);
+  user-select: none;
+}
+.splash__nvim-tree .nt-head {
+  color: var(--term-grey);
+}
+.splash__nvim-tree .nt-dir {
+  color: var(--term-color-12);
+  font-weight: 700;
+}
+.splash__nvim-tree .nt-file {
+  color: var(--term-fg);
+  opacity: 0.82;
+}
+.splash__nvim-tree .nt-active {
+  color: var(--term-color-11);
+  font-weight: 700;
+}
+.splash__code :is(.highlight, pre) {
+  display: contents;
+  color: inherit;
+}
+.md-typeset .splash__code pre > code {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0.15rem 0 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
+  background: none;
+  font-size: 1.56cqw;
+  line-height: 1.12;
+  color: inherit;
+}
+.splash__piece {
+  display: block;
+  counter-reset: nvim-line;
+}
+.splash__code:not(.is-typing) .splash__piece + .splash__piece {
+  margin-top: 1.6em;
+}
+.splash__line {
+  box-sizing: content-box;
+  display: flex;
+  align-items: baseline;
+  width: max-content;
+  height: 1.12em;
+  padding: 0;
+  white-space: pre;
+  counter-increment: nvim-line;
+}
+.splash__line::before {
+  content: counter(nvim-line);
+  flex: none;
+  width: 2.2em;
+  margin-right: 0.85em;
+  text-align: right;
+  color: var(--term-grey);
+  user-select: none;
+}
+.splash__cursor {
+  display: flex;
+  align-items: center;
+  height: 1.12em;
+  margin-top: 0;
+}
+.splash__cursor::before {
+  content: "~";
+  flex: none;
+  width: 2.2em;
+  margin-right: 0.85em;
+  text-align: right;
+  color: var(--term-color-4);
+  user-select: none;
+}
+.splash__cursor::after {
+  content: "";
+  display: block;
+  width: 0.58em;
+  height: 1.02em;
+  background: transparent;
+}
+.splash__code:not(.is-typing) .splash__cursor {
+  display: none;
+}
+/* Real Neovim tilde rows filling the remaining buffer height down to the statusline */
+.splash__nvim-fill {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  color: var(--term-color-4);
+  user-select: none;
+}
+.splash__nvim-tilde {
+  flex: none;
+  height: 1.12em;
+  line-height: 1.12;
+  width: 2.2em;
+  text-align: right;
+}
+/* Authentic Neovim bottom statusline + -- INSERT -- command line (inset like asciinema) */
+.splash__nvim-foot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--md-code-font-family);
+  font-size: 1.56cqw;
+  line-height: 1.12;
+  user-select: none;
+}
+.splash__nvim-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.08em 0.55em;
+  background: var(--term-fg);
+  color: var(--term-bg);
+  font-weight: 700;
+}
+.splash__nvim-cmd {
+  padding: 0.08em 0;
+  color: var(--term-fg);
+  font-weight: 700;
+}
+.splash__code .highlight span {
+  color: inherit;
+}
+.splash__code .highlight .c1 {
+  color: var(--term-grey);
+  font-style: italic;
+}
+.splash__code .highlight :is(.k, .kc, .kn, .kd, .ow) {
+  color: var(--term-color-9);
+}
+.splash__code .highlight :is(.s1, .s2, .sb, .sd) {
+  color: var(--term-color-10);
+}
+.splash__code .highlight :is(.nc, .nn) {
+  color: var(--term-color-11);
+}
+.splash__code .highlight .nf {
+  color: var(--term-color-10);
+}
+.splash__code .highlight :is(.nb, .bp) {
+  color: var(--term-color-14);
+}
+.splash__code .highlight :is(.mi, .mf, .mh) {
+  color: var(--term-color-13);
+}
+.splash__code .highlight .o {
+  color: var(--term-color-14);
+}
+
+/* Each line reveals flush-left down the buffer, the block cursor tracks below the last line
+   and blinks during the hold, then lines collapse back up. The last piece's first line
+   collapsing signals the end of the pane. */
+.is-typing.splash__code pre > code {
+  overflow: hidden;
+}
+.is-typing .splash__line {
+  overflow: hidden;
+  animation:
+    splash-open 0.01s var(--at) both,
+    splash-close 0.01s var(--del-end) forwards;
+}
+.is-typing .splash__cursor {
+  overflow: hidden;
+  animation:
+    splash-open 0.01s var(--cursor-at) both,
+    splash-close 0.01s var(--cursor-end) forwards;
+}
+.is-typing .splash__cursor::after {
+  animation: splash-cursor-blink 0.9s steps(1) var(--cursor-at) infinite;
+}
+.is-paused .splash__line,
+.is-paused .splash__cursor,
+.is-paused .splash__cursor::after {
+  animation-play-state: paused;
+}
+@keyframes splash-open {
+  from {
+    height: 0;
+    margin-top: 0;
+  }
+}
+@keyframes splash-close {
+  to {
+    height: 0;
+    margin-top: 0;
+  }
+}
+@keyframes splash-cursor-blink {
+  0%,
+  50% {
+    background: var(--term-fg);
+  }
+  50.01%,
+  100% {
+    background: transparent;
+  }
+}
+
+@media (max-width: 59.984375em) {
+  .splash__in {
+    padding-block: 1.6rem 2.4rem;
+  }
+}
+@media (max-width: 44.984375em) {
+  .md-typeset .splash__say > p {
+    font-size: 0.8rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash__track,
+  .splash__tabs::before,
+  .splash__tabs button {
+    transition: none;
+  }
+}

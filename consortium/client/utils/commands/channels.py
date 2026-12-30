@@ -40,10 +40,11 @@ from consortium.terminal.text import escape_text
 _NOT_OPEN_CLOSE_CODE = 4404
 _HEX_BYTES_PER_LINE = 16
 # Undoes what a terminal program may have left on: application keys, mouse reporting,
-# bracketed paste, a hidden cursor, extended key reporting, colors and no line wrapping.
+# bracketed paste, a hidden cursor, extended key reporting (two kinds), colors and no line
+# wrapping.
 _TERMINAL_RESET = (
     "\x1b[?1l\x1b>\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?25h"
-    "\x1b[<u\x1b[>4;0m\x1b[0m\x1b[?7h"
+    "\x1b[<u\x1b[>4;0m\x1b[?9001l\x1b[0m\x1b[?7h"
 )
 _ENTER_ALTERNATE_SCREEN = "\x1b[?1049h"
 _LEAVE_ALTERNATE_SCREEN = "\x1b[?1049l"
@@ -297,6 +298,8 @@ def _find_control_key(text: str, characters: str) -> int | None:
         rf"\x{ord(character) & 0x1F:02x}"
         rf"|\x1b\[{ord(character)};(?:5|69|133|197)(?::1)?u"
         rf"|\x1b\[27;5;{ord(character)}~"
+        # Windows: the character the key stands for, and that it went down.
+        rf"|\x1b\[\d+;\d+;{ord(character) & 0x1F};1;\d+;\d+_"
         for character in characters
     )
     for match in re.finditer(rf"\x1b\[200~.*?\x1b\[201~|({keys})", text, re.DOTALL):

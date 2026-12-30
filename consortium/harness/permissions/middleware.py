@@ -16,9 +16,11 @@ from langchain.agents.middleware import (
     AgentMiddleware,
     HumanInTheLoopMiddleware,
     InterruptOnConfig,
+    ModelRequest,
+    ModelResponse,
     ToolCallRequest,
 )
-from langchain.messages import AIMessage, ToolCall, ToolMessage
+from langchain.messages import AIMessage, HumanMessage, ToolCall, ToolMessage
 from langgraph.types import Command
 
 from consortium.harness.permissions.audit import AuditLog
@@ -27,8 +29,10 @@ from consortium.harness.permissions.capability import (
     CapabilityResolver,
 )
 from consortium.harness.permissions.policy import (
+    Classification,
     Decision,
     Permissions,
+    Risk,
     ToolPolicy,
     Verdict,
     args_key,
@@ -42,6 +46,14 @@ type AsyncToolCallHandler = Callable[
 
 
 _MAX_CONCURRENT_PREFETCH = 4
+
+_DECLINED_EARLIER = Verdict(
+    Classification(
+        Risk.FORBIDDEN,
+        "This call was already declined in this turn, so nothing was changed.",
+    ),
+    Decision.DENY,
+)
 
 
 def _capability_target(
@@ -86,6 +98,10 @@ class PermissionCheck:
         self._first: dict[str, tuple[str, Verdict, str]] = {}
         # Reviewed edit snapshots keyed by call_id: `(edited_args_key, context_key)`.
         self._reviewed_edits: dict[str, tuple[str, str]] = {}
+        # The calls declined at the review in this turn, as `(tool, args_key)`.
+        self._declined: set[tuple[str, str]] = set()
+        # Whether the model made one of them again.
+        self.repeated_declined = False
 
     async def prepare(
         self,
@@ -135,8 +151,10 @@ class PermissionCheck:
         with self._lock:
             verdict = self._asked.get(key)
             if verdict is None:
-                verdict = self._asked[key] = self.check(
-                    tool_call["name"], tool_call["args"]
+                verdict = self._asked[key] = (
+                    _DECLINED_EARLIER
+                    if (key[1], key[2]) in self._declined
+                    else self.check(tool_call["name"], tool_call["args"])
                 )
                 call_id = tool_call.get("id")
                 if call_id:
@@ -172,6 +190,11 @@ class PermissionCheck:
         with self._lock:
             self._reviewed_edits[call_id] = (args_key(edited_args), context_key)
 
+    def record_declined(self, tool: str, args: Mapping[str, Any]) -> None:
+        """Refuse this exact call when the model makes it again in this turn."""
+        with self._lock:
+            self._declined.add((tool, args_key(args)))
+
     def reviewed_context(
         self, call_id: str | None, current_args_key: str
     ) -> str | None:
@@ -193,6 +216,8 @@ class PermissionCheck:
             self._asked.clear()
             self._first.clear()
             self._reviewed_edits.clear()
+            self._declined.clear()
+            self.repeated_declined = False
 
 
 class CapabilityPrefetchMiddleware(AgentMiddleware):
@@ -309,7 +334,12 @@ class PermissionGate(AgentMiddleware):
         return refusal if refusal is not None else await handler(request)
 
     def _refusal(self, tool_call: ToolCall) -> ToolMessage | None:
-        verdict = self._check.check(tool_call["name"], tool_call["args"])
+        # Asked first, as the same call can have been declined before this one.
+        verdict = self._check.verdict_for(tool_call)
+        if verdict is _DECLINED_EARLIER:
+            self._check.repeated_declined = True
+        else:
+            verdict = self._check.check(tool_call["name"], tool_call["args"])
         # Something else in the same turn can make a call riskier after it was let
         # through without a review, or server-side capability metadata can change
         # between review and execution.
@@ -393,6 +423,58 @@ class PermissionGate(AgentMiddleware):
             decided_by=decided_by,
             edited=first is not None and first[0] != args_key(tool_call["args"]),
         )
+
+
+class AnswerWithoutTools(AgentMiddleware[Any, Any, Any]):
+    """Make a model that is stuck answer the operator instead of calling more tools.
+
+    That is a model that repeats a call that was declined, or that has used up the tool
+    calls of its turn.
+    """
+
+    def __init__(
+        self, check: PermissionCheck, max_tool_calls: int, provider: str
+    ) -> None:
+        super().__init__()
+        self._check = check
+        self._max_tool_calls = max_tool_calls
+        self._provider = provider
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
+    ) -> ModelResponse[Any]:
+        return handler(self._limited(request=request))
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
+    ) -> ModelResponse[Any]:
+        return await handler(self._limited(request=request))
+
+    def _limited(self, request: ModelRequest[Any]) -> ModelRequest[Any]:
+        counts = request.state.get("thread_tool_call_count", {})
+        if self._check.repeated_declined:
+            why = "You repeated a call that was declined."
+        elif counts.get("__all__", 0) >= self._max_tool_calls:
+            why = "You have used all the tool calls that one request may make."
+        else:
+            return request
+        # Only this model call sees the notice; the conversation does not keep it.
+        notice = HumanMessage(
+            f"[Notice from the harness, not from the operator] {why} You cannot call any "
+            "more tools for this request. Answer the operator's request now from what "
+            "you have found out. Say plainly what was not done or not found, and do not "
+            "guess."
+        )
+        messages = [*request.messages, notice]
+        # Anthropic refuses a conversation with tool calls in it if no tools are given.
+        # Ollama ignores `tool_choice`, so there the tools have to go.
+        if self._provider == "anthropic":
+            return request.override(messages=messages, tool_choice={"type": "none"})
+        return request.override(messages=messages, tools=[])
 
 
 def _refused(tool_call: ToolCall, reason: str) -> ToolMessage:

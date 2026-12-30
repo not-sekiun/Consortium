@@ -85,6 +85,9 @@ Create `config.json`, then enable the hook and restart the server:
 uv run consortium.py extension enable event_hooks/webhook_sender
 ```
 
+The server's pre-flight dependency syncer automatically installs the dependencies declared
+in `consortium/extensions/event_hooks/webhook_sender/pyproject.toml` on startup.
+
 To stop forwarding events, disable it and restart the server:
 
 ```shell

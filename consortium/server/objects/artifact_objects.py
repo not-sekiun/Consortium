@@ -102,9 +102,10 @@ class Artifact(ArtifactProtocol):
         """Serializes the artifact, augmenting `data` with the resolved producing agent.
 
         Produces the wrapped resource's JSON representation and, within its `data` field,
-        adds a `resolved_agent` key holding the live producing agent (or `None` when it
-        cannot be resolved). The stored `data` is copied rather than mutated, so the
-        resolved view never leaks into what the repository persists to disk.
+        adds a `resolved_agent` key holding a reference to the live producing agent (or
+        `None` when it cannot be resolved). The stored `data` is copied rather than
+        mutated, so the resolved view never leaks into what the repository persists to
+        disk.
         """
         resource_json = self._resource.to_json(
             include_checksum=include_checksum,
@@ -113,7 +114,7 @@ class Artifact(ArtifactProtocol):
         resolved_agent = self.resolved_agent
         resource_json["data"] = {
             **resource_json["data"],
-            "resolved_agent": resolved_agent.to_json()
+            "resolved_agent": resolved_agent.to_json_reference()
             if resolved_agent is not None
             else None,
         }

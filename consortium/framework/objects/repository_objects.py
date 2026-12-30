@@ -79,8 +79,9 @@ class RepositoryResourceProtocol(Protocol):
     ) -> dict[str, JsonValue]:
         """Serializes the resource to a JSON-compatible dictionary.
 
-        Its `data` also holds the current state of what the resource came from, or `None`
-        if that no longer exists.
+        Its `data` also holds a reference to what the resource came from, as it is now:
+        what identifies and names it, not all of its details. It is `None` if that no
+        longer exists.
 
         Args:
             include_checksum: Whether to compute the MD5 checksum of the content.

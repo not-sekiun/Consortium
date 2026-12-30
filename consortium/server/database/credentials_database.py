@@ -1,8 +1,7 @@
 import json
 import re
 import uuid
-from collections.abc import AsyncGenerator, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from itertools import batched
@@ -149,18 +148,6 @@ class CredentialsDatabase(BaseDatabase):
     source as a sighting. Every write runs in one transaction.
     """
 
-    # A session for reading rows and then writing them, with no other writer in between.
-    # PostgreSQL locks the rows that are read with FOR UPDATE, which SQLite ignores. Its
-    # driver also begins no transaction for a SELECT, so one that locks out other writers
-    # is begun here.
-    @asynccontextmanager
-    async def _write_session(self, action: str) -> AsyncGenerator[AsyncSession]:
-        async with self._session(action=action) as session:
-            connection = await session.connection()
-            if connection.dialect.name == "sqlite":
-                await connection.exec_driver_sql("BEGIN IMMEDIATE")
-            yield session
-
     async def upsert(self, write: CredentialWrite) -> tuple[Credential, bool]:
         """Stores one credential, merging it into an existing identity if present.
 
@@ -188,7 +175,7 @@ class CredentialsDatabase(BaseDatabase):
     async def _store(
         self, writes: Sequence[CredentialWrite]
     ) -> tuple[int, int, list[Credential]]:
-        async with self._write_session(action="store the credentials") as session:
+        async with self._session(action="store the credentials", write=True) as session:
             rows = await self._find_rows(session=session, writes=writes)
             sightings = await self._find_sightings(
                 session=session, rows=list(rows.values())
@@ -456,7 +443,7 @@ class CredentialsDatabase(BaseDatabase):
         tags: Sequence[str] | None = None,
         credential_data: dict[str, JsonValue] | None = None,
     ) -> tuple[Credential | None, bool]:
-        async with self._write_session(action="update the credential") as session:
+        async with self._session(action="update the credential", write=True) as session:
             row = await session.get(
                 CredentialDBModel, credential_id, with_for_update=True
             )
@@ -491,7 +478,7 @@ class CredentialsDatabase(BaseDatabase):
             return row.to_domain_model(), changed
 
     async def delete(self, credential_id: uuid.UUID) -> Credential | None:
-        async with self._write_session(action="delete the credential") as session:
+        async with self._session(action="delete the credential", write=True) as session:
             row = await session.get(
                 CredentialDBModel, credential_id, with_for_update=True
             )

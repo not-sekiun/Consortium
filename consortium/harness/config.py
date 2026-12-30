@@ -32,6 +32,8 @@ class LLMConfig(BaseModel):
     provider: Literal["openai", "anthropic", "ollama"]
     model: str = Field(min_length=1)
     options: dict[str, Any] = Field(default_factory=dict)
+    # Replaces the built-in prompt, which tells the model how Consortium works.
+    system_prompt: str | None = Field(default=None, min_length=1)
 
     @field_validator("provider", mode="before")
     @classmethod
@@ -293,7 +295,8 @@ class PermissionsConfig(BaseModel):
     rules: list[PermissionRule] = Field(default_factory=list)
     # The folder the permission audit log is written to; `null` turns the log off.
     audit_log: str | None = Field(default="data/harness/logs", min_length=1)
-    # A turn that asks for more is ended, so a model stuck in a loop stops.
+    # A model that has used them up has to answer without tools, and a turn that asks for
+    # more is ended, so a model stuck in a loop stops.
     max_tool_calls_per_turn: int = Field(default=50, ge=1)
 
 

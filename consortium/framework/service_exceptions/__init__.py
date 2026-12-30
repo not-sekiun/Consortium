@@ -1,8 +1,4 @@
-"""
-Exception hierarchy:
-
-- [`BaseServiceError`][consortium.framework.service_exceptions.base_service_exception.BaseServiceError]
-"""
+"""The exceptions that the services raise. All of them derive from `BaseServiceError`."""
 
 from consortium.framework.service_exceptions.agent_generators_service_exceptions import (
     AgentGeneratorAlreadyExistsError,
@@ -56,6 +52,9 @@ from consortium.framework.service_exceptions.channels_service_exceptions import 
     ChannelAlreadyAttachedError,
     ChannelNotFoundError,
     ChannelsServiceError,
+)
+from consortium.framework.service_exceptions.collection_service_exceptions import (
+    InvalidPageError,
 )
 from consortium.framework.service_exceptions.credentials_service_exceptions import (
     CredentialNotFoundError,
@@ -258,6 +257,7 @@ __all__ = [
     "ChannelsServiceError",
     "ChannelNotFoundError",
     "ChannelAlreadyAttachedError",
+    "InvalidPageError",
     "CredentialsServiceError",
     "CredentialsDatabaseError",
     "CredentialNotFoundError",

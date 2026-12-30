@@ -1,14 +1,22 @@
+import pathlib
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import (
+    create_engine as create_sync_engine,
+    event,
+    update,
+)
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
-from consortium.server.database.engine import create_session_factory
+from consortium.server.database.database_models import Base, RepositoryResourceDBModel
+from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.database.repository_database import RepositoryDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
@@ -206,3 +214,57 @@ async def test_unknown_repository_name_is_rejected_before_reaching_sql(
         await database.create("bogus", _record())  # ty: ignore[invalid-argument-type]
     for repository in RepositoryName:
         assert await database.get_all(repository) == []
+
+
+async def test_update_holds_sqlite_write_lock_during_read_phase(
+    tmp_path: pathlib.Path,
+):
+    path = (tmp_path / "repository.db").as_posix()
+    engine = create_engine(f"sqlite+aiosqlite:///{path}")
+    other_writer = create_sync_engine(f"sqlite:///{path}", connect_args={"timeout": 0})
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        database = RepositoryDatabase(
+            session_factory=create_session_factory(engine=engine)
+        )
+        stored = await database.create(RepositoryName.ASSETS, _record(name="original"))
+        attempts: list[str] = []
+
+        def _contend(_conn, _cursor, statement, _parameters, _context, _many):
+            if attempts or "FROM repository_resources" not in statement:
+                return
+            try:
+                with other_writer.begin() as conn:
+                    conn.execute(
+                        update(RepositoryResourceDBModel)
+                        .where(
+                            RepositoryResourceDBModel.repository
+                            == RepositoryName.ASSETS,
+                            RepositoryResourceDBModel.resource_id == stored.resource_id,
+                        )
+                        .values(description="raced")
+                    )
+                attempts.append("updated")
+            except OperationalError as exc:
+                if (
+                    isinstance(exc.orig, sqlite3.OperationalError)
+                    and exc.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                ):
+                    attempts.append("locked")
+                else:
+                    raise
+
+        event.listen(engine.sync_engine, "after_cursor_execute", _contend)
+
+        updated = await database.update(
+            RepositoryName.ASSETS, stored.resource_id, name="renamed"
+        )
+
+        assert attempts == ["locked"]
+        assert updated is not None
+        assert updated.name == "renamed"
+        assert updated.description == "description"
+    finally:
+        other_writer.dispose()
+        await engine.dispose()

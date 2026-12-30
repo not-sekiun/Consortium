@@ -1,8 +1,8 @@
 from pydantic import BaseModel
 
 
-class LiveAgentReferenceModel(BaseModel):
-    """Agent identity and type name as reported by a listener."""
+class AgentReferenceModel(BaseModel):
+    """Identity and type name of a currently registered agent."""
 
     agent_id: str
     name: str

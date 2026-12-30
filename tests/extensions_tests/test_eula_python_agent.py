@@ -1410,3 +1410,142 @@ async def test_python_conditional_compile_stitches_only_selected_capabilities():
     assert "def _walk_entries(" in generated_script
     assert "def grep_capability(" not in generated_script
     assert "def shell_capability(" not in generated_script
+
+
+async def test_python_agent_e2e_over_websocket_listener(tmp_path):
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    from consortium.extensions.handlers.consortium.eula.agent_handler import (
+        AgentHandler,
+    )
+    from consortium.extensions.listeners.consortium.ws.listener import (
+        Listener as WSListener,
+    )
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    # Generate a real Python agent script configured for transport="ws".
+    exported: list[dict] = []
+
+    class _PayloadsService:
+        async def create_file(self, **kwargs):
+            exported.append(kwargs)
+
+    template = AgentTemplate()
+    template._services = make_extension_services(payloads=_PayloadsService())
+    generator = template.create_agent_generator(
+        parameters={
+            "transport": "ws",
+            "remote_host": "127.0.0.1",
+            "remote_port": port,
+            "ws_url_paths": ["/ws-py"],
+            "sleep_time": 0.05,
+            "sleep_time_jitter": 0.0,
+            "format": "script",
+        }
+    )
+    await generator.start()
+    await generator.wait_until_stopped()
+    assert len(exported) == 1
+    script_path = tmp_path / "eula_ws_agent.py"
+    script_path.write_text(exported[0]["content"], encoding="utf-8")
+
+    db_dir = tmp_path / "db"
+    db_dir.mkdir()
+    async with running_harness(tmp_path=db_dir) as harness:
+        for cap in AgentHandler.capabilities.values():
+            harness.offer(cap)
+        harness.agent_handler.agent_type = "eula_multi"
+
+        downloaded_artifacts: list[tuple[str, bytes]] = []
+
+        async def _capture_artifact(path, name, **kwargs):
+            downloaded_artifacts.append((name, pathlib.Path(path).read_bytes()))
+
+        artifacts_service = AsyncMock()
+        artifacts_service.add_file.side_effect = _capture_artifact
+
+        upload_src = tmp_path / "ws_upload.bin"
+        upload_src.write_bytes(b"ws-python-binary-payload!" * 64)
+        assets_service = MagicMock()
+        assets_service.get.return_value = SimpleNamespace(
+            name="ws_upload.bin",
+            is_directory=False,
+            path=upload_src,
+            size=upload_src.stat().st_size,
+        )
+        harness.agent_handler._services = make_extension_services(
+            artifacts=artifacts_service,
+            assets=assets_service,
+        )
+
+        listener = WSListener(
+            parameters={
+                "local_host": "127.0.0.1",
+                "local_port": port,
+                "ws_url_paths": ["/ws-py"],
+                "heartbeat": 0.0,
+                "enable_staging": False,
+                "staging_url_path_prefixes": ["/stage"],
+            }
+        )
+        async with harness.running_listener(listener):
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                str(script_path),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            try:
+                agent = await harness.wait_for_agent(count=1)
+
+                async def _run(cmd: str, args: dict | None = None):
+                    t = await harness.agents_service.task(
+                        agent_id=agent.agent_id,
+                        command=cmd,
+                        arguments=args or {},
+                    )
+                    done = await harness.wait_for_terminal(task_id=t.task_id)
+                    page = await harness.tasks_service.get_event_log_page(
+                        task_id=t.task_id
+                    )
+                    return done, page.entries
+
+                t, _ = await _run("pwd")
+                assert t.state == TaskState.SUCCEEDED
+
+                sample = tmp_path / "ws_sample.txt"
+                sample.write_bytes(b"ws-py-hello\n")
+                t, entries = await _run("cat", {"path": str(sample)})
+                assert t.state == TaskState.SUCCEEDED
+                assert any("ws-py-hello" in e.message for e in entries)
+
+                t, _ = await _run("ping", {"iterations": 2, "timeout": 5.0})
+                assert t.state == TaskState.SUCCEEDED
+
+                t, _ = await _run("download", {"source": str(sample)})
+                assert t.state == TaskState.SUCCEEDED
+                assert downloaded_artifacts == [("ws_sample.txt", b"ws-py-hello\n")]
+
+                upload_dest = tmp_path / "ws_uploaded.bin"
+                t, _ = await _run(
+                    "upload",
+                    {"source_asset": "asset-1", "destination": str(upload_dest)},
+                )
+                assert t.state == TaskState.SUCCEEDED
+                assert upload_dest.read_bytes() == upload_src.read_bytes()
+
+                t, _ = await _run("disconnect", {"duration": 0.0})
+                assert t.state == TaskState.SUCCEEDED
+                agent = await harness.wait_for_agent(replacing=agent)
+
+                t, _ = await _run("kill")
+                assert t.state == TaskState.SUCCEEDED
+                assert await asyncio.wait_for(proc.wait(), timeout=5.0) == 0
+            finally:
+                if proc.returncode is None:
+                    proc.kill()
+                    await proc.wait()

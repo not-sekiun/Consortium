@@ -6,13 +6,16 @@
   </picture>
 </p>
 
-<p align="center"><b>Modern C2 framework built for extensibility</b></p>
+<p align="center"><b>Collaborative, extensible, language-and-protocol agnostic C2 framework built for the agentic era.</b></p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/python-3.15%2B-306998?logo=python&logoColor=FFD43B" alt="Python Version">
   <img src="https://github.com/not-sekiun/Consortium/actions/workflows/tests.yml/badge.svg" alt="Pytest">
   <a href="https://not-sekiun.github.io/Consortium/">
     <img src="https://img.shields.io/badge/docs-online-green?logo=readthedocs&logoColor=white">
+  </a>
+  <a href="LICENSE.md">
+    <img src="https://img.shields.io/github/license/not-sekiun/Consortium" alt="License">
   </a>
   <img src="https://img.shields.io/github/commit-activity/m/not-sekiun/Consortium">
   <a href="https://discord.com/users/395192115996655627">
@@ -37,7 +40,7 @@
 ---
 
 <p align="center">
-  <img alt="Consortium Client Demo" src="docs/assets/demo.webp" width="75%">
+  <img alt="Consortium Agentic Harness Demo" src="docs/assets/harness_demo.webp" width="100%">
 </p>
 
 Consortium is a _programming language agnostic_ and _networking protocol agnostic_
@@ -52,14 +55,26 @@ custom ones.
 
 ## Features
 
+- **Agentic harness with human-in-the-loop control**: Drive operations through the
+  bundled [agentic harness](https://not-sekiun.github.io/Consortium/harness-usage/harness-usage-overview/)
+  with configurable LLM providers, [permission policies](https://not-sekiun.github.io/Consortium/harness-usage/permissions/),
+  interactive approval prompts, and an [audit log](https://not-sekiun.github.io/Consortium/harness-usage/audit-log/).
 - **Asynchronous multiplayer/multiserver support**: Multiple clients can connect to the
-  same server to share agent sessions, with RBAC permissions controlled via user roles.
-- **External and native extensibility**: Automate externally through the **REST API**,
-  **WebSocket events API**, or **`consortium.api` Python client**, or write **plugins**
-  and **event hooks** that use the [services exposed to extensions](https://not-sekiun.github.io/Consortium/reference/services/services-overview/).
-- **Language-agnostic modular listener-agent design**: Ships with built-in listeners and
-  agents while supporting custom agents in any language and custom listeners natively in
-  Python or over the REST API.
+  same server to share agent sessions, with [RBAC permissions](https://not-sekiun.github.io/Consortium/server-usage/roles-and-permissions/)
+  controlled via user roles and [client sessions](https://not-sekiun.github.io/Consortium/client-usage/client-sessions/managing-client-sessions/)
+  across multiple servers.
+- **External and native extensibility**: Automate externally through the
+  [**REST API**](https://not-sekiun.github.io/Consortium/server-api/rest-api/rest-api-overview/),
+  [**WebSocket events API**](https://not-sekiun.github.io/Consortium/server-api/events-websockets-api/events-websocket-api-overview/),
+  or [**`consortium.api` Python client**](https://not-sekiun.github.io/Consortium/server-api/python-client/python-client-overview/),
+  or write [**plugins**](https://not-sekiun.github.io/Consortium/framework-api/plugins/plugins-overview/)
+  and [**event hooks**](https://not-sekiun.github.io/Consortium/framework-api/event-hooks/event-hooks-overview/)
+  that use the [services exposed to extensions](https://not-sekiun.github.io/Consortium/reference/services/services-overview/).
+- **Language-agnostic modular listener-agent design**: Ships with
+  [built-in listeners and agents](https://not-sekiun.github.io/Consortium/built-in-extensions/built-in-extensions-overview/)
+  while supporting [custom agents](https://not-sekiun.github.io/Consortium/framework-api/agents/agents-overview/)
+  and [custom listeners](https://not-sekiun.github.io/Consortium/framework-api/listeners/listeners-overview/)
+  natively in Python or in any language over [gRPC remote providers](https://not-sekiun.github.io/Consortium/server-api/remote-providers-api/remote-providers-grpc-api-overview/).
 
 ## Getting Started
 

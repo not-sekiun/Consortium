@@ -1,3 +1,4 @@
+import string
 import uuid
 
 
@@ -16,3 +17,19 @@ def canonicalize_uuid(value: str | uuid.UUID) -> str | None:
         return str(uuid.UUID(str(value)))
     except ValueError:
         return None
+
+
+def parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
+    canonical = canonicalize_uuid(value=value)
+    if canonical is None:
+        return None
+    return uuid.UUID(canonical)
+
+
+# The lowest and highest UUID that start with the prefix, or None when no UUID can. A
+# prefix is matched as this range because SQLite and PostgreSQL store UUIDs differently.
+def uuid_prefix_bounds(prefix: str) -> tuple[uuid.UUID, uuid.UUID] | None:
+    digits = prefix.replace("-", "")
+    if len(digits) > 32 or not set(digits) <= set(string.hexdigits):
+        return None
+    return uuid.UUID(digits.ljust(32, "0")), uuid.UUID(digits.ljust(32, "f"))

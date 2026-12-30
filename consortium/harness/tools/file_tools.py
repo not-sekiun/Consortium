@@ -21,6 +21,11 @@ from consortium.harness.permissions.tagging import risk
 # About 4,000 tokens, below what the default history settings keep word for word.
 _MAX_OUTPUT_CHARS = 16_000
 _MAX_FILE_BYTES = 10 * 1024 * 1024
+# Said when a file is not there: models look here for the files of the hosts they work on.
+_ONLY_LOCAL = (
+    "The workspace is a folder on the operator's own computer. The files of other hosts "
+    "are not in it: to read one, run a command on that host."
+)
 _MAX_RESULTS = 200
 _MAX_LINE_CHARS = 300
 # A walk runs in a thread, which cannot be cancelled, so it has to stop by itself.
@@ -406,6 +411,15 @@ class Workspace:
                 f"'{given}' is an absolute path, leaves the workspace and comes back, or "
                 f"goes through a link. Use '{relative.as_posix()}' instead.",
             )
+        # Models take the workspace's name for a folder in it.
+        if relative.parts and relative.parts[0].lower() == "workspace":
+            if not (self.root / relative.parts[0]).exists():
+                inside = Path(*relative.parts[1:]).as_posix()
+                return Classification(
+                    Risk.FORBIDDEN,
+                    f"Paths already start in the workspace, and it has no folder "
+                    f"'{relative.parts[0]}'. Use '{inside}' instead.",
+                )
         return path
 
     def _is_protected(self, path: Path) -> bool:
@@ -451,7 +465,7 @@ def build_file_tools(
                     found.append(f"[only the first {_MAX_RESULTS} are listed]")
                     break
                 found.append(f"{name}/" if target.is_dir() else name)
-            return "\n".join(found) or "Nothing matches."
+            return "\n".join(found) or f"Nothing matches. {_ONLY_LOCAL}"
 
         return await asyncio.to_thread(work)
 
@@ -487,7 +501,7 @@ def build_file_tools(
                         found.append(f"[only the first {_MAX_RESULTS} are listed]")
                         return "\n".join(found)
                     found.append(f"{name}:{number}: {line.strip()[:_MAX_LINE_CHARS]}")
-            return "\n".join(found) or "Nothing matches."
+            return "\n".join(found) or f"Nothing matches. {_ONLY_LOCAL}"
 
         return await asyncio.to_thread(work)
 
@@ -601,7 +615,7 @@ def _lines(content: str) -> list[str]:
 def _read_text(path: Path) -> str:
     # Also keeps out pipes and devices, which could block for ever.
     if not path.is_file():
-        raise ToolException(f"'{path}' is not a file.")
+        raise ToolException(f"'{path}' is not a file. {_ONLY_LOCAL}")
     if path.stat().st_size > _MAX_FILE_BYTES:
         raise ToolException(f"'{path}' is larger than {_MAX_FILE_BYTES} bytes.")
     data = path.read_bytes()

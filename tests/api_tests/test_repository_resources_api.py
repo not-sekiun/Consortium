@@ -180,6 +180,46 @@ async def test_update_repository_resource_updates_name_and_description_and_ignor
         await admin_client.delete(f"/api/{resource_kind}/{resource_id}")
 
 
+@pytest.mark.parametrize("resource_kind", ["artifacts", "payloads"])
+async def test_a_resource_refers_to_what_it_came_from_and_does_not_embed_it(
+    admin_client, services, mock_agent, mock_agent_template_ids, resource_kind
+):
+    if resource_kind == "artifacts":
+        artifact = await services.artifacts.create_file(
+            content=b"artifact content",
+            name="original.txt",
+            agent_id=mock_agent["agent_id"],
+        )
+        resource_id = str(artifact.resource_id)
+        origin = (
+            await admin_client.get(f"/api/agents/{mock_agent['agent_id']}")
+        ).json()
+        key, fields = "resolved_agent", ("agent_id", "name", "agent_type")
+    else:
+        resource_id, _ = await _seed_resource(
+            resource_kind, admin_client, services, mock_agent_template_ids
+        )
+        origin = (
+            await admin_client.get(f"/api/agent-templates/{mock_agent_template_ids[0]}")
+        ).json()
+        key, fields = (
+            "resolved_agent_template",
+            ("agent_template_id", "label", "name"),
+        )
+    try:
+        response = await admin_client.get(f"/api/{resource_kind}/{resource_id}")
+
+        assert response.status_code == 200, response.text
+        reference = {name: origin[name] for name in fields}
+        assert response.json()["data"][key] == reference
+        # The response model drops unknown fields, which events would still carry.
+        repository = getattr(services, resource_kind)
+        serialized = await repository.get(resource_id=resource_id).to_json()
+        assert serialized["data"][key] == reference
+    finally:
+        await admin_client.delete(f"/api/{resource_kind}/{resource_id}")
+
+
 # The database is replaced by one that fails, which no request can provoke. The update
 # route stands for every repository route that maps the failure to a bare 500.
 async def test_a_repository_database_failure_is_hidden_by_api(

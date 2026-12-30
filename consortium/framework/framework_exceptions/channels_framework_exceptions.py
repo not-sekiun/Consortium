@@ -60,6 +60,23 @@ class InvalidChannelSpecCapacityError(ChannelSpecConfigurationError):
         )
 
 
+class InvalidChannelSpecDeliveryError(ChannelSpecConfigurationError):
+    """Raised when a channel spec is declared with a delivery that its direction does not
+    allow."""
+
+    code = "INVALID_CHANNEL_SPEC_DELIVERY_ERROR"
+
+    def __init__(self, channel_str: str, delivery: str, direction: str):
+        super().__init__(
+            message=(
+                f"Failed to declare the channel '{channel_str}'. Its delivery "
+                f"'{delivery}' drops messages, which is only allowed on an OUTPUT "
+                f"channel, but its direction is {direction}."
+            ),
+            detail={"delivery": delivery, "direction": direction},
+        )
+
+
 class ChannelMessageTooLargeError(ChannelsFrameworkError):
     """Raised when a message is larger than the capacity of the channel it is sent on."""
 

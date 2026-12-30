@@ -2,9 +2,11 @@ from datetime import datetime
 
 from pydantic import UUID4, BaseModel, JsonValue
 
-from consortium.api.models.agent_models import AgentModel
-from consortium.api.models.agent_template_models import AgentTemplateModel
-from consortium.api.models.user_account_models import LiveUserAccountReferenceModel
+from consortium.api.models.agent_template_models import AgentTemplateReferenceModel
+from consortium.api.models.listener_and_agent_reference_models import (
+    AgentReferenceModel,
+)
+from consortium.api.models.user_account_models import UserAccountModel
 
 
 class RepositoryResourceModel(BaseModel):
@@ -59,7 +61,7 @@ class ResolvedAssetDataModel(BaseModel):
     """
 
     user_account: RecordedUserAccountReferenceModel | None = None
-    resolved_user_account: LiveUserAccountReferenceModel | None
+    resolved_user_account: UserAccountModel | None
 
 
 class AssetModel(RepositoryResourceModel):
@@ -69,14 +71,15 @@ class AssetModel(RepositoryResourceModel):
 
 
 class ResolvedArtifactDataModel(BaseModel):
-    """Recorded origin of an artifact and the corresponding current agent.
+    """Recorded origin of an artifact and a reference to the current agent.
 
     `agent` is `None` if no origin was recorded. `resolved_agent` is `None`
-    when the server cannot match the record to a registered agent.
+    when the server cannot match the record to a registered agent. Get that agent
+    by its ID for the rest of its details.
     """
 
     agent: RecordedAgentReferenceModel | None = None
-    resolved_agent: AgentModel | None
+    resolved_agent: AgentReferenceModel | None
 
 
 class ArtifactModel(RepositoryResourceModel):
@@ -88,15 +91,16 @@ class ArtifactModel(RepositoryResourceModel):
 class ResolvedPayloadDataModel(BaseModel):
     """Recorded template, agent type and build metadata for a payload.
 
-    `resolved_agent_template` describes the currently loaded template with the
-    recorded label, or is `None` if no such template is loaded.
+    `resolved_agent_template` refers to the currently loaded template with the
+    recorded label, or is `None` if no such template is loaded. Get that template
+    by its ID for the rest of its details.
     """
 
     agent_template: RecordedAgentTemplateReferenceModel
     agent_type: str
     build_parameters: dict[str, JsonValue]
     payload_data: dict[str, JsonValue]
-    resolved_agent_template: AgentTemplateModel | None
+    resolved_agent_template: AgentTemplateReferenceModel | None
 
 
 class PayloadModel(RepositoryResourceModel):

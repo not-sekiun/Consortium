@@ -16,6 +16,7 @@ llm:
     base_url: http://localhost:11434
     temperature: 0.7
     num_ctx: 32768
+  system_prompt: null
 
 servers:
   local:
@@ -67,6 +68,15 @@ The tables show the value the harness uses when you omit a setting and supply no
 | `provider` | Model provider: `ollama`, `openai`, or `anthropic` (case-insensitive). | Required |
 | `model` | Model name passed to the provider integration (for example `llama3.2`, `gpt-4o-mini`, `claude-sonnet-4-5`). | Required |
 | `options` | Extra keyword arguments forwarded to LangChain's `init_chat_model`. Cannot contain `model`, `model_name`, or `model_provider`. | `{}` |
+| `system_prompt` | What the model is told before every conversation. `null` is the built-in prompt, and your own text replaces it. | `null` |
+
+The built-in prompt explains what servers, agents, capabilities and the workspace are, how to
+run something on a host, and a few rules, such as not to guess and not to repeat a declined
+call. Small models depend on it. If you write your own, start from the built-in one, in
+`consortium/harness/system_prompt.py`.
+
+Options that suit one model can harm another, so take the temperature and similar settings
+from the page of the model you use.
 
 ## `servers` section
 
@@ -118,9 +128,10 @@ See [Workspace and Background Jobs](workspace.md#workspace-section).
 The harness remembers the conversation and sends it with each prompt. So that a long
 session stays within the model's context window, the older part is summarized once the
 conversation reaches a size you set: the model writes a summary, which replaces those
-messages, and the most recent messages are kept word for word. A tool call is never
-parted from its result. The UI says when this happens, since details in the summarized
-part can be lost.
+messages, and the most recent messages are kept word for word. The summary also carries your
+own earlier messages word for word, the newest first if they do not all fit. A tool call is
+never parted from its result. The UI says when this happens, since details of the agent's
+replies and of tool results in the summarized part can be lost.
 
 If a turn fails or you cancel it, the harness keeps the tool calls it already made and
 their results, so that the agent does not repeat them. A turn that made none is forgotten.

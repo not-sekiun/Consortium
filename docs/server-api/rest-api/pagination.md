@@ -1,5 +1,37 @@
 # Pagination
 
+## Listing tasks and user accounts
+
+`GET /api/tasks` and `GET /api/user-accounts` can filter, search, sort and page their
+lists. Every parameter is optional, and without any the whole list is returned.
+
+| Parameter   | Behavior |
+|-------------|----------|
+| `id`        | Only the items with these IDs. Repeat it for several (`?id=<uuid1>&id=<uuid2>`), at most `100`. IDs that do not exist are left out. |
+| `id_prefix` | Only items whose ID starts with this. Case and hyphens do not matter. `1` to `36` hex digits and hyphens, starting with a hex digit. |
+| `search`    | Only items with this text in the search field, ignoring case. No character is a wildcard. |
+| `sort`      | A field to sort by, or `-field` for descending. |
+| `limit`     | The most items to return, from `1` to `1000`. A higher value is rejected, not capped. Without it, all matching items are returned. |
+| `offset`    | How many matching items to skip. `0` or more. |
+
+| List                     | `search` looks in | Other filters       | `sort` |
+|--------------------------|-------------------|---------------------|--------|
+| `GET /api/tasks`         | `command`         | `agent_id`, `status` | `datetime_created` (default), `-datetime_created` |
+| `GET /api/user-accounts` | `username`        | `role_id`           | `username` (default), `-username` |
+
+```text
+GET /api/tasks?status=SUCCEEDED&search=download&sort=-datetime_created&limit=50
+```
+
+Different filters all have to match. The list is filtered and sorted before the page is
+taken, and items with the same value are ordered by ID. Items created or deleted between
+two requests can still shift a page, so an item can appear on two pages or on none. There
+is no total count: ask for one item more than a page shows to learn whether there are
+more. A value that a parameter does not accept gets a `422` response.
+
+The Python client takes the same parameters in `get_all_tasks` and
+`get_all_user_accounts`, with `ids` in place of `id`.
+
 ## Collection vs. detail responses
 
 Collection endpoints return lists of the same Pydantic models as their detail endpoints,

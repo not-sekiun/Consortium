@@ -42,6 +42,9 @@ artifact info 123e4567-e89b-12d3-a456-426614174000       # show artifact details
 artifact info 123e4567-e89b-12d3-a456-426614174000 -v    # also show producing agent details
 ```
 
+The verbose view reads the agent from the server, so it also needs the `READ_AGENT`
+permission. Without it, the artifact's details are shown, followed by the error.
+
 The producing agent recorded on an artifact is a point-in-time reference. If that agent
 has since been deleted the artifact and its details remain available, but the verbose
 agent view can no longer be shown.

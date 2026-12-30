@@ -2,15 +2,16 @@ import copy
 import json
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any, NoReturn
 
 from pydantic import JsonValue
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import bindparam, delete, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from consortium.api.models.enums import EventLogEntryType, TaskState
+from consortium.api.models.task_models import TaskSort
 from consortium.framework._core.event_logging.event_log_records import (
     CurrentProgress,
     EventLogEntry,
@@ -30,6 +31,7 @@ from consortium.server.exceptions.infrastructure_exceptions.database_exceptions 
     DatabaseReferenceNotFoundError,
     DatabaseStateError,
 )
+from consortium.server.utils.uuid_utils import uuid_prefix_bounds
 
 _PENDING_TASK_STATES = (TaskState.QUEUED, TaskState.RUNNING)
 _TERMINAL_TASK_STATES = frozenset(
@@ -195,7 +197,7 @@ class TasksDatabase(BaseDatabase):
     ) -> Task:
         arguments_copy = _storable_json(value=arguments)
         channels_copy = _storable_json(value=channels)
-        async with self._session(action="create the task") as session:
+        async with self._session(action="create the task", write=True) as session:
             row = TaskDBModel(
                 task_id=task_id if task_id is not None else uuid.uuid4(),
                 agent_id=agent_id,
@@ -262,23 +264,62 @@ class TasksDatabase(BaseDatabase):
         self,
         agent_id: uuid.UUID | None = None,
         status: TaskState | None = None,
+        ids: Collection[uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: TaskSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> list[Task]:
         statement = select(TaskDBModel)
         if agent_id is not None:
             statement = statement.where(TaskDBModel.agent_id == agent_id)
         if status is not None:
             statement = statement.where(TaskDBModel.state == status)
-        statement = statement.order_by(
-            TaskDBModel.datetime_created,
-            TaskDBModel.task_id,
-        )
+        if ids is not None:
+            if not ids:
+                return []
+            # Written into the statement: there is no maximum, and both databases
+            # limit the number of bound parameters.
+            statement = statement.where(
+                TaskDBModel.task_id.in_(
+                    bindparam(
+                        key="ids",
+                        value=list(ids),
+                        expanding=True,
+                        literal_execute=True,
+                    )
+                )
+            )
+        if id_prefix is not None:
+            bounds = uuid_prefix_bounds(prefix=id_prefix)
+            if bounds is None:
+                return []
+            statement = statement.where(TaskDBModel.task_id.between(*bounds))
+        if search is not None:
+            # No stored text holds a NUL on PostgreSQL, and SQLite would search for
+            # only what comes before it.
+            if "\x00" in search:
+                return []
+            statement = statement.where(
+                TaskDBModel.command.icontains(search, autoescape=True)
+            )
+        sort_column = {"datetime_created": TaskDBModel.datetime_created}[
+            sort.removeprefix("-")
+        ]
+        order = (sort_column, TaskDBModel.task_id)
+        if sort.startswith("-"):
+            order = tuple(column.desc() for column in order)
+        statement = statement.order_by(*order).limit(limit).offset(offset)
 
         async with self._session(action="get all tasks") as session:
             rows = (await session.scalars(statement)).all()
             return [row.to_domain_model() for row in rows]
 
     async def mark_running(self, task_id: uuid.UUID) -> Task | None:
-        async with self._session(action="mark the task as running") as session:
+        async with self._session(
+            action="mark the task as running", write=True
+        ) as session:
             row = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -346,19 +387,18 @@ class TasksDatabase(BaseDatabase):
                 _storable_json(value=entry_data) if entry_data is not None else {}
             )
 
-        completed_at = utc_now()
+        async with self._session(action="complete the task", write=True) as session:
+            completed_at = utc_now()
+            update_values: dict[str, Any] = {
+                "state": state,
+                "error": error_snapshot,
+                "datetime_completed": completed_at,
+            }
+            if clear_started:
+                update_values["datetime_started"] = None
+            if event_type is not None:
+                update_values["last_sequence"] = TaskDBModel.last_sequence + 1
 
-        update_values: dict[str, Any] = {
-            "state": state,
-            "error": error_snapshot,
-            "datetime_completed": completed_at,
-        }
-        if clear_started:
-            update_values["datetime_started"] = None
-        if event_type is not None:
-            update_values["last_sequence"] = TaskDBModel.last_sequence + 1
-
-        async with self._session(action="complete the task") as session:
             updated_row = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -401,8 +441,10 @@ class TasksDatabase(BaseDatabase):
             )
 
     async def recover_interrupted(self) -> list[Task]:
-        completed_at = utc_now()
-        async with self._session(action="recover interrupted tasks") as session:
+        async with self._session(
+            action="recover interrupted tasks", write=True
+        ) as session:
+            completed_at = utc_now()
             updated_rows = list(
                 (
                     await session.scalars(
@@ -459,7 +501,9 @@ class TasksDatabase(BaseDatabase):
         payload = _storable_json(value=data) if data is not None else {}
         reported_at = utc_now()
 
-        async with self._session(action="append the task event log entry") as session:
+        async with self._session(
+            action="append the task event log entry", write=True
+        ) as session:
             next_sequence = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -504,7 +548,9 @@ class TasksDatabase(BaseDatabase):
             data=payload,
         )
 
-        async with self._session(action="update the task progress") as session:
+        async with self._session(
+            action="update the task progress", write=True
+        ) as session:
             updated_progress = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -521,7 +567,9 @@ class TasksDatabase(BaseDatabase):
             return updated_progress
 
     async def clear_progress(self, task_id: uuid.UUID) -> None:
-        async with self._session(action="clear the task progress") as session:
+        async with self._session(
+            action="clear the task progress", write=True
+        ) as session:
             updated_id = (
                 await session.scalars(
                     update(TaskDBModel)
@@ -558,7 +606,7 @@ class TasksDatabase(BaseDatabase):
             )
 
     async def delete(self, task_id: uuid.UUID) -> TaskDeletionResult:
-        async with self._session(action="delete the task") as session:
+        async with self._session(action="delete the task", write=True) as session:
             # Under PostgreSQL READ COMMITTED the conditional claim and the diagnostic
             # read take separate statement snapshots, so a task can finish between them.
             # Re-read the task fresh and, if it has become terminal, re-issue the claim

@@ -22,7 +22,7 @@ class ChannelsServiceProtocol(Protocol):
         """Open a channel from a spec and register it so a peer can attach.
 
         A `RELIABLE` channel that nobody drains blocks its sender once `capacity` bytes
-        are buffered. The opener disposes the channel when it no longer needs it. One it
+        are buffered. A `LATEST` channel never blocks it. The opener disposes the channel when it no longer needs it. One it
         has closed is disposed without it when a peer detaches after reading everything,
         so look the channel up with `find` before disposing it.
 

@@ -54,7 +54,9 @@ class RepositoryDatabase(BaseDatabase):
         self, repository: RepositoryName, record: RepositoryResourceRecord
     ) -> RepositoryResourceRecord:
         _require_json_serializable(record.data)
-        async with self._session(action="create the repository resource") as session:
+        async with self._session(
+            action="create the repository resource", write=True
+        ) as session:
             row = RepositoryResourceDBModel.from_record(
                 repository=repository, record=record
             )
@@ -75,10 +77,12 @@ class RepositoryDatabase(BaseDatabase):
             _require_json_serializable(data)
         try:
             async with self._session(
-                action="update the repository resource"
+                action="update the repository resource", write=True
             ) as session:
                 row = await session.get(
-                    RepositoryResourceDBModel, (repository, resource_id)
+                    RepositoryResourceDBModel,
+                    (repository, resource_id),
+                    with_for_update=True,
                 )
                 if row is None:
                     return None
@@ -94,7 +98,9 @@ class RepositoryDatabase(BaseDatabase):
             return None
 
     async def delete(self, repository: RepositoryName, resource_id: uuid.UUID) -> bool:
-        async with self._session(action="delete the repository resource") as session:
+        async with self._session(
+            action="delete the repository resource", write=True
+        ) as session:
             result = cast(
                 CursorResult[Any],
                 await session.execute(

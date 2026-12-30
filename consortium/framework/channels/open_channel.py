@@ -5,7 +5,11 @@ from collections.abc import AsyncIterator
 from pydantic import JsonValue
 
 from consortium.api.models.channel_models import channel_message_cost
-from consortium.api.models.enums import ChannelInboundState, ChannelOutboundState
+from consortium.api.models.enums import (
+    ChannelDelivery,
+    ChannelInboundState,
+    ChannelOutboundState,
+)
 from consortium.framework._core.memory_bounded_buffer import END_OF_STREAM
 from consortium.framework.channels._channel_buffer import ChannelBuffer
 from consortium.framework.channels.channel_spec import ChannelSpec
@@ -158,13 +162,20 @@ class OpenChannel:
             "inbound_buffered_bytes": self.inbound_buffered_bytes,
         }
 
-    async def put(self, message: bytes | bytearray) -> None:
+    async def put(self, message: bytes | bytearray) -> bool:
         """Send one message to the client.
 
-        Blocks while the outbound buffer is full.
+        On a `RELIABLE` channel, blocks while the outbound buffer is full. On a `LATEST`
+        channel, never waits for the client and replaces the message before it if that is
+        still unread.
 
         Args:
             message: The message. A bytearray is copied.
+
+        Returns:
+            Whether the message replaced one that the client will now never get. Always
+            `False` on a `RELIABLE` channel. A sender whose messages build on each other
+            has to send a complete one after that.
 
         Raises:
             ChannelDirectionError: If the channel carries no server to client direction.
@@ -182,13 +193,18 @@ class OpenChannel:
         if self.is_disposed or self._outbound_closed:
             raise ChannelClosedError(channel_id=self.channel_id)
         try:
-            await self._outbound.put(entry=message)
+            if self.spec.delivery is ChannelDelivery.LATEST:
+                has_replaced = await self._outbound.replace(entry=message)
+            else:
+                await self._outbound.put(entry=message)
+                has_replaced = False
         except asyncio.QueueShutDown:
             raise ChannelClosedError(channel_id=self.channel_id) from None
         # Disposal marks the channel before its buffers are shut down, so a put woken
         # in between lands in a buffer about to be discarded.
         if self.is_disposed:
             raise ChannelClosedError(channel_id=self.channel_id)
+        return has_replaced
 
     async def get(self) -> bytes | END_OF_STREAM:
         """Receive the next message the client sent.
@@ -298,6 +314,9 @@ class ChannelPeer:
     async def wait_readable(self) -> int:
         """Wait until a message from the server is available or the server to client
         direction has ended, without taking anything.
+
+        On a `LATEST` channel the message may be replaced by a larger one while the caller
+        waits for something else, so ask again before taking it.
 
         Returns:
             The credit the next message uses, or 0 once the direction has ended.

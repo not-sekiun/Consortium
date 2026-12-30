@@ -1,17 +1,28 @@
 import dataclasses
+import pathlib
+import sqlite3
 import uuid
 from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import (
+    create_engine as create_sync_engine,
+    delete,
+    event,
+)
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from consortium.framework.objects.role_objects import RoleReference
 from consortium.framework.objects.user_account_objects import UserAccount
-from consortium.server.database.database_models import RoleDBModel
-from consortium.server.database.engine import create_session_factory
+from consortium.server.database.database_models import (
+    Base,
+    RoleDBModel,
+    UserAccountDBModel,
+)
+from consortium.server.database.engine import create_engine, create_session_factory
 from consortium.server.database.user_accounts_database import UserAccountsDatabase
 from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
     BaseDatabaseError,
@@ -424,3 +435,169 @@ async def test_update_returns_none_when_row_deleted_before_flush(
 
     assert result is None
     assert await database.get_all() == [stored_account]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("operation", ["create", "update"])
+async def test_a_role_cannot_be_deleted_between_its_check_and_the_write(
+    tmp_path: pathlib.Path, operation: str
+):
+    # The in-memory database has a single connection, so only a file can have two writers.
+    path = (tmp_path / "accounts.db").as_posix()
+    engine = create_engine(f"sqlite+aiosqlite:///{path}")
+    other_writer = create_sync_engine(f"sqlite:///{path}", connect_args={"timeout": 0})
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        session_factory = create_session_factory(engine=engine)
+        kept = RoleDBModel(name="KEPT", description="", permissions=[])
+        contested = RoleDBModel(name="CONTESTED", description="", permissions=[])
+        async with session_factory.begin() as session:
+            session.add_all([kept, contested])
+        database = UserAccountsDatabase(session_factory=session_factory)
+        account = await database.create(
+            username="existing", password_hash="hash", role_id=kept.role_id
+        )
+        attempts = []
+
+        # Tries to delete the role right after it was checked, before the account is
+        # written.
+        def _delete_role(_conn, _cursor, statement, _parameters, _context, _many):
+            if attempts or not (
+                "FROM roles" in statement or statement.startswith("UPDATE roles")
+            ):
+                return
+            try:
+                with other_writer.begin() as conn:
+                    conn.execute(
+                        delete(RoleDBModel).where(
+                            RoleDBModel.role_id == contested.role_id
+                        )
+                    )
+                attempts.append("deleted")
+            except OperationalError as exc:
+                if (
+                    isinstance(exc.orig, sqlite3.OperationalError)
+                    and exc.orig.sqlite_errorcode == sqlite3.SQLITE_BUSY
+                ):
+                    attempts.append("locked")
+                else:
+                    raise
+
+        event.listen(engine.sync_engine, "after_cursor_execute", _delete_role)
+
+        if operation == "create":
+            written = await database.create(
+                username="new", password_hash="hash", role_id=contested.role_id
+            )
+        else:
+            written = await database.update(
+                user_account_id=account.user_account_id, role_id=contested.role_id
+            )
+
+        assert attempts == ["locked"]
+        assert written is not None
+        assert written.role == contested.to_domain_reference()
+    finally:
+        other_writer.dispose()
+        await engine.dispose()
+
+
+_ALICE = uuid.UUID("3fa80000-0000-4000-8000-000000000003")
+# Two names that differ only in case, so the ID decides between them.
+_BOB_LOW = uuid.UUID("3fa81000-0000-4000-8000-000000000001")
+_BOB_HIGH = uuid.UUID("3fa90000-0000-4000-8000-000000000002")
+_CARL = uuid.UUID("f0000000-0000-4000-8000-000000000000")
+_ALL = [_ALICE, _BOB_LOW, _BOB_HIGH, _CARL]
+
+
+# Inserted directly, to choose the IDs.
+@pytest.fixture
+async def listed_accounts(engine: AsyncEngine, roles: dict[str, RoleReference]) -> None:
+    async with create_session_factory(engine=engine).begin() as session:
+        for user_account_id, username, role in (
+            (_CARL, "Carl_x", "ADMIN"),
+            (_BOB_HIGH, "Bob", "OPERATOR"),
+            (_BOB_LOW, "bob", "OPERATOR"),
+            (_ALICE, "alice 100%", "OPERATOR"),
+        ):
+            session.add(
+                UserAccountDBModel(
+                    user_account_id=user_account_id,
+                    username=username,
+                    password_hash="private-password",
+                    role_id=roles[role].role_id,
+                )
+            )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("filters", "expected"),
+    [
+        ({}, _ALL),
+        ({"sort": "-username"}, _ALL[::-1]),
+        ({"ids": [_CARL, _ALICE, uuid.UUID(int=0)]}, [_ALICE, _CARL]),
+        ({"ids": []}, []),
+        ({"id_prefix": "3FA8-0"}, [_ALICE]),
+        ({"id_prefix": "3"}, [_ALICE, _BOB_LOW, _BOB_HIGH]),
+        ({"id_prefix": str(_CARL)}, [_CARL]),
+        ({"id_prefix": "xyz"}, []),
+        ({"search": "BOB"}, [_BOB_LOW, _BOB_HIGH]),
+        ({"search": "bob\x00x"}, []),
+        ({"search": "%"}, [_ALICE]),
+        ({"search": "_"}, [_CARL]),
+        ({"limit": 2, "offset": 1}, [_BOB_LOW, _BOB_HIGH]),
+        # Filtered, then sorted, then paged.
+        (
+            {
+                "ids": [_ALICE, _BOB_LOW, _CARL],
+                "id_prefix": "3",
+                "sort": "-username",
+                "limit": 1,
+                "offset": 1,
+            },
+            [_ALICE],
+        ),
+    ],
+)
+async def test_get_all_user_accounts_filters_sorts_and_pages(
+    database: UserAccountsDatabase, listed_accounts: None, filters, expected
+):
+    accounts = await database.get_all(**filters)
+
+    assert [account.user_account_id for account in accounts] == expected
+
+
+@pytest.mark.anyio
+async def test_get_all_user_accounts_filters_by_role_with_other_filters(
+    database: UserAccountsDatabase,
+    listed_accounts: None,
+    roles: dict[str, RoleReference],
+):
+    accounts = await database.get_all(
+        role_id=roles["OPERATOR"].role_id, search="b", limit=1, offset=1
+    )
+
+    assert [account.user_account_id for account in accounts] == [_BOB_HIGH]
+
+
+# More than either database takes as bound parameters.
+@pytest.mark.anyio
+async def test_get_all_user_accounts_takes_any_number_of_ids(
+    database: UserAccountsDatabase, listed_accounts: None
+):
+    ids = [uuid.uuid4() for _ in range(40_000)] + [_CARL]
+
+    accounts = await database.get_all(ids=ids)
+
+    assert [account.user_account_id for account in accounts] == [_CARL]
+
+
+@pytest.mark.anyio
+async def test_get_all_with_no_ids_does_not_query():
+    database = UserAccountsDatabase(
+        session_factory=Mock(side_effect=AssertionError("A session was opened."))
+    )
+
+    assert await database.get_all(ids=[]) == []

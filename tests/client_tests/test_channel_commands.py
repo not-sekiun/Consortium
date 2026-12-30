@@ -476,8 +476,12 @@ async def test_a_terminal_channel_gets_an_emoji_typed_in_halves(
     assert b"".join(socket.received) == "\U0001f600".encode()
 
 
-# How terminals spell out Ctrl-] once a program asked for it, the second with Num Lock on.
-@pytest.mark.parametrize("keys", ["\x1b[93;5u", "\x1b[93;133u", "\x1b[27;5;93~"])
+# How terminals spell out Ctrl-] once a program asked for it, the second with Num Lock on
+# and the last on Windows.
+@pytest.mark.parametrize(
+    "keys",
+    ["\x1b[93;5u", "\x1b[93;133u", "\x1b[27;5;93~", "\x1b[221;27;29;1;8;1_"],
+)
 async def test_ctrl_square_bracket_detaches_with_extended_key_reporting(
     session, fake_server, terminal, keys
 ):

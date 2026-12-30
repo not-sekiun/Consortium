@@ -22,7 +22,7 @@ class AgentTemplateModel(BaseModel):
     validating_function: None | str
 
 
-class LiveAgentTemplateReferenceModel(BaseModel):
+class AgentTemplateReferenceModel(BaseModel):
     """Identity of a currently loaded agent template."""
 
     agent_template_id: UUID4

@@ -57,8 +57,9 @@ def events_service() -> RecordingEventsService:
 
 @pytest.fixture
 def user_accounts_service() -> MagicMock:
-    service = MagicMock(spec=["get"])
+    service = MagicMock(spec=["get", "get_all"])
     service.get = AsyncMock()
+    service.get_all = AsyncMock()
     return service
 
 
@@ -204,6 +205,52 @@ async def test_asset_without_account_serializes_without_lookup(
     assert await asset.resolve_user_account() is None
     assert (await asset.to_json())["data"]["resolved_user_account"] is None
     user_accounts_service.get.assert_not_awaited()
+
+
+async def test_serialized_assets_match_their_own_json_with_one_account_lookup(
+    service: AssetsService, user_accounts_service: MagicMock
+):
+    live, deleted = (
+        UserAccount(
+            user_account_id=uuid.uuid4(),
+            username=username,
+            password_hash="private-password",
+            role=RoleReference(role_id=uuid.uuid4(), name="ADMIN", description=""),
+        )
+        for username in ("live", "deleted")
+    )
+    user_accounts_service.get.side_effect = [live, deleted]
+    assets = [
+        await service.create_file(content="", user_account_id=user_account_id)
+        for user_account_id in (live.user_account_id, deleted.user_account_id, None)
+    ]
+    user_accounts_service.get.reset_mock()
+    user_accounts_service.get_all.return_value = [live]
+
+    serialized = await service.serialize_assets(assets=assets)
+
+    user_accounts_service.get_all.assert_awaited_once_with(
+        ids={str(live.user_account_id), str(deleted.user_account_id)}
+    )
+    user_accounts_service.get.assert_not_awaited()
+    user_accounts_service.get.side_effect = [
+        live,
+        UserAccountIDNotFoundError(user_account_id=str(deleted.user_account_id)),
+    ]
+    assert serialized == [await asset.to_json() for asset in assets]
+
+
+async def test_serialize_assets_asks_for_no_account_when_no_assets_have_one(
+    service: AssetsService, user_accounts_service: MagicMock
+):
+    asset = await service.create_file(content="asset", name="asset.txt")
+    user_accounts_service.get_all.return_value = []
+
+    serialized = await service.serialize_assets(assets=[asset])
+
+    # An empty collection of IDs costs the accounts service no query.
+    user_accounts_service.get_all.assert_awaited_once_with(ids=set())
+    assert serialized == [await asset.to_json()]
 
 
 async def test_add_asset_missing_source_raises_resource_error(

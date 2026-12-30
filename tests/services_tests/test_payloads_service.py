@@ -151,7 +151,8 @@ async def test_payload_resolves_live_agent_template_or_none_when_missing(
     assert payload.resolved_agent_template is (
         sentinel_template if template_exists else None
     )
-    sentinel_template.to_json.return_value = {"label": "test.label"}
+    # A reference to the template, not the whole of it.
+    sentinel_template.to_json_reference.return_value = {"label": "test.label"}
     serialized = await payload.to_json()
     assert serialized["data"]["resolved_agent_template"] == (
         {"label": "test.label"} if template_exists else None

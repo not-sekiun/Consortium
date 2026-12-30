@@ -1,18 +1,22 @@
 import asyncio
 import uuid
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 
 from loguru import logger
 from pydantic import JsonValue
 
 from consortium.api.models.enums import EventLogEntryType, EventType, TaskState
+from consortium.api.models.task_models import TaskSort
 from consortium.framework._core.event_logging.event_log_records import (
     EventLogPage,
 )
 from consortium.framework._core.event_logging.event_logger import EventLogger
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.objects.task_objects import Task, TaskErrorRecord
+from consortium.framework.service_exceptions.collection_service_exceptions import (
+    InvalidPageError,
+)
 from consortium.framework.service_exceptions.tasks_service_exceptions import (
     TaskAlreadyFinishedError,
     TaskNotDeletableError,
@@ -37,17 +41,14 @@ from consortium.server.utils.background_task_utils import run_async_background_t
 from consortium.server.utils.error_utils import (
     log_and_propagate_error_on_service_method,
 )
-from consortium.server.utils.uuid_utils import canonicalize_uuid, normalize_uuid
+from consortium.server.utils.uuid_utils import (
+    canonicalize_uuid,
+    normalize_uuid,
+    parse_uuid,
+)
 
 # How long to wait before each new attempt to save a log entry.
 _APPEND_RETRY_DELAYS = (0.5, 1.0, 2.0)
-
-
-def _parse_uuid(value: str | uuid.UUID) -> uuid.UUID | None:
-    canonical = canonicalize_uuid(value=value)
-    if canonical is None:
-        return None
-    return uuid.UUID(canonical)
 
 
 # A capability only reports through its log, so a database that is briefly unavailable must
@@ -199,11 +200,22 @@ class TasksService(TasksServiceProtocol):
         self,
         agent_id: str | uuid.UUID | None = None,
         status: TaskState | None = None,
+        ids: Collection[str | uuid.UUID] | None = None,
+        id_prefix: str | None = None,
+        search: str | None = None,
+        sort: TaskSort = "datetime_created",
+        limit: int | None = None,
+        offset: int | None = None,
     ) -> list[Task]:
+        if limit is not None and limit < 1:
+            raise InvalidPageError(parameter="limit", minimum=1)
+        if offset is not None and offset < 0:
+            raise InvalidPageError(parameter="offset", minimum=0)
+
         if agent_id is None:
             parsed_agent_id = None
         else:
-            parsed_agent_id = _parse_uuid(value=agent_id)
+            parsed_agent_id = parse_uuid(value=agent_id)
             if parsed_agent_id is None:
                 self._logger.debug(
                     "Retrieved no tasks: agent ID filter {} is not a valid UUID",
@@ -211,10 +223,24 @@ class TasksService(TasksServiceProtocol):
                 )
                 return []
 
+        parsed_ids = None
+        if ids is not None:
+            parsed_ids = [
+                parsed_id
+                for value in ids
+                if (parsed_id := parse_uuid(value=value)) is not None
+            ]
+
         try:
             tasks = await self._tasks_database.get_all(
                 agent_id=parsed_agent_id,
                 status=status,
+                ids=parsed_ids,
+                id_prefix=id_prefix,
+                search=search,
+                sort=sort,
+                limit=limit,
+                offset=offset,
             )
         except BaseDatabaseError as exc:
             raise TasksDatabaseError(
@@ -250,7 +276,7 @@ class TasksService(TasksServiceProtocol):
         offset: int | None = None,
         include_entries: bool = True,
     ) -> tuple[Task, EventLogPage]:
-        parsed_task_id = _parse_uuid(value=task_id)
+        parsed_task_id = parse_uuid(value=task_id)
         if parsed_task_id is None:
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
@@ -282,7 +308,7 @@ class TasksService(TasksServiceProtocol):
         offset: int | None = None,
         include_entries: bool = True,
     ) -> EventLogPage:
-        parsed_task_id = _parse_uuid(value=task_id)
+        parsed_task_id = parse_uuid(value=task_id)
         if parsed_task_id is None:
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
@@ -303,7 +329,7 @@ class TasksService(TasksServiceProtocol):
 
     @log_and_propagate_error_on_service_method
     async def delete(self, task_id: str | uuid.UUID) -> None:
-        parsed_task_id = _parse_uuid(value=task_id)
+        parsed_task_id = parse_uuid(value=task_id)
         if parsed_task_id is None:
             raise TaskNotFoundError(task_id=normalize_uuid(value=task_id))
 
@@ -347,13 +373,13 @@ class TasksService(TasksServiceProtocol):
         agent_id: str | uuid.UUID | None = None,
         status: TaskState | None = None,
     ) -> Task | None:
-        parsed_task_id = _parse_uuid(value=task_id)
+        parsed_task_id = parse_uuid(value=task_id)
         if parsed_task_id is None:
             return None
 
         parsed_agent_id: uuid.UUID | None = None
         if agent_id is not None:
-            parsed_agent_id = _parse_uuid(value=agent_id)
+            parsed_agent_id = parse_uuid(value=agent_id)
             if parsed_agent_id is None:
                 return None
 

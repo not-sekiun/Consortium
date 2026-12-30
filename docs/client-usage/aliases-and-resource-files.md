@@ -59,7 +59,8 @@ session connect -u admin -p admin server
 Aliases are not expanded in the arguments of the `alias` command itself, so you can always
 replace or unset one by its name.
 
-If you set an alias whose name already exists, the client asks before overwriting it.
+If you set an alias whose name already exists, the client asks before overwriting it. Pass
+`--yes` to `alias set` to overwrite it without being asked.
 
 ### Alias configuration
 
@@ -138,3 +139,18 @@ Commands run from a resource file execute in the current interpreter context, an
 prompt is prefixed with `[RC]` so you can tell replayed commands apart from ones you
 type
 interactively.
+
+### Commands that wait for you
+
+A resource file cannot answer a question: the line after a command that asks one is run as the
+next command. A command that asks for confirmation therefore pauses the file until you answer
+it at the prompt. To run a file unattended, write the commands like this:
+
+| Command | In a resource file |
+|---|---|
+| `delete` for an agent or a listener | Asks if the agent is active or the listener has connected agents. Pass `--yes` to skip the question |
+| `alias set` | Asks if the alias exists. Pass `--yes` to skip the question |
+| `task watch` | Asks if `--limit` is over 100. Runs until the task finishes or you press `Ctrl-C` |
+| `task attach`, `channel attach` | Runs until the channels close or you detach |
+| `set`, `set <option>` | Needs a value. Without one it prints an error, and the file continues |
+| `reset --all` | Runs without asking |

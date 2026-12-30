@@ -34,7 +34,7 @@ Each channel metadata object contains:
 | `direction` | `OUTPUT`, `INPUT`, or `BIDIRECTIONAL` |
 | `content_type` | `TEXT`, `TERMINAL`, `JSON`, or `BINARY` |
 | `capacity` | Maximum buffer size per direction, in bytes |
-| `delivery` | Delivery policy when a buffer is full (currently `RELIABLE`) |
+| `delivery` | `RELIABLE` (every message is kept until it is read, and the server waits once `capacity` is reached) or `LATEST` (only the last unread message is kept). `LATEST` channels are always `OUTPUT` |
 | `data` | Arbitrary JSON metadata attached by the component that opened the channel |
 | `outbound_state` | State of the server-to-client direction, or `null` for `INPUT` channels |
 | `inbound_state` | State of the client-to-server direction, or `null` for `OUTPUT` channels |
@@ -64,7 +64,8 @@ signaling end of client input.
 - **`BIDIRECTIONAL`**: both directions share one WebSocket connection.
 
 Each direction buffers up to `capacity` bytes regardless of whether a client is attached.
-A message larger than `capacity` cannot fit in the buffer and cannot be delivered.
+A message larger than `capacity` cannot fit in the buffer and cannot be delivered. A
+`LATEST` channel buffers one message instead: a new one replaces it if it is still unread.
 
 See [Writing a Channel Client](writing-a-channel-client.md) for the wire protocol,
 flow-control rules, close codes, and a complete client example.

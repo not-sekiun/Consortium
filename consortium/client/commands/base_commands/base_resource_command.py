@@ -255,8 +255,8 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
     def _add_extra_info_rows(self, table: Table, resource: ResourceT) -> None:
         return None
 
-    def _render_extra_info_tables(
-        self, resource: ResourceT, parsed_args: Namespace
+    async def _render_extra_info_tables(
+        self, rest_api: RestAPI, resource: ResourceT, parsed_args: Namespace
     ) -> None:
         return None
 
@@ -347,7 +347,9 @@ class BaseRepositoryResourceCommand[ResourceT: RepositoryResourceModel](
         self._add_extra_info_rows(table, resource)
         console.print(table, "")
 
-        self._render_extra_info_tables(resource, parsed_args)
+        await self._render_extra_info_tables(
+            rest_api=rest_api, resource=resource, parsed_args=parsed_args
+        )
         return ContinueSignal()
 
     async def _handle_download_sub_command(

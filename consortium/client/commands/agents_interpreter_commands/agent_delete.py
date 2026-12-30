@@ -12,6 +12,7 @@ from consortium.client.repl_interface.base_command import BaseConnectedCommand
 from consortium.client.ui.formatters import format_argparse_epilog
 from consortium.client.ui.messages import print_success, print_warning
 from consortium.client.ui.prompts import confirm_yes_no
+from consortium.client.utils.commands.arguments import add_yes_argument
 
 
 class AgentDeleteCommand(BaseConnectedCommand):
@@ -21,6 +22,7 @@ class AgentDeleteCommand(BaseConnectedCommand):
         """
         Examples:
           delete 123e4567-e89b-12d3-a456-426614174000
+          delete --yes 123e4567-e89b-12d3-a456-426614174000
         """,
     )
     group = "Agent Management Commands"
@@ -32,6 +34,7 @@ class AgentDeleteCommand(BaseConnectedCommand):
             help="ID of the agent to delete.",
             nargs=1,
         )
+        add_yes_argument(parser)
 
     async def run(
         self,
@@ -50,7 +53,7 @@ class AgentDeleteCommand(BaseConnectedCommand):
             print_warning(
                 f"Agent '{agent.name}' ({agent.agent_id}) is currently ACTIVE.",
             )
-            confirmed = await confirm_yes_no(
+            confirmed = parsed_args.yes or await confirm_yes_no(
                 HTML(
                     "Are you sure you want to delete this agent? It is still "
                     "checking in and deleting it will make it "

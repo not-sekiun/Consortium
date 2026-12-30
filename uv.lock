@@ -14,8 +14,8 @@ exclude-newer-span = "P1W"
 members = [
     "consortium",
     "consortium-agents-eula-python",
-    "consortium-event-hooks-webhook-sender",
     "consortium-listeners-http-consortium",
+    "consortium-listeners-ws-consortium",
 ]
 
 [[package]]
@@ -568,24 +568,20 @@ requires-dist = [
 ]
 
 [[package]]
-name = "consortium-event-hooks-webhook-sender"
-version = "0.1.0"
-source = { virtual = "consortium/extensions/event_hooks/webhook_sender" }
-dependencies = [
-    { name = "aiohttp" },
-    { name = "jsonschema" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiohttp" },
-    { name = "jsonschema" },
-]
-
-[[package]]
 name = "consortium-listeners-http-consortium"
 version = "0.1.0"
 source = { virtual = "consortium/extensions/listeners/consortium/http" }
+dependencies = [
+    { name = "aiohttp" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "aiohttp" }]
+
+[[package]]
+name = "consortium-listeners-ws-consortium"
+version = "0.1.0"
+source = { virtual = "consortium/extensions/listeners/consortium/ws" }
 dependencies = [
     { name = "aiohttp" },
 ]

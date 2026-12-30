@@ -2,7 +2,7 @@
 # that crosses the wire is named here explicitly, so what a response exposes is a
 # decision made in one place rather than inherited from an internal type.
 from consortium.api.models.agent_template_models import (
-    LiveAgentTemplateReferenceModel,
+    AgentTemplateReferenceModel,
 )
 from consortium.api.models.credential_models import (
     CredentialAgentReferenceModel,
@@ -134,7 +134,7 @@ def remote_provider_to_model(
         datetime_connected=remote_provider.datetime_connected,
         datetime_last_seen=remote_provider.datetime_last_seen,
         registered_agent_templates=[
-            LiveAgentTemplateReferenceModel(
+            AgentTemplateReferenceModel(
                 agent_template_id=agent_template.agent_template_id,
                 label=agent_template.label,
                 name=agent_template.name,

@@ -29,7 +29,9 @@ whenever you want to print an updated table.
 | `task`                                | Manage agent tasks (see below)       |
 | `rename <agent_id> <name>`            | Rename an agent                      |
 | `describe <agent_id> <description>`   | Change an agent's description        |
-| `delete <agent_id>`                   | Delete an agent                      |
+| `delete [--yes] <agent_id>`           | Delete an agent                      |
+
+`delete` asks for confirmation if the agent is still active. Pass `--yes` to skip the question.
 
 Agent IDs and task IDs tab complete. The `asset`, `artifact`, and `payload` commands are
 available here as they are in every connected interpreter, covered in

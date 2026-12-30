@@ -169,6 +169,9 @@ class _BaseInterpreter(ABC):
     async def _prompt_and_dispatch(self) -> InterpreterSignal:
         await self._loop()
 
+        # The reader takes the next line of a resource file, if one is queued, before it
+        # asks for any typing.
+        self.repl_state.run_from_resource_file = bool(self.repl_state.resource_commands)
         try:
             input_string = await self.prompt_reader.read_complete_input()
         except EOFError:

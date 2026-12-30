@@ -21,13 +21,62 @@ class Symbols:
     line: str
     heavy_line: str
     spinner: str  # The name of one of Rich's spinners
+    pointer: str  # Marks the focused row of a picker
+    checked: str
+    unchecked: str
+    selected: str  # A chosen radio button
+    unselected: str
+    arrow: str  # From the old value to the new one
+    cursor: str  # The text cursor of a search box drawn by a picker
+    up: str
+    down: str
+    navigate: str  # The keys that move the focus
+    sideways: str  # The keys that move it between things on one line
+    ellipsis: str
+    separator: str  # Between two facts on one line
 
 
 _UNICODE_SYMBOLS = Symbols(
-    prompt="❯", bullet="•", branch="╰─", line="─", heavy_line="━", spinner="dots"
+    prompt="❯",
+    bullet="•",
+    branch="╰─",
+    line="─",
+    heavy_line="━",
+    spinner="dots",
+    pointer="›",
+    checked="[✓]",
+    unchecked="[ ]",
+    selected="●",
+    unselected="○",
+    arrow="→",
+    cursor="▏",
+    up="↑",
+    down="↓",
+    navigate="↑↓",
+    sideways="←→",
+    ellipsis="…",
+    separator="·",
 )
 _ASCII_SYMBOLS = Symbols(
-    prompt=">", bullet="*", branch="`-", line="-", heavy_line="=", spinner="line"
+    prompt=">",
+    bullet="*",
+    branch="`-",
+    line="-",
+    heavy_line="=",
+    spinner="line",
+    pointer=">",
+    checked="[x]",
+    unchecked="[ ]",
+    selected="(*)",
+    unselected="( )",
+    arrow="->",
+    cursor="_",
+    up="^",
+    down="v",
+    navigate="Up/Down",
+    sideways="Left/Right",
+    ellipsis="~",
+    separator="-",
 )
 
 

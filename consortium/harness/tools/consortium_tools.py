@@ -20,6 +20,7 @@ from consortium.harness.tools._consortium_helpers import (
     error_json,
     run_api,
 )
+from consortium.harness.tools._find_tool import build_find_tool
 from consortium.harness.tools._listener_tools import build_listener_tools
 from consortium.harness.tools._repository_tools import build_repository_tools
 from consortium.harness.tools._staging_tools import build_staging_tools
@@ -117,6 +118,7 @@ def build_consortium_tools(
 
     return [
         list_servers,
+        build_find_tool(servers=servers),
         connect_server,
         disconnect_server,
         get_server_info,

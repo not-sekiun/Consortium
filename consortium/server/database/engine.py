@@ -1,10 +1,13 @@
+import asyncio
+import random
 import sqlite3
+import time
 import uuid
 from typing import Any
 
 from loguru import logger
 from pydantic import ValidationError
-from sqlalchemy import event, insert, inspect
+from sqlalchemy import Connection, event, insert, inspect, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.exc import ArgumentError, StatementError
 from sqlalchemy.ext.asyncio import (
@@ -14,6 +17,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 from sqlalchemy.pool import AsyncAdaptedQueuePool
+from sqlalchemy.util.concurrency import await_only
 
 from consortium.framework._core.logger_type import LoggerType
 from consortium.framework.service_exceptions.database_service_exceptions import (
@@ -47,6 +51,34 @@ def _format_sanitized_error(exc: Exception) -> str:
 
 
 _SQLITE_BUSY_TIMEOUT_MS = 5000
+_SQLITE_WAL_RETRY_DEADLINE_S = _SQLITE_BUSY_TIMEOUT_MS / 1000.0
+SQLITE_WRITE_TRANSACTION_OPTION = "sqlite_write_transaction"
+# Fixed 64-bit advisory lock key ("consorti" in ASCII) that serializes first-time
+# schema creation and role seeding across concurrent PostgreSQL startups. Any arbitrary
+# number works here.
+_POSTGRES_INIT_LOCK_KEY = 0x636F6E736F727469
+
+
+def _enable_sqlite_wal(cursor: Any) -> None:
+    # Switching journal mode from rollback to WAL requires an EXCLUSIVE lock, which
+    # returns SQLITE_BUSY immediately (bypassing busy_timeout) when concurrent
+    # connections open a fresh database at the same time. Once one connection wins,
+    # the WAL mode is persisted in the file header and subsequent retries succeed.
+    deadline = time.monotonic() + _SQLITE_WAL_RETRY_DEADLINE_S
+    attempt = 0
+    while True:
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if (
+                exc.sqlite_errorcode not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                or time.monotonic() >= deadline
+            ):
+                raise
+            attempt += 1
+            delay = min(0.05, 0.002 * attempt) + random.uniform(0.0, 0.005)
+            await_only(asyncio.sleep(delay))
 
 
 def _configure_sqlite_connection(
@@ -55,18 +87,27 @@ def _configure_sqlite_connection(
     *,
     enable_wal: bool,
 ) -> None:
-    # SQLite only enforces foreign keys and busy timeouts on connections that turn them
-    # on. File-backed databases also use WAL mode so concurrent readers and writers
-    # (for example, CLI commands alongside a running server) do not collide with
-    # "database is locked".
+    # Disable pysqlite's implicit transaction management so SQLAlchemy controls every
+    # transaction boundary via `_begin_sqlite_transaction` (BEGIN vs BEGIN IMMEDIATE).
+    # SQLite also only enforces foreign keys and busy timeouts on connections that turn
+    # them on; file-backed databases use WAL mode so concurrent readers and writers
+    # (for example, CLI commands alongside a running server) do not collide.
+    dbapi_connection.isolation_level = None
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute(f"PRAGMA busy_timeout={_SQLITE_BUSY_TIMEOUT_MS}")
         if enable_wal:
-            cursor.execute("PRAGMA journal_mode=WAL")
+            _enable_sqlite_wal(cursor=cursor)
     finally:
         cursor.close()
+
+
+def _begin_sqlite_transaction(conn: Connection) -> None:
+    if conn.get_execution_options().get(SQLITE_WRITE_TRANSACTION_OPTION):
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+    else:
+        conn.exec_driver_sql("BEGIN")
 
 
 def create_engine(connection_string: str, **kwargs: Any) -> AsyncEngine:
@@ -82,6 +123,7 @@ def create_engine(connection_string: str, **kwargs: Any) -> AsyncEngine:
                 enable_wal=enable_wal,
             ),
         )
+        event.listen(engine.sync_engine, "begin", _begin_sqlite_transaction)
     return engine
 
 
@@ -111,32 +153,39 @@ def create_session_factory(
 
 
 async def _populate_database(engine: AsyncEngine) -> None:
-    async with engine.begin() as conn:
+    async with engine.connect() as conn:
         if conn.dialect.name == "sqlite":
-            # pysqlite autocommits DDL run outside an explicit transaction, which would
-            # leave the tables behind after a failed seed and mark the database as
-            # initialized without its roles.
-            await conn.exec_driver_sql("BEGIN")
-        existing_tables = await conn.run_sync(
-            lambda sync_conn: set(inspect(sync_conn).get_table_names()),
-        )
-        # The roles table marks a database as already initialized, so roles the
-        # operators deleted are never recreated.
-        is_new_database = RoleDBModel.__tablename__ not in existing_tables
-        await conn.run_sync(Base.metadata.create_all)
-        if is_new_database:
-            await conn.execute(
-                insert(RoleDBModel),
-                [
-                    {
-                        "role_id": uuid.uuid4(),
-                        "name": role.name,
-                        "description": role.description,
-                        "permissions": sorted(role.permissions),
-                    }
-                    for role in DEFAULT_ROLES
-                ],
+            # Acquire SQLite's write lock up front via BEGIN IMMEDIATE so concurrent
+            # startups serialize cleanly and DDL rolls back atomically on seed failure.
+            conn = await conn.execution_options(
+                **{SQLITE_WRITE_TRANSACTION_OPTION: True}
             )
+        async with conn.begin():
+            if conn.dialect.name == "postgresql":
+                await conn.execute(
+                    text("SELECT pg_advisory_xact_lock(:key)"),
+                    {"key": _POSTGRES_INIT_LOCK_KEY},
+                )
+            existing_tables = await conn.run_sync(
+                lambda sync_conn: set(inspect(sync_conn).get_table_names()),
+            )
+            # The roles table marks a database as already initialized, so roles the
+            # operators deleted are never recreated.
+            is_new_database = RoleDBModel.__tablename__ not in existing_tables
+            await conn.run_sync(Base.metadata.create_all)
+            if is_new_database:
+                await conn.execute(
+                    insert(RoleDBModel),
+                    [
+                        {
+                            "role_id": uuid.uuid4(),
+                            "name": role.name,
+                            "description": role.description,
+                            "permissions": sorted(role.permissions),
+                        }
+                        for role in DEFAULT_ROLES
+                    ],
+                )
     if is_new_database:
         _logger.info(
             "Initialized new database with {} default role(s).", len(DEFAULT_ROLES)

@@ -10,6 +10,7 @@ from consortium.api.models.channel_models import ChannelModel
 from consortium.api.models.enums import UserPermissions
 from consortium.framework.channels import (
     END_OF_STREAM,
+    ChannelDelivery,
     ChannelDirection,
     ChannelInboundState,
     ChannelSpec,
@@ -30,9 +31,15 @@ async def open_channel(services: ServerServices):
     """Factory opening channels on the live server, disposed again after the test."""
     opened: list[OpenChannel] = []
 
-    def _open(direction: ChannelDirection, capacity: int = 1024) -> OpenChannel:
+    def _open(
+        direction: ChannelDirection,
+        capacity: int = 1024,
+        delivery: ChannelDelivery = ChannelDelivery.RELIABLE,
+    ) -> OpenChannel:
         channel = services.channels.open(
-            spec=ChannelSpec(name="test", direction=direction, capacity=capacity),
+            spec=ChannelSpec(
+                name="test", direction=direction, capacity=capacity, delivery=delivery
+            ),
             data={"opened_by": "test"},
         )
         opened.append(channel)
@@ -363,6 +370,27 @@ async def test_the_server_sends_no_more_than_the_client_allows(attach, open_chan
 
     await _grant(ws=ws, credit=2)
     assert await ws.receive_frame() == b"5678"
+
+
+# The waiting message is replaced by one that needs more than the credit granted for it.
+async def test_a_slow_client_of_a_latest_channel_gets_the_last_message(
+    attach, open_channel
+):
+    channel = open_channel(
+        direction=ChannelDirection.OUTPUT, delivery=ChannelDelivery.LATEST
+    )
+    ws = await attach(channel.channel_id, credit=2)
+    await channel.put(b"1234")
+    await asyncio.sleep(0.05)
+    await channel.put(b"12345678")
+
+    await _grant(ws=ws, credit=2)
+    await asyncio.sleep(0.05)
+    assert not ws.has_pending_messages()
+
+    await _grant(ws=ws, credit=4)
+    assert await ws.receive_frame() == b"12345678"
+    assert channel.outbound_buffered_bytes == 0
 
 
 async def test_disposing_an_attached_channel_closes_with_4410(

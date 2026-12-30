@@ -11,6 +11,7 @@ from consortium.framework._core.utils import resolve_validation_error_parameter
 from consortium.framework.framework_exceptions.channels_framework_exceptions import (
     EmptyChannelSpecNameError,
     InvalidChannelSpecCapacityError,
+    InvalidChannelSpecDeliveryError,
     InvalidChannelSpecParameterTypeError,
 )
 
@@ -35,6 +36,9 @@ class ChannelSpec:
     set of specs, which the server opens for every task the capability runs.
 
     Undrained `RELIABLE` channels block their sender once `capacity` bytes are buffered.
+    `LATEST` channels never do: a message replaces the one before it if that is still
+    unread. They suit output where only the present matters, such as a live screen or a
+    status, and can only be `OUTPUT` channels.
 
     Attributes:
         name: The key the declarer uses for the channel, unique within a capability.
@@ -45,7 +49,7 @@ class ChannelSpec:
             this describes the data and does not guarantee it.
         capacity: The most message bytes buffered per direction. A message costs its
             length in bytes, and at least one byte.
-        delivery: What happens when a direction's buffer is full.
+        delivery: What happens to messages the client has not read yet.
     """
 
     def __init__(
@@ -65,14 +69,16 @@ class ChannelSpec:
             content_type: What the messages hold. Accepted as its string value and
                 normalized to the enum.
             capacity: The most message bytes buffered per direction. Must be positive.
-            delivery: What happens when a direction's buffer is full. Accepted as its
-                string value and normalized to the enum.
+            delivery: What happens to messages the client has not read yet. Accepted as
+                its string value and normalized to the enum.
 
         Raises:
             InvalidChannelSpecParameterTypeError: If a parameter is not of the expected
                 type.
             EmptyChannelSpecNameError: If the name is empty.
             InvalidChannelSpecCapacityError: If the capacity is not positive.
+            InvalidChannelSpecDeliveryError: If the delivery is `LATEST` and the
+                direction is not `OUTPUT`.
         """
         try:
             parameters = _ChannelSpecParametersModel(
@@ -99,6 +105,15 @@ class ChannelSpec:
             raise InvalidChannelSpecCapacityError(
                 channel_str=parameters.name,
                 capacity=parameters.capacity,
+            )
+        if (
+            parameters.delivery is ChannelDelivery.LATEST
+            and parameters.direction is not ChannelDirection.OUTPUT
+        ):
+            raise InvalidChannelSpecDeliveryError(
+                channel_str=parameters.name,
+                delivery=parameters.delivery,
+                direction=parameters.direction,
             )
 
         self.name = parameters.name

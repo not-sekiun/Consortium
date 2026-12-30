@@ -442,6 +442,7 @@ async def _connected(server: ServerConfig) -> AsyncGenerator[Servers]:
 
 async def test_every_read_only_tool_is_tagged_safe() -> None:
     expected_safe = {
+        "find",
         "list_servers",
         "disconnect_server",
         "get_server_info",
@@ -665,6 +666,63 @@ async def test_read_only_tools_return_expected_summaries_and_details() -> None:
 
             # Every call reused the same ServerSession login.
             assert len(fake.logins) == 1
+
+
+async def test_find_says_what_a_name_or_an_id_refers_to_on_every_server() -> None:
+    async with (
+        running_server(fake=_ReadOnlyConsortiumServer()) as lab,
+        running_server(fake=_ReadOnlyConsortiumServer()) as field,
+    ):
+        servers = Servers(configs={"lab": lab, "field": field})
+        servers.open(name="lab")
+        servers.open(name="field")
+        try:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+
+            async def find(identifier: str) -> dict[str, Any]:
+                return json.loads(
+                    await by_name["find"].ainvoke({"identifier": identifier})
+                )
+
+            for identifier in ("WS-01", "workstation-1", _AGENT_ID, _AGENT_ID[:13]):
+                found = (await find(identifier))["found"]
+                assert {(f["server"], f["kind"], f["agent_id"]) for f in found} == {
+                    ("lab", "agent", _AGENT_ID),
+                    ("field", "agent", _AGENT_ID),
+                }
+            for identifier, kind in (
+                (_TASK_ID, "task"),
+                (_LISTENER_ID, "listener"),
+                (_LISTENER_TEMPLATE_ID, "listener template"),
+                (_AGENT_TEMPLATE_ID, "agent template"),
+                (_GENERATOR_ID, "agent generator"),
+                (_STAGE_ID, "stage"),
+                (_PAYLOAD_ID, "payload"),
+                (_ARTIFACT_ID, "artifact"),
+                (_ASSET_ID, "asset"),
+            ):
+                found = (await find(identifier))["found"]
+                assert {f["kind"] for f in found} == {kind}
+
+            # A similar name is offered as another thing, never as the answer.
+            missing = await find("ws-02")
+            assert missing["found"] == []
+            assert missing["all_agent_hostnames"] == ["ws-01"]
+            assert missing["similar_but_different"][0]["hostname"] == "ws-01"
+            assert "could_not_search" not in missing
+        finally:
+            await servers.close()
+
+
+async def test_find_does_not_call_a_name_missing_when_a_search_failed() -> None:
+    # This server only lists agents and listeners; every other request is a 404.
+    async with running_server(fake=FakeConsortiumServer()) as server:
+        async with _connected(server=server) as servers:
+            by_name = {t.name: t for t in build_consortium_tools(servers=servers)}
+            result = json.loads(await by_name["find"].ainvoke({"identifier": "ws-99"}))
+    assert result["found"] == []
+    assert "tasks on lab" in result["could_not_search"]
+    assert "does not exist" not in result["message"]
 
 
 async def test_engine_runs_read_only_tools_and_respects_permission_modes() -> None:
