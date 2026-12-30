@@ -310,6 +310,8 @@ async def test_stage_upload_reports_uploaded_asset_when_stage_creation_fails(
     output = _output(capsys)
     assert _RESOURCE_ID in output
     assert "Stage key already exists." in output
+    assert f"stage create asset {_RESOURCE_ID}" in output
+    assert f"asset delete {_RESOURCE_ID}" in output
 
 
 async def test_stage_update_and_delete_distinguish_unset_from_clear(

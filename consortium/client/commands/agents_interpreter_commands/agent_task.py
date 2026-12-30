@@ -520,14 +520,22 @@ class TaskCommand(BaseConnectedCommand):
         rest_api = context.client_session.rest_api
 
         if parsed_args.agent_id is None:
-            all_agents = await rest_api.get_all_agents()
+            other_agents_name = "Disconnected / Historical Agent"
+            try:
+                all_agents = await rest_api.get_all_agents()
+            except RestAPIOperationError as exc:
+                if exc.status_code != 403:
+                    raise
+                # Reading tasks does not take the permission to read their agents.
+                all_agents = []
+                other_agents_name = "Unknown Agent"
             all_tasks = await self._get_tasks_to_list(
                 rest_api=rest_api,
                 agent_id=None,
                 parsed_args=parsed_args,
             )
             if not all_agents and not all_tasks:
-                print_info("No tasks to list. No agents or historical tasks found.")
+                print_info("No tasks to list.")
                 return ContinueSignal()
 
             tasks_by_agent_id: dict[str, list[TaskModel]] = defaultdict(list)
@@ -554,13 +562,13 @@ class TaskCommand(BaseConnectedCommand):
                         full_id=parsed_args.full_id,
                     )
 
-            # Also display historical tasks whose owning agents were removed or belonged
-            # to a previous server lifetime.
-            for historical_agent_id, historical_tasks in tasks_by_agent_id.items():
+            # Also display tasks whose owning agents were removed, belonged to a previous
+            # server lifetime or cannot be read by this user.
+            for other_agent_id, other_tasks in tasks_by_agent_id.items():
                 self._list_tasks(
-                    agent_id=historical_agent_id,
-                    agent_name="Disconnected / Historical Agent",
-                    agent_tasks=historical_tasks,
+                    agent_id=other_agent_id,
+                    agent_name=other_agents_name,
+                    agent_tasks=other_tasks,
                     commands_to_required_arguments_map=None,
                     full_id=parsed_args.full_id,
                 )

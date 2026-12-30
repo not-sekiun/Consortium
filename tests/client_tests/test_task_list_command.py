@@ -159,6 +159,23 @@ async def test_an_agents_tasks_are_listed_without_permission_to_read_the_agent(
     assert "Unknown Agent" in shown
 
 
+async def test_all_tasks_are_listed_without_permission_to_read_agents(
+    session, fake_server, terminal
+):
+    _serve(
+        fake_server,
+        [],
+        [_task("t-1", "a-1", "SUCCEEDED"), _task("t-2", "a-2", "RUNNING")],
+    )
+    fake_server.fail("GET", "/agents", 403, "FORBIDDEN_ERROR", "Forbidden")
+
+    shown = await _list_tasks(session, terminal)
+
+    for label in ("t-1", "a-1", "t-2", "a-2"):
+        assert _id(label) in shown
+    assert "Unknown Agent" in shown
+
+
 async def test_a_removed_agents_tasks_can_be_listed_by_its_id_from_both_prompts(
     session, fake_server, terminal
 ):

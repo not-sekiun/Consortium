@@ -152,7 +152,7 @@ asset delete 0785
 
 - Type at least 4 characters. If more than one item has an ID that starts with them, the
   command asks for more and changes nothing.
-- A command that takes several IDs checks all of them before it changes anything.
+- A command that takes several IDs looks up all the short ones before it changes anything.
 - Looking up the start of an ID uses the list, so it needs the permission to list that kind
   of item. A whole ID does not.
 - A command that takes a name or an ID, such as `role info`, tries the name first, so it

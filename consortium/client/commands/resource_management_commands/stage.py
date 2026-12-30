@@ -12,6 +12,7 @@ from pydantic import JsonValue
 from rich.table import Table
 from rich.text import Text
 
+from consortium.api.exceptions import RestAPIOperationError
 from consortium.api.models.enums import StageSourceType
 from consortium.api.models.stage_models import StageModel, StageSort
 from consortium.client.models.context_models import ConnectedContext
@@ -29,7 +30,12 @@ from consortium.client.ui.formatters import (
     format_list_as_multi_line_bulleted_string,
     format_stage_status_string_with_color,
 )
-from consortium.client.ui.messages import print_error, print_info, print_success
+from consortium.client.ui.messages import (
+    print_error,
+    print_info,
+    print_success,
+    print_warning,
+)
 from consortium.client.ui.tables import (
     add_id_column,
     add_table_row,
@@ -605,17 +611,25 @@ class StageCommand(BaseConnectedCommand):
                 f"'{asset.name}' ({asset.resource_id})"
             )
 
-        stage = await rest_api.create_stage(
-            source_type=StageSourceType.ASSET,
-            resource_id=asset.resource_id,
-            key=parsed_args.key,
-            name=resource_name,
-            description=parsed_args.description,
-            allowed_listener_ids=parsed_args.allowed_listener_ids,
-            max_downloads=parsed_args.max_downloads,
-            enabled=not parsed_args.disabled,
-            stage_data=stage_data,
-        )
+        try:
+            stage = await rest_api.create_stage(
+                source_type=StageSourceType.ASSET,
+                resource_id=asset.resource_id,
+                key=parsed_args.key,
+                name=resource_name,
+                description=parsed_args.description,
+                allowed_listener_ids=parsed_args.allowed_listener_ids,
+                max_downloads=parsed_args.max_downloads,
+                enabled=not parsed_args.disabled,
+                stage_data=stage_data,
+            )
+        except RestAPIOperationError:
+            print_warning(
+                "The asset was uploaded but not staged. Stage it with "
+                f"`stage create asset {asset.resource_id}`, or remove it with "
+                f"`asset delete {asset.resource_id}`."
+            )
+            raise
         print_success(_format_stage_created_message(stage=stage))
         return ContinueSignal()
 
