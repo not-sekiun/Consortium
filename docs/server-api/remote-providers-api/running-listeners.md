@@ -149,7 +149,8 @@ a valid UTF-8 JSON object or exceeds 64 KiB, it fails with `INVALID_ARGUMENT`. I
 is disabled, exhausted, not permitted on this listener, or its backing payload or asset is
 missing, it fails with `FAILED_PRECONDITION`. If the listener run ends before delivery
 completes, the RPC fails with `PERMISSION_DENIED`. If the server encounters a filesystem
-error while reading or streaming the stage, it fails with `INTERNAL`.
+error while reading or streaming the stage, or cannot access its database, it fails with
+`INTERNAL`.
 
 !!! warning
     Stage consumption is at-most-once: the download count and `STAGE_SERVED` event commit

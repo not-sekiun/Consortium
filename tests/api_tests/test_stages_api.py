@@ -5,6 +5,10 @@ import pytest
 
 from consortium.api.models.enums import StageSourceType, StageStatus
 from consortium.api.models.stage_models import StageModel
+from consortium.server.database.stages_database import StagesDatabase
+from consortium.server.exceptions.infrastructure_exceptions.database_exceptions import (
+    BaseDatabaseError,
+)
 from consortium.server.server_services import ServerServices
 from tests.api_tests.utils import create_listener_from_template, validate_response
 
@@ -14,8 +18,8 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 async def delete_stages_after_test(services: ServerServices):
     yield
-    for stage in list(services.staging.get_all()):
-        services.staging.delete(stage_id=stage.stage_id)
+    for stage in await services.staging.get_all():
+        await services.staging.delete(stage_id=stage.stage_id)
 
 
 @pytest.fixture
@@ -281,3 +285,38 @@ async def test_stages_error_responses(admin_client, uploaded_asset_id: str):
         expected_error_code="STAGE_NOT_FOUND_ERROR",
         expected_status_code=404,
     )
+
+
+@pytest.mark.parametrize(
+    ("database_method", "method", "path", "body"),
+    [
+        ("get_all", "GET", "/api/stages", None),
+        ("find", "GET", "/api/stages/{stage_id}", None),
+        ("find", "PATCH", "/api/stages/{stage_id}", {"name": "Renamed"}),
+        ("delete", "DELETE", "/api/stages/{stage_id}", None),
+        ("create", "POST", "/api/stages", {"source_type": str(StageSourceType.ASSET)}),
+    ],
+)
+async def test_database_failures_answer_a_bare_500(
+    admin_client,
+    uploaded_asset_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    database_method: str,
+    method: str,
+    path: str,
+    body: dict | None,
+):
+    if method == "POST":
+        body = body | {"resource_id": uploaded_asset_id}
+
+    async def _fail(*args, **kwargs):
+        raise BaseDatabaseError(message="injected database detail")
+
+    monkeypatch.setattr(StagesDatabase, database_method, _fail)
+
+    response = await admin_client.request(
+        method, path.format(stage_id=uuid.uuid4()), json=body
+    )
+
+    assert response.status_code == 500, response.text
+    assert "injected" not in response.text

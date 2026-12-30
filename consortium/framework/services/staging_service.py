@@ -22,10 +22,13 @@ class StagingServiceProtocol(Protocol):
     (for transport-level staging) as well as agent capabilities and hooks (for
     session-level staging). Lifecycle changes emit `STAGE_CREATED`, `STAGE_UPDATED`,
     `STAGE_DELETED`, and `STAGE_SERVED` events.
+
+    Stages are stored in the database and survive a server restart. A returned stage
+    is a snapshot: it does not change when the stored stage does.
     """
 
     @abstractmethod
-    def create(
+    async def create(
         self,
         source_type: StageSourceType,
         resource_id: str | uuid.UUID,
@@ -43,14 +46,16 @@ class StagingServiceProtocol(Protocol):
             source_type: Whether `resource_id` refers to a payload or an asset.
             resource_id: ID of the existing payload or asset to serve.
             key: Optional unique opaque locator for addressing this stage (for example
-                `"static/app.bin"` or `"win-x64"`). Leading slashes are stripped.
+                `"static/app.bin"` or `"win-x64"`). Leading slashes are stripped, and
+                the rest can be at most 2048 UTF-8 bytes.
             name: Human-readable display name. When `None`, a random name is generated.
             description: Optional human-readable description.
             allowed_listener_ids: Optional non-empty collection of listener IDs
                 permitted to serve this stage. When `None`, any listener or caller may
                 consume it.
             max_downloads: Optional positive integer cap on deliveries before the stage
-                becomes `EXHAUSTED`. When `None`, deliveries are unlimited.
+                becomes `EXHAUSTED`, at most 2147483647. When `None`, deliveries are
+                unlimited.
             enabled: Whether the stage starts enabled. Defaults to `True`.
             stage_data: Optional free-form JSON-compatible metadata.
 
@@ -63,14 +68,16 @@ class StagingServiceProtocol(Protocol):
                 to an existing listener.
             InvalidStageKeyError: If `key` is invalid.
             DuplicateStageKeyError: If another stage already uses `key`.
-            InvalidStageMaxDownloadsError: If `max_downloads` is not a positive integer.
+            InvalidStageMaxDownloadsError: If `max_downloads` is not a positive integer
+                of at most 2147483647.
             InvalidStageAllowedListenersError: If `allowed_listener_ids` is empty.
             InvalidStageDataError: If `name`, `description`, or `stage_data` cannot be
                 encoded as JSON/UTF-8.
+            StagingDatabaseError: If the stage cannot be stored.
         """
 
     @abstractmethod
-    def get(self, stage_id: str | uuid.UUID) -> StageProtocol:
+    async def get(self, stage_id: str | uuid.UUID) -> StageProtocol:
         """Return a registered stage by its stage ID.
 
         Args:
@@ -81,10 +88,11 @@ class StagingServiceProtocol(Protocol):
 
         Raises:
             StageNotFoundError: If no stage with `stage_id` exists.
+            StagingDatabaseError: If the database cannot be read.
         """
 
     @abstractmethod
-    def get_by_key(self, key: str) -> StageProtocol:
+    async def get_by_key(self, key: str) -> StageProtocol:
         """Return a registered stage by its opaque key.
 
         Args:
@@ -95,10 +103,11 @@ class StagingServiceProtocol(Protocol):
 
         Raises:
             StageNotFoundError: If no stage with `key` exists.
+            StagingDatabaseError: If the database cannot be read.
         """
 
     @abstractmethod
-    def get_all(
+    async def get_all(
         self,
         resource_id: str | uuid.UUID | None = None,
         enabled: bool | None = None,
@@ -136,10 +145,11 @@ class StagingServiceProtocol(Protocol):
 
         Raises:
             InvalidPageError: If `limit` is below 1 or `offset` is below 0.
+            StagingDatabaseError: If the database cannot be read.
         """
 
     @abstractmethod
-    def update(
+    async def update(
         self,
         stage_id: str | uuid.UUID,
         name: str | None = None,
@@ -160,7 +170,8 @@ class StagingServiceProtocol(Protocol):
             stage_id: The UUID of the stage to update.
             name: New display name, or `None` to leave unchanged.
             description: New description, or `None` to leave unchanged.
-            key: New unique key, `None` to clear, or omit to leave unchanged.
+            key: New unique key of at most 2048 UTF-8 bytes, `None` to clear, or omit
+                to leave unchanged.
             allowed_listener_ids: New non-empty listener ID set, `None` to allow any
                 listener, or omit to leave unchanged.
             max_downloads: New positive integer cap, `None` for unlimited, or omit to
@@ -179,14 +190,16 @@ class StagingServiceProtocol(Protocol):
                 to an existing listener.
             InvalidStageKeyError: If `key` is invalid.
             DuplicateStageKeyError: If another stage already uses `key`.
-            InvalidStageMaxDownloadsError: If `max_downloads` is not a positive integer.
+            InvalidStageMaxDownloadsError: If `max_downloads` is not a positive integer
+                of at most 2147483647.
             InvalidStageAllowedListenersError: If `allowed_listener_ids` is empty.
             InvalidStageDataError: If `name`, `description`, or `stage_data` cannot be
                 encoded as JSON/UTF-8.
+            StagingDatabaseError: If the stage cannot be stored.
         """
 
     @abstractmethod
-    def delete(self, stage_id: str | uuid.UUID) -> None:
+    async def delete(self, stage_id: str | uuid.UUID) -> None:
         """Delete a registered stage.
 
         Args:
@@ -194,6 +207,7 @@ class StagingServiceProtocol(Protocol):
 
         Raises:
             StageNotFoundError: If no stage with `stage_id` exists.
+            StagingDatabaseError: If the stage cannot be deleted.
         """
 
     @abstractmethod
@@ -233,4 +247,6 @@ class StagingServiceProtocol(Protocol):
                 JSON/UTF-8.
             RepositoryResourceFileSystemError: If reading or archiving the backing
                 resource fails due to a filesystem error.
+            StagingDatabaseError: If the stage cannot be read or its download count
+                cannot be written.
         """

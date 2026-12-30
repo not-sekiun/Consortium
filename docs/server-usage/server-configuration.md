@@ -183,7 +183,7 @@ independently. They cannot see a `--database` flag passed to a running server an
 require a persistent database. Check that both processes use the same database
 before making changes.
 
-The database stores accounts, roles, extension data and metadata for all three
+The database stores accounts, roles, stages, extension data and metadata for all three
 repositories. Resource files stay on disk under `data/server/`. Changing databases
 can therefore change which files the server recognizes. See
 [repository entries](../cli-usage/managing-repositories.md#entries) for how the

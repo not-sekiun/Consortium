@@ -24,6 +24,7 @@ from consortium.api.models.enums import (
     CredentialStatus,
     CredentialType,
     EventLogEntryType,
+    StageSourceType,
     TaskState,
     UserPermissions,
 )
@@ -46,6 +47,7 @@ from consortium.framework.objects.task_objects import Task, TaskErrorRecord
 from consortium.framework.objects.user_account_objects import UserAccount
 from consortium.server.models.repository_models import RepositoryName
 from consortium.server.objects.repository_objects import RepositoryResourceRecord
+from consortium.server.objects.stage_objects import StageRecord
 
 
 class UTCDateTime(TypeDecorator[datetime]):
@@ -607,4 +609,85 @@ class CredentialSightingDBModel(Base):
             origin=self.origin,
             datetime_first_seen=self.datetime_first_seen,
             datetime_last_seen=self.datetime_last_seen,
+        )
+
+
+class StageDBModel(Base):
+    """A hosted stage, backed by a payload or an asset."""
+
+    __tablename__ = "stages"
+
+    stage_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    source_type: Mapped[StageSourceType] = mapped_column(
+        Enum(
+            StageSourceType,
+            native_enum=False,
+            validate_strings=True,
+            values_callable=lambda members: [member.value for member in members],
+        )
+    )
+    # No foreign key: a stage whose resource was deleted is still listed.
+    resource_id: Mapped[uuid.UUID]
+    key: Mapped[str | None] = mapped_column(nullable=True, unique=True)
+    name: Mapped[str]
+    description: Mapped[str]
+    # ID strings, or SQL NULL for any listener. Listeners are not in the database.
+    allowed_listener_ids: Mapped[list[str] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+    max_downloads: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    enabled: Mapped[bool]
+    download_count: Mapped[int] = mapped_column(Integer)
+    reset_generation: Mapped[int] = mapped_column(Integer)
+    stage_data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    datetime_created: Mapped[datetime]
+    datetime_last_served: Mapped[datetime | None] = mapped_column(
+        UTCDateTime, nullable=True
+    )
+
+    @classmethod
+    def from_record(cls, record: StageRecord) -> Self:
+        """Builds the row that stores `record`."""
+        return cls(
+            stage_id=record.stage_id,
+            source_type=record.source_type,
+            resource_id=record.resource_id,
+            key=record.key,
+            name=record.name,
+            description=record.description,
+            allowed_listener_ids=(
+                None
+                if record.allowed_listener_ids is None
+                else sorted(str(value) for value in record.allowed_listener_ids)
+            ),
+            max_downloads=record.max_downloads,
+            enabled=record.enabled,
+            download_count=record.download_count,
+            reset_generation=record.reset_generation,
+            stage_data=copy.deepcopy(record.stage_data),
+            datetime_created=record.datetime_created,
+            datetime_last_served=record.datetime_last_served,
+        )
+
+    def to_record(self) -> StageRecord:
+        """Returns a detached copy of this row."""
+        return StageRecord(
+            stage_id=self.stage_id,
+            source_type=self.source_type,
+            resource_id=self.resource_id,
+            key=self.key,
+            name=self.name,
+            description=self.description,
+            allowed_listener_ids=(
+                None
+                if self.allowed_listener_ids is None
+                else frozenset(uuid.UUID(value) for value in self.allowed_listener_ids)
+            ),
+            max_downloads=self.max_downloads,
+            enabled=self.enabled,
+            download_count=self.download_count,
+            reset_generation=self.reset_generation,
+            stage_data=copy.deepcopy(self.stage_data),
+            datetime_created=self.datetime_created,
+            datetime_last_served=self.datetime_last_served,
         )
