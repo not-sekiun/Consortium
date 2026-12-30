@@ -74,13 +74,12 @@ available only to a specific extension kind.
 ## Good to know before calling services
 
 - **Sync vs. async:** In-memory registries and lookups (such as `agents.get_all()`,
-  `listeners.create()`, `staging.create()`, `assets.get_all()`, `events.register_handler()`)
-  are synchronous. Database-backed operations (`tasks`, `credentials`, `user_accounts`,
+  `listeners.create()`, `assets.get_all()`, `events.register_handler()`) are synchronous.
+  Database-backed operations (`tasks`, `staging`, `credentials`, `user_accounts`,
   `extension_database`, repository writes) and runnable lifecycle controls (`start()`,
   `stop()`, `cancel()`) are `async`. Check the service's reference page if you are unsure.
-- **Snapshots vs. live objects:** `Task`, `Credential`, `UserAccount` and `Role` are
-  immutable snapshots. To see changes made after you fetched one, read it again from its
-  service.
+- **Snapshots vs. live objects:** `Task`, `Stage`, `Credential`, `UserAccount` and `Role` are
+  snapshots. To see changes made after you fetched one, read it again from its service.
 - **Exceptions:** Service calls raise subclasses of `BaseServiceError`, `BaseObjectError`
   or `BaseFrameworkError`, all carrying a stable `.code` string. See
   [Exceptions](../reference/services/services-overview.md#exceptions).

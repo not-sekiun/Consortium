@@ -183,7 +183,7 @@ if payload is None:
         message=f"Generator '{generator.name}' completed without storing a payload.",
     )
 
-stage = self.services.staging.create(
+stage = await self.services.staging.create(
     source_type=StageSourceType.PAYLOAD,
     resource_id=payload.resource_id,
     key=self.STAGE_KEY,
@@ -299,7 +299,7 @@ class Plugin(BasePlugin):
             )
 
         # 4. Host the payload as a stage restricted to our listener.
-        stage = self.services.staging.create(
+        stage = await self.services.staging.create(
             source_type=StageSourceType.PAYLOAD,
             resource_id=payload.resource_id,
             key=self.STAGE_KEY,
@@ -372,9 +372,9 @@ class Plugin(BasePlugin):
    dictionaries to match a listener template and compatible agent template installed on
    your server.
 2. Restart the server. The log ends the setup with `Operation ready`.
-3. Check the result in the client: `listeners` shows `op-alpha-listener` running,
-   `payload list` has the new payload, and `stage list` has `op-alpha-stage` at the key
-   `op-alpha/agent.py`.
+3. Check the result in the client: `list` in the listeners interpreter shows
+   `op-alpha-listener` running, `payload list` has the new payload, and `stage list` has
+   `op-alpha-stage` at the key `op-alpha/agent.py`.
 4. Download the payload from the listener. The bundled HTTP listener serves stages under
    `/stage`:
 
@@ -382,16 +382,30 @@ class Plugin(BasePlugin):
    curl -O http://127.0.0.1:8080/stage/op-alpha/agent.py
    ```
 
-5. Disable the plugin, so that the next server start does not set everything up again:
+5. Disable the plugin, so that the next server start does not set everything up again. It
+   would also fail with a `DuplicateStageKeyError`, because the stage keeps its key:
 
    ```bash
    uv run consortium.py extension disable plugins/operation_setup
    ```
 
-After a restart, the payload is still there and the bundled
+## After a restart
+
+If the server uses a persistent database, the payload and the stage are still there after a
+restart, and the bundled
 [persistence plugin](../../built-in-extensions/plugins/persistence.md) brings the listener
-back, if the server uses a persistent database. Stages are only kept in memory. Host the
-payload again with `stage create payload <payload_id> -k op-alpha/agent.py`.
+back. The listener has a new ID though, and this stage only allows the old one, so it
+refuses every download. Allow the new listener in the client:
+
+```text
+listeners                                  # move into the listeners interpreter
+list --full-id                             # shows the ID of op-alpha-listener
+stage list --full-id                       # shows the ID of op-alpha-stage
+stage update <stage_id> -l <listener_id>
+```
+
+To avoid this step, leave out `allowed_listener_ids`. Any listener with staging turned on can
+then serve the payload, also after a restart.
 
 ## Next steps
 
